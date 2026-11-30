@@ -91,10 +91,11 @@ func (e *Engine) sinceLastClient() time.Duration {
 func (e *Engine) Embed(ctx context.Context, task TaskType, text string) ([]float32, error) {
 	ctx, span := obs.StartSpan(ctx, "Embed.Request", attribute.String("embed.task", string(task)))
 	defer span.End()
-	if err := e.ensureUp(ctx); err != nil {
+	end, err := e.begin(ctx)
+	if err != nil {
 		return nil, err
 	}
-	e.touchUse()
+	defer end()
 	return e.inner.Embed(ctx, task, text)
 }
 

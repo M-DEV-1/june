@@ -8,6 +8,7 @@ import (
 	"net/http"
 
 	"os"
+	"slices"
 	"strconv"
 	"testing"
 	"time"
@@ -31,9 +32,9 @@ func TestEngineHelperProcess(t *testing.T) {
 	if port == "" {
 		t.Skip("not running as the spawned helper")
 	}
-	// llama-server refuses to start on a device it cannot see, which is what a named GPU does once its driver stops loading.
+	// llama-server refuses to start on a device it cannot see, which is what a named GPU does once its driver stops loading. Setting EMBED_HELPER_GPU_FREE stands in for the device coming back.
 	for _, a := range os.Args {
-		if a == "--device" {
+		if a == "--device" && os.Getenv("EMBED_HELPER_GPU_FREE") == "" {
 			os.Exit(1)
 		}
 	}
@@ -172,17 +173,44 @@ func TestEngineStopIfIdle(t *testing.T) {
 	}
 }
 
-// On 2026-09-23 a driver upgrade left the RTX 3050 out of Vulkan until a reboot, llama-server refused "--device Vulkan1" on every start, and every embedding failed. A device that is not there is dropped so the server starts on whatever it can find, and embeddings keep working.
-func TestEngineStartsWithoutADeviceThatIsNotThere(t *testing.T) {
+// On 2026-09-23 a driver upgrade left the RTX 3050 out of Vulkan until a reboot, llama-server refused "--device Vulkan1" on every start, and every embedding failed.
+// A device that will not start is left out of that one start, so the first embed still works, and the pinned arguments are kept so a later start asks for the device again.
+// A server running without its device is stopped once it has no request in flight and the retry time has passed, and the next embed starts it on the device.
+func TestEngineFallsBackFromADeviceAndReturnsToIt(t *testing.T) {
 	port := freePort(t)
-	e := newEngine(os.Args[0], []string{"-test.run=TestEngineHelperProcess", "embed-helper", fmt.Sprint(port), "0", "--device", "Vulkan1"},
-		fmt.Sprintf("http://127.0.0.1:%d", port), "test-model", time.Hour)
+	args := []string{"-test.run=TestEngineHelperProcess", "embed-helper", fmt.Sprint(port), "0", "--device", "Vulkan1"}
+	e := newEngine(os.Args[0], slices.Clone(args), fmt.Sprintf("http://127.0.0.1:%d", port), "test-model", time.Hour)
 	e.startupTimeout = 15 * time.Second
 	e.pollInterval = 20 * time.Millisecond
+	e.fallbackRetry = 200 * time.Millisecond
 	t.Cleanup(func() { e.Close() })
 
-	e.Embed(context.Background(), TaskRetrievalQuery, "hello")
 	if _, err := e.Embed(context.Background(), TaskRetrievalQuery, "hello"); err != nil {
-		t.Fatalf("Embed after the device refused = %v, want the server started without it", err)
+		t.Fatalf("first Embed after the device refused = %v, want the server started without it", err)
+	}
+	if e.onDevice() {
+		t.Fatal("the stand-in accepted the device, so this test would not exercise the fallback")
+	}
+	if !slices.Equal(e.args, args) {
+		t.Fatalf("pinned arguments after a fallback = %v, want %v", e.args, args)
+	}
+
+	end, err := e.begin(context.Background())
+	if err != nil {
+		t.Fatalf("begin: %v", err)
+	}
+	time.Sleep(3 * e.fallbackRetry)
+	if !e.running() {
+		t.Fatal("the fallback server was stopped while a request was in flight")
+	}
+	end()
+
+	t.Setenv("EMBED_HELPER_GPU_FREE", "1")
+	waitFor(t, 5*time.Second, "the fallback server to be stopped", func() bool { return !e.running() })
+	if _, err := e.Embed(context.Background(), TaskRetrievalQuery, "hello again"); err != nil {
+		t.Fatalf("Embed after the fallback server was stopped: %v", err)
+	}
+	if !e.onDevice() {
+		t.Fatal("the server did not start on its device once the device could start")
 	}
 }

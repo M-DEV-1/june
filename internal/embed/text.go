@@ -82,10 +82,11 @@ func (e *TextEngine) Generate(ctx context.Context, prompt string) (string, error
 	if e.gpuTaken() {
 		return "", errGPUHeld
 	}
-	if err := e.ensureUp(ctx); err != nil {
+	end, err := e.begin(ctx)
+	if err != nil {
 		return "", err
 	}
-	e.touchUse()
+	defer end()
 	return e.call(ctx, prompt)
 }
 
