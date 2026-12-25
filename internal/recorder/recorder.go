@@ -48,6 +48,7 @@ type Store interface {
 	SetPersonalContext(ctx context.Context, subject, content string) error
 	LogNote(ctx context.Context, content, kind string) (int64, error)
 	UpdateNote(ctx context.Context, id int64, content string) error
+	SetNoteTime(ctx context.Context, id int64, when time.Time) error
 	GetNotes(ctx context.Context) ([]db.Note, error)
 	// AddActionItems files the things people agreed to do in this meeting as their own rows, skipping any already on file.
 	AddActionItems(ctx context.Context, items []memory.ActionItem) (int, error)
@@ -236,6 +237,7 @@ func (r *Recorder) backfillDurations(ctx context.Context, root string, entries [
 			slog.Warn("could not backfill a meeting note's duration", "dir", dir, "note_id", id, "error", err)
 			continue
 		}
+		r.dateNote(ctx, id, started)
 		slog.Info("backfilled a meeting note's duration from its recording's audio", "dir", dir, "note_id", id, "duration", d)
 	}
 }
@@ -720,6 +722,7 @@ func (r *Recorder) fileMinutes(ctx context.Context, dir, text string, startedAt,
 		if id, perr := strconv.ParseInt(strings.TrimSpace(string(b)), 10, 64); perr == nil {
 			// UpdateNote reports a missing row rather than silently doing nothing, so a note the user has since deleted falls through to being filed afresh.
 			if uerr := r.store.UpdateNote(ctx, id, stored); uerr == nil {
+				r.dateNote(ctx, id, startedAt)
 				return id
 			} else {
 				slog.Warn("could not correct the note this recording was filed under, filing fresh minutes instead", "dir", dir, "note_id", id, "error", uerr)
@@ -731,10 +734,18 @@ func (r *Recorder) fileMinutes(ctx context.Context, dir, text string, startedAt,
 		slog.Warn("could not file meeting minutes as a note", "error", err)
 		return 0
 	}
+	r.dateNote(ctx, id, startedAt)
 	if err := os.WriteFile(path, []byte(strconv.FormatInt(id, 10)), 0o644); err != nil {
 		slog.Warn("could not record which note the meeting minutes were filed under", "dir", dir, "error", err)
 	}
 	return id
+}
+
+// dateNote dates a meeting's note to when the meeting started; a failure only costs the date.
+func (r *Recorder) dateNote(ctx context.Context, id int64, startedAt time.Time) {
+	if err := r.store.SetNoteTime(ctx, id, startedAt); err != nil {
+		slog.Warn("could not date the meeting note", "note_id", id, "error", err)
+	}
 }
 
 // liftActionItems files the minutes' action items as their own rows, every one of them, and then closes any open task these minutes say is finished. The minutes are left exactly as written — they are the record of what was said, and nothing may edit them to claim a task is finished; the lifted items are the live copy, the one the user closes or re-prioritises. Re-filing the same meeting adds nothing, because the store matches on the work itself rather than on the line it is rendered as.

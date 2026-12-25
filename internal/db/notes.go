@@ -128,6 +128,14 @@ func (s *Store) findNoteByNormalizedContent(ctx context.Context, normalized, kin
 	return 0, false, nil
 }
 
+// SetNoteTime dates a note to when the thing it records happened, rather than when it was written.
+func (s *Store) SetNoteTime(ctx context.Context, id int64, when time.Time) error {
+	if _, err := s.db.ExecContext(ctx, `UPDATE notes SET created_at = ?, updated_at = ? WHERE id = ?`, sqliteUTC(when), sqliteUTC(when), id); err != nil {
+		return fmt.Errorf("date note: %w", err)
+	}
+	return nil
+}
+
 // NotesSince returns the notes touched at or after since, newest first. Input: the context and the bound. Output: every note whose created_at or updated_at is at or after the bound, so a note written days ago and closed today still comes back — that is the day it belongs on. This is what GET /today reads instead of GetNotes, which has no bound at all and grows with the whole store.
 func (s *Store) NotesSince(ctx context.Context, since time.Time) ([]Note, error) {
 	tracer := obs.GetTracer(ctx, "june.db")
