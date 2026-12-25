@@ -24,7 +24,7 @@
 * { box-sizing: border-box; }
 /* The OS window is transparent; only .W paints. The body's padding is the room the card's shadow needs, and main.ts reads the bottom value back when it sizes the window. */
 html, body { height: auto; margin: 0; background: transparent; }
-body { padding: 10px 18px 24px; color: var(--fg); font: 16px/1.5 var(--body); }
+body { padding: 10px 18px 40px; color: var(--fg); font: 16px/1.5 var(--body); }
 
 .W {
   width: 100%;

@@ -550,9 +550,15 @@ noticeEl.addEventListener("pointerleave", () =>
   dispatch({ kind: "noticeRelease" }),
 );
 noticeEl.addEventListener("click", (e) => {
+  // A press that removes the notice must not also reach the pill, which would open the card.
+  e.stopPropagation();
   // Three presses, in this order: the cross takes the card off screen and does nothing else, one of the card's own buttons is that button, and a press anywhere else is still the click that opens the app window. The cross is read first because it sits inside the card the click would otherwise open.
   const el = e.target as HTMLElement;
+  // A press between or beside the buttons is a missed button, so it does nothing.
+  if (el.closest(".nr") && !el.closest("button")) return;
   if (el.closest("button.nx")) {
+    // The pointer is over the card when its cross is pressed, and a held card ignores noticeGone.
+    dispatch({ kind: "noticeRelease" });
     dispatch({ kind: "noticeGone" });
     return;
   }
