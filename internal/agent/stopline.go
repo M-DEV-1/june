@@ -21,6 +21,9 @@ var secretPattern = regexp.MustCompile(`(?i)\b(?:password|card|cvv|cvc|otp|pin|a
 // affirmPattern matches the words that make a question an explicit go-ahead rather than merely describing what the user wants done: "delete the old draft" names a task, "yes, delete it" authorizes this exact step.
 var affirmPattern = regexp.MustCompile(`(?i)\b(?:yes|yeah|yep|go ahead|confirm(?:ed)?|do it|please do)\b`)
 
+// refusePattern matches the words that turn an answer into a no or a not yet, whatever else it says: "don't do it", "do it later".
+var refusePattern = regexp.MustCompile(`(?i)\b(?:no|not|don['’]?t|never|wait|later)\b`)
+
 // irreversible reports whether item — the control a click is about to press, or the field type_text is about to fill — commits to something that cannot be undone from the screen. Input: the target's role and label as observe_screen showed it, the window it sits in (checked too, since a page titled "Checkout" names the commitment even when its own button just says "Continue"), and whether this is a type_text call rather than a click — secretField only matters when something is about to be typed into a field; clicking one to focus it changes nothing. Output: true when the target's name, role or window names one of the irreversible actions, or (typed only) the target is a password, card, CVV, OTP, PIN or account-number field.
 func irreversible(item act.Item, window string, typed bool) bool {
 	if exitPattern.MatchString(item.Label) {
@@ -39,7 +42,7 @@ func secretField(item act.Item, window string) bool {
 
 // consented reports whether question carries the user's own explicit go-ahead for the one irreversible step about to run, rather than only describing what they want done. Input: the ask's own question text (see WithQuestion) and the action word matchedVerb found on the control. Output: true when the text pairs an affirming word (yes, go ahead, confirm, do it) with that same action word — "yes, send it" consents to a send and to nothing else, so a question that said "go ahead and delete the spam" does not unlock a Buy button later in the same turn; a bare "send it" or a bare "yes" never consents, since consent has to affirm and name the action.
 func consented(question, verb string) bool {
-	return affirmPattern.MatchString(question) && verbPattern(verb).MatchString(question)
+	return blindConsent(question) && verbPattern(verb).MatchString(question)
 }
 
 // verbPattern turns the action word matchedVerb found on a control into the loosened form a person says it in: each word may take a suffix ("confirming", "deleting"), the words of a phrase may have "your" or "the" between them ("place the order"), and "sign out" may be written as one word. Input: the verb, possibly still carrying its "your" or "the". Output: a pattern that matches nothing when the verb is empty.
@@ -79,7 +82,7 @@ func consentPrompt(verb string) string {
 
 // blindConsent reports whether the user's own words let this session type or press a key it cannot say the target of. A control it could name is checked by consented, which needs the question to affirm and name that control's action; a focus this session cannot identify has no action to name, so an affirming word on its own ("yes", "go ahead", "do it") is the whole of the consent available here. Input: the ask's own question text. Output: true when it carries one of those words.
 func blindConsent(question string) bool {
-	return affirmPattern.MatchString(question)
+	return affirmPattern.MatchString(question) && !refusePattern.MatchString(question)
 }
 
 // goKey is the unexported context key WithGo stores under.
