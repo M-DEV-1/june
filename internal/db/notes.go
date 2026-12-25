@@ -76,6 +76,12 @@ func (s *Store) LogNote(ctx context.Context, content, kind string) (int64, error
 		return 0, err
 	} else if found {
 		span.SetAttributes(attribute.Int64("db.note_id", id))
+		// Hearing a fact again confirms it, so its date moves to now.
+		if kind == "fact" {
+			if _, err := s.db.ExecContext(ctx, `UPDATE notes SET updated_at = CURRENT_TIMESTAMP WHERE id = ?`, id); err != nil {
+				return 0, fmt.Errorf("confirm note: %w", err)
+			}
+		}
 		return id, nil
 	}
 
@@ -197,7 +203,7 @@ func (s *Store) RelevantNotes(ctx context.Context, focus string, limit int) ([]s
 	}
 	out := make([]string, 0, len(hits))
 	for _, h := range hits {
-		out = append(out, h.Content)
+		out = append(out, noteDate(h)+h.Content)
 	}
 	return out, nil
 }
@@ -287,13 +293,13 @@ func (s *Store) ExistingNotes(ctx context.Context) ([]memory.NoteRef, error) {
 
 // ReplaceAllNotes atomically swaps every note of kind "fact" for a curated set, used by periodic note consolidation. The new notes are written as kind "fact" too; FTS5 mirror stays in sync via the per-row notes_ad / notes_ai triggers.
 // Notes of any other kind are left exactly as they are, rows and vectors both: meeting minutes live in this table under kind "meeting" and are the only record of what was said in a call, so consolidation must not be able to reach them.
-// The caller must guarantee contents is non-empty — an empty swap would wipe the facts — but we defend against it here too.
-func (s *Store) ReplaceAllNotes(ctx context.Context, contents []string) error {
+// Input: the facts the model was shown and the merged set it returned, whose From numbers index into shown. A merged fact keeps the oldest created_at and newest updated_at of its sources, so its date still says when it was last confirmed.
+func (s *Store) ReplaceAllNotes(ctx context.Context, shown []NoteRef, merged []memory.MergedNote) error {
 	tracer := obs.GetTracer(ctx, "june.db")
 	ctx, span := tracer.Start(ctx, "DB.ReplaceAllNotes")
 	defer span.End()
 
-	if len(contents) == 0 {
+	if len(merged) == 0 {
 		return fmt.Errorf("replace all notes: refusing to wipe table with empty set")
 	}
 
@@ -304,25 +310,40 @@ func (s *Store) ReplaceAllNotes(ctx context.Context, contents []string) error {
 	}
 	defer tx.Rollback() //nolint:errcheck — no-op after a successful Commit
 
-	// The facts being replaced are the source of the merged ones; keep them where a wrong merge can be traced and undone.
-	if _, err := tx.ExecContext(ctx, `INSERT INTO notes_archive (note_id, content, kind, created_at, updated_at) SELECT id, content, kind, created_at, updated_at FROM notes WHERE kind = 'fact'`); err != nil {
-		span.RecordError(err)
-		return fmt.Errorf("replace notes: archive: %w", err)
-	}
-	if _, err := tx.ExecContext(ctx, `DELETE FROM notes WHERE kind = 'fact'`); err != nil {
-		span.RecordError(err)
-		return fmt.Errorf("replace notes: clear: %w", err)
-	}
-
-	for _, c := range contents {
-		c = strings.TrimSpace(c)
-		if c == "" {
-			continue
+	written := map[int64]bool{}
+	for _, m := range merged {
+		ids := make([]any, len(m.From))
+		for i, n := range m.From {
+			if n < 1 || n > len(shown) {
+				return fmt.Errorf("replace notes: %q names source %d of %d", m.Text, n, len(shown))
+			}
+			ids[i] = shown[n-1].ID
 		}
-		if _, err := tx.ExecContext(ctx,
-			`INSERT OR IGNORE INTO notes (content, kind) VALUES (?, 'fact')`, c); err != nil {
+		text := strings.TrimSpace(m.Text)
+		if text == "" || len(ids) == 0 {
+			return fmt.Errorf("replace notes: merged fact without text or sources")
+		}
+		var id int64
+		query := `INSERT INTO notes (content, kind, created_at, updated_at) SELECT ?, 'fact', MIN(created_at), MAX(updated_at) FROM notes WHERE id IN (?` + strings.Repeat(",?", len(ids)-1) + `) HAVING COUNT(*) > 0 ON CONFLICT(content, kind) DO UPDATE SET updated_at = MAX(updated_at, excluded.updated_at) RETURNING id`
+		if err := tx.QueryRowContext(ctx, query, append([]any{text}, ids...)...).Scan(&id); err != nil {
 			span.RecordError(err)
 			return fmt.Errorf("replace notes: insert: %w", err)
+		}
+		written[id] = true
+	}
+
+	// The facts being replaced are the source of the merged ones; keep them where a wrong merge can be traced and undone.
+	for _, n := range shown {
+		if written[n.ID] {
+			continue
+		}
+		if _, err := tx.ExecContext(ctx, `INSERT INTO notes_archive (note_id, content, kind, created_at, updated_at) SELECT id, content, kind, created_at, updated_at FROM notes WHERE id = ?`, n.ID); err != nil {
+			span.RecordError(err)
+			return fmt.Errorf("replace notes: archive: %w", err)
+		}
+		if _, err := tx.ExecContext(ctx, `DELETE FROM notes WHERE id = ?`, n.ID); err != nil {
+			span.RecordError(err)
+			return fmt.Errorf("replace notes: clear: %w", err)
 		}
 	}
 
@@ -330,7 +351,7 @@ func (s *Store) ReplaceAllNotes(ctx context.Context, contents []string) error {
 		span.RecordError(err)
 		return fmt.Errorf("replace notes: commit: %w", err)
 	}
-	span.SetAttributes(attribute.Int("db.note_count", len(contents)))
+	span.SetAttributes(attribute.Int("db.note_count", len(merged)))
 
 	return nil
 }

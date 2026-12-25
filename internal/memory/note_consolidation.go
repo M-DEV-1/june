@@ -9,8 +9,14 @@ import (
 	"strings"
 )
 
+// MergedNote is one fact of the consolidated set: its text and the 1-based numbers of the facts it was merged from.
+type MergedNote struct {
+	Text string `json:"text"`
+	From []int  `json:"from"`
+}
+
 // ConsolidateNotes implements the NoteConsolidator interface internal/db's NoteCompactor asks for, on GeminiSummarizer.
-func (g *GeminiSummarizer) ConsolidateNotes(ctx context.Context, notes []string) ([]string, error) {
+func (g *GeminiSummarizer) ConsolidateNotes(ctx context.Context, notes []string) ([]MergedNote, error) {
 	ctx, span := obs.StartSpan(ctx, "GeminiSummarizer.ConsolidateNotes")
 	defer span.End()
 	if len(notes) == 0 {
@@ -42,7 +48,7 @@ Produce the CLEAN canonical set:
 - When unsure whether something is durable, keep it but generalize the wording.
 - Do not invent facts.
 
-Return ONLY a JSON array of strings — the final canonical fact set, no commentary.
+Return ONLY a JSON array, the final canonical fact set, no commentary. Each item is {"text": "<fact>", "from": [<numbers of every current fact it came from>]}.
 
 Current facts:
 %s`, strings.Join(numbered, "\n"))
@@ -52,7 +58,7 @@ Current facts:
 		return nil, fmt.Errorf("consolidate notes: %w", err)
 	}
 
-	var out []string
+	var out []MergedNote
 	if err := json.Unmarshal([]byte(text), &out); err != nil {
 		return nil, fmt.Errorf("parse consolidated notes: %w", err)
 	}
