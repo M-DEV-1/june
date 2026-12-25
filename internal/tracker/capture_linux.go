@@ -542,13 +542,7 @@ func scanForActive(ctx context.Context, conn *dbus.Conn) (activeWindow, bool) {
 	return firstActive, foundAny
 }
 
-// WindowTitleFor returns the title of a window belonging to the named application, or empty when the desktop does not report one.
-//
-// Input: the application's process name, such as "brave" or "chrome". Output: the title of one of its windows, preferring the longest, or empty when nothing matches.
-//
-// This asks the desktop rather than June's own history, because history lags: a call is joined seconds before the tracker next records a window. It is best-effort and often returns nothing — an application publishes an accessibility tree only if it was built or launched to, and Brave installed as a snap frequently publishes none at all even when launched with --force-renderer-accessibility. The caller falls back to history, which is why this failing is not a failure.
-// X11 would list every window regardless, but this desktop is Wayland and XWayland reports an empty _NET_CLIENT_LIST, so there is nothing to read there.
-// The longest title is preferred because a browser's several windows include short utility ones and the call is the window that names itself fully. Nothing here knows which applications host meetings; it answers only "what is this program showing".
+// WindowTitleFor returns the title of a window belonging to the named program, read from the desktop because June's own history lags it. Input: the program's process name, such as "brave". Output: the title of its active window, or of the longest-titled one when none is active, or "" when the program publishes no accessibility tree.
 func WindowTitleFor(ctx context.Context, app string) string {
 	if app == "" {
 		return ""
@@ -559,7 +553,7 @@ func WindowTitleFor(ctx context.Context, app string) string {
 	return withBudget(ctx, func() string { return scanWindowTitle(ctx, app) })
 }
 
-// scanWindowTitle is WindowTitleFor's actual read, kept apart so the wrapper above can abandon it at the deadline. Input: a context bounding the bus calls and the application's process name. Output: the longest window title that application publishes, or "" when it publishes none.
+// scanWindowTitle is WindowTitleFor's actual read, kept apart so the wrapper above can abandon it at the deadline. Input: a context bounding the bus calls and the application's process name. Output: the same as WindowTitleFor.
 func scanWindowTitle(ctx context.Context, app string) string {
 	conn, err := dialTheBus(ctx)
 	if err != nil {
@@ -587,7 +581,12 @@ func scanWindowTitle(ctx context.Context, app string) string {
 			continue
 		}
 		for _, w := range wins {
-			if t := strings.TrimSpace(getName(ctx, conn, w)); len(t) > len(best) {
+			t := strings.TrimSpace(getName(ctx, conn, w))
+			// A call has just been joined, so its window is the one in front.
+			if active, _ := activeAndFocused(ctx, conn, w); active && t != "" {
+				return t
+			}
+			if len(t) > len(best) {
 				best = t
 			}
 		}

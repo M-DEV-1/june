@@ -29,9 +29,7 @@ const (
 	echoCancelNodePrefix = "echo-cancel-"
 	// maxNameRunes is how much of a window title the prompt shows. A page names its own window and some run very long, while the prompt is one line.
 	maxNameRunes = 60
-	// windowLookback is how far back June looks for the window belonging to whatever took the microphone.
-	// Half an hour rather than a minute, because the tracker only records a window when its title changes: a meeting window opened and then left alone writes one episode and nothing more. On 2026-09-01 a call was named eight minutes before June asked about it, and a one-minute lookback found nothing and fell back to calling the meeting "Brave".
-	// The risk of reaching too far back is small, because only windows belonging to the application currently holding the microphone are considered — the worst case is naming the last thing that application was showing, which still says more than its process name does.
+	// windowLookback is how recently June must have seen a program's own window for its microphone use to count as a call.
 	windowLookback = 30 * time.Minute
 	// windowLookbackRows caps the episodes read for that lookup, and is sized for the lookback above rather than for how often the tracker writes.
 	windowLookbackRows = 400
@@ -136,24 +134,8 @@ func windowFor(app string, eps []db.Episode) string {
 	return ""
 }
 
-// statusSeparator is what a browser puts between a page's title and its own running commentary about that page — the microphone indicator, the memory warning, the browser's name. Everything after the first one is the browser talking about itself.
-const statusSeparator = " - "
-
-// withoutBrowserStatus trims a browser's own status off the end of a window title.
-//
-// Input: a window title. Output: the part before the browser's first appended status, or the whole title when it appends none.
-//
-// "Meet - abc-defg-hij - Microphone recording - Brave" becomes "Meet - abc-defg-hij", and a Teams window loses its memory warning and megabyte count. This is where a browser appends rather than which words it appends, so it needs no list of them and does not care what a browser adds next.
-// Trimming any further would mean dropping the part that says which call this is, which is the one thing the name is for.
-func withoutBrowserStatus(title string) string {
-	if head, _, found := strings.Cut(title, statusSeparator); found && strings.TrimSpace(head) != "" {
-		return strings.TrimSpace(head)
-	}
-	return title
-}
-
-// micHolder is one application holding the microphone. proc is its process name, the one thing its windows can be matched on (see windowFor); name is what a person calls it, which the prompt falls back to when June has seen no window of it. On Linux the two are the same word. On Windows they can be unrelated strings: Teams is the package MSTeams, runs as ms-teams.exe and is called Microsoft Teams, and matching windows on the package name found none, so the prompt read "MSTeams is using your microphone" with the call's window on screen.
-type micHolder struct{ proc, name string }
+// micHolder is one application holding the microphone. proc is its process name, which its windows are matched on (see windowFor); name is what a person calls it, and call is the name of the call it is in, "" when its window gives none.
+type micHolder struct{ proc, name, call string }
 
 // holderProcs is the process name of each holder, in order.
 func holderProcs(users []micHolder) []string {
@@ -164,17 +146,57 @@ func holderProcs(users []micHolder) []string {
 	return procs
 }
 
-// describe names each capturing application the way a person would recognise it: by the window it has open, falling back to the application's own name when June has seen no window for it.
-//
-// Input: the applications holding the microphone, and the episodes June recorded recently. Output: one display name each, cut to one line's worth.
-func describe(users []micHolder, eps []db.Episode) []string {
-	named := make([]string, 0, len(users))
+// callsSeen reads June's recent windows and past titles and hands them to callsAmong. Input: the microphone holders. Output: the ones in a call, each with its call's name.
+func (r *Recorder) callsSeen(ctx context.Context, users []micHolder) []micHolder {
+	eps, err := r.store.EpisodesInWindow(ctx, time.Now().Add(-windowLookback), time.Now(), windowLookbackRows)
+	if err != nil {
+		slog.Debug("could not read recent windows, so any program on the microphone counts as a call", "error", err)
+	}
+	past, err := r.store.DistinctTitles(ctx, titleHistoryLimit)
+	if err != nil {
+		slog.Debug("could not read past window titles, so a call's name may keep the app's own words", "error", err)
+	}
+	return callsAmong(users, eps, past, func(proc string) string { return tracker.WindowTitleFor(ctx, proc) })
+}
+
+// callsAmong keeps the microphone holders that can be in a call and names each one's call. Input: the holders, the windows June saw within windowLookback, the distinct titles seen before, and a lookup of a program's open window. Output: the holders with a window of their own among those seen, or all of them when none of any program was seen.
+func callsAmong(users []micHolder, eps []db.Episode, past []string, open func(proc string) string) []micHolder {
+	var calls []micHolder
 	for _, u := range users {
-		name := windowFor(u.proc, eps)
+		title := windowFor(u.proc, eps)
+		if title == "" && len(eps) > 0 {
+			continue
+		}
+		// June's history runs behind when a call is joined, so the open window's title is used when there is one.
+		if t := open(u.proc); t != "" {
+			title = t
+		}
+		u.call = callName(title, past)
+		if parts := titleSections(title); len(parts) > 0 {
+			u.name = parts[0]
+		}
+		calls = append(calls, u)
+	}
+	return calls
+}
+
+// firstCallName is the first name any of the given calls has, or "" when none has one.
+func firstCallName(calls []micHolder) string {
+	for _, c := range calls {
+		if c.call != "" {
+			return c.call
+		}
+	}
+	return ""
+}
+
+// describe is what the prompt calls each holder: its call's name, or what a person calls the program. Input: the holders. Output: one display name each, cut to one line's worth.
+func describe(calls []micHolder) []string {
+	named := make([]string, 0, len(calls))
+	for _, c := range calls {
+		name := c.call
 		if name == "" {
-			name = u.name
-		} else {
-			name = withoutBrowserStatus(name)
+			name = c.name
 		}
 		// A name over the cap keeps one rune of the budget for the ellipsis, and is trimmed before it so the marker does not follow a space.
 		if len([]rune(name)) > maxNameRunes {
@@ -350,11 +372,9 @@ func askToRecord(ctx context.Context, users []string) bool {
 // setupNudgeEvery is how often a call may bring up the "set up meeting transcripts" notice in place of the question, when transcripts are not installed. Once a day: the microphone opens for Discord, games and voice notes as readily as for meetings, and a user who has not set transcripts up yet should hear about it, not be asked on every call.
 const setupNudgeEvery = 24 * time.Hour
 
-// WatchForMeetings asks whether to record whenever an application other than June holds the microphone for long enough to be a call, and starts recording if the answer is yes. It returns when ctx is cancelled.
-//
-// The microphone is the signal rather than a meeting app's window, because it is the one thing every call has in common: it needs no list of which applications count, and it does not fire for a meeting tab that is merely open. Playback from the same application is what tells a call from dictation or a voice note. What the two together cannot tell is a call from, say, a voice message being listened to and answered, which is why the default is to ask rather than to record.
-//
-// With autoRecord set the question is skipped and recording starts on the same signal. Whether to ask at all is read from the config on every call rather than once, so turning the offer off in Settings takes effect on the next call. Nothing is offered or recorded while meeting transcripts are not installed; the call brings up a notice pointing at Local features instead, at most once a day.
+// WatchForMeetings asks whether to record when another program is in a call, starts recording if the answer is yes, and returns when ctx is cancelled.
+// A call is a program that holds the microphone, plays sound back, and whose own window June saw recently (see callsSeen), so it needs no list of meeting apps.
+// With autoRecord set it records without asking. The offer's setting is read on every call, and while meeting transcripts are not installed the call brings up a set-up notice at most once a day.
 func WatchForMeetings(ctx context.Context, rec *Recorder, autoRecord bool) {
 	if rec == nil {
 		return
@@ -394,26 +414,25 @@ func WatchForMeetings(ctx context.Context, rec *Recorder, autoRecord bool) {
 				}
 				continue
 			}
+			if len(users) == 0 {
+				rec.setCall("")
+			}
 			if !ask {
 				continue
 			}
+			calls := rec.callsSeen(ctx, users)
+			if len(calls) == 0 {
+				// The next poll looks again, so a call whose window June has not recorded yet is asked about late and not lost.
+				w.asked = false
+				continue
+			}
+			rec.setCall(firstCallName(calls))
 			// ReadConfig, not LoadConfig: this runs on the watcher's goroutine, and LoadConfig would write a default file or set aside one the user is half-way through saving. A read that fails is the defaults, with the offer on.
 			if cfg, _ := config.ReadConfig(); !autoRecord && !cfg.Meetings.OfferEnabled() {
 				slog.Debug("something else is holding the microphone, and the meeting offer is turned off", "processes", procs)
 				continue
 			}
-			// The prompt names the window rather than the process wherever one can be found, since a call in a browser tab is "chrome" and so is everything else in that browser.
-			// The desktop is asked before June's own history, because history is always behind here: the microphone opens as the call is joined and the tracker does not record the window for another minute or so, which is well after the question has been asked and answered.
-			var eps []db.Episode
-			if recent, err := rec.store.EpisodesInWindow(ctx, time.Now().Add(-windowLookback), time.Now(), windowLookbackRows); err == nil {
-				eps = recent
-			}
-			for _, p := range procs {
-				if t := tracker.WindowTitleFor(ctx, p); t != "" {
-					eps = append(eps, db.Episode{App: p, Title: t})
-				}
-			}
-			names := describe(users, eps)
+			names := describe(calls)
 			slog.Info("something else is holding the microphone", "apps", names, "processes", procs, "auto", autoRecord)
 			if !rec.TranscriptionReady() {
 				if time.Since(nudged) >= setupNudgeEvery {
