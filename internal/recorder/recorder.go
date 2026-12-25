@@ -137,6 +137,7 @@ func New(ctx context.Context, dataDir string, store Store, apiKey string) *Recor
 		r.pickup(ctx)
 		// The duration backfill corrects notes filed before the duration marker existed, so it has nothing to find once it has been through them: it runs here, at startup, rather than on every sweep.
 		r.backfillOnce(ctx)
+		r.compressRecordings(ctx, filepath.Join(r.dataDir, "recordings"))
 	}()
 	go r.retryDeferred(ctx)
 	return r
@@ -295,6 +296,7 @@ func (r *Recorder) retryDeferred(ctx context.Context) {
 		case <-tick.C:
 			if r.onAC() {
 				r.pickup(ctx)
+				r.compressRecordings(ctx, filepath.Join(r.dataDir, "recordings"))
 			}
 		}
 	}
