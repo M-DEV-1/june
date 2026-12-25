@@ -804,6 +804,9 @@ func startDaemonServices(ctx context.Context, listener net.Listener) (stop func(
 		}
 	})
 	workList.Waiting = actRunner.Waiting
+	workList.Brain = func(ctx context.Context, prompt string) (string, error) {
+		return mainBrain(ctx, agent.RedactBlock(prompt))
+	}
 	// Every tool call a job makes is filed with the ask's and the voice session's, under path "act" and the job's id as its turn.
 	actRunner.UseJobContext(func(ctx context.Context, id string) context.Context {
 		return agent.WithTurnID(agent.WithToolRecorder(ctx, ipc.JobToolRecorder(store)), id)
