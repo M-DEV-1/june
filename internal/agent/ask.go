@@ -603,6 +603,9 @@ func (a *Agent) askText(ctx context.Context, model string, history []*genai.Cont
 	defer span.End()
 	// Carried on ctx so a screen tool deep in the loop can tell whether this very question named the window it now finds in front or consented to the step it is about to take, and so a concurrent ask never shares this one's screenshot or what the pictures cost.
 	ctx = withAsk(ctx, question)
+	if !strings.HasSuffix(question, db.RoutineSuffix) {
+		a.stopWalk()
+	}
 	instruction := a.plainAskPrompt(ctx, now)
 	var handshake []string
 

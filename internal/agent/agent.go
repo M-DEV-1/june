@@ -126,6 +126,8 @@ type Agent struct {
 	observe func(ctx context.Context) (app, title string, nodes []act.Node, err error)
 	// Point draws a ring around a rectangle on the screen with a label beside it, for the point_at tool. The daemon sets it to the overlay hub; nil means this session cannot draw, and point_at says so. It answers an error when the drawing reached no window, which point_at hands back rather than claiming it ringed anything.
 	Point func(x, y, w, h int, label string) error
+	// Hold is Point for a ring that stays up while a walk waits; a width of 0 takes it down.
+	Hold func(x, y, w, h int, label string) error
 	// Tap shows the overlay's pointer flying to a screen point and pressing there, just before the real pointer does the same (see tapAt): ipc.Server.Tap in production, nil when nothing can draw, in which case the press simply happens unseen.
 	Tap func(x, y int, label string) error
 	// desktopEntries lists the installed applications for open_app, path to name: readDesktopEntries in production, a fixed map in tests. launchApp starts one from its entry: gio launch in production, a recorder in tests.
@@ -185,6 +187,9 @@ type Agent struct {
 	webAsk func(ctx context.Context, task string) (string, error)
 	// toolResponseAt is the wall-clock time (unix nanoseconds) of the most recent INTERRUPT-scheduled FunctionResponse send, or 0 when none is outstanding. The Live server interrupts its own generation to fold such a result in and reports that with the same ServerContent.Interrupted flag a user barge-in uses; receiveLoop consumes this to tell the two apart. See toolInterruptWindow in connect.go.
 	toolResponseAt atomic.Int64
+
+	// walk stops the point_at wait in progress, nil when there is none.
+	walk atomic.Pointer[func()]
 
 	// agySess is the one live agy process this agent keeps between asks — see agy_session.go.
 	agySess agySessionState
