@@ -133,12 +133,12 @@ func TestEngineColdStartSurvivesACallerDeadline(t *testing.T) {
 	}
 	pidWhileLoading := e.pid()
 
-	// MarkClientPresence and running are called by the daemon's auth wrapper on every authenticated request, including /buffer with its 300ms client budget, so neither may wait on the spawn and model load still in flight.
+	// The daemon calls MarkClientPresence inside requests a person is waiting on, so neither it nor running may wait on the spawn and model load still in flight.
 	start := time.Now()
 	e.MarkClientPresence(context.Background())
 	e.running()
 	if elapsed := time.Since(start); elapsed > 100*time.Millisecond {
-		t.Fatalf("MarkClientPresence+running blocked for %v during a cold start; every authenticated IPC request pays that", elapsed)
+		t.Fatalf("MarkClientPresence+running blocked for %v during a cold start; every question pays that", elapsed)
 	}
 
 	if err := e.ensureUp(context.Background()); err != nil {

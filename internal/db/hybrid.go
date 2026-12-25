@@ -105,15 +105,8 @@ type embedder interface {
 	Embed(ctx context.Context, task string, text string) ([]float32, error)
 }
 type vectorIndex interface {
-	Add(ctx context.Context, id, content string, embedding []float32, metadata map[string]string) error
-	Search(ctx context.Context, queryEmbedding []float32, n int, since, until time.Time) ([]Result, error)
-	Delete(ctx context.Context, id string) error
-	IDs() []string
-}
-
-// batchVectorIndex is a vectorIndex that can also store many entries in one transaction, which reconciliation uses.
-type batchVectorIndex interface {
 	AddBatch(ctx context.Context, ids []string, contents []string, embeddings [][]float32, metadatas []map[string]string) error
+	Search(ctx context.Context, queryEmbedding []float32, n int, since, until time.Time) ([]Result, error)
 }
 
 // Result is one entry a vector search found, with its cosine similarity to the query.
@@ -134,13 +127,6 @@ func (s *Store) SetEmbedder(e embedder) {
 func (s *Store) SetVectorIndex(v vectorIndex) {
 	s.mu.Lock()
 	s.vectorIndex = v
-	s.mu.Unlock()
-}
-
-// SetEmbedsAreFree tells the Store that its embedder costs CPU rather than metered API calls (the local EmbeddingGemma engine). The only thing this changes is reconciliation's episode age window: with a metered embedder, backfill covers only the last reconcileEpisodeWindow of episodes so a dirty store can't run up a bill; with a free one, every episode that still has text is eligible, which is what brings back the old episodes that lost their vectors to API failures.
-func (s *Store) SetEmbedsAreFree(free bool) {
-	s.mu.Lock()
-	s.embedsAreFree = free
 	s.mu.Unlock()
 }
 

@@ -14,17 +14,17 @@ import (
 )
 
 // Engine is a LocalEmbedder that owns the embedding server as a child process. The daemon holds exactly one of these; nothing else may spawn the server, because two copies would fight over the same port.
-// Lifecycle: spawned on the first embed (or on the first authenticated client request), kept alive as long as a client has been seen inside presenceWindow, otherwise killed once idle for the configured timeout, respawned on the next embed if it died or was reaped, and killed unconditionally on Close.
+// Lifecycle: spawned on the first embed (or on the first request that comes with a question), kept alive as long as a client has been seen inside presenceWindow, otherwise killed once idle for the configured timeout, respawned on the next embed if it died or was reaped, and killed unconditionally on Close.
 type Engine struct {
 	*serverProcess
 	inner          *LocalEmbedder
 	presenceWindow time.Duration
 
-	// lastClient is atomic rather than guarded by mu because MarkClientPresence runs on every authenticated IPC request, including ones with a 300ms budget, and must never wait behind a spawn, a model load, or a child being killed.
+	// lastClient is atomic rather than guarded by mu because MarkClientPresence runs inside requests a person is waiting on, and must never wait behind a spawn, a model load, or a child being killed.
 	lastClient atomic.Int64
 }
 
-// defaultPresenceWindow is how long after a client's last authenticated IPC request the embedding server stays pinned in memory. Three minutes: a user pausing mid-conversation should not pay a cold start for their next question.
+// defaultPresenceWindow is how long after a client's last question the embedding server stays pinned in memory. Three minutes: a user pausing mid-conversation should not pay a cold start for their next question.
 const defaultPresenceWindow = 3 * time.Minute
 
 // NewEngine builds the daemon-owned embedding engine from cfg, or returns nil when no local embedder is configured — the caller reads nil as "no semantic half at all". Nothing is spawned until the first Embed or client request.
@@ -64,7 +64,7 @@ func newEngine(binary string, args []string, baseURL, model string, idle time.Du
 	return e
 }
 
-// MarkClientPresence records that an authenticated client request just arrived, and starts the server in the background if it is not already up. This is what pins the server in memory while the window is in use, and what makes the user's first question meet an already-loaded model instead of paying the cold start. The daemon's IPC auth wrapper calls it on every authenticated request, so it never waits on a spawn or a model load — the timestamp write is lock-free and the start runs on its own goroutine.
+// MarkClientPresence records that a client is asking or about to ask, and starts the server in the background if it is not already up. This is what pins the server in memory while the window is in use, and what makes the user's first question meet an already-loaded model instead of paying the cold start. The daemon's IPC auth wrapper calls it on every authenticated request, so it never waits on a spawn or a model load — the timestamp write is lock-free and the start runs on its own goroutine.
 // Input: a context whose lifetime is the daemon's, used only for the background start. Output: none.
 func (e *Engine) MarkClientPresence(ctx context.Context) {
 	e.lastClient.Store(time.Now().UnixNano())
@@ -78,7 +78,7 @@ func (e *Engine) MarkClientPresence(ctx context.Context) {
 	}()
 }
 
-// sinceLastClient is how long ago the last authenticated client request arrived, or a very long time when there has never been one.
+// sinceLastClient is how long ago MarkClientPresence last ran, or a very long time when there has never been one.
 func (e *Engine) sinceLastClient() time.Duration {
 	ns := e.lastClient.Load()
 	if ns == 0 {
@@ -99,13 +99,16 @@ func (e *Engine) Embed(ctx context.Context, task TaskType, text string) ([]float
 	return e.inner.Embed(ctx, task, text)
 }
 
-// StopIfIdle kills the child now so its GPU memory can go to a heavier job, unless a client has been seen inside the presence window — someone mid-conversation keeps their fast embeds. Unlike Close this is not final: the next embed just spawns the server again. Reports whether the server is down when it returns.
+// StopIfIdle kills the child now so its GPU memory can go to a heavier job, unless an embed is running or a client has been seen inside the presence window, so someone mid-conversation keeps their fast embeds. Unlike Close this is not final: the next embed just spawns the server again. Reports whether the server is down when it returns.
 func (e *Engine) StopIfIdle() bool {
 	// Safe on a nil *Engine: no embedder configured is no memory to give back, so the card is already as free as this call can make it.
 	if e == nil {
 		return true
 	}
-	if e.sinceLastClient() < e.presenceWindow {
+	e.mu.Lock()
+	busy := e.inflight > 0
+	e.mu.Unlock()
+	if busy || e.sinceLastClient() < e.presenceWindow {
 		return !e.running()
 	}
 	return e.stopNow()
