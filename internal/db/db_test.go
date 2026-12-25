@@ -488,7 +488,7 @@ func (f *fakeCountingVectorIndex) Add(ctx context.Context, id, content string, e
 	return nil
 }
 
-func (f *fakeCountingVectorIndex) Search(ctx context.Context, queryEmbedding []float32, n int, where map[string]string) ([]db.Result, error) {
+func (f *fakeCountingVectorIndex) Search(ctx context.Context, queryEmbedding []float32, n int, since, until time.Time) ([]db.Result, error) {
 	return nil, nil
 }
 
@@ -570,7 +570,7 @@ func (f *deleteRecordingVectorIndex) Add(ctx context.Context, id, content string
 	return nil
 }
 
-func (f *deleteRecordingVectorIndex) Search(ctx context.Context, queryEmbedding []float32, n int, where map[string]string) ([]db.Result, error) {
+func (f *deleteRecordingVectorIndex) Search(ctx context.Context, queryEmbedding []float32, n int, since, until time.Time) ([]db.Result, error) {
 	return nil, nil
 }
 

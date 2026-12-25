@@ -18,7 +18,6 @@ import (
 	"june/internal/db"
 	"june/internal/embed"
 	"june/internal/tracker"
-	"june/internal/vector"
 	"june/internal/window"
 )
 
@@ -59,7 +58,7 @@ func (g *geminiRequestGate) Allow(model string) error {
 // reconcileEmbedCap bounds how many backfill embeds one ReconcileVectors sweep performs, to protect API quota on a large dirty store — the sweep runs again on the next trigger (startup / note consolidation) and picks up where it left off.
 const reconcileEmbedCap = 200
 
-// localReconcileEmbedCap is the same bound when the embedder is the local llama-server rather than a metered API. The cap exists to protect a quota; with a free embedder there is no quota to protect, and a small cap only means a backlog that never drains. Chunking made that backlog real — a store of 4,866 captures needs about 8,800 passage vectors, so at 200 a sweep it would take dozens of restarts to catch up.
+// localReconcileEmbedCap is the same bound when the embedder is the local llama-server rather than a metered API. The cap exists to protect a quota; with a free embedder there is no quota to protect, and a small cap only means a backlog that never drains. Chunking made that backlog real — a store of 4,866 captures needs about 8,800 passage vectors. It still bounds one sweep, because a sweep holds the text of its candidates in memory.
 const localReconcileEmbedCap = 5000
 
 // reconcileCap picks the sweep's budget from whether embedding costs money.
@@ -79,38 +78,6 @@ type embedderAdapter struct {
 func (e *embedderAdapter) Embed(ctx context.Context, task string, text string) ([]float32, error) {
 	return e.inner.Embed(ctx, embed.TaskType(task), text)
 }
-
-// vectorIndexAdapter adapts *vector.ChromemIndex to db.Store.SetVectorIndex, translating vector.Result into db.Result field by field.
-type vectorIndexAdapter struct {
-	inner *vector.ChromemIndex
-}
-
-func (v *vectorIndexAdapter) Add(ctx context.Context, id, content string, embedding []float32, metadata map[string]string) error {
-	return v.inner.Add(ctx, id, content, embedding, metadata)
-}
-
-func (v *vectorIndexAdapter) Search(ctx context.Context, queryEmbedding []float32, n int, where map[string]string) ([]db.Result, error) {
-	results, err := v.inner.Search(ctx, queryEmbedding, n, where)
-	if err != nil {
-		return nil, err
-	}
-	out := make([]db.Result, len(results))
-	for i, r := range results {
-		out[i] = db.Result{
-			ID:         r.ID,
-			Content:    r.Content,
-			Metadata:   r.Metadata,
-			Similarity: r.Similarity,
-		}
-	}
-	return out, nil
-}
-
-func (v *vectorIndexAdapter) Delete(ctx context.Context, id string) error {
-	return v.inner.Delete(ctx, id)
-}
-
-func (v *vectorIndexAdapter) IDs() []string { return v.inner.IDs() }
 
 // brainProviderName names a configured brain for the tally counters (see internal/tally.Wrap): the config's own provider constant when it's one of the recognised providers, "gemini" for the default/empty/explicit-Gemini-API case. Codex and Ollama belong here as much as the CLIs do — left out, a machine configured for either filed every counter it kept under gemini.
 func brainProviderName(cfg config.BrainConfig) string {

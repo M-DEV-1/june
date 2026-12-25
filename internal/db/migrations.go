@@ -670,6 +670,24 @@ var migrations = []Migration{
 			return err
 		},
 	},
+	{
+		Version: 14,
+		Name:    "0014_add_memory_vectors",
+		Up: func(ctx context.Context, tx *sql.Tx) error {
+			// One row per embedded passage, read and written by VectorIndex. id names the row the passage came from ("episode:42#1"), num is the key a search holds in memory instead of that text, vec is one signed byte per dimension, and content is the passage a hit is shown as.
+			// No foreign key ties a vector to its source, since the sources are four tables; ReconcileVectors removes the ones whose row is gone.
+			_, err := tx.ExecContext(ctx, `
+				CREATE TABLE memory_vectors (
+					num INTEGER PRIMARY KEY,
+					id TEXT NOT NULL UNIQUE,
+					vec BLOB NOT NULL,
+					domain TEXT NOT NULL DEFAULT '',
+					created_at TEXT NOT NULL DEFAULT '',
+					content TEXT NOT NULL
+				)`)
+			return err
+		},
+	},
 }
 
 // runMigrations applies all pending schema migrations sequentially in transactions.

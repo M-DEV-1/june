@@ -100,23 +100,23 @@ func reciprocalRankFusion(k int, lists ...[]rrfCandidate) []rrfCandidate {
 	return out
 }
 
-// embedder and vectorIndex are the minimal interfaces Store depends on for hybrid search — defined here rather than imported from internal/embed/internal/vector so db_test.go can supply fakes without a real network/chromem dependency, and internal/db carries no import-time dependency on those packages. internal/embed.Embedder and internal/vector.Index (or *ChromemIndex) satisfy these structurally.
+// embedder and vectorIndex are what Store needs for hybrid search, kept as interfaces so tests can supply fakes.
 type embedder interface {
 	Embed(ctx context.Context, task string, text string) ([]float32, error)
 }
 type vectorIndex interface {
 	Add(ctx context.Context, id, content string, embedding []float32, metadata map[string]string) error
-	Search(ctx context.Context, queryEmbedding []float32, n int, where map[string]string) ([]Result, error)
+	Search(ctx context.Context, queryEmbedding []float32, n int, since, until time.Time) ([]Result, error)
 	Delete(ctx context.Context, id string) error
 	IDs() []string
 }
 
-// batchVectorIndex is optionally implemented by vector backends that support bulk additions (such as *vector.ChromemIndex) to avoid per-document disk persistence overhead during reconciliation.
+// batchVectorIndex is a vectorIndex that can also store many entries in one transaction, which reconciliation uses.
 type batchVectorIndex interface {
 	AddBatch(ctx context.Context, ids []string, contents []string, embeddings [][]float32, metadatas []map[string]string) error
 }
 
-// Result mirrors internal/vector.Result — duplicated here rather than imported, same reason as embedder/vectorIndex above: internal/db must not gain an import-time dependency on internal/vector.
+// Result is one entry a vector search found, with its cosine similarity to the query.
 type Result struct {
 	ID         string
 	Content    string
@@ -167,7 +167,7 @@ func (s *Store) vectorFloor() float32 {
 // hybridVectorPoolSize bounds how many nearest-neighbor results are pulled from the vector index before fusion — wider than the final `limit` so RRF, not raw vector similarity alone, decides the final order.
 const hybridVectorPoolSize = 50
 
-// minVectorSimilarity is the cosine-similarity floor a vector hit must clear to enter fusion at all — chromem's Search always returns its n nearest neighbors regardless of how weakly related they actually are, so without a floor a query about a topic absent from the store still gets padded with barely-related rows. Unvalidated starting point; tune against real queries.
+// minVectorSimilarity is the least cosine similarity a vector hit needs to be used, because a search always returns its nearest entries however weakly related they are.
 const minVectorSimilarity = 0.55
 
 // vectorSimilarityBand is how far below the best hit's cosine similarity a vector hit may sit and still enter fusion. Real similarities on this store span roughly 0.58-0.69, so the absolute minVectorSimilarity floor alone drops nothing and junk rides in alongside genuine matches; the effective floor is max(minVectorSimilarity, topSimilarity-vectorSimilarityBand). Tune against real queries.
@@ -224,7 +224,7 @@ func (s *Store) nodeDomains(ctx context.Context, ids []int64) map[int64]string {
 }
 
 // fillEpisodeOrigins names the window every episode candidate in cands was captured from, in place, with one query. Input: the fused candidates about to be returned. Output: none; an episode candidate whose app or title is empty takes them from its row, and every other candidate is left as it was.
-// Only the lexical arm reads app and title off the episodes table. A vector hit carries what its chromem metadata carries, which is domain, source, kind and created_at, and fusion only borrows the lexical arm's app and title when the same id came through both — a passage's id ("episode:42#1") never matches the row's ("episode:42"), so a hit found by meaning alone reached the memory screen with no source title at all. Reading the row here also covers the vectors already on disk, which adding app and title to the metadata would not.
+// A vector hit carries only its domain and creation time, so its app and title are read from the row here.
 func (s *Store) fillEpisodeOrigins(ctx context.Context, cands []rrfCandidate) {
 	var ids []int64
 	for _, c := range cands {
@@ -325,7 +325,6 @@ func (s *Store) HybridSearchWindow(ctx context.Context, query, domainFilter stri
 	if query == "" {
 		return nil, nil
 	}
-	windowed := !since.IsZero() || !until.IsZero()
 
 	// lexical candidates: reuse the existing FTS5 paths, don't reimplement.
 	memHits, err := s.searchMemoryWindow(ctx, query, "", since, until, 10)
@@ -401,7 +400,7 @@ func (s *Store) HybridSearchWindow(ctx context.Context, query, domainFilter stri
 		if queryVec != nil {
 			// The domain filter is applied below rather than in the index, whose exact match would drop every note and thread for having no domain.
 			_, vecSpan := obs.StartSpan(ctx, "DB.VectorSearch")
-			results, err := vidx.Search(ctx, queryVec, hybridVectorPoolSize, nil)
+			results, err := vidx.Search(ctx, queryVec, hybridVectorPoolSize, since, until)
 			vecSpan.End()
 			if err != nil {
 				slog.Warn("hybrid search: vector search failed, degrading to lexical-only", "error", err)
@@ -423,24 +422,12 @@ func (s *Store) HybridSearchWindow(ctx context.Context, query, domainFilter stri
 					if domainFilter != "" && !domainMatches(source, r.Metadata["domain"], domainFilter) {
 						continue
 					}
-					createdAt := time.Time{}
-					if ts := r.Metadata["created_at"]; ts != "" {
-						createdAt = parseSQLiteTime(ts)
-					}
-					// The index cannot filter by range, so the time window is applied to the candidate pool here.
-					if windowed {
-						if createdAt.IsZero() ||
-							(!since.IsZero() && createdAt.Before(since)) ||
-							(!until.IsZero() && createdAt.After(until)) {
-							continue
-						}
-					}
 					vector = append(vector, rrfCandidate{
 						id:        r.ID,
 						content:   r.Content,
 						source:    source,
 						domain:    r.Metadata["domain"],
-						createdAt: createdAt,
+						createdAt: parseSQLiteTime(r.Metadata["created_at"]),
 					})
 				}
 			}

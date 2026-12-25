@@ -46,7 +46,7 @@ type fakeHybridVectorIndex struct {
 	addedIDs      chan string
 	deletedCalled chan string
 
-	// batchErr, when set, makes every AddBatch call fail; batchSizes records the size of each AddBatch call. The fake implements batchVectorIndex so reconcile tests take the same branch production does with a real *vector.ChromemIndex.
+	// batchErr, when set, makes every AddBatch call fail; batchSizes records the size of each AddBatch call. The fake implements batchVectorIndex so reconcile tests take the same branch production does with a real VectorIndex.
 	batchErr error
 
 	mu         sync.Mutex
@@ -114,10 +114,10 @@ func (f *fakeHybridVectorIndex) IDs() []string {
 	return ids
 }
 
-func (f *fakeHybridVectorIndex) Search(ctx context.Context, queryEmbedding []float32, n int, where map[string]string) ([]Result, error) {
+func (f *fakeHybridVectorIndex) Search(ctx context.Context, queryEmbedding []float32, n int, since, until time.Time) ([]Result, error) {
 	var out []Result
 	for _, r := range f.results {
-		if !metadataMatchesWhere(r.Metadata, where) {
+		if !inWindow(parseSQLiteTime(r.Metadata["created_at"]), since, until) {
 			continue
 		}
 		out = append(out, r)
@@ -150,15 +150,6 @@ func (f *fakeHybridVectorIndex) seedIDs(ids ...string) {
 	for _, id := range ids {
 		f.liveIDs[id] = true
 	}
-}
-
-func metadataMatchesWhere(meta, where map[string]string) bool {
-	for k, v := range where {
-		if meta[k] != v {
-			return false
-		}
-	}
-	return true
 }
 
 // erroringEmbedder always fails Embed — used to prove HybridSearch degrades to lexical-only instead of erroring out entirely when the semantic half is unavailable (e.g. daemon-down over IPC in production).

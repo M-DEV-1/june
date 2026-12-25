@@ -514,7 +514,7 @@ func (s *Store) ReplaceSummariesWithDigest(ctx context.Context, dayID int64, sum
 				return
 			}
 			meta := map[string]string{
-				"domain":     "", // digest nodes don't carry a domain today; key stays present so chromem's exact-match where doesn't drop this vector from domain-filtered searches
+				"domain":     "", // digest nodes don't carry a domain today
 				"source":     "digest",
 				"kind":       string(memory.KindPeriod),
 				"created_at": stamp,

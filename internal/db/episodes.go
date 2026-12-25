@@ -210,7 +210,7 @@ func (s *Store) EpisodesInWindow(ctx context.Context, since, until time.Time, li
 	return eps, err
 }
 
-// ListEpisodes returns moments matching q. This is the SQL payload filter: app + time range + recency, without going through FTS or chromem.
+// ListEpisodes returns moments matching q. This is the SQL payload filter: app + time range + recency, without going through either search index.
 func (s *Store) ListEpisodes(ctx context.Context, q EpisodeQuery) ([]Episode, error) {
 	tracer := obs.GetTracer(ctx, "june.db")
 	ctx, span := tracer.Start(ctx, "DB.ListEpisodes")
