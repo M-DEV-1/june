@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"june/internal/config"
 	"june/internal/obs"
+	"june/internal/util"
 	"strings"
 )
 
@@ -51,7 +52,7 @@ Produce the CLEAN canonical set:
 Return ONLY a JSON array, the final canonical fact set, no commentary. Each item is {"text": "<fact>", "from": [<numbers of every current fact it came from>]}.
 
 Current facts:
-%s`, strings.Join(numbered, "\n"))
+%s`, util.Quote(strings.Join(numbered, "\n")))
 
 	text, err := g.text(ctx, config.JobNoteConsolidation, prompt, true)
 	if err != nil {

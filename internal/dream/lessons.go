@@ -5,6 +5,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"june/internal/util"
 	"slices"
 	"sort"
 	"strings"
@@ -73,7 +74,7 @@ func (r *Runner) lessonsStage(ctx context.Context, night string) (lessonsReport,
 			lines[i] = fmt.Sprintf("[%d] %s (%d hits, %d misses)", l.ID, l.Lesson, l.Hits, l.Misses)
 		}
 		var v lessonsVerdict
-		if err := r.askJSON(ctx, night, "lessons", fmt.Sprintf(lessonsPrompt, app, strings.Join(lines, "\n")), &v); err != nil {
+		if err := r.askJSON(ctx, night, "lessons", fmt.Sprintf(lessonsPrompt, app, util.Quote(strings.Join(lines, "\n"))), &v); err != nil {
 			if errors.Is(err, errUnparsable) {
 				continue
 			}

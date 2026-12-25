@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"june/internal/util"
 	"strings"
 	"sync"
 
@@ -167,8 +168,8 @@ Candidate facts:
 Return a JSON array with one object per candidate in the same order:
 [{"action":"add"|"update"|"skip","id":<existing_id or 0>,"content":"<text for add/update, empty for skip>"}]
 Be deterministic. Do not invent facts. Merge wording when updating.`,
-		strings.Join(existingLines, "\n"),
-		strings.Join(candidates, "\n"))
+		util.Quote(strings.Join(existingLines, "\n")),
+		util.Quote(strings.Join(candidates, "\n")))
 
 	_, genSpan := tracer.Start(ctx, "Generate.ReconcileNotes")
 	text, err := g.text(ctx, config.JobPersonalContext, prompt, true)
@@ -317,6 +318,6 @@ Respond strictly as JSON:
 {"threads":[{"id":0,"subject":"","kind":"work|project|entertainment|learning|routine|person","state":"","summary":"","novel":false}],"identity":[]}`,
 		who,
 		attributionRules,
-		strings.Join(existingLines, "\n"),
-		strings.Join(activityList, "\n"))
+		util.Quote(strings.Join(existingLines, "\n")),
+		util.Quote(strings.Join(activityList, "\n")))
 }
