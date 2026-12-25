@@ -647,7 +647,7 @@ const minutesAgo = (n: number) => new Date(Date.now() - n * 60_000).toISOString(
 /** Invented work for the Work page. */
 const demoWork: WorkItem[] = [
   { id: "session:7f3a1c2e-0b4d-4e8a-9a51-2c6d8e9f1a20", state: "needs_you", source: "claude", title: "Offline sync for field notes", question: "Two notes edited offline can collide. Should the newer one win, or should I keep both and flag it?", dir: "/home/you/code/lantern", last_at: minutesAgo(190) },
-  { id: "job:j1", state: "needs_you", source: "job", title: "Add CSV export to the tide tables", question: "The harbour names contain commas. Quote them, or switch the file to tabs?", dir: "/home/you/code/tidepool", last_at: minutesAgo(12) },
+  { id: "job:j1", state: "needs_you", source: "job", title: "Add CSV export to the tide tables", question: "The harbour names contain commas. Quote them, or switch the file to tabs?", asks: true, dir: "/home/you/code/tidepool", last_at: minutesAgo(12) },
   { id: "job:j2", state: "in_progress", running: true, source: "job", title: "Cut the cold start of the reader app", dir: "/home/you/code/paper-kite", last_at: minutesAgo(1) },
   { id: "session:1b9e4d70-5c2a-4f13-8e6b-7a0c3d5f9b11", state: "in_progress", running: true, source: "claude", title: "Rewrite the importer's date parsing", dir: "/home/you/code/lantern", last_at: minutesAgo(3) },
   { id: "session:c4d2a8f1-93b7-4a60-bf2d-15e8c7a0d642", state: "in_progress", source: "claude", title: "Dark theme for the print stylesheet", dir: "/home/you/code/paper-kite", pr: "open", link: "https://example.com/paper-kite/pull/41", last_at: minutesAgo(140) },

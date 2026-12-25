@@ -328,6 +328,8 @@ export type WorkItem = {
   state: WorkState;
   title: string;
   question?: string;
+  /** True when a June job waits for an answer to question. */
+  asks?: boolean;
   running?: boolean;
   source: "claude" | "job" | "task" | "meeting";
   link?: string;

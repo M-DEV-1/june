@@ -10,6 +10,7 @@ import (
 	"testing"
 	"time"
 
+	"june/internal/db"
 	"june/internal/db/dbtest"
 )
 
@@ -187,5 +188,28 @@ func TestMarkingATaskFinishesIt(t *testing.T) {
 		if err != nil || tasks[0].Done != (mark == MarkDone) {
 			t.Fatalf("mark %q left the task done=%v, error %v", mark, tasks[0].Done, err)
 		}
+	}
+}
+
+func TestJobsKeepTheirPlace(t *testing.T) {
+	ctx := context.Background()
+	s := New(dbtest.Open(t), t.TempDir(), t.TempDir())
+	want := map[string]State{"queued": NotStarted, "running": InProgress, "stuck": NeedsYou, "failed": NeedsYou, "done": Done}
+	for state := range want {
+		if err := s.store.SaveActJob(ctx, db.ActJobRow{ID: db.CodeJobPrefix + state, Goal: state, Brain: "claude", State: state, Checkpoint: []byte(`{"question":"Which?","err":"no disk"}`)}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	l, err := s.build(ctx, DefaultDays)
+	if err != nil || len(l.Items) != len(want) {
+		t.Fatalf("%d items, error %v; want %d", len(l.Items), err, len(want))
+	}
+	for _, it := range l.Items {
+		if it.State != want[it.Title] || it.Asks != (it.Title == "stuck") {
+			t.Errorf("a %s job is listed as %+v", it.Title, it)
+		}
+	}
+	if l.Headline.Ask == nil || l.Headline.Ask.Title != "stuck" {
+		t.Errorf("the headline asks %+v", l.Headline.Ask)
 	}
 }

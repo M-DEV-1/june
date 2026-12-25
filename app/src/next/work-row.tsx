@@ -125,7 +125,7 @@ export function NeedsYou({ item, mark }: { item: WorkItem; mark: Mark }) {
         </div>
         <Marks item={item} mark={mark} />
       </div>
-      {item.source === "job" ? <Answer item={item} /> : null}
+      {item.asks ? <Answer item={item} /> : null}
       {item.source === "claude" ? (
         <div>
           <CopyResume item={item} />

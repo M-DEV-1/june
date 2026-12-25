@@ -17,6 +17,7 @@ import (
 
 	"june/internal/db"
 	"june/internal/memory"
+	"june/internal/util"
 )
 
 // State is which of the four columns an item is in.
@@ -51,12 +52,13 @@ const (
 // codeCLIs are the brain names a code job's row carries.
 var codeCLIs = []string{"claude", "codex"}
 
-// Item is one line of the list.
+// Item is one line of the list. Asks means one of June's jobs is waiting for an answer to Question, which can be sent from here.
 type Item struct {
 	ID       string    `json:"id"`
 	State    State     `json:"state"`
 	Title    string    `json:"title"`
 	Question string    `json:"question"`
+	Asks     bool      `json:"asks"`
 	Running  bool      `json:"running"`
 	Source   string    `json:"source"`
 	Link     string    `json:"link"`
@@ -66,7 +68,7 @@ type Item struct {
 	LastAt   time.Time `json:"last_at"`
 }
 
-// Headline is the count in each state and the newest item that needs the user.
+// Headline is the count in each state and the newest question from one of June's own jobs. Questions in Claude sessions are only counted, because the user reads those in the session itself.
 type Headline struct {
 	NeedsYou   int   `json:"needs_you"`
 	InProgress int   `json:"in_progress"`
@@ -95,7 +97,7 @@ type cache struct {
 
 // Service holds the session cache and builds the list.
 type Service struct {
-	// Changed is called with the new headline when it differs from the last one, with ping true when something new needs the user or a job ended.
+	// Changed is called with the new headline when it differs from the last one, with ping true when a job has a new question or has ended.
 	Changed func(h Headline, ping bool)
 	// Listening reports whether a window is reading events.
 	Listening func() bool
@@ -114,7 +116,7 @@ type Service struct {
 	cache cache
 
 	last      string
-	lastNeeds int
+	lastAsks  int
 	lastEnded int
 }
 
@@ -266,15 +268,18 @@ func (s *Service) publish(ctx context.Context) {
 	if err != nil {
 		return
 	}
-	ended := 0
+	asks, ended := 0, 0
 	for _, j := range jobs {
+		if j.State == "stuck" {
+			asks++
+		}
 		if j.State == "done" || j.State == "stopped" || j.State == "failed" {
 			ended++
 		}
 	}
-	ping := s.ready.Load() && (list.Headline.NeedsYou > s.lastNeeds || ended > s.lastEnded)
+	ping := s.ready.Load() && (asks > s.lastAsks || ended > s.lastEnded)
 	same := string(b) == s.last
-	s.last, s.lastNeeds, s.lastEnded = string(b), list.Headline.NeedsYou, ended
+	s.last, s.lastAsks, s.lastEnded = string(b), asks, ended
 	if !same && s.Changed != nil {
 		s.Changed(list.Headline, ping)
 	}
@@ -366,12 +371,17 @@ func (s *Service) build(ctx context.Context, days int) (List, error) {
 		return List{}, err
 	}
 	for _, j := range jobs {
-		var c struct{ Repo, Branch, Question string }
+		var c struct{ Repo, Branch, Question, Err string }
 		_ = json.Unmarshal(j.Checkpoint, &c)
 		it := Item{ID: "job:" + j.ID, Title: j.Goal, Source: "job", Dir: c.Repo, Branch: c.Branch, LastAt: j.Started}
 		switch j.State {
 		case "stuck":
-			it.State, it.Question = NeedsYou, c.Question
+			it.State, it.Question, it.Asks = NeedsYou, c.Question, true
+		case "failed":
+			if j.Started.Before(since) {
+				continue
+			}
+			it.State, it.Question = NeedsYou, "This job failed: "+util.OneLine(util.Runes(c.Err, askTailRunes))
 		case "running":
 			it.State, it.Running = InProgress, true
 		case "queued":
@@ -430,10 +440,10 @@ func (s *Service) build(ctx context.Context, days int) (List, error) {
 		case MarkHidden:
 			continue
 		case MarkDone:
-			it.State, it.Question, it.Running = Done, "", false
+			it.State, it.Question, it.Asks, it.Running = Done, "", false, false
 		}
 		*count[it.State]++
-		if it.State == NeedsYou && h.Ask == nil {
+		if it.Asks && h.Ask == nil {
 			h.Ask = &it
 		}
 		list.Items = append(list.Items, it)

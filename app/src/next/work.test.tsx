@@ -27,8 +27,8 @@ test("the resume command quotes the folder", () => {
   expect(resumeCommand(item("session:abc", { dir: "/a/it's" }))).toBe("cd '/a/it'\\''s' && claude --resume abc");
 });
 
-test("a June job is answered in place, a Claude session is not", async () => {
-  const work = [item("job:j1", { state: "needs_you", source: "job", question: "Tabs?" }), item("session:s1", { state: "needs_you", question: "Merge?" })];
+test("only a June job that asks is answered in place", async () => {
+  const work = [item("job:j1", { state: "needs_you", source: "job", question: "Tabs?", asks: true }), item("job:j2", { state: "needs_you", source: "job", question: "This job failed: no disk" }), item("session:s1", { state: "needs_you", question: "Merge?" })];
   const { calls } = renderApp({ work }, { place: "work" });
   const fields = await screen.findAllByRole("textbox", { name: /^Answer for/ });
   expect(fields).toHaveLength(1);
