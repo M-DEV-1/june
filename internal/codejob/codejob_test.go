@@ -19,6 +19,7 @@ import (
 // fakeCLI stands in for claude. It asks a question on a first run whose goal is "ask", sleeps with a child process on "hang", and otherwise commits and finishes.
 const fakeCLI = `#!/bin/sh
 for a; do goal=$a; done
+[ "$goal" = --version ] && echo 999.0.0 && exit
 echo '{"type":"system","subtype":"init","session_id":"s1"}'
 reply() { printf '{"type":"result","structured_output":{"status":"%s","text":"%s"}}\n' "$1" "$2"; }
 case "$goal" in
