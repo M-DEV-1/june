@@ -524,8 +524,6 @@ func startDaemonServices(ctx context.Context, listener net.Listener) (stop func(
 	scheduler := proactive.New(store, mainBrain, proactive.NotifySend, appConfig.Proactive)
 	// The evening close makes two brain calls, so its deadline is sized from the limit this machine's config puts on one of them rather than from a fixed number.
 	scheduler.SetBrainTimeout(appConfig.Brain.Timeout())
-	// One-click answers to the morning brief's question about an item that has gone quiet. The notification blocks until it is answered, so the scheduler asks from its own goroutine.
-	scheduler.SetAsk(proactive.NotifySendAsk)
 	// Every other notice is posted straight to the desktop's notification service, carrying the buttons a macOS reminder carries: Open in June, Done, In an hour, This evening, Tomorrow. Presses arrive back over the session bus, so nothing blocks waiting for one, and a machine with no session bus falls back to notify-send.
 	scheduler.SetNotifier(proactive.NewNotifier(ctx))
 	// "Open in June", and a click on the notification body itself, do what the tray's own Open June item does.
@@ -688,7 +686,7 @@ func startDaemonServices(ctx context.Context, listener net.Listener) (stop func(
 		if !ipcServer.Subscribed(time.Minute) {
 			return false
 		}
-		// A notice that carries its own answers (the stale-task question) hands them to the window as buttons; the field-by-field copy keeps the two packages from importing each other.
+		// A notice that carries its own answers (the meeting recorder's) hands them to the window as buttons; the field-by-field copy keeps the two packages from importing each other.
 		buttons := make([]ipc.NoticeButton, len(n.Actions))
 		for i, a := range n.Actions {
 			buttons[i] = ipc.NoticeButton{Key: a.Key, Label: a.Label}

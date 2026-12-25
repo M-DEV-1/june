@@ -21,7 +21,7 @@ type notification struct {
 
 // The tests that exercise a duty end to end zero its hour gate and keep the real clock, because the activity checks compare the clock against episode rows written at real wall time — a faked evening clock hours away from a just-written episode would trip them. The hour gate itself is pinned with a fake clock in its own test, where no store row is ever consulted.
 
-// TestScheduler_Close_WritesDiaryUnderstandingAndNotifies is the tracer bullet for the evening close: with activity today, past the close hour, one tick must produce a diary entry grounded in the assembled material, a rewritten understanding doc, and exactly one notification carrying the entry's first line — and a second tick must do nothing more.
+// TestScheduler_Close_WritesDiaryUnderstandingAndNotifies is the tracer bullet for the evening close: with activity today, past the close hour, one tick must produce a diary entry grounded in the assembled material, a rewritten understanding doc, and no notification — and a second tick must do nothing more.
 func TestScheduler_Close_WritesDiaryUnderstandingAndNotifies(t *testing.T) {
 	ctx := context.Background()
 	store := dbtest.Open(t)
@@ -75,13 +75,13 @@ func TestScheduler_Close_WritesDiaryUnderstandingAndNotifies(t *testing.T) {
 	if !strings.Contains(prompts[1], "Today was about the diary seam.") {
 		t.Errorf("understanding prompt is missing today's entry")
 	}
-	if len(notes) != 1 || notes[0].body != "Today was about the diary seam." {
-		t.Errorf("notifications = %+v, want one carrying the entry's first line", notes)
+	if len(notes) != 0 {
+		t.Errorf("notifications = %+v, want none", notes)
 	}
 
-	// The entry now exists, so the close is done for today: another tick must not call the brain or notify again.
+	// The entry now exists, so the close is done for today: another tick must not call the brain again.
 	s.tick(ctx)
-	if len(prompts) != 2 || len(notes) != 1 {
+	if len(prompts) != 2 || len(notes) != 0 {
 		t.Errorf("second tick re-ran the close: %d brain calls, %d notifications", len(prompts), len(notes))
 	}
 }
@@ -121,7 +121,7 @@ func TestScheduler_Close_RetriesAfterBrainFailure(t *testing.T) {
 	}
 }
 
-// TestScheduler_Brief_DeliversOncePerDay is the tracer bullet for the morning brief: past the brief hour with fresh activity, one tick must deliver a brief built from the minutes and yesterday's entry, record its marker, and never deliver again that day.
+// TestScheduler_Brief_DeliversOncePerDay is the tracer bullet for the morning brief: past the brief hour with fresh activity, one tick must deliver a brief built from the open items and the minutes, record its marker, and never deliver again that day.
 func TestScheduler_Brief_DeliversOncePerDay(t *testing.T) {
 	ctx := context.Background()
 	store := dbtest.Open(t)
@@ -132,29 +132,26 @@ func TestScheduler_Brief_DeliversOncePerDay(t *testing.T) {
 	if _, err := store.LogNote(ctx, "Minutes: Zemna to send the deck by Friday", "meeting"); err != nil {
 		t.Fatalf("LogNote: %v", err)
 	}
-	yesterday := time.Now().AddDate(0, 0, -1).Format(time.DateOnly)
-	if err := store.SetDiaryEntry(ctx, yesterday, "day", "Left the retrieval work half done."); err != nil {
-		t.Fatalf("SetDiaryEntry(yesterday): %v", err)
-	}
+	openItem(t, store, "Me", "send the deck by Friday", memory.PriorityNormal, 1)
 
 	var prompts []string
 	var notes []notification
-	s := New(store, func(ctx context.Context, prompt string) (string, error) {
+	s := New(aged{store}, func(ctx context.Context, prompt string) (string, error) {
 		prompts = append(prompts, prompt)
-		return "Send the deck. Retrieval work is still half done.", nil
+		return "Send the deck by Friday.", nil
 	}, func(title, body string) { notes = append(notes, notification{title, body}) },
 		config.ProactiveConfig{CloseHour: -1})
 	s.briefHour = 0
 
 	s.tick(ctx)
 
-	if len(notes) != 1 || notes[0].body != "Send the deck. Retrieval work is still half done." {
+	if len(notes) != 1 || notes[0].body != "Send the deck by Friday." {
 		t.Fatalf("notifications = %+v, want exactly the brief", notes)
 	}
 	if len(prompts) != 1 {
 		t.Fatalf("brain called %d times, want 1", len(prompts))
 	}
-	for _, want := range []string{"send the deck by Friday", "Left the retrieval work half done."} {
+	for _, want := range []string{"Me — send the deck by Friday", "Zemna to send the deck"} {
 		if !strings.Contains(prompts[0], want) {
 			t.Errorf("brief prompt is missing %q", want)
 		}
@@ -220,6 +217,18 @@ func TestScheduler_WeeklyStudy_FiresOnceOnSunday(t *testing.T) {
 	}
 }
 
+// aged backdates each open item's filing date to the day it was raised, since the real store stamps every row with the wall clock.
+type aged struct{ Store }
+
+// OpenActionItems returns the wrapped store's open items as if each had been filed when it was raised.
+func (a aged) OpenActionItems(ctx context.Context) ([]memory.ActionItem, error) {
+	items, err := a.Store.OpenActionItems(ctx)
+	for i := range items {
+		items[i].Created = items[i].Raised
+	}
+	return items, err
+}
+
 // openItem files one open action item raised daysAgo days ago and returns nothing — the brief is meant to find it by status, not by how recent its meeting was.
 func openItem(t *testing.T, store *db.Store, owner, text string, priority string, daysAgo int) {
 	t.Helper()
@@ -243,7 +252,7 @@ func TestScheduler_Brief_CarriesOpenItemsPastTheMinutesWindow(t *testing.T) {
 	openItem(t, store, "Me", "carry PR #13 through CI and merge.", memory.PriorityHigh, 9)
 
 	var prompts []string
-	s := New(store, func(ctx context.Context, prompt string) (string, error) {
+	s := New(aged{store}, func(ctx context.Context, prompt string) (string, error) {
 		prompts = append(prompts, prompt)
 		return "brief", nil
 	}, func(title, body string) {}, config.ProactiveConfig{CloseHour: -1})
@@ -276,7 +285,7 @@ func TestScheduler_Brief_LeavesOutWorkTheEvidenceSaysIsDone(t *testing.T) {
 	}
 
 	var prompts []string
-	s := New(store, func(ctx context.Context, prompt string) (string, error) {
+	s := New(aged{store}, func(ctx context.Context, prompt string) (string, error) {
 		prompts = append(prompts, prompt)
 		return "brief", nil
 	}, func(title, body string) {}, config.ProactiveConfig{CloseHour: -1})
@@ -286,9 +295,9 @@ func TestScheduler_Brief_LeavesOutWorkTheEvidenceSaysIsDone(t *testing.T) {
 	if len(prompts) != 1 {
 		t.Fatalf("brain called %d times, want 1", len(prompts))
 	}
-	// Yesterday's page is quoted further down the prompt in its own section, so only the task sections are checked.
+	// Only the task section is checked, not the minutes.
 	_, tasks, _ := strings.Cut(prompts[0], "--- Open action items ---")
-	tasks, _, _ = strings.Cut(tasks, "--- Live threads ---")
+	tasks, _, _ = strings.Cut(tasks, "--- Meeting minutes")
 	if strings.Contains(tasks, "PR #13") {
 		t.Errorf("the brief still chases a task yesterday's page says is merged:\n%s", tasks)
 	}
@@ -297,50 +306,35 @@ func TestScheduler_Brief_LeavesOutWorkTheEvidenceSaysIsDone(t *testing.T) {
 	}
 }
 
-// An item that has gone quiet is asked about in a notification the user can answer with one click, and the answer updates the item. This is the other half of "ask me and I'll tell you": the brief asks in words, this asks in a button.
-func TestScheduler_Brief_AsksAboutAStaleItemAndAppliesTheAnswer(t *testing.T) {
+// With nothing owed, because the only items were filed today or have already been in two briefs, the brief makes no model call and posts no notice.
+func TestScheduler_Brief_SaysNothingWhenNothingIsOwed(t *testing.T) {
 	ctx := context.Background()
 	store := dbtest.Open(t)
 	if _, err := store.LogEpisode(ctx, "code", "june", "morning start"); err != nil {
 		t.Fatal(err)
 	}
-	openItem(t, store, "Me", "improve capture resolution in the screen-frame tool.", memory.PriorityLow, 12)
-
-	asked := make(chan string, 1)
-	s := New(store, func(ctx context.Context, prompt string) (string, error) { return "brief", nil },
-		func(title, body string) {}, config.ProactiveConfig{CloseHour: -1})
-	s.briefHour = 0
-	s.SetAsk(func(title, body string, actions []string) (string, error) {
-		asked <- body
-		return "done", nil
-	})
-
-	s.tick(ctx)
-
-	select {
-	case body := <-asked:
-		if !strings.Contains(body, "improve capture resolution in the screen-frame tool.") {
-			t.Errorf("the question does not name the item: %q", body)
-		}
-	case <-time.After(2 * time.Second):
-		t.Fatal("nothing was ever asked about the twelve-day-old item")
-	}
-
-	// The answer has to actually land, or the click was theatre.
-	deadline := time.Now().Add(2 * time.Second)
-	for {
-		open, err := store.OpenActionItems(ctx)
-		if err != nil {
+	openItem(t, store, "Me", "send the venue invoice", memory.PriorityHigh, 12)
+	for daysAgo := 1; daysAgo <= maxBriefsPerItem; daysAgo++ {
+		if err := store.SetDiaryEntry(ctx, time.Now().AddDate(0, 0, -daysAgo).Format(time.DateOnly), "brief", "Send the invoice."); err != nil {
 			t.Fatal(err)
 		}
-		if len(open) == 0 {
-			return
-		}
-		if time.Now().After(deadline) {
-			t.Fatalf("answering \"done\" left the item open: %+v", open)
-		}
-		time.Sleep(10 * time.Millisecond)
 	}
+
+	quiet := func(st Store) {
+		s := New(st, func(context.Context, string) (string, error) {
+			t.Error("the brain was called with nothing owed")
+			return "brief", nil
+		}, func(title, _ string) {
+			if title == "Morning brief" {
+				t.Error("a brief was posted with nothing owed")
+			}
+		}, config.ProactiveConfig{CloseHour: -1})
+		s.briefHour = 0
+		s.tick(ctx)
+	}
+	quiet(aged{store}) // already in two briefs
+	openItem(t, store, "Me", "book the room", memory.PriorityHigh, 0)
+	quiet(store) // both filed today
 }
 
 // The four moments go to June's own card in the desktop window AND to the desktop notification, always: GNOME's banner cut every one of them off after two lines with nothing to click, but a window that has been closed all day still needs the notification's own buttons, and a notification answered from the message tray still needs the window's rail line to update — whichever surface the user is looking at has to work.
@@ -411,7 +405,9 @@ func TestTick_HungDutyDoesNotStopTheNext(t *testing.T) {
 		t.Fatalf("LogEpisode: %v", err)
 	}
 
-	s := New(store, func(ctx context.Context, prompt string) (string, error) {
+	openItem(t, store, "Me", "send the deck", memory.PriorityNormal, 1)
+
+	s := New(aged{store}, func(ctx context.Context, prompt string) (string, error) {
 		if strings.HasPrefix(prompt, diaryInstruction) {
 			<-ctx.Done()
 			return "", ctx.Err()

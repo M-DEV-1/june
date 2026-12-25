@@ -547,7 +547,7 @@ describe("notice", () => {
     expect(step(v, { kind: "noticeGone" }).view.notice).toEqual(brief);
   });
 
-  // The daily stale-task question comes with its own three answers instead of the usual Done/snooze set, so the reducer has to carry them from the wire to the card unchanged, and hand the pressed key back for the POST.
+  // A notice may name its own answers instead of the usual Done/snooze set, so the reducer has to carry them from the wire to the card unchanged, and hand the pressed key back for the POST.
   it("keeps a notice's own actions and sends the pressed key to the daemon", () => {
     const ask: Notice = {
       title: "Still open",

@@ -50,7 +50,7 @@ function noticeLabel(word: string, title: string): string {
 /** Short labels for the buttons a notice can carry, so the rail keeps its own compact wording for the answers it knows and still draws anything else the daemon names. */
 const NOTICE_LABELS: Record<string, string> = { done: "Done", hour: "1 h", evening: "Evening", tomorrow: "Tomorrow" };
 
-/** The buttons the rail draws for a live notice. Input: the actions the notice named, which the daemon decides — a task and the stale-task question carry their own, and a notice with nothing to complete carries only Open (see openOnlyActions and noticeActions in internal/proactive). Output: key and label per button, dropping Open, which the app window is already the answer to. Before this, both windows drew Done and three snoozes for every notice, so a routine's report or a transcription offered four buttons the daemon then refused with "Could not do that". */
+/** The buttons the rail draws for a live notice. Input: the actions the notice named, which the daemon decides — a task carries its own, and a notice with nothing to complete carries only Open (see openOnlyActions and noticeActions in internal/proactive). Output: key and label per button, dropping Open, which the app window is already the answer to. Before this, both windows drew Done and three snoozes for every notice, so a routine's report or a transcription offered four buttons the daemon then refused with "Could not do that". */
 function noticeButtons(actions: { key: string; label: string }[] | undefined): { key: string; label: string }[] {
   return (actions ?? [])
     .filter(({ key }) => key !== "default" && key !== "open")
