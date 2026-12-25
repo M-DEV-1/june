@@ -261,9 +261,19 @@ fn toggle(app: &AppHandle) {
     let _ = app.emit("june://toggle", ());
 }
 
-/// Shows the main app window and puts the focus on it, whether it was hidden or merely behind something. Input: the app handle. Output: nothing; a missing window only means the app is shutting down.
+/// Returns the window with this label, creating it from tauri.conf.json when it does not exist. Must run on the main thread.
+fn ensure_window(app: &AppHandle, label: &str) -> Option<tauri::WebviewWindow> {
+    if let Some(w) = app.get_webview_window(label) {
+        return Some(w);
+    }
+    let config = app.config().app.windows.iter().find(|w| w.label == label)?;
+    let builder = tauri::WebviewWindowBuilder::from_config(app, config).ok()?;
+    builder.build().map_err(|e| eprintln!("june: could not create the {label} window: {e}")).ok()
+}
+
+/// Shows the main app window and puts the focus on it, creating it first if it was closed. Input: the app handle. Output: nothing.
 fn open_app(app: &AppHandle) {
-    let Some(w) = app.get_webview_window("app") else {
+    let Some(w) = ensure_window(app, "app") else {
         return;
     };
     let _ = w.show();
@@ -423,6 +433,8 @@ fn monitor_rects(app: &AppHandle) -> Vec<(i32, i32, u32, u32)> {
 /// Tauri command: tells the overlay page where its own window sits on the desktop and where the monitors are, so it can place a rectangle the daemon gave it in global screen pixels. Input: the app handle. Output: the layout. The origin is the overlay window's own outer position, falling back to the corner of the smallest rectangle covering every monitor when the window cannot be asked; a window sitting anywhere other than that corner, or sized differently from that rectangle, is logged, because either one offsets every shape the page draws. When no monitor can be enumerated the origin is 0,0 at scale 1 and the monitor list is empty, which makes the page draw nothing rather than draw in the wrong place.
 #[tauri::command]
 fn overlay_layout(app: AppHandle) -> OverlayLayout {
+    // The overlay page listens for events before it asks for the layout, so this call means it is ready.
+    overlay::PAGE_READY.store(true, std::sync::atomic::Ordering::SeqCst);
     let monitors = app.available_monitors().unwrap_or_default();
     let rects: Vec<(i32, i32, u32, u32)> = monitors
         .iter()
@@ -472,7 +484,7 @@ fn overlay_layout(app: AppHandle) -> OverlayLayout {
     }
 }
 
-/// Sizes the overlay window to cover every monitor, makes it ignore the mouse, and shows it. Input: the app handle. Output: nothing; every step is best effort, because a window call that fails only means the app is shutting down.
+/// Creates the overlay window, sizes it to cover every monitor, makes it ignore the mouse, and shows it. Input: the app handle. Output: nothing; every step is best effort, because a window call that fails only means the app is shutting down.
 /// Stacks the hover above ordinary windows and keeps it there, without the flag that breaks focus elsewhere.
 /// Clicking anything else used to put that window in front of the hover, which read as the hover vanishing: it carried no stacking hint at all. Always-on-top is not the answer — mutter refuses focus to any newly opened window that an `_NET_WM_STATE_ABOVE` window would cover (window_would_be_covered in window.c reads that state alone), which is what made every app open unfocused. The dock type hint stacks a window over ordinary ones without setting that state, which is why the drawing overlay already uses it (see arm_overlay).
 /// Unlike the overlay this one must still take the keyboard, so accept_focus is left alone. Mutter never focuses a dock of its own accord and a click on one moves no focus, so the page calls `raise` on every press inside the hover, and the hotkey path already did; present_with_time works on a dock.
@@ -487,6 +499,8 @@ fn arm_hover(app: &AppHandle) {
         gtk_win.set_type_hint(gtk::gdk::WindowTypeHint::Dock);
         // The bar is shown while the user works elsewhere, so mapping the window must not take the keyboard; `raise` asks for it.
         gtk_win.set_focus_on_map(false);
+        // The page asks for a click region before it first shows the bar, which needs a realised window.
+        gtk::prelude::WidgetExt::realize(&gtk_win);
     }
     // A question asked, then a switch to another window to check on something, then a switch back: the hover is on whichever workspace the user is on rather than the one it opened on.
     let _ = w.set_visible_on_all_workspaces(true);
@@ -497,7 +511,10 @@ fn arm_hover(app: &AppHandle) {
 
 /// The order matters. The window is created hidden so it is never mapped at the placeholder size tauri.conf.json gives it, and set_ignore_cursor_events comes after show() because the GTK call behind it needs a realised GDK window; both travel down the same ordered request channel, so by the time the shape is applied the window exists.
 fn arm_overlay(app: &AppHandle) {
-    let Some(w) = app.get_webview_window("overlay") else {
+    if app.get_webview_window("overlay").is_some() {
+        return;
+    }
+    let Some(w) = ensure_window(app, "overlay") else {
         return;
     };
     // The type hint has to be set while the window is still unmapped, because the window manager reads it once, when the window is first put on screen.
@@ -521,6 +538,8 @@ fn arm_overlay(app: &AppHandle) {
     // On Windows topmost stands in for the dock type hint, for the reason given in arm_hover.
     #[cfg(windows)]
     let _ = w.set_always_on_top(true);
+    #[cfg(target_os = "linux")]
+    hush_overlay(app);
     let _ = w.show();
     let _ = w.set_ignore_cursor_events(true);
 }
@@ -680,11 +699,13 @@ pub fn run() {
             overlay_layout,
             hotkey_status
         ])
-        // Closing a window hides it instead of quitting: June keeps running under the daemon, and the same window comes back with its state when the daemon's tray asks for it again.
+        // Closing the app window destroys it to free its memory, and closing any other window hides it.
         .on_window_event(|window, event| {
             if let tauri::WindowEvent::CloseRequested { api, .. } = event {
-                api.prevent_close();
-                let _ = window.hide();
+                if window.label() != "app" {
+                    api.prevent_close();
+                    let _ = window.hide();
+                }
             }
             // A resize is the first moment the drawing layer has a real window behind it, and it is also every moment GTK could have handed the layer an input region back, so the region is emptied again each time.
             #[cfg(target_os = "linux")]
@@ -696,10 +717,6 @@ pub fn run() {
         })
         .setup(|app| {
             // There is no tray icon here. The daemon has one of its own (see cmd/tray_linux.go) and it is the supervisor, so a second icon beside it was two icons for one program; the items that used to be here reach this window as daemon events instead, see window_command.
-            // The drawing layer covers the whole desk from the moment the app starts and shows nothing until the daemon says otherwise, so a ring never waits on a window being created.
-            arm_overlay(app.handle());
-            #[cfg(target_os = "linux")]
-            hush_overlay(app.handle());
             // The daemon's stream is read here rather than in the page, because this app's WebKit holds a trickle of response body back long enough to lose a three second ring; see overlay.rs.
             overlay::stream_events(app.handle().clone());
             arm_hover(app.handle());
