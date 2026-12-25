@@ -1733,12 +1733,14 @@ func TestReviseOnATaskTheUserKeeps(t *testing.T) {
 func TestExecuteTool_Do_NeverClaimsAChainIsRunningWhenItIsNot(t *testing.T) {
 	for _, tc := range []struct {
 		name   string
-		runner func(context.Context, string) (string, error)
+		runner func(context.Context, JobRequest) (string, error)
 		args   map[string]any
 	}{
 		{"no runner wired to this session", nil, map[string]any{"goal": "open spotify and play something"}},
-		{"the runner refused the job", func(context.Context, string) (string, error) { return "", errors.New("another job is already running") }, map[string]any{"goal": "open spotify and play something"}},
-		{"no goal to work on", func(context.Context, string) (string, error) { return "done: nothing", nil }, map[string]any{}},
+		{"the runner refused the job", func(context.Context, JobRequest) (string, error) {
+			return "", errors.New("another job is already running")
+		}, map[string]any{"goal": "open spotify and play something"}},
+		{"no goal to work on", func(context.Context, JobRequest) (string, error) { return "done: nothing", nil }, map[string]any{}},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			a := NewAgent(nil, nil, &toolTestBrain{}, nil, "")

@@ -13,7 +13,6 @@ import (
 	"path/filepath"
 	"runtime"
 	"strings"
-	"sync"
 	"testing"
 	"time"
 )
@@ -463,72 +462,6 @@ func TestStore_EpisodesInWindow_ChronologicalAndBounded(t *testing.T) {
 // LogEpisode's non-blocking async embed, and LogSemanticNode's majority-vote
 // domain inheritance.
 
-// fakeSlowEmbedder blocks in Embed until release is signaled, mirroring the blocking-tool-call pattern in internal/agent/connect_test.go's TestReceiveLoop_ToolCallDoesNotBlockReceivePath — used here to prove LogEpisode's async embed goroutine never makes the caller wait on it.
-type fakeSlowEmbedder struct {
-	release chan struct{}
-	called  chan struct{} // closed once Embed is entered, for synchronization
-}
-
-func (f *fakeSlowEmbedder) Embed(ctx context.Context, task string, text string) ([]float32, error) {
-	close(f.called)
-	<-f.release
-	return []float32{0.1, 0.2, 0.3}, nil
-}
-
-// fakeCountingVectorIndex is a minimal db.vectorIndex fake that just counts Add calls and returns canned Search results. embedder/vectorIndex are unexported interface types in hybrid.go, but Go's structural interface satisfaction lets this type work as an argument to Store.SetEmbedder/SetVectorIndex without ever naming them explicitly.
-type fakeCountingVectorIndex struct {
-	mu       sync.Mutex
-	addCalls int
-}
-
-func (f *fakeCountingVectorIndex) Add(ctx context.Context, id, content string, embedding []float32, metadata map[string]string) error {
-	f.mu.Lock()
-	f.addCalls++
-	f.mu.Unlock()
-	return nil
-}
-
-func (f *fakeCountingVectorIndex) Search(ctx context.Context, queryEmbedding []float32, n int, since, until time.Time) ([]db.Result, error) {
-	return nil, nil
-}
-
-func (f *fakeCountingVectorIndex) Delete(ctx context.Context, id string) error { return nil }
-
-func (f *fakeCountingVectorIndex) IDs() []string { return nil }
-
-// TestLogEpisode_DoesNotBlockOnSlowEmbedder proves LogEpisode returns immediately after its synchronous INSERT, even with a configured embedder that would block indefinitely — the async embed must run in its own goroutine, never inline on the caller's path.
-func TestLogEpisode_DoesNotBlockOnSlowEmbedder(t *testing.T) {
-	ctx := context.Background()
-	store := memStore(t)
-
-	slow := &fakeSlowEmbedder{release: make(chan struct{}), called: make(chan struct{})}
-	vidx := &fakeCountingVectorIndex{}
-	store.SetEmbedder(slow)
-	store.SetVectorIndex(vidx)
-
-	done := make(chan struct{})
-	go func() {
-		if _, err := store.LogEpisode(ctx, "Code", "main.go", "writing the hybrid search layer"); err != nil {
-			t.Errorf("LogEpisode: %v", err)
-		}
-		close(done)
-	}()
-
-	select {
-	case <-done:
-	case <-time.After(2 * time.Second):
-		t.Fatal("LogEpisode blocked on the slow embedder instead of returning immediately")
-	}
-
-	// Confirm the embed goroutine really did get started (so this test isn't vacuously true because the embedder was never invoked), then release it so it doesn't leak past the test.
-	select {
-	case <-slow.called:
-	case <-time.After(2 * time.Second):
-		t.Fatal("expected the async embed goroutine to have started")
-	}
-	close(slow.release)
-}
-
 // TestNew_RestrictsDirectoryAndFilePermissions verifies db.New locks down the db directory to 0700 and the main db file to 0600 — the user's entire captured memory shouldn't default to world-readable (0755 dir / 0644 file) on a multi-user machine. POSIX permission bits don't map on Windows, so this is skipped there.
 func TestNew_RestrictsDirectoryAndFilePermissions(t *testing.T) {
 	if runtime.GOOS == "windows" {
@@ -560,53 +493,21 @@ func TestNew_RestrictsDirectoryAndFilePermissions(t *testing.T) {
 	}
 }
 
-// deleteRecordingVectorIndex records the vector ids a store asks it to delete, so a test can prove which notes' vectors were left alone.
-type deleteRecordingVectorIndex struct {
-	mu      sync.Mutex
-	deleted []string
-}
-
-func (f *deleteRecordingVectorIndex) Add(ctx context.Context, id, content string, embedding []float32, metadata map[string]string) error {
-	return nil
-}
-
-func (f *deleteRecordingVectorIndex) Search(ctx context.Context, queryEmbedding []float32, n int, since, until time.Time) ([]db.Result, error) {
-	return nil, nil
-}
-
-func (f *deleteRecordingVectorIndex) Delete(ctx context.Context, id string) error {
-	f.mu.Lock()
-	f.deleted = append(f.deleted, id)
-	f.mu.Unlock()
-	return nil
-}
-
-func (f *deleteRecordingVectorIndex) IDs() []string { return nil }
-
-func (f *deleteRecordingVectorIndex) deletedIDs() []string {
-	f.mu.Lock()
-	defer f.mu.Unlock()
-	return append([]string(nil), f.deleted...)
-}
-
 // fixedConsolidator is a NoteConsolidator that returns a canned canonical set and remembers what it was asked to consolidate.
 type fixedConsolidator struct {
 	out  []string
 	seen []string
 }
 
-func (c *fixedConsolidator) ConsolidateNotes(ctx context.Context, notes []string) ([]string, error) {
+func (c *fixedConsolidator) ConsolidateNotes(ctx context.Context, notes []string) ([]memory.MergedNote, error) {
 	c.seen = notes
-	return c.out, nil
+	return db.MergeAll(c.out, len(notes)), nil
 }
 
-// Note consolidation curates the model's facts about the user. Meeting minutes are filed in the same table under a different kind, and they are the only copy of what was said in a meeting, so a consolidation cycle must not show them to the model, must not delete their row, and must not delete their vector.
+// Note consolidation curates the model's facts about the user. Meeting minutes are filed in the same table under a different kind, and they are the only copy of what was said in a meeting, so a consolidation cycle must not show them to the model, and must not delete their row.
 func TestNoteConsolidation_LeavesOtherKindsAlone(t *testing.T) {
 	ctx := context.Background()
 	store := memStore(t)
-
-	vidx := &deleteRecordingVectorIndex{}
-	store.SetVectorIndex(vidx)
 
 	// Twenty-five facts, so the compactor's "table is big enough to be worth curating" floor is cleared.
 	var factIDs []int64
@@ -657,24 +558,6 @@ func TestNoteConsolidation_LeavesOtherKindsAlone(t *testing.T) {
 		t.Fatalf("the meeting note (id %d) was deleted by consolidation; notes now: %+v", meetingID, notes)
 	}
 
-	// The old facts' vectors are deleted asynchronously, since consolidation renumbers them. Wait for that to finish before checking the meeting note's vector was spared.
-	want := fmt.Sprintf("note:%d", meetingID)
-	deadline := time.Now().Add(3 * time.Second)
-	for {
-		got := vidx.deletedIDs()
-		if len(got) >= len(factIDs) || time.Now().After(deadline) {
-			for _, id := range got {
-				if id == want {
-					t.Fatalf("consolidation deleted the meeting note's vector (%s), orphaning its row", want)
-				}
-			}
-			if len(got) < len(factIDs) {
-				t.Errorf("only %d of %d replaced facts had their vectors deleted", len(got), len(factIDs))
-			}
-			return
-		}
-		time.Sleep(10 * time.Millisecond)
-	}
 }
 
 // SummaryTimeline must carry each node's real creation time: the recall tier groups its lines by day, so a zeroed date collapses a whole week into one fake day (which is exactly what shipped the first time — every line read "[Jan 1]").

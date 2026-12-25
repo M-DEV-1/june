@@ -354,7 +354,8 @@ func (f *fakeLiveSession) SendToolResponse(p genai.LiveSendToolResponseParameter
 // blockingJob makes a's do tool block until the test sends the job's answer on the returned channel, standing in for any tool that runs for a long time. started receives the goal once the job is running.
 func blockingJob(a *Agent) (started chan string, finish chan string) {
 	started, finish = make(chan string, 1), make(chan string)
-	a.RunJob = func(ctx context.Context, goal string) (string, error) {
+	a.RunJob = func(ctx context.Context, job JobRequest) (string, error) {
+		goal := job.Goal
 		started <- goal
 		select {
 		case said := <-finish:

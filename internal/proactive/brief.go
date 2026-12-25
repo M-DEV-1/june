@@ -3,6 +3,7 @@ package proactive
 import (
 	"context"
 	"fmt"
+	"june/internal/util"
 	"log/slog"
 	"slices"
 	"strings"
@@ -83,7 +84,8 @@ func (s *Scheduler) deliverBrief(ctx context.Context, now time.Time, day string)
 
 	b.WriteString("\n--- Open action items ---\n")
 	for _, a := range owed {
-		fmt.Fprintf(&b, "[%s] %s — %s (from %s, raised %s)\n", a.Priority, a.Owner, a.Text, a.Source, a.Raised.Format(time.DateOnly))
+		item := fmt.Sprintf("[%s] %s — %s (from %s, raised %s)\n", a.Priority, a.Owner, a.Text, a.Source, a.Raised.Format(time.DateOnly))
+		b.WriteString(util.Quote(item))
 	}
 
 	b.WriteString("\n--- Meeting minutes from the last few days ---\n")

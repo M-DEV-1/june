@@ -210,6 +210,13 @@ var brainRequiredTools = map[string]bool{
 // Every path that runs a tool comes through here — the ask loop, the sub-task loop, the computer-use job and the live voice session — which is why the record is written at this one point rather than at each of them. Before this the live session recorded nothing at all, so the tools it used most were invisible to anything reading the store.
 func (a *Agent) executeTool(ctx context.Context, name string, args map[string]any) string {
 	start := time.Now()
+	// Any other tool call means the owner or the model has moved on from a walk's wait.
+	if !inJob(ctx) {
+		a.stopWalk()
+	}
+	if tab := a.webTab(ctx); tab != nil && name == "open_app" && ownerNamed(tab, args) {
+		a.leaveWeb(ctx, tab)
+	}
 	var result string
 	if busy := a.screenBusy(ctx, name); busy != "" {
 		result = toolError(busy)
@@ -219,6 +226,9 @@ func (a *Agent) executeTool(ctx context.Context, name string, args map[string]an
 	outcome := toolOutcome(result)
 	if outcome == OutcomeOK {
 		a.holdScreen(ctx, name)
+	}
+	if brainRequiredTools[name] {
+		a.notePrivate(ctx, memorySource)
 	}
 	if rec := recorderFrom(ctx); rec != nil {
 		rec(ToolRecord{
@@ -246,6 +256,11 @@ func (a *Agent) runTool(ctx context.Context, name string, args map[string]any) s
 	commits, _ := args["commits"].(string)
 	if actingTools[name] && strings.TrimSpace(commits) == "" {
 		return toolError(`nothing was done: call ` + name + ` again with commits set. ` + commitsDescription)
+	}
+	if tab := a.webTab(ctx); tab != nil {
+		if result, handled := a.runWeb(ctx, tab, name, args); handled {
+			return result
+		}
 	}
 	switch name {
 	case "read_file":
@@ -349,6 +364,9 @@ func (a *Agent) runTool(ctx context.Context, name string, args map[string]any) s
 		note := ""
 		if hadRemembered {
 			note = targetMismatchNote(questionFrom(ctx), &remembered, it.Label)
+		}
+		if waitingCall(name, args) && a.Hold != nil && !inJob(ctx) {
+			return a.awaitPress(ctx, it, label) + note
 		}
 		return fmt.Sprintf("ringed [%d] %s %q", it.N, it.Role, it.Label) + note
 
@@ -495,7 +513,7 @@ func (a *Agent) runTool(ctx context.Context, name string, args map[string]any) s
 			return errText
 		}
 		focused, known, window := target.field, target.known, target.window
-		if !known && !blindConsent(questionFrom(ctx)) && !goAllowed(ctx) {
+		if !known && !goAhead(questionFrom(ctx), "") && !goAllowed(ctx) {
 			// press_key is named because it is the only way in that the model itself can take. The other two ways past this line — the phrase in the question and the go field on the request — are both the user's, and a model that has hit this mid-task cannot reach either. On 2026-09-20 a GNOME Clocks run was refused here twice, told to ask for something it could not ask for, and found press_key on its own eighty seconds later.
 			return fmt.Sprintf("Stopped before typing: the keyboard is held by %s %q in %q, which is no place to type. Click the field first. If this window draws its own fields and publishes none of them, send the characters one at a time with press_key instead.", focused.Role, focused.Label, window)
 		}
@@ -788,18 +806,18 @@ func (a *Agent) runTool(ctx context.Context, name string, args map[string]any) s
 		return result
 
 	case "do":
-		goal, _ := args["goal"].(string)
-		goal = strings.TrimSpace(goal)
-		if goal == "" {
+		arg := func(name string) string { s, _ := args[name].(string); return strings.TrimSpace(s) }
+		job := JobRequest{Goal: arg("goal"), Window: arg("window"), ID: arg("id"), Answer: arg("answer")}
+		if job.Goal == "" && (job.ID == "" || job.Answer == "") {
 			return toolError("do needs the whole job in one goal, in the user's own words")
 		}
 		if a.RunJob == nil {
 			return toolError("this session cannot start a job, so work the screen a step at a time instead")
 		}
-		slog.Info("do: handing a chain of work to the job runner", "goal", goal)
-		said, err := a.RunJob(ctx, goal)
+		slog.Info("do: handing a chain of work to the job runner", "goal", job.Goal, "answers", job.ID)
+		said, err := a.RunJob(ctx, job)
 		if err != nil {
-			slog.Warn("do: the job runner would not take it", "goal", goal, "error", err)
+			slog.Warn("do: the job runner would not take it", "goal", job.Goal, "error", err)
 			return toolError(fmt.Sprintf("that job did not start: %v", err))
 		}
 		return said

@@ -115,7 +115,7 @@ func markNoKey(w http.ResponseWriter) {
 var errNoVoiceKey = errors.New("no Gemini API key")
 
 // NewVoice builds the daemon's voice session. Input: the server whose hub the session broadcasts on and whose live activity buffer the handshake reads, the store the agent uses as its memory and the session files each turn's token count in, the Gemini API key, and the way a spoken chain of work reaches the job runner — ActJobs.Spoken in the daemon, nil for a session that cannot start one, which makes the do tool say so. Output: the session, idle; register its Start, Stop and Status methods on the mux (see cmd/daemon.go for the route names).
-func NewVoice(s *Server, store *db.Store, apiKey string, runJob func(context.Context, string) (string, error)) *VoiceSession {
+func NewVoice(s *Server, store *db.Store, apiKey string, runJob func(context.Context, agent.JobRequest) (string, error)) *VoiceSession {
 	v := &VoiceSession{hub: s.hub, store: store, state: "idle", touch: s.use.touch}
 	v.open = func() (audio.Microphone, audio.Speaker, voiceRunner, error) {
 		// Checked before either device is touched, so a machine with no key never has its microphone opened for a session that cannot connect.
@@ -137,7 +137,7 @@ func NewVoice(s *Server, store *db.Store, apiKey string, runJob func(context.Con
 }
 
 // newVoiceAgent builds the live agent one voice session drives. Input: the server the session broadcasts on, the session's microphone and speaker, the store the agent uses as its memory, and the Gemini API key. Output: the agent, configured with the live model and the user's chosen voice and wired to the screen. Extracted from NewVoice so the wiring is testable without opening the user's real microphone.
-func newVoiceAgent(s *Server, mic audio.Microphone, speaker audio.Speaker, store *db.Store, apiKey string, runJob func(context.Context, string) (string, error)) *agent.Agent {
+func newVoiceAgent(s *Server, mic audio.Microphone, speaker audio.Speaker, store *db.Store, apiKey string, runJob func(context.Context, agent.JobRequest) (string, error)) *agent.Agent {
 	a := agent.NewAgent(mic, speaker, store, nil, apiKey)
 	a.SetModel(config.VoiceModel())
 	a.SetVoice(config.LoadConfig().Voice)
@@ -150,6 +150,7 @@ func newVoiceAgent(s *Server, mic audio.Microphone, speaker audio.Speaker, store
 	a.CodeJobs = s.CodeJobs
 	// point_at rings through the same overlay path POST /overlay uses, so the extension has one thing to listen to whether the ring came from a typed ask or from speech. A spoken ring belongs to no /ask, so it is stamped with the non-ask id rather than with an id that names a question the user never typed.
 	a.Point = func(x, y, w, h int, label string) error { return s.Ring(overlayNoAsk, x, y, w, h, label) }
+	a.Hold = func(x, y, w, h int, label string) error { return s.Hold(overlayNoAsk, x, y, w, h, label) }
 	// draw goes through the same overlay path as point_at and show_marks. Server.Draw stamps it with whichever ask is running, which for a spoken session is none, so it lands under the same non-ask id the other two use.
 	a.Draw = s.Draw
 	// A keyboard and a pointer, through the same desktop portal the typed ask has always had. Without one press_key, click_at and scroll_at refused every call with "this session cannot reach the keyboard or the pointer", so a spoken request to scroll down a page ended with June asking the user to scroll it themselves — which is what happened on 2026-09-07 against a blog the user asked it to read. The portal asks for consent once and remembers it, so this does not put a dialog in front of the user on every session.

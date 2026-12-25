@@ -15,6 +15,7 @@ import (
 	"sync/atomic"
 	"time"
 
+	"june/internal/actjob"
 	"june/internal/db"
 	"june/internal/memory"
 	"june/internal/util"
@@ -66,6 +67,9 @@ type Item struct {
 	Branch   string    `json:"branch"`
 	PR       string    `json:"pr"`
 	LastAt   time.Time `json:"last_at"`
+
+	// pull is the state of the pull request, as gh names it.
+	pull string
 }
 
 // Headline is the count in each state and the newest question from one of June's own jobs. Questions in Claude sessions are only counted, because the user reads those in the session itself.
@@ -77,10 +81,16 @@ type Headline struct {
 	Ask        *Item `json:"ask"`
 }
 
-// List is the headline and every item, newest first.
+// String says the counts in words, for people and for the brain.
+func (h Headline) String() string {
+	return fmt.Sprintf("%d need you, %d in progress, %d done, %d not started", h.NeedsYou, h.InProgress, h.Done, h.NotStarted)
+}
+
+// List is the headline, every item, newest first, and what June says about them, or nil when she has not written it.
 type List struct {
 	Headline Headline `json:"headline"`
 	Items    []Item   `json:"items"`
+	Page     *Page    `json:"page"`
 }
 
 type pull struct {
@@ -102,18 +112,31 @@ type Service struct {
 	// Listening reports whether a window is reading events.
 	Listening func() bool
 
+	// Waiting returns the computer-use jobs that have a question for the user.
+	Waiting func() []actjob.Job
+
+	// Brain answers one prompt with the model that writes the page. Without it there is no page.
+	Brain func(ctx context.Context, prompt string) (string, error)
+
 	store    *db.Store
 	projects string
 	path     string
 	gh       string
 
-	scanning, asking, publishing sync.Mutex
+	scanning, asking, publishing, writing sync.Mutex
 
 	// ready is set once the first scan has finished.
 	ready atomic.Bool
 
 	mu    sync.Mutex
 	cache cache
+
+	// page is the last one written, written the facts behind it, and seen the facts behind the last one the owner was given. All three are held under mu.
+	page          *Page
+	written, seen map[string]fact
+
+	// tried is when a page was last asked for, held under writing.
+	tried time.Time
 
 	last      string
 	lastAsks  int
@@ -143,6 +166,9 @@ func (s *Service) Run(ctx context.Context) {
 	<-done
 	s.publish(ctx)
 	s.ready.Store(true)
+	if s.Listening != nil && s.Listening() {
+		go s.write(ctx)
+	}
 	tick := time.NewTicker(watchEvery)
 	defer tick.Stop()
 	for {
@@ -263,6 +289,9 @@ func (s *Service) publish(ctx context.Context) {
 	if err != nil {
 		return
 	}
+	if s.Listening != nil && s.Listening() && s.newNeed(list.Items) {
+		go s.write(context.WithoutCancel(ctx))
+	}
 	b, _ := json.Marshal(list.Headline)
 	jobs, err := s.store.JobsByBrain(ctx, codeCLIs...)
 	if err != nil {
@@ -289,6 +318,7 @@ func (s *Service) publish(ctx context.Context) {
 func (s *Service) List(ctx context.Context, days int) (List, error) {
 	list, err := s.build(ctx, days)
 	if err == nil {
+		list.Page = s.served(ctx, list.Items)
 		go s.checkPRs(context.WithoutCancel(ctx), days)
 	}
 	return list, err
@@ -334,7 +364,7 @@ func cutoff(now time.Time, days int) time.Time { return now.Add(-time.Duration(d
 
 // sessionItem applies the state rules to one session, and reports false when it is not listed.
 func sessionItem(f session, pr pull, now time.Time) (Item, bool) {
-	it := Item{Title: f.title(), Source: "claude", Dir: f.Dir, Branch: f.Branch, PR: f.PR, Link: f.PR, LastAt: f.Last}
+	it := Item{Title: f.title(), Source: "claude", Dir: f.Dir, Branch: f.Branch, PR: f.PR, Link: f.PR, LastAt: f.Last, pull: pr.State}
 	switch {
 	case !f.Human || f.headless():
 		return it, false
@@ -395,6 +425,12 @@ func (s *Service) build(ctx context.Context, days int) (List, error) {
 			continue
 		}
 		items = append(items, it)
+	}
+
+	if s.Waiting != nil {
+		for _, j := range s.Waiting() {
+			items = append(items, Item{ID: "job:" + j.ID, State: NeedsYou, Title: j.Goal, Question: j.Question, Asks: true, Source: "job", LastAt: j.StartedAt})
+		}
 	}
 
 	tasks, err := s.store.UserTasks(ctx)

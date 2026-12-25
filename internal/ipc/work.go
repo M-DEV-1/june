@@ -3,7 +3,6 @@ package ipc
 import (
 	"context"
 	"encoding/json"
-	"fmt"
 	"net/http"
 	"strconv"
 
@@ -59,5 +58,5 @@ func (s *Server) WorkChanged(h work.Headline, ping bool) {
 	if err != nil {
 		return
 	}
-	s.Publish(Event{Type: "work", Text: fmt.Sprintf("%d need you, %d in progress, %d done, %d not started", h.NeedsYou, h.InProgress, h.Done, h.NotStarted), Detail: string(detail)})
+	s.Publish(Event{Type: "work", Text: h.String(), Detail: string(detail)})
 }

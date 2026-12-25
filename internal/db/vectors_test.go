@@ -21,6 +21,11 @@ func nearVector(rng *rand.Rand, centre []float32, noise float64) []float32 {
 	return out
 }
 
+// addVector stores one entry.
+func addVector(index *VectorIndex, id, content string, vec []float32, meta map[string]string) error {
+	return index.AddBatch(context.Background(), []string{id}, []string{content}, [][]float32{vec}, []map[string]string{meta})
+}
+
 // newVectorIndex opens the index over store, failing the test if it cannot.
 func newVectorIndex(t *testing.T, store *Store, dim int) *VectorIndex {
 	t.Helper()
@@ -47,7 +52,7 @@ func TestVectorIndex_MatchesAnExactFloatSearch(t *testing.T) {
 	add := func(i int) {
 		id := fmt.Sprintf("episode:%d", i)
 		exact[id] = nearVector(rng, centres[rng.Intn(len(centres))], 0.8)
-		if err := index.Add(ctx, id, "text of "+id, exact[id], map[string]string{"domain": "work", "created_at": "2026-01-02 03:04:05"}); err != nil {
+		if err := addVector(index, id, "text of "+id, exact[id], map[string]string{"domain": "work", "created_at": "2026-01-02 03:04:05"}); err != nil {
 			t.Fatalf("Add: %v", err)
 		}
 	}
@@ -84,8 +89,8 @@ func TestVectorIndex_MatchesAnExactFloatSearch(t *testing.T) {
 	check(index)
 	for i := 0; i < entries; i += 3 {
 		id := fmt.Sprintf("episode:%d", i)
-		if err := index.Delete(ctx, id); err != nil {
-			t.Fatalf("Delete: %v", err)
+		if _, err := store.db.Exec(`DELETE FROM memory_vectors WHERE id = ?`, id); err != nil {
+			t.Fatalf("delete: %v", err)
 		}
 		delete(exact, id)
 	}
@@ -94,49 +99,6 @@ func TestVectorIndex_MatchesAnExactFloatSearch(t *testing.T) {
 	}
 	check(index)
 	check(newVectorIndex(t, store, dim))
-}
-
-// countingEmbedder returns a different vector for every call and counts the calls.
-type countingEmbedder struct{ calls int }
-
-func (c *countingEmbedder) Embed(ctx context.Context, task, text string) ([]float32, error) {
-	c.calls++
-	return []float32{1, float32(c.calls), 0}, nil
-}
-
-// A sweep embeds the newest captures first and stops at its budget, and once everything has a vector another sweep embeds and removes nothing.
-func TestReconcileVectors_SettlesOnAnUnchangedStore(t *testing.T) {
-	ctx := context.Background()
-	store := newStore(t)
-	const captures = 30
-	for i := range captures {
-		if _, err := store.LogEpisode(ctx, "Code", fmt.Sprintf("file%d.go", i), fmt.Sprintf("editing the parser for the %dth time", i)); err != nil {
-			t.Fatalf("LogEpisode: %v", err)
-		}
-	}
-	emb := &countingEmbedder{}
-	index := newVectorIndex(t, store, 3)
-	store.SetEmbedder(emb)
-	store.SetEmbedsAreFree(true)
-	store.SetVectorIndex(index)
-
-	if _, err := store.ReconcileVectors(ctx, 10); err != nil {
-		t.Fatalf("ReconcileVectors: %v", err)
-	}
-	if ids := index.IDs(); len(ids) != 10 || !slices.Contains(ids, fmt.Sprintf("episode:%d", captures)) || slices.Contains(ids, "episode:1") {
-		t.Fatalf("the first sweep indexed %v, want the 10 newest captures", ids)
-	}
-	if _, err := store.ReconcileVectors(ctx, 1000); err != nil {
-		t.Fatalf("ReconcileVectors: %v", err)
-	}
-	embedded := emb.calls
-	report, err := store.ReconcileVectors(ctx, 1000)
-	if err != nil {
-		t.Fatalf("ReconcileVectors: %v", err)
-	}
-	if embedded != captures || emb.calls != embedded || report != (ReconcileReport{}) {
-		t.Fatalf("after %d embeds for %d captures, one more sweep made %d and reported %+v", embedded, captures, emb.calls-embedded, report)
-	}
 }
 
 // A process killed mid-write leaves its write-ahead log behind with the last write cut short. The store must open and find every entry written before that one.
@@ -150,7 +112,7 @@ func TestVectorIndex_SurvivesAnAbruptClose(t *testing.T) {
 	t.Cleanup(func() { store.Close() })
 	index := newVectorIndex(t, store, 3)
 	for i := range 20 {
-		if err := index.Add(ctx, fmt.Sprintf("note:%d", i), "text", []float32{1, float32(i), 0}, nil); err != nil {
+		if err := addVector(index, fmt.Sprintf("note:%d", i), "text", []float32{1, float32(i), 0}, nil); err != nil {
 			t.Fatalf("Add: %v", err)
 		}
 	}
@@ -192,7 +154,7 @@ func TestVectorIndex_SearchesInsideATimeRange(t *testing.T) {
 		// Later days sit closer to the query, so the range asked for below is never among the nearest overall.
 		vec := nearVector(rng, query, 1/float64(day+1))
 		created := start.AddDate(0, 0, day).Format("2006-01-02 15:04:05")
-		if err := index.Add(ctx, fmt.Sprintf("episode:%d", day), "text", vec, map[string]string{"created_at": created}); err != nil {
+		if err := addVector(index, fmt.Sprintf("episode:%d", day), "text", vec, map[string]string{"created_at": created}); err != nil {
 			t.Fatalf("Add: %v", err)
 		}
 	}

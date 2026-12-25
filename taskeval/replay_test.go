@@ -31,6 +31,7 @@ var changing = []struct {
 }{
 	{regexp.MustCompile(`\d{4}-\d\d-\d\d[T ]\d\d:\d\d(:\d\d(\.\d+)?)?(Z|[+-]\d\d:?\d\d)?`), "<time>"},
 	{regexp.MustCompile(`(Mon|Tue|Wed|Thu|Fri|Sat|Sun)[a-z]*,? (\d{1,2} [A-Z][a-z]+ \d{4}|[A-Z][a-z]{2} \d{1,2}),? \d\d:\d\d( ([A-Z]{2,5}\b|[+-]\d{2,4}))?`), "<time>"},
+	{regexp.MustCompile(`\(as of \d{1,2} [A-Z][a-z]{2} \d{4}\)`), "(as of <date>)"},
 	{regexp.MustCompile(`\b\d+[smhdw] ago\b`), "<age> ago"},
 	{regexp.MustCompile(`(127\.0\.0\.1|localhost):\d+`), "$1:<port>"},
 	{regexp.MustCompile(regexp.QuoteMeta(os.TempDir()) + `/[^\s"')]*`), "<tmp>"},

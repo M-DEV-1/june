@@ -38,8 +38,6 @@ type Store struct {
 	vectorIndex vectorIndex
 	// vectorSweep lets one ReconcileVectors run at a time, so two sweeps never embed the same rows.
 	vectorSweep sync.Mutex
-	// embedsAreFree is set by SetEmbedsAreFree when the embedder is the local engine rather than a metered API. See reconcileBackfillCandidates.
-	embedsAreFree bool
 	// vectorSimilarityFloor overrides minVectorSimilarity for embedders whose cosine scale differs from Gemini's. Zero means use the default. See SetVectorSimilarityFloor.
 	vectorSimilarityFloor float32
 	// actRunSimilarityFloor overrides DefaultActRunSimilarity, the cosine a past screen run's question must reach to be offered as reference. Zero means use the default. See SetActRunSimilarityFloor.

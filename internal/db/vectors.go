@@ -3,9 +3,7 @@ package db
 import (
 	"context"
 	"database/sql"
-	"errors"
 	"fmt"
-	"log/slog"
 	"math"
 	"slices"
 	"sort"
@@ -30,7 +28,7 @@ type VectorIndex struct {
 
 // NewVectorIndex returns the index over s's memory_vectors for an embedder producing dim numbers per vector. Vectors of another width came from another model and cannot be compared, so they are deleted here for ReconcileVectors to embed again.
 func NewVectorIndex(ctx context.Context, s *Store, dim int) (*VectorIndex, error) {
-	// Add refuses any other width, so one row speaks for the whole table.
+	// AddBatch refuses any other width, so one row speaks for the whole table.
 	if _, err := s.db.ExecContext(ctx, `DELETE FROM memory_vectors WHERE (SELECT length(vec) FROM memory_vectors LIMIT 1) <> ?`, dim); err != nil {
 		return nil, fmt.Errorf("clear vectors of another width: %w", err)
 	}
@@ -120,12 +118,7 @@ func (v *VectorIndex) load(ctx context.Context) error {
 	return nil
 }
 
-// Add stores one entry, replacing any entry with the same id.
-func (v *VectorIndex) Add(ctx context.Context, id, content string, embedding []float32, metadata map[string]string) error {
-	return v.AddBatch(ctx, []string{id}, []string{content}, [][]float32{embedding}, []map[string]string{metadata})
-}
-
-// AddBatch stores several entries in one transaction: all of them, or none when it returns an error. Of the metadata only domain and created_at are kept, which is all a search reads.
+// AddBatch stores entries in one transaction, each replacing any with the same id: all of them, or none when it returns an error. Of the metadata only domain and created_at are kept, which is all a search reads.
 func (v *VectorIndex) AddBatch(ctx context.Context, ids, contents []string, embeddings [][]float32, metadatas []map[string]string) error {
 	v.mu.Lock()
 	defer v.mu.Unlock()
@@ -163,49 +156,17 @@ func (v *VectorIndex) AddBatch(ctx context.Context, ids, contents []string, embe
 	return nil
 }
 
-// Delete removes one entry, and does nothing when there is none with that id.
-func (v *VectorIndex) Delete(ctx context.Context, id string) error {
-	v.mu.Lock()
-	defer v.mu.Unlock()
-	var num int64
-	err := v.db.QueryRowContext(ctx, `DELETE FROM memory_vectors WHERE id = ? RETURNING num`, id).Scan(&num)
-	if errors.Is(err, sql.ErrNoRows) {
-		return nil
+// drop removes one entry from the block, once its row has gone from the table. Caller must hold mu.
+func (v *VectorIndex) drop(num int64) {
+	at := slices.Index(v.nums, num)
+	if at < 0 {
+		return
 	}
-	if err != nil {
-		return fmt.Errorf("delete vector %s: %w", id, err)
-	}
-	if at := slices.Index(v.nums, num); at >= 0 {
-		// The last vector moves into the gap, so a delete never shifts the whole block.
-		last := len(v.nums) - 1
-		v.nums[at], v.norms[at], v.times[at] = v.nums[last], v.norms[last], v.times[last]
-		copy(v.block[at*v.dim:], v.block[last*v.dim:])
-		v.nums, v.norms, v.times, v.block = v.nums[:last], v.norms[:last], v.times[:last], v.block[:last*v.dim]
-	}
-	return nil
-}
-
-// IDs returns the id of every entry, read from the table so that a sweep does not load the vectors.
-func (v *VectorIndex) IDs() []string {
-	rows, err := v.db.Query(`SELECT id FROM memory_vectors`)
-	if err != nil {
-		slog.Error("list vector ids failed", "error", err)
-		return nil
-	}
-	defer rows.Close()
-	var ids []string
-	for rows.Next() {
-		var id string
-		if err := rows.Scan(&id); err != nil {
-			slog.Error("read vector id failed", "error", err)
-			return ids
-		}
-		ids = append(ids, id)
-	}
-	if err := rows.Err(); err != nil {
-		slog.Error("list vector ids failed", "error", err)
-	}
-	return ids
+	// The last vector moves into the gap, so a drop never shifts the whole block.
+	last := len(v.nums) - 1
+	v.nums[at], v.norms[at], v.times[at] = v.nums[last], v.norms[last], v.times[last]
+	copy(v.block[at*v.dim:], v.block[last*v.dim:])
+	v.nums, v.norms, v.times, v.block = v.nums[:last], v.norms[:last], v.times[:last], v.block[:last*v.dim]
 }
 
 // inWindow reports whether an entry created at t falls inside a search's range, where a zero since or until leaves that side open.
@@ -223,6 +184,11 @@ func (v *VectorIndex) Search(ctx context.Context, query []float32, n int, since,
 	}
 	v.mu.Lock()
 	defer v.mu.Unlock()
+	return v.search(ctx, query, n, since, until)
+}
+
+// search is Search with mu held.
+func (v *VectorIndex) search(ctx context.Context, query []float32, n int, since, until time.Time) ([]Result, error) {
 	if err := v.load(ctx); err != nil {
 		return nil, err
 	}
@@ -277,5 +243,20 @@ func (v *VectorIndex) Search(ctx context.Context, query []float32, n int, since,
 		r.Metadata = map[string]string{"domain": domain, "created_at": createdAt}
 		out[at] = r
 	}
-	return out, rows.Err()
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	// A nearest entry with no row was deleted by a write, so it is dropped and the search runs again.
+	found := true
+	for i, num := range nearest {
+		if out[i].ID == "" {
+			v.drop(num)
+			found = false
+		}
+	}
+	if !found {
+		rows.Close()
+		return v.search(ctx, query, n, since, until)
+	}
+	return out, nil
 }

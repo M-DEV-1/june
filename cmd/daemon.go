@@ -17,6 +17,7 @@ import (
 	"june/internal/actjob"
 	"june/internal/agent"
 	"june/internal/brain"
+	"june/internal/browser"
 	"june/internal/codejob"
 	"june/internal/components"
 	"june/internal/config"
@@ -267,9 +268,6 @@ func startDaemonServices(ctx context.Context, listener net.Listener) (stop func(
 	}
 	compiler := memory.NewCompiler(compilerLLM, store)
 
-	// embedsFree says the embedder is the local llama-server rather than a metered API. Declared out here because it is set inside the block below and read by the reconciliation sweeps further down, which size their budget by it.
-	embedsFree := false
-
 	// The embedding engine is the local llama-server child process, and only that: there is no API-backed embedder any more. It stays nil when no local embedder is configured, which is what the shutdown path and the /embed IPC handler key off, and means no semantic half at all — HybridSearch already falls back to lexical-only when Store has no embedder/vector index set.
 	embedEngine := embed.NewEngine(appConfig.Embed)
 	if embedEngine == nil {
@@ -289,27 +287,12 @@ func startDaemonServices(ctx context.Context, listener net.Listener) (stop func(
 			slog.Warn("failed to init vector index, hybrid search degrades to lexical-only", "error", err)
 		} else {
 			store.SetEmbedder(&embedderAdapter{inner: embedEngine})
-			// The local engine costs CPU rather than API calls, which is what lets reconciliation backfill episodes of any age instead of only the last ten days.
-			store.SetEmbedsAreFree(true)
-			embedsFree = true
 			store.SetVectorSimilarityFloor(float32(appConfig.Embed.Floor()))
 			// The floor the act run reference block scores past screen questions against, on the same embedder's scale as the one above.
 			store.SetActRunSimilarityFloor(appConfig.Embed.ActRunFloor())
 			store.SetVectorIndex(index)
 
-			// Startup sweep: heals a store carried over from before targeted vector deletes existed (orphaned notes/summaries/thinned episodes) and backfills anything wired in later that never got a vector. Async — a sweep of a large dirty store can spend real time on embeds and must not delay the rest of startup.
-			// A sweep that used its whole budget is followed by another, so a store with no vectors yet is indexed in one start.
-			go func() {
-				for full := true; full; {
-					report, err := store.ReconcileVectors(ctx, localReconcileEmbedCap)
-					if err != nil {
-						slog.Error("startup vector reconciliation failed", "error", err)
-						return
-					}
-					slog.Info("startup vector reconciliation complete", "deleted", report.Deleted, "backfilled", report.Backfilled)
-					full = report.Backfilled >= localReconcileEmbedCap
-				}
-			}()
+			go everyAfter(ctx, 0, vectorSweepEvery, "vector-sweep", func() { sweepVectors(ctx, store, embedEngine) })
 		}
 	}
 
@@ -369,18 +352,14 @@ func startDaemonServices(ctx context.Context, listener net.Listener) (stop func(
 
 		// consolidate the notes table every 6 h: merge near-duplicates and drop transient task detail that leaked in as "facts."
 		noteCompactor := db.NewNoteCompactor(summarizer, store)
-		// Metered: Compact calls the model whenever there are at least twenty fact notes, which on a real store is always, so every restart bought one call and a full ReconcileVectors sweep behind it.
+		// Metered: Compact calls the model whenever there are at least twenty fact notes, which on a real store is always, so every restart bought one call.
 		go everyMetered(ctx, store, 6*time.Hour, "note-consolidation", func() {
 			if err := noteCompactor.Compact(ctx); err != nil {
 				slog.Error("note consolidation failed", "error", err)
 			} else {
 				slog.Info("note consolidation complete")
-				// ReplaceAllNotes (inside Compact) renumbers every note with no vector for the new rows — this sweep backfills them and cleans up anything else that's drifted.
-				if report, err := store.ReconcileVectors(ctx, reconcileCap(embedsFree)); err != nil {
-					slog.Error("post-consolidation vector reconciliation failed", "error", err)
-				} else {
-					slog.Info("post-consolidation vector reconciliation complete", "deleted", report.Deleted, "backfilled", report.Backfilled)
-				}
+				// The new facts have no vectors until a sweep.
+				sweepVectors(ctx, store, embedEngine)
 			}
 		})
 
@@ -468,6 +447,7 @@ func startDaemonServices(ctx context.Context, listener net.Listener) (stop func(
 	// These duties are unattended, so they run on the background model like every other one: config.TextModel's free tier allows 20 requests a day against DefaultBackgroundModel's 500, and dreaming alone ticks every five minutes all night. No Job* name exists for the proactive duties yet, and BackgroundModel degrades a name it does not know to DefaultBackgroundModel, which is the model wanted here — naming it "proactive" means a later entry in background_models pins it without another change here.
 	// askAgent answers /ask questions the same way the CLI's text-eval path does: no mic/speaker (text only), the daemon's own store as the ContextReader, no compiler (buffer context isn't needed here).
 	askAgent := agent.NewAgent(nil, nil, store, nil, apiKey)
+	askAgent.Browser = browser.New(filepath.Join(config.DataDir(), "browser"))
 	// The window's asks and the live voice session spend the interactive share of the same daily Gemini count the nightly jobs are held to, so the reserve is real.
 	askAgent.SetRequestGate(&geminiRequestGate{state: geminiQuota, opts: geminiQuotaOpts, forAsks: true})
 	// meteredJobBrain builds the brain one unattended duty answers through: the router's providers in order, cfg's own provider first, each on the background model config.BackgroundBrainConfig picks for job and metered against the shared Gemini quota. Codex answers through the ask agent's own ChatGPT login, which is the only way it can answer a prompt. Input: the duty's brain config and its background-model job name. Output: the routed, tallied brain.
@@ -655,9 +635,10 @@ func startDaemonServices(ctx context.Context, listener net.Listener) (stop func(
 	if err != nil {
 		slog.Error("failed to generate IPC auth token, daemon IPC will be unreachable", "error", err)
 	}
-	// Every authenticated request comes from a live client such as the desktop window, so the auth wrapper doubles as the presence signal that pins the embedding server in memory and warms it. The daemon has no other notion of a client session, and adding one just for this would be more machinery than a timestamp.
-	auth := func(h http.HandlerFunc) http.HandlerFunc {
-		return requireIPCToken(ipcToken, func(w http.ResponseWriter, r *http.Request) {
+	auth := func(h http.HandlerFunc) http.HandlerFunc { return requireIPCToken(ipcToken, h) }
+	// authAsking is auth for the requests that come with or just before a question, which start the embedding server early and keep it for a while. The window's own reads must not, or the server would never stop.
+	authAsking := func(h http.HandlerFunc) http.HandlerFunc {
+		return auth(func(w http.ResponseWriter, r *http.Request) {
 			if embedEngine != nil {
 				embedEngine.MarkClientPresence(ctx)
 			}
@@ -726,6 +707,9 @@ func startDaemonServices(ctx context.Context, listener net.Listener) (stop func(
 	// point_at rings through the same overlay path POST /overlay uses, so the extension has one thing to listen to. One agent answers every ask, so the ring itself says nothing about which question drew it; the server names the ask running at that moment (see ipc.Server.DrawingAsk) and the overlay event goes out under that id, so a client watching /events can tie the ring to the question.
 	askAgent.Point = func(x, y, w, h int, label string) error {
 		return ipcServer.Ring(ipcServer.DrawingAsk(), x, y, w, h, label)
+	}
+	askAgent.Hold = func(x, y, w, h int, label string) error {
+		return ipcServer.Hold(ipcServer.DrawingAsk(), x, y, w, h, label)
 	}
 	askAgent.Draw = ipcServer.Draw
 	// A press through the real pointer is shown first as the overlay's pointer flying to the same point, under the same ask id as a ring would be.
@@ -805,18 +789,29 @@ func startDaemonServices(ctx context.Context, listener net.Listener) (stop func(
 	}
 	// askAgent is the job runner's executor, and it also carries the past-run reference block a job plans against: the runner picks that up by asserting actjob.Referencer off the executor it was given, so nothing here passes it explicitly. Asserted at compile time because a silent failure of that assertion looks exactly like a job with no history to plan against, which is what it did before 2026-09-12.
 	var _ actjob.Referencer = askAgent
-	actRunner := actjob.New(store, askAgent, actModels, "default", busy.trackJobs(ipc.ActEmitter(ipcServer)))
-	// Every tool call a job makes is filed with the ask's and the voice session's, under path "act" and the job's id as its turn.
-	actRunner.UseJobContext(func(ctx context.Context, id string) context.Context {
-		return agent.WithTurnID(agent.WithToolRecorder(ctx, ipc.JobToolRecorder(store)), id)
-	})
-	actJobs := ipc.NewActJobs(actRunner)
 	// The work list reads the Claude CLI's session files; its first scan runs in the background.
 	claudeDir := os.Getenv("CLAUDE_CONFIG_DIR")
 	if home, err := os.UserHomeDir(); err == nil && claudeDir == "" {
 		claudeDir = filepath.Join(home, ".claude")
 	}
 	workList := work.New(store, filepath.Join(claudeDir, "projects"), config.DataDir())
+	jobEvents := busy.trackJobs(ipc.ActEmitter(ipcServer))
+	actRunner := actjob.New(store, askAgent, actModels, "default", func(ev actjob.Event) {
+		jobEvents(ev)
+		// The work list shows a job only while it waits for the owner, so these are the events that change it.
+		if ev.Kind == "question" || ev.Kind == "answered" || ev.Kind == "done" {
+			go workList.Refresh(ctx)
+		}
+	})
+	workList.Waiting = actRunner.Waiting
+	workList.Brain = func(ctx context.Context, prompt string) (string, error) {
+		return mainBrain(ctx, agent.RedactBlock(prompt))
+	}
+	// Every tool call a job makes is filed with the ask's and the voice session's, under path "act" and the job's id as its turn.
+	actRunner.UseJobContext(func(ctx context.Context, id string) context.Context {
+		return agent.WithTurnID(agent.WithToolRecorder(ctx, ipc.JobToolRecorder(store)), id)
+	})
+	actJobs := ipc.NewActJobs(actRunner)
 	workList.Changed = ipcServer.WorkChanged
 	workList.Listening = func() bool { return ipcServer.Subscribed(0) }
 	go workList.Run(ctx)
@@ -872,6 +867,7 @@ func startDaemonServices(ctx context.Context, listener net.Listener) (stop func(
 		work:            workList,
 		ctx:             ctx,
 		auth:            auth,
+		authAsking:      authAsking,
 		daemon:          daemon,
 		ipcServer:       ipcServer,
 		actJobs:         actJobs,

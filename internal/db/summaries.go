@@ -8,7 +8,6 @@ import (
 	"go.opentelemetry.io/otel/attribute"
 	"june/internal/memory"
 	"june/internal/obs"
-	"log/slog"
 	"strings"
 	"time"
 )
@@ -381,7 +380,7 @@ func (s *Store) dedupeSummaryContent(ctx context.Context, tx *sql.Tx, digestID i
 
 // ReplaceSummariesWithDigest reparents the given summary nodes under dayID's digest, in a single transaction — the surviving summaries are kept, not deleted, so the day's raw source material survives compaction. The exception is a summary whose content exactly duplicates one already kept (see dedupeSummaryContent below): that node, and its FTS5 and vector-index entries, are deleted, since keeping both would collide on idx_nodes_unique. Every surviving summary's row is left alone, so its existing memory_fts entry is untouched.
 //
-// A day with no digest yet gets one written now, from digest, and the digest insert is what is picked up by the nodes_ai_summary trigger and (see below) embedded. A day that already has a digest — a day compacted before, whether because an earlier call reparented only some of its summaries or because more summaries crossed the age cutoff since — reuses that node and rewrites its content with digest, so the digest the caller just paid a model call for is the one the day ends up with rather than being discarded. The rewrite fires the nodes_au_summary trigger for FTS and is re-embedded below.
+// A day with no digest yet gets one written now, from digest, and the digest insert is what is picked up by the nodes_ai_summary trigger. A day that already has a digest — a day compacted before, whether because an earlier call reparented only some of its summaries or because more summaries crossed the age cutoff since — reuses that node and rewrites its content with digest, so the digest the caller just paid a model call for is the one the day ends up with rather than being discarded. The rewrite fires the nodes_au_summary trigger for FTS and drops the old vector.
 // The digest is dated the day it covers, not the moment compaction ran; see digestCreatedAt.
 // If the digest insert fails the reparenting never happens — summaries are never left orphaned.
 func (s *Store) ReplaceSummariesWithDigest(ctx context.Context, dayID int64, summaryIDs []int64, digest string) error {
@@ -406,8 +405,6 @@ func (s *Store) ReplaceSummariesWithDigest(ctx context.Context, dayID int64, sum
 		return err
 	}
 	createdAt := s.digestCreatedAt(ctx, tx, dayID, summaryIDs)
-	// digestWritten says whether this call put digest's text into the row, which is what decides below whether the text is worth embedding.
-	digestWritten := strings.TrimSpace(digest) != ""
 	switch {
 	case !reused:
 		// insert digest node — triggers nodes_ai_summary which indexes into FTS5
@@ -431,7 +428,7 @@ func (s *Store) ReplaceSummariesWithDigest(ctx context.Context, dayID int64, sum
 			span.RecordError(err)
 			return fmt.Errorf("digest node id: %w", err)
 		}
-	case digestWritten:
+	case strings.TrimSpace(digest) != "":
 		// The day was digested before and is being digested again with more of its summaries. Overwrite the old text rather than dropping the new one on the floor, and move created_at forward to cover the newly included summaries.
 		if createdAt != "" {
 			_, err = tx.ExecContext(ctx,
@@ -480,50 +477,6 @@ func (s *Store) ReplaceSummariesWithDigest(ctx context.Context, dayID int64, sum
 		attribute.Int("db.summaries_replaced", len(summaryIDs)),
 	)
 
-	s.mu.RLock()
-	emb, vidx := s.embedder, s.vectorIndex
-	s.mu.RUnlock()
-
-	// The reparented (surviving) summaries' vectors are left in place — those nodes are reparented, not deleted, so their embeddings still point at live rows. The dropped duplicates are a different story: their nodes are gone (deleted above), so their vector entries would otherwise sit orphaned in the index forever, the same problem DeleteNote and DeleteThread already guard against. Deleted async/best-effort, same non-blocking pattern as those, so a vector-index error here never fails the reparent the caller is waiting on.
-	if vidx != nil {
-		for _, id := range dropIDs {
-			go func(id int64) {
-				delCtx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
-				defer cancel()
-				if err := vidx.Delete(delCtx, fmt.Sprintf("summary:%d", id)); err != nil {
-					slog.Error("async dropped-summary vector delete failed", "summary_id", id, "error", err)
-				}
-			}(id)
-		}
-	}
-
-	// Async, best-effort embedding of the digest text this call wrote, same non-blocking pattern as LogSemanticNode's summary embed goroutine. Without this the digest is FTS-only forever — the whole point of a digest is to still answer "what did I do that day" through the semantic half of HybridSearch. A rewritten digest is re-embedded under the same key, so the vector says what the row now says.
-	if digestWritten && emb != nil && vidx != nil {
-		// The vector's created_at is the day the digest covers, matching the row, so recency ranking does not treat a week-old day as today.
-		stamp := nowStamp()
-		if t, err := time.Parse("2006-01-02 15:04:05", createdAt); err == nil {
-			stamp = t.UTC().Format(time.RFC3339)
-		}
-		go func(id int64, text, stamp string) {
-			embedCtx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
-			defer cancel()
-
-			vec, err := emb.Embed(embedCtx, "RETRIEVAL_DOCUMENT", text)
-			if err != nil {
-				slog.Error("async digest embed failed", "digest_id", id, "error", err)
-				return
-			}
-			meta := map[string]string{
-				"domain":     "", // digest nodes don't carry a domain today
-				"source":     "digest",
-				"kind":       string(memory.KindPeriod),
-				"created_at": stamp,
-			}
-			if err := vidx.Add(embedCtx, fmt.Sprintf("digest:%d", id), text, vec, meta); err != nil {
-				slog.Error("async digest vector index add failed", "digest_id", id, "error", err)
-			}
-		}(digestID, digest, stamp)
-	}
 	return nil
 }
 
@@ -600,31 +553,6 @@ func (s *Store) LogSemanticNode(ctx context.Context, summary memory.TaskSummary)
 		attribute.Bool("db.same_task", summary.SameTask),
 		attribute.String("db.summary_domain", domain),
 	)
-
-	// Async, best-effort embedding of the summary text (same non-blocking pattern as LogEpisode — see its doc comment for why this goroutine owns its own context rather than reusing ctx).
-	// Snapshot under the write lock already held above — do NOT RLock again (sync.RWMutex isn't reentrant; nested RLock while holding Lock deadlocks).
-	emb, vidx := s.embedder, s.vectorIndex
-	if emb != nil && vidx != nil && strings.TrimSpace(summary.Summary) != "" {
-		go func(id int64, text string, domain string) {
-			embedCtx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
-			defer cancel()
-
-			vec, err := emb.Embed(embedCtx, "RETRIEVAL_DOCUMENT", text)
-			if err != nil {
-				slog.Error("async summary embed failed", "node_id", id, "error", err)
-				return
-			}
-			meta := map[string]string{
-				"domain":     domain,
-				"source":     "summary",
-				"kind":       string(memory.KindPeriod),
-				"created_at": nowStamp(),
-			}
-			if err := vidx.Add(embedCtx, fmt.Sprintf("summary:%d", id), text, vec, meta); err != nil {
-				slog.Error("async summary vector index add failed", "node_id", id, "error", err)
-			}
-		}(nodeID, summary.Summary, domain)
-	}
 
 	return nil
 }

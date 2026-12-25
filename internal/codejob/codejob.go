@@ -202,6 +202,14 @@ func (r *Runner) Start(ctx context.Context, goal, dir, cli string) (CodeJob, err
 			return CodeJob{}, err
 		}
 	}
+	// The job cannot read the owner's global git config, so its copy carries the name and email it commits with.
+	for _, key := range []string{"user.name", "user.email"} {
+		if value, err := git(ctx, repo, "config", key); err == nil {
+			if _, err := git(ctx, j.Copy, "config", key, value); err != nil {
+				return CodeJob{}, err
+			}
+		}
+	}
 	r.mu.Lock()
 	r.jobs[id] = j
 	err = r.save(j)

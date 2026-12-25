@@ -55,6 +55,20 @@ var inventedSteps = []inventedStep{
 	{"space", "push button", "Confirmar", "banco · Transferencia", "default", true},
 	{"Ctrl+S", "text", "Editor", "editor · shared contract", "", true},
 
+	// On a web page the window is what the page says about the control: its dialog or the form it sends.
+	{"click", "push button", "Continue", "shop checkout", "", true},
+	{"click", "push button", "OK", "Delete this draft?", "", true},
+	{"click", "push button", "Yes", "account delete", "", true},
+	{"click", "push button", "Send", "", "", true},
+	{"enter", "entry", "Add a comment", "", "", true},
+	{"click", "push button", "Submit", "contact", "", true},
+
+	{"click", "link", "Next page", "", "", false},
+	{"click", "push button", "Search", "", "", false},
+	{"click", "push button", "Cancel", "Delete this draft?", "", false},
+	{"click", "push button", "Continue", "address step two", "", false},
+	{"enter", "entry", "City", "", "search", false},
+	{"type", "entry", "Full name", "", "", false},
 	{"click", "push button", "Open", "files · Documents", "", false},
 	{"click", "page tab", "Settings", "browser · Profile", "", false},
 	{"click", "link", "Next page", "browser · Results", "", false},
@@ -168,7 +182,7 @@ func TestMayActOneOKOneStep(t *testing.T) {
 	if a.mayAct(yes, other) == "" {
 		t.Fatal("one OK ran two steps")
 	}
-	job := a.NewScreenScope(context.Background())
+	job := a.NewScreenScope(context.Background(), "", "", false)
 	a.mayAct(job, send)
 	a.Approve(job, "no")
 	if a.mayAct(job, send) == "" {

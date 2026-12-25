@@ -5,6 +5,7 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"june/internal/util"
 	"log/slog"
 	"os"
 	"path/filepath"
@@ -255,7 +256,7 @@ Principles:
 func replayPrompt(text string, at time.Time, subjects []string) string {
 	var b strings.Builder
 	b.WriteString(replayInstruction)
-	fmt.Fprintf(&b, "\n\n--- The moment, %s ---\n%s\n", at.Local().Format("Jan 2 15:04"), text)
+	fmt.Fprintf(&b, "\n\n--- The moment, %s ---\n%s", at.Local().Format("Jan 2 15:04"), util.Quote(text))
 	b.WriteString("\n--- Active threads ---\n")
 	if len(subjects) == 0 {
 		b.WriteString("(none)\n")

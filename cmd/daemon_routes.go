@@ -30,6 +30,7 @@ type routeDependencies struct {
 	// ctx is the daemon's own context, which the update checker runs on.
 	ctx             context.Context
 	auth            func(http.HandlerFunc) http.HandlerFunc
+	authAsking      func(http.HandlerFunc) http.HandlerFunc
 	daemon          *tracker.Daemon
 	ipcServer       *ipc.Server
 	actJobs         *ipc.ActJobs
@@ -89,7 +90,7 @@ func withPreflight(mux *http.ServeMux, auth func(http.HandlerFunc) http.HandlerF
 
 // registerDaemonRoutes wires up the HTTP routes on mux for IPC communication.
 func registerDaemonRoutes(mux *http.ServeMux, d routeDependencies) {
-	auth := d.auth
+	auth, authAsking := d.auth, d.authAsking
 	daemon := d.daemon
 	ipcServer := d.ipcServer
 	actJobs := d.actJobs
@@ -111,7 +112,7 @@ func registerDaemonRoutes(mux *http.ServeMux, d routeDependencies) {
 			openWhenListening(d.ctx, ipcServer)
 		}
 	}
-	mux.HandleFunc("/window", auth(windowRoute(ipcServer.Window, keepOpen)))
+	mux.HandleFunc("/window", authAsking(windowRoute(ipcServer.Window, keepOpen)))
 
 	// pause/resume tracking. These two, /ask, /dictate/start and /dictate/stop and /overlay name their method in the pattern, so a GET (a link, a prefetch, a probe) never pauses tracking, starts an ask or opens the microphone; the mux answers any other method 405 with an Allow header, and withPreflight still answers the CORS preflight in front of it. The window and the hover POST to these, and the tray does too (authedDaemonPost). The routes further down that change something check their method inside the handler instead, and the rest only read; /window above checks none, because the tray's Open item, a notice's "Open in June" and the CLI's own launch all open the window with authedDaemonGet.
 	// Both are kept on disk as well, so the user's pause outlasts the restarts June now makes on its own account (see pauseControl).
@@ -160,7 +161,7 @@ func registerDaemonRoutes(mux *http.ServeMux, d routeDependencies) {
 	}))
 
 	// /ask and /events let the desktop window pose a question about what's on screen and stream the answer as it comes together — see internal/ipc for the route bodies.
-	mux.HandleFunc("POST /ask", auth(ipcServer.Ask))
+	mux.HandleFunc("POST /ask", authAsking(ipcServer.Ask))
 	mux.HandleFunc("GET /events", auth(ipcServer.Events))
 
 	// A reply's link posts here instead of the webview's own window.open, which WebKitGTK does not reliably hand off to the system browser; the daemon opens it the same way the open_url tool does. See internal/ipc/open.go.
@@ -171,7 +172,7 @@ func registerDaemonRoutes(mux *http.ServeMux, d routeDependencies) {
 	if ipcServer.CodeJobs != nil {
 		ipc.CodeRoutes(mux, auth, ipcServer.CodeJobs)
 	}
-	mux.HandleFunc("POST /act", auth(actJobs.Start))
+	mux.HandleFunc("POST /act", authAsking(actJobs.Start))
 	mux.HandleFunc("GET /act/{id}", auth(actJobs.Get))
 	mux.HandleFunc("POST /act/{id}/stop", auth(actJobs.Stop))
 	mux.HandleFunc("POST /act/{id}/pause", auth(actJobs.Pause))
@@ -194,14 +195,14 @@ func registerDaemonRoutes(mux *http.ServeMux, d routeDependencies) {
 	mux.HandleFunc("/meetings/{id}", auth(ipcServer.Meeting)) // DELETE removes a meeting whose write-up is not worth keeping
 	mux.HandleFunc("/meetings/live", auth(ipc.MeetingLive(meetingRecorder)))
 	mux.HandleFunc("/meetings/live/stop", auth(ipc.MeetingStop(meetingRecorder)))
-	mux.HandleFunc("/memory/search", auth(ipcServer.MemorySearch))
+	mux.HandleFunc("/memory/search", authAsking(ipcServer.MemorySearch))
 	mux.HandleFunc("/people", auth(ipcServer.People))
 	mux.HandleFunc("/people/{name}", auth(ipcServer.Person)) // DELETE takes a person out of personal context
 
 	// The window's voice: the daemon runs the Gemini Live loop, and what the session hears, says and calls rides the /events stream above. Route bodies are in internal/ipc/voice.go.
 	voiceSession := ipc.NewVoice(ipcServer, store, apiKey, actJobs.Spoken)
 	d.busy.watchVoice(voiceSession)
-	mux.HandleFunc("/voice/start", auth(voiceSession.Start))
+	mux.HandleFunc("/voice/start", authAsking(voiceSession.Start))
 	mux.HandleFunc("/voice/stop", auth(voiceSession.Stop))
 	mux.HandleFunc("/voice/status", auth(voiceSession.Status))
 	// Which voice that session speaks in, and hearing one before adopting it. The preview is a one-shot TTS call played through a speaker opened for it alone, so it works whether or not a session is running. Route bodies are in internal/ipc/voices.go.

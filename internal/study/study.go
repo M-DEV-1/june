@@ -6,6 +6,7 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"june/internal/util"
 	"os"
 	"path/filepath"
 	"sort"
@@ -204,7 +205,7 @@ func composeStudyPrompt(included []block, truncated []string) string {
 	}
 	b.WriteString("---\n\n")
 	for _, blk := range included {
-		fmt.Fprintf(&b, "=== SOURCE: %s ===\n%s\n\n", blk.source, blk.text)
+		fmt.Fprintf(&b, "=== SOURCE: %s ===\n%s\n", blk.source, util.Quote(blk.text))
 	}
 	return b.String()
 }

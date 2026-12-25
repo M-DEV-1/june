@@ -9,17 +9,15 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
-	"strconv"
 	"strings"
 
 	"june/internal/util"
 )
 
 const (
-	brief = "You work in a private clone of the repository on your own branch. Edit, test and commit there only, and commit your work before you finish. You cannot push, send, delete anything outside the clone, or pay for anything. If the work needs one of those, or you need a decision, reply with status \"question\" and the question as text. Otherwise reply with status \"done\" and a short account of what you did."
+	brief = "You work in a private clone of the repository on your own branch. Read and follow the CLAUDE.md or AGENTS.md at its top, if there is one. Edit, test and commit there only, and commit your work before you finish. You cannot push, send, delete anything outside the clone, or pay for anything. If the work needs one of those, or you need a decision, reply with status \"question\" and the question as text. Otherwise reply with status \"done\" and a short account of what you did."
 	// schema is the shape of both CLIs' final reply.
-	schema         = `{"type":"object","properties":{"status":{"type":"string","enum":["done","question"]},"text":{"type":"string"}},"required":["status","text"],"additionalProperties":false}`
-	claudeSettings = `{"sandbox":{"enabled":true,"autoAllowBashIfSandboxed":true,"allowUnsandboxedCommands":false}}`
+	schema = `{"type":"object","properties":{"status":{"type":"string","enum":["done","question"]},"text":{"type":"string"}},"required":["status","text"],"additionalProperties":false}`
 )
 
 // result is what one run ended with: status "done", "question", or "" when it gave neither.
@@ -30,7 +28,23 @@ type result struct {
 
 // command writes the job's side files and builds the CLI command for its next run, not yet started.
 func command(dir string, j *CodeJob) (*exec.Cmd, error) {
-	for name, body := range map[string]string{"settings.json": claudeSettings, "brief.txt": brief, "schema.json": schema} {
+	if err := checkLimits(j.CLI); err != nil {
+		return nil, err
+	}
+	home, err := os.UserHomeDir()
+	if err != nil {
+		return nil, err
+	}
+	paths := readable(home, os.Getenv("PATH"))
+	// The job builds into a cache of its own, so it cannot change the owner's and does not read what they built.
+	cache := filepath.Join(dir, "gocache")
+	if err := os.MkdirAll(cache, 0o700); err != nil {
+		return nil, err
+	}
+	// Leaving the owner's settings out also leaves out their personal instructions, so those go in with the brief.
+	personal, _ := os.ReadFile(filepath.Join(home, ".claude", "CLAUDE.md"))
+	rules := "\n\n" + string(personal)
+	for name, body := range map[string]string{"settings.json": claudeSettings(paths, j.Copy, cache), "brief.txt": brief + rules, "schema.json": schema} {
 		if err := os.WriteFile(filepath.Join(dir, name), []byte(body), 0o600); err != nil {
 			return nil, err
 		}
@@ -45,9 +59,8 @@ func command(dir string, j *CodeJob) (*exec.Cmd, error) {
 		} else {
 			prompt = brief + "\n\nGoal: " + j.Next
 		}
-		// Codex makes .git read-only unless it is named as writable, and the job has to commit to its copy.
-		args = append(args, "--json", "-c", `sandbox_mode="workspace-write"`, "-c", "sandbox_workspace_write.writable_roots=["+strconv.Quote(filepath.Join(j.Copy, ".git"))+"]", "-c", "sandbox_workspace_write.network_access=false", "-c", `approval_policy="never"`,
-			"--output-schema", filepath.Join(dir, "schema.json"), "-o", filepath.Join(dir, "last.json"))
+		args = append(append(args, "--json"), codexLimits(paths, cache)...)
+		args = append(args, "--output-schema", filepath.Join(dir, "schema.json"), "-o", filepath.Join(dir, "last.json"))
 		if j.SessionID != "" {
 			args = append(args, "--", j.SessionID, prompt)
 		} else {
@@ -59,13 +72,14 @@ func command(dir string, j *CodeJob) (*exec.Cmd, error) {
 			session = []string{"--session-id", newUUID()}
 		}
 		args = append([]string{"-p"}, session...)
-		args = append(args, "--output-format", "stream-json", "--verbose", "--permission-mode", "acceptEdits", "--permission-prompts", "none", "--strict-mcp-config",
+		args = append(args, "--output-format", "stream-json", "--verbose", "--permission-mode", "acceptEdits", "--permission-prompts", "none", "--strict-mcp-config", "--setting-sources=",
 			"--disallowedTools", "WebFetch", "WebSearch", "--settings", filepath.Join(dir, "settings.json"), "--json-schema", schema,
 			"--append-system-prompt-file", filepath.Join(dir, "brief.txt"), "--", j.Next)
 	}
 	cmd := exec.Command(j.CLI, args...)
 	cmd.Dir = j.Copy
-	cmd.Env = append(os.Environ(), jobEnv+"="+dir)
+	// The owner's global git config is out of the job's reach, so git is told not to look for it.
+	cmd.Env = append(os.Environ(), jobEnv+"="+dir, "GIT_CONFIG_GLOBAL="+os.DevNull, "GOCACHE="+cache)
 	util.OwnProcessGroup(cmd)
 	return cmd, util.CheckCommandLine(cmd)
 }

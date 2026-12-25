@@ -61,12 +61,12 @@ func chunkText(s string, size, overlap int) []string {
 	return out
 }
 
-// chunkVectorID names one passage's vector. The first passage keeps the plain "source:id" the index has always used, so every vector already stored stays valid and simply becomes chunk zero — no deletion, no re-index of the common case, and reconciliation only has to add the passages that were never there.
-func chunkVectorID(source string, id int64, chunk int) string {
+// chunkVectorID names one passage's vector after its row's "source:id", which the first passage keeps unchanged.
+func chunkVectorID(row string, chunk int) string {
 	if chunk == 0 {
-		return fmt.Sprintf("%s:%d", source, id)
+		return row
 	}
-	return fmt.Sprintf("%s:%d#%d", source, id, chunk)
+	return fmt.Sprintf("%s#%d", row, chunk)
 }
 
 // bestPassagePerRow collapses a fused candidate list so each underlying row appears once, represented by its highest-scoring passage. Input: candidates in fused order. Output: the same order with later passages of an already-seen row dropped.

@@ -3,6 +3,7 @@ package proactive
 import (
 	"context"
 	"fmt"
+	"june/internal/util"
 	"log/slog"
 	"strings"
 	"time"
@@ -142,7 +143,7 @@ func (s *Scheduler) composeDiaryPrompt(ctx context.Context, now time.Time) (stri
 		b.WriteString("(none)\n")
 	}
 	for _, w := range summaries {
-		fmt.Fprintf(&b, "%s — %s\n", w.CreatedAt.Local().Format("15:04"), db.SummaryText(w.Content))
+		fmt.Fprintf(&b, "%s\n%s", w.CreatedAt.Local().Format("15:04"), util.Quote(db.SummaryText(w.Content)))
 	}
 
 	b.WriteString("\n--- Meeting minutes written today ---\n")
@@ -180,8 +181,7 @@ func composeUnderstandingPrompt(understanding, entry string) string {
 	b.WriteString("\n\n--- Current understanding ---\n")
 	writeOrNone(&b, understanding)
 	b.WriteString("\n--- Today's diary entry ---\n")
-	b.WriteString(entry)
-	b.WriteString("\n")
+	b.WriteString(util.Quote(entry))
 	return b.String()
 }
 
@@ -192,8 +192,8 @@ func writeNotes(b *strings.Builder, notes []db.Note) {
 		return
 	}
 	for _, n := range notes {
-		b.WriteString(n.Content)
-		b.WriteString("\n\n")
+		b.WriteString(util.Quote(n.Content))
+		b.WriteString("\n")
 	}
 }
 

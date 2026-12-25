@@ -122,7 +122,7 @@ func (r *Recorder) buildPrompt(ctx context.Context, call, transcript string, sta
 
 	if timeline := r.desktopTimeline(ctx, startedAt, stoppedAt); timeline != "" {
 		b.WriteString("\nScreen context — what was on the user's screens while the meeting ran, in order, as read out of the windows themselves. This is where participant names, presenter labels and chat senders come from. It is context, not speech: never quote it as something someone said.\n")
-		b.WriteString(timeline)
+		b.WriteString(util.Quote(timeline))
 	}
 
 	if !hasMicLine(transcript) {
@@ -132,7 +132,7 @@ func (r *Recorder) buildPrompt(ctx context.Context, call, transcript string, sta
 	}
 
 	b.WriteString("\nTranscript:\n")
-	b.WriteString(transcript)
+	b.WriteString(util.Quote(transcript))
 	return b.String()
 }
 

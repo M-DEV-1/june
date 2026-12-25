@@ -36,9 +36,9 @@ func fakeTesseract(t *testing.T, body string) {
 // The OCR function pipes the picture to tesseract's stdin, reads the answer from its stdout, and leaves no process behind: here the fake program echoes how many bytes it was sent and the thread limit it was started with.
 func TestNewOCR_RunsTesseractOnStdin(t *testing.T) {
 	fakeTesseract(t, `echo "read $(wc -c) bytes with $OMP_THREAD_LIMIT thread"`)
-	ocr := newOCR()
+	ocr := NewOCR()
 	if ocr == nil {
-		t.Fatal("newOCR() = nil with tesseract on PATH")
+		t.Fatal("NewOCR() = nil with tesseract on PATH")
 	}
 	if got, want := ocr(context.Background(), []byte("12345")), "read 5 bytes with 1 thread"; got != want {
 		t.Fatalf("ocr = %q, want %q", got, want)
@@ -48,7 +48,7 @@ func TestNewOCR_RunsTesseractOnStdin(t *testing.T) {
 // A tesseract that hangs is killed when the capture's bound passes, and one that fails reads as no text.
 func TestNewOCR_HangAndFailure(t *testing.T) {
 	fakeTesseract(t, "exec sleep 30")
-	ocr := newOCR()
+	ocr := NewOCR()
 	ctx, cancel := context.WithTimeout(context.Background(), 100*time.Millisecond)
 	defer cancel()
 	start := time.Now()
@@ -57,7 +57,7 @@ func TestNewOCR_HangAndFailure(t *testing.T) {
 	}
 
 	fakeTesseract(t, "echo 'half an answer'; exit 1")
-	if got := newOCR()(context.Background(), []byte("png")); got != "" {
+	if got := NewOCR()(context.Background(), []byte("png")); got != "" {
 		t.Fatalf("failing tesseract: got %q, want nothing", got)
 	}
 }
@@ -65,7 +65,7 @@ func TestNewOCR_HangAndFailure(t *testing.T) {
 // Without tesseract installed there is no OCR function at all, so the capture never takes a screenshot on its account.
 func TestNewOCR_NilWithoutTesseract(t *testing.T) {
 	t.Setenv("PATH", t.TempDir())
-	if newOCR() != nil {
-		t.Fatal("newOCR() is not nil with no tesseract on PATH")
+	if NewOCR() != nil {
+		t.Fatal("NewOCR() is not nil with no tesseract on PATH")
 	}
 }

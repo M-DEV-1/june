@@ -12,6 +12,7 @@ import (
 
 	"june/internal/act"
 	"june/internal/actjob"
+	"june/internal/agent"
 	"june/internal/db/dbtest"
 )
 
@@ -218,5 +219,24 @@ func TestActRoutes_StopPauseResumeAndAnswer(t *testing.T) {
 		if got := post(t, j, "POST", "/act/"+started.ID+path, ""); got.Code != http.StatusNotFound {
 			t.Errorf("%s on a finished job = %d, want 404", path, got.Code)
 		}
+	}
+}
+
+// A job that asks a spoken request something comes back with its id and question, is listed as waiting, and carries on from the spoken answer.
+func TestSpokenJobIsAnsweredByVoice(t *testing.T) {
+	jobs, runner, _ := jobServer(t, &jobExec{}, `{"ask":"Which profile?"}`, stepJSON, `{"done":true,"say":"It is playing."}`)
+	said, err := jobs.Spoken(t.Context(), agent.JobRequest{Goal: "play it", Window: "player"})
+	if err != nil || !strings.Contains(said, "Which profile?") {
+		t.Fatal(said, err)
+	}
+	waiting := runner.Waiting()
+	if len(waiting) != 1 || waiting[0].Window != "player" || !strings.Contains(said, waiting[0].ID) {
+		t.Fatalf("%q, waiting %+v", said, waiting)
+	}
+	if said, err = jobs.Spoken(t.Context(), agent.JobRequest{ID: waiting[0].ID, Answer: "the second one"}); err != nil || said != "It is playing." {
+		t.Fatal(said, err)
+	}
+	if left := runner.Waiting(); len(left) != 0 {
+		t.Fatalf("still waiting: %+v", left)
 	}
 }

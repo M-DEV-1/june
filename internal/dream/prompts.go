@@ -28,7 +28,7 @@ func verdictPrompt(open []db.Hypothesis, material string) string {
 		fmt.Fprintf(&b, "id %d (confidence %s, tested %d times, born %s): %s\n", h.ID, h.Confidence, h.TimesTested, h.Born, h.Statement)
 	}
 	b.WriteString("\n--- The week's evidence ---\n")
-	b.WriteString(material)
+	b.WriteString(util.Quote(material))
 	return b.String()
 }
 
@@ -56,7 +56,7 @@ func extractPrompt(open []db.Hypothesis, material string) string {
 		b.WriteString("\n")
 	}
 	b.WriteString("\n--- The diary entries ---\n")
-	b.WriteString(material)
+	b.WriteString(util.Quote(material))
 	return b.String()
 }
 
@@ -94,14 +94,14 @@ func understandingPrompt(current string, strong []db.Hypothesis, past []coarseEn
 		b.WriteString("(none)\n")
 	}
 	for _, p := range past {
-		fmt.Fprintf(&b, "[%s starting %s] %s\n", p.kind, p.day, strings.TrimSpace(p.content))
+		fmt.Fprintf(&b, "[%s starting %s]\n%s", p.kind, p.day, util.Quote(p.content))
 	}
 	b.WriteString("\n--- The week, one line per day ---\n")
 	if len(week) == 0 {
 		b.WriteString("(none)\n")
 	}
 	for _, d := range week {
-		fmt.Fprintf(&b, "%s: %s\n", d.Day, util.FirstLine(d.Content))
+		fmt.Fprintf(&b, "%s:\n%s", d.Day, util.Quote(util.FirstLine(d.Content)))
 	}
 	return b.String()
 }
@@ -124,7 +124,7 @@ func compactPrompt(period string, entries []db.DiaryDay) string {
 	b.WriteString(period)
 	b.WriteString("\n\n--- The entries to collapse ---\n")
 	for _, e := range entries {
-		fmt.Fprintf(&b, "\n--- %s ---\n%s\n", e.Day, e.Content)
+		fmt.Fprintf(&b, "\n--- %s ---\n%s", e.Day, util.Quote(e.Content))
 	}
 	return b.String()
 }
@@ -178,7 +178,7 @@ func diaryPrompt(hyp *stageReport, undRan bool, comp *compactReport, replay *rep
 		b.WriteString("(nothing stood out)\n")
 	default:
 		for _, p := range replay.top {
-			fmt.Fprintf(&b, "%s: %s\n", p.thread, strings.Join(p.facts, "; "))
+			fmt.Fprintf(&b, "%s:\n%s", p.thread, util.Quote(strings.Join(p.facts, "; ")))
 		}
 	}
 
