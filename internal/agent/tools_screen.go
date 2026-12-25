@@ -259,8 +259,10 @@ type askLookState struct {
 	spent    string
 	// tab is a job's page in June's own browser, and nil once the job works on the owner's screen.
 	tab *browser.Tab
-	// recalled is whether the job has read the owner's memory, after which what it types or opens on the web may carry it out.
-	recalled bool
+	// loginTried is the site whose Brave login this job has already asked about or used, so that asking again goes to the sign-in window.
+	loginTried string
+	// private is where the private things this job has read came from: memorySource, or a signed-in site.
+	private map[string]bool
 	// addressBar is the keyboard being in a browser's address bar.
 	addressBar bool
 }
@@ -330,7 +332,10 @@ func withAskLookState(ctx context.Context) context.Context {
 // The state is marked as a job's (see inJob). A job's brain is text in, text out (actjob.Model), so a look it takes is a picture nobody can show it: look said "here is the picture" and then every point read off it was refused, a round apiece. Marked, look and a click at a point say at once that this brain cannot see pictures.
 // The job starts on a page of its own in June's browser when there is one, and goal is the owner's words for the task. A job the owner asked for about a window of their own starts on their screen, since that request is their OK. A resumed job may already hold something from the owner's memory, so it counts as having read it.
 func (a *Agent) NewScreenScope(ctx context.Context, goal, window string, resumed bool) context.Context {
-	s := &askLookState{job: true, recalled: resumed}
+	s := &askLookState{job: true, private: map[string]bool{}}
+	if resumed {
+		s.private[memorySource] = true
+	}
 	if a.Browser != nil && window == "" {
 		s.tab = a.Browser.NewTab(goal)
 		context.AfterFunc(ctx, s.tab.Close)

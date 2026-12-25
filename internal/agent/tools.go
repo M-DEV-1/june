@@ -228,7 +228,7 @@ func (a *Agent) executeTool(ctx context.Context, name string, args map[string]an
 		a.holdScreen(ctx, name)
 	}
 	if brainRequiredTools[name] {
-		a.noteRecall(ctx)
+		a.notePrivate(ctx, memorySource)
 	}
 	if rec := recorderFrom(ctx); rec != nil {
 		rec(ToolRecord{
@@ -513,7 +513,7 @@ func (a *Agent) runTool(ctx context.Context, name string, args map[string]any) s
 			return errText
 		}
 		focused, known, window := target.field, target.known, target.window
-		if !known && !blindConsent(questionFrom(ctx)) && !goAllowed(ctx) {
+		if !known && !goAhead(questionFrom(ctx), "") && !goAllowed(ctx) {
 			// press_key is named because it is the only way in that the model itself can take. The other two ways past this line — the phrase in the question and the go field on the request — are both the user's, and a model that has hit this mid-task cannot reach either. On 2026-09-20 a GNOME Clocks run was refused here twice, told to ask for something it could not ask for, and found press_key on its own eighty seconds later.
 			return fmt.Sprintf("Stopped before typing: the keyboard is held by %s %q in %q, which is no place to type. Click the field first. If this window draws its own fields and publishes none of them, send the characters one at a time with press_key instead.", focused.Role, focused.Label, window)
 		}

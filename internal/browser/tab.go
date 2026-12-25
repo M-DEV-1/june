@@ -144,7 +144,11 @@ func (t *Tab) ready(ctx context.Context) error {
 	fresh := err == nil && t.run != run
 	address := t.address
 	t.b.mu.Unlock()
-	if err != nil || !fresh {
+	if err != nil {
+		return err
+	}
+	// Withdrawn logins go before any page can be asked for with them.
+	if err := t.b.dropWithdrawn(ctx, run); err != nil || !fresh {
 		return err
 	}
 	if err := t.newPage(ctx, run); err != nil {

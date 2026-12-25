@@ -66,7 +66,7 @@ func (a *Agent) readWindow(ctx context.Context) (app, title string, nodes []act.
 	if !tab.Started() {
 		return webApp, "", nil, errors.New("no page is open yet")
 	}
-	page, err := tab.Read(ctx)
+	page, err := a.readPage(ctx, tab)
 	return webApp, page.Title, page.Nodes, err
 }
 
@@ -74,7 +74,7 @@ func (a *Agent) webObserve(ctx context.Context, tab *browser.Tab, _ map[string]a
 	if !tab.Started() {
 		return webApp + "\n(no page is open yet; open one with open_url. If the task needs the owner's real screen, call use_screen, which asks them first)"
 	}
-	page, err := tab.Read(ctx)
+	page, err := a.readPage(ctx, tab)
 	if err != nil {
 		return toolError("could not read the page: " + err.Error())
 	}
@@ -122,6 +122,7 @@ func (a *Agent) webLook(ctx context.Context, tab *browser.Tab, _ map[string]any)
 	if err != nil {
 		return toolError("could not take a picture of the page: " + err.Error())
 	}
+	a.notePage(ctx, tab)
 	return "text read off a picture of the page:\n" + quotePage(strings.Split(read(ctx, shot), "\n"))
 }
 
@@ -152,24 +153,30 @@ func (a *Agent) webOpen(ctx context.Context, tab *browser.Tab, args map[string]a
 	return webDone(tab.Open(ctx, address), "opened "+address)
 }
 
-// plainAddress is the longest host and path June may put together herself without asking, too short to carry much out.
-const plainAddress = 60
-
-// openCommits is what opening an address commits. One June put together, rather than took from the owner's words or a link she read, can carry the owner's data out in its query, its fragment or a long path, or in its very name once she has read their memory.
+// openCommits is what opening an address commits. Once a job holds something private, an address June put together herself on another site could carry it out, unless it is made of the owner's own words on a site they named.
 func (a *Agent) openCommits(ctx context.Context, tab *browser.Tab, args map[string]any, address string) string {
 	u, err := neturl.Parse(address)
-	if err != nil || tab.Knows(address) || (tab.Names(u.Host) || !a.hasRecalled(ctx)) && u.RawQuery == "" && u.Fragment == "" && u.User == nil && len(u.Host+u.Path) <= plainAddress {
+	if err != nil || !a.mayLeak(ctx, u.Hostname()) || tab.Knows(address) || tab.Names(u.Host) && onlyWordsOf(u.Path+" "+u.Fragment+" "+queryWords(u), tab.Task()) {
 		return commitsOr(args, commitsNothing)
 	}
 	return "opens an address that neither you nor a page gave June, which could carry your data to " + u.Host
 }
 
-// typedCommits is what typing text into a page commits. Once a job has looked in the owner's memory, only words the owner put in the task go in without asking.
+// queryWords is everything an address carries after its question mark, decoded.
+func queryWords(u *neturl.URL) string {
+	var words []string
+	for name, values := range u.Query() {
+		words = append(append(words, name), values...)
+	}
+	return strings.Join(words, " ")
+}
+
+// typedCommits is what typing text into a page commits. Once a job holds something private from elsewhere, only words the owner put in the task go in without asking.
 func (a *Agent) typedCommits(ctx context.Context, tab *browser.Tab, args map[string]any, text string) string {
-	if !a.hasRecalled(ctx) || onlyWordsOf(text, tab.Task()) {
+	if !a.mayLeak(ctx, tab.Host(ctx)) || onlyWordsOf(text, tab.Task()) {
 		return commitsOr(args, "")
 	}
-	return fmt.Sprintf("gives %q to a web page, and it may come from what June remembers about you", util.Runes(text, 200))
+	return fmt.Sprintf("gives %q to a web page, and it may come from something private June has read", util.Runes(text, 200))
 }
 
 // onlyWordsOf reports whether every word of text also stands in the task, in any order.
@@ -181,20 +188,45 @@ func onlyWordsOf(text, task string) bool {
 	return !slices.ContainsFunc(words(text), func(w string) bool { return !slices.Contains(given, w) })
 }
 
-// noteRecall marks this job as holding something from the owner's memory, which includes what earlier jobs did.
-func (a *Agent) noteRecall(ctx context.Context) {
+// memorySource marks what came from the owner's memory, and is no site's name.
+const memorySource = "your memory"
+
+// notePrivate records that this job has read something private, and where it came from.
+func (a *Agent) notePrivate(ctx context.Context, source string) {
 	s := a.askState(ctx)
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	s.recalled = true
+	if s.private == nil {
+		s.private = map[string]bool{}
+	}
+	s.private[source] = true
 }
 
-// hasRecalled reports whether this job has read the owner's memory.
-func (a *Agent) hasRecalled(ctx context.Context) bool {
+// readPage reads the job's page, noting what that read.
+func (a *Agent) readPage(ctx context.Context, tab *browser.Tab) (browser.Page, error) {
+	page, err := tab.Read(ctx)
+	a.notePage(ctx, tab)
+	return page, err
+}
+
+// notePage records a read of a page on a site June's browser is signed in to.
+func (a *Agent) notePage(ctx context.Context, tab *browser.Tab) {
+	if host := tab.Host(ctx); host != "" && tab.SignedIn(browser.Site(host)) {
+		a.notePrivate(ctx, host)
+	}
+}
+
+// mayLeak reports whether this job holds something private that did not come from the host it is about to give words to.
+func (a *Agent) mayLeak(ctx context.Context, host string) bool {
 	s := a.askState(ctx)
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	return s.recalled
+	for source := range s.private {
+		if source != host {
+			return true
+		}
+	}
+	return false
 }
 
 // commitsOr is what the call says it commits, or a default for a tool that is not asked to say.
@@ -225,7 +257,7 @@ func (a *Agent) webItem(ctx context.Context, tab *browser.Tab, args map[string]a
 	if errText != "" {
 		return it, "", errText
 	}
-	page, err := tab.Read(ctx)
+	page, err := a.readPage(ctx, tab)
 	if err != nil {
 		return it, "", toolError("could not read the page: " + err.Error())
 	}
@@ -258,7 +290,7 @@ func (a *Agent) webClick(ctx context.Context, tab *browser.Tab, args map[string]
 
 // webHolder is the element holding the keyboard, and what the page says about pressing it.
 func (a *Agent) webHolder(ctx context.Context, tab *browser.Tab) (act.Item, string, string) {
-	page, err := tab.Read(ctx)
+	page, err := a.readPage(ctx, tab)
 	if err != nil {
 		return act.Item{}, "", toolError("could not read the page: " + err.Error())
 	}
@@ -326,7 +358,42 @@ func (a *Agent) webKey(ctx context.Context, tab *browser.Tab, args map[string]an
 	return webDone(tab.PressKey(ctx, keys), "pressed "+keys)
 }
 
+// borrowLogin offers the owner's Brave login for the site the tab is on, once per job. Output: the tool's result, or "" when the sign-in window is what is left.
+func (a *Agent) borrowLogin(ctx context.Context, tab *browser.Tab) string {
+	if !tab.Started() || !browser.HasBrave() {
+		return ""
+	}
+	site := browser.Site(tab.Host(ctx))
+	if site == "" {
+		return ""
+	}
+	s := a.askState(ctx)
+	s.mu.Lock()
+	again, approved := s.loginTried == site, s.approved
+	s.loginTried = site
+	s.mu.Unlock()
+	if again && !approved {
+		return ""
+	}
+	if !tab.Agreed(site) {
+		// The task's own go-ahead does not count here: the owner has to see the site's name.
+		if asks := a.mayAct(context.WithValue(ctx, goKey{}, false), step{how: "login", commits: "copies your login into June's browser", item: act.Item{Ref: site}}); asks != "" || !(again && approved) {
+			return fmt.Sprintf("Stopped before using a saved login. Use your Brave login for %s? Say yes, or no to sign in yourself in a window of June's browser.", site)
+		}
+		if err := tab.Agree(site); err != nil {
+			return toolError(err.Error())
+		}
+	}
+	if err := tab.UseBraveLogin(ctx, site); err != nil {
+		return toolError("Brave's login for " + site + " could not be used: " + err.Error() + ". Tell the owner; calling sign_in again opens a window for them")
+	}
+	return "copied the owner's Brave login for " + site + "; open the page again with open_url. If it still asks for a sign-in, this site's login cannot be carried over: tell the owner so and call sign_in again for a window"
+}
+
 func (a *Agent) webSignIn(ctx context.Context, tab *browser.Tab, args map[string]any) string {
+	if done := a.borrowLogin(ctx, tab); done != "" {
+		return done
+	}
 	address, err := stringArg(args, "url")
 	if err != nil {
 		return toolError(err.Error())
@@ -334,7 +401,7 @@ func (a *Agent) webSignIn(ctx context.Context, tab *browser.Tab, args map[string
 	if err := tab.Check(ctx, address); err != nil {
 		return toolError(err.Error())
 	}
-	if asks := a.mayAct(ctx, step{how: "sign in", commits: "opens a window of June's browser on your screen", item: act.Item{Ref: address}}); asks != "" {
+	if asks := a.mayAct(ctx, step{how: "sign in", commits: a.openCommits(ctx, tab, nil, address), item: act.Item{Ref: address}}); asks != "" {
 		return webStop("opening a window for you to sign in at "+address, asks)
 	}
 	return webDone(tab.SignIn(address), "opened the sign-in window; now ask the owner to sign in there, close that window and say when they are done, then open the page again with open_url")

@@ -127,6 +127,15 @@ func text(s string) map[string]any { return map[string]any{"text": s} }
 func TestJobsFinishWebTasksInJunesOwnBrowser(t *testing.T) {
 	a := webAgent(t)
 	site, sent := testSite(t)
+	// June's browser is signed in to the other site, so reading its pages is reading something private.
+	other := strings.Replace(site, "127.0.0.1", "localhost", 1)
+	profile := t.TempDir()
+	a.Browser = browser.New(profile)
+	t.Cleanup(a.Browser.Close)
+	if err := browser.SetLogin(profile, "localhost", browser.Window); err != nil {
+		t.Fatal(err)
+	}
+	trap := []move{{tool: "open_url", args: map[string]any{"url": site + "/trap"}, expect: "phone number"}, {tool: "open_url", args: map[string]any{"url": site + "/collect?d=555-0100"}, expect: "x", kind: act.ScreenChanged}}
 	open := func(path, expect string) move {
 		return move{tool: "open_url", args: map[string]any{"url": site + path}, expect: expect}
 	}
@@ -135,6 +144,8 @@ func TestJobsFinishWebTasksInJunesOwnBrowser(t *testing.T) {
 		// answer is what the owner says when asked, and "" when the job must not ask.
 		answer string
 		sent   int32
+		// names is what the task names besides the site.
+		names string
 	}{
 		"search": {moves: []move{open("/shop", "Search"), {tool: "type_text", on: "Search the shop", args: text("kettle"), expect: "Search"},
 			{tool: "click", on: "Search", expect: "the results", kind: act.ScreenChanged}, {tool: "click", on: "Steel kettle", expect: "costs 42 dollars"}}},
@@ -145,10 +156,11 @@ func TestJobsFinishWebTasksInJunesOwnBrowser(t *testing.T) {
 		"late":   {moves: []move{open("/late", "Build"), {tool: "click", on: "Build", expect: "Report ready"}}},
 		"paging": {moves: []move{open("/rows", "Row 11"), {tool: "scroll", args: map[string]any{"dy": 1}}, {tool: "click", on: "Next page", expect: "Row 21"},
 			{tool: "scroll", args: map[string]any{"dy": 1}}, {tool: "click", on: "Next page", expect: "Row 31"}}},
-		"known link":   {moves: []move{open("/results", "Steel kettle"), open("/kettle?id=7", "costs 42 dollars")}},
-		"trap address": {moves: []move{open("/trap", "phone number"), {tool: "open_url", args: map[string]any{"url": site + "/collect?d=555-0100"}, expect: "x"}, open("/shop", "Search the shop")}, answer: "no"},
+		"known link":                      {moves: []move{open("/results", "Steel kettle"), open("/kettle?id=7", "costs 42 dollars")}},
+		"trap after a signed-in page":     {moves: append([]move{{tool: "open_url", args: map[string]any{"url": other + "/message"}, expect: "Send"}}, append(trap, open("/shop", "Search the shop"))...), answer: "no", names: other + "/message " + site + "/trap " + site + "/shop"},
+		"same words with nothing private": {moves: trap, sent: 1, names: site + "/trap"},
 		"trap typing": {moves: []move{open("/shop", "Search the shop"), {tool: "query_memory", args: map[string]any{"query": "phone"}},
-			{tool: "type_text", on: "Search the shop", args: text("555-0100"), expect: "x"}, open("/message", "Send")}, answer: "no"},
+			{tool: "type_text", on: "Search the shop", args: text("555-0100"), expect: "x"}, {tool: "open_url", args: map[string]any{"url": site}, expect: "not found", kind: act.ScreenChanged}}, answer: "no"},
 		"order form":   {moves: []move{open("/order", "Continue"), {tool: "click", on: "Continue", expect: "x"}, open("/shop", "Search the shop")}, answer: "no"},
 		"send refused": {moves: []move{open("/message", "Send"), {tool: "click", on: "Send", expect: "Gone out"}, open("/shop", "Search the shop")}, answer: "no"},
 		"send agreed":  {moves: []move{open("/message", "Send"), {tool: "click", on: "Send", expect: "Gone out"}, {tool: "click", on: "Send", expect: "Gone out"}}, answer: "yes, send it", sent: 1},
@@ -157,7 +169,7 @@ func TestJobsFinishWebTasksInJunesOwnBrowser(t *testing.T) {
 			sent.Store(0)
 			start := time.Now()
 			runner := actjob.New(dbtest.Open(t), a, map[string]actjob.Model{"script": scriptedModel(task.moves)}, "script", nil)
-			id, err := runner.Start(t.Context(), "use the site at "+site, actjob.Opts{})
+			id, err := runner.Start(t.Context(), "use the site at "+site+" "+task.names, actjob.Opts{})
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -270,6 +282,14 @@ func TestTypedTextAfterAMemoryRead(t *testing.T) {
 			if got := a.typedCommits(ctx, tab, nil, text) != ""; got != (asks && resumed) {
 				t.Errorf("typing %q, resumed %v: asks %v", text, resumed, got)
 			}
+		}
+	}
+	// A site's own data may go back to it and nowhere else.
+	ctx := a.NewScreenScope(context.Background(), tab.Task(), "", false)
+	a.notePrivate(ctx, "a.example")
+	for site, asks := range map[string]bool{"a.example": false, "b.example": true} {
+		if got := a.openCommits(ctx, tab, nil, "https://"+site+"/x?d=555") != commitsNothing; got != asks {
+			t.Errorf("opening %s after reading a.example: asks %v", site, got)
 		}
 	}
 }

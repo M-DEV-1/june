@@ -37,7 +37,7 @@ var keyboardContents = tracker.FocusedContents
 // The holder comes first because it is where the keys went: a job is told to type into a field that already has the focus, so with no click remembered this used to answer "" and every field_holds check failed on "0 other characters" with the text sitting in the box. A read holder answers with its contents even when they are empty, because a box with a name (Notepad's page, "Text editor") has its name for a label, never what was typed into it, and falling back to that label let field_holds "editor" pass on an empty page.
 func (a *Agent) focusedText(ctx context.Context, items []act.Item) string {
 	if tab := a.webTab(ctx); tab != nil {
-		page, _ := tab.Read(ctx)
+		page, _ := a.readPage(ctx, tab)
 		return page.Focused.Value
 	}
 	clicked, _ := a.focus(ctx)
