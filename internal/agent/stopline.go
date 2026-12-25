@@ -2,6 +2,7 @@ package agent
 
 import (
 	"context"
+	"fmt"
 	"regexp"
 	"strings"
 
@@ -102,4 +103,78 @@ func (a *Agent) currentWindow(ctx context.Context) string {
 		return last.app + " · " + last.title
 	}
 	return last.app
+}
+
+// commitsNothing is what a model writes in the commits field of a step that changes nothing the owner cannot undo.
+const commitsNothing = "nothing"
+
+// commitsDescription is what the model is told the commits field takes.
+const commitsDescription = `What this step sends, publishes, deletes, pays, approves, merges, books or otherwise changes beyond undo, or "` + commitsNothing + `"`
+
+// step is one input about to reach the screen: how is click, right, type or key, keys holds the chord or the text, and enter says Enter follows the text.
+type step struct {
+	how, keys, commits, window string
+	enter, addressBar          bool
+	item                       act.Item
+}
+
+// why says what about the step commits the owner to something by the screen alone, or "" when nothing does.
+func (s step) why() string {
+	last := s.keys[strings.LastIndex(s.keys, "+")+1:]
+	presses := s.how == "click" || s.how == "key" && pressesFocused(s.keys)
+	enters := s.enter || s.how == "key" && (strings.EqualFold(last, "enter") || strings.EqualFold(last, "return"))
+	typing := typingPlaces[s.item.Role]
+	switch {
+	case (presses || s.how == "type") && irreversible(s.item, s.window, s.how == "type"):
+		return "it looks like it cannot be undone"
+	case enters && typing && !s.item.Search && s.item.Role != "search box" && !s.addressBar:
+		return "Enter in a text field can send it"
+	case (presses || enters) && !typing && strings.TrimSpace(s.item.Label) == "":
+		return "the control has no readable name"
+	case (presses || enters) && !typing && s.item.Default:
+		return "it is the dialog's default button"
+	case s.how == "key" && !typing && strings.EqualFold(last, "delete"):
+		return "Delete outside a text field removes things"
+	}
+	return ""
+}
+
+// askedStep is the step the owner was last asked about, and the turn that asked.
+type askedStep struct{ key, turn string }
+
+// mayAct is the one gate every input goes through: it returns "" when the step may run, or the question to put to the owner. An OK covers one step on one target.
+func (a *Agent) mayAct(ctx context.Context, s step) string {
+	why := s.why()
+	if !strings.EqualFold(strings.TrimSpace(s.commits), commitsNothing) {
+		why = "it commits you to this: " + s.commits
+	}
+	if why == "" {
+		return ""
+	}
+	key := strings.Join([]string{s.how, s.keys, s.window, s.item.Role, s.item.Label, s.item.Ref}, "\x00")
+	question, verb, state := questionFrom(ctx), matchedVerb(s.item, s.window), a.askState(ctx)
+	turn := fmt.Sprintf("%p %s %s", state, turnIDFrom(ctx), question)
+	a.askedMu.Lock()
+	defer a.askedMu.Unlock()
+	said := goAllowed(ctx) || blindConsent(question)
+	answering := a.asked.key != "" && (a.asked.turn != turn || state.approved)
+	switch {
+	case a.asked.key == key && (state.approved || said && answering):
+	case !answering && state.spent != turn && (goAllowed(ctx) || verb != "" && consented(question, verb)):
+		state.spent = turn
+	default:
+		a.asked, state.approved = askedStep{key, turn}, false
+		prompt := consentMark + "go ahead\" and I will."
+		if verb != "" {
+			prompt = consentPrompt(verb)
+		}
+		return fmt.Sprintf("%s. %s", why, prompt)
+	}
+	a.asked, state.approved = askedStep{}, false
+	return ""
+}
+
+// Approve records the owner's answer to the question a job's stopped step raised, so that same step may run once.
+func (a *Agent) Approve(ctx context.Context, answer string) {
+	a.askState(ctx).approved = blindConsent(answer)
 }

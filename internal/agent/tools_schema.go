@@ -120,10 +120,11 @@ func toolDefinitions() []*genai.Tool {
 				Parameters: &genai.Schema{
 					Type: genai.TypeObject,
 					Properties: map[string]*genai.Schema{
-						"n":      {Type: genai.TypeNumber, Description: "Element number"},
-						"x":      {Type: genai.TypeNumber, Description: "x in the look's picture"},
-						"y":      {Type: genai.TypeNumber, Description: "y in the look's picture"},
-						"button": {Type: genai.TypeString, Description: "right for the context menu; left by default"},
+						"n":       {Type: genai.TypeNumber, Description: "Element number"},
+						"x":       {Type: genai.TypeNumber, Description: "x in the look's picture"},
+						"y":       {Type: genai.TypeNumber, Description: "y in the look's picture"},
+						"button":  {Type: genai.TypeString, Description: "right for the context menu; left by default"},
+						"commits": {Type: genai.TypeString, Description: commitsDescription},
 						"then": {
 							Type:        genai.TypeArray,
 							Description: "Further taps, each {n} or {x,y}",
@@ -137,6 +138,7 @@ func toolDefinitions() []*genai.Tool {
 							},
 						},
 					},
+					Required: []string{"commits"},
 				},
 			},
 			{
@@ -173,10 +175,11 @@ func toolDefinitions() []*genai.Tool {
 				Parameters: &genai.Schema{
 					Type: genai.TypeObject,
 					Properties: map[string]*genai.Schema{
-						"text":  {Type: genai.TypeString, Description: "The text to type"},
-						"enter": {Type: genai.TypeBoolean, Description: "Press Enter after the text"},
+						"text":    {Type: genai.TypeString, Description: "The text to type"},
+						"commits": {Type: genai.TypeString, Description: commitsDescription},
+						"enter":   {Type: genai.TypeBoolean, Description: "Press Enter after the text"},
 					},
-					Required: []string{"text"},
+					Required: []string{"text", "commits"},
 				},
 			},
 			{
@@ -186,9 +189,10 @@ func toolDefinitions() []*genai.Tool {
 				Parameters: &genai.Schema{
 					Type: genai.TypeObject,
 					Properties: map[string]*genai.Schema{
-						"keys": {Type: genai.TypeString, Description: "One key, or one chord. Enter, Escape, Tab, Space, Up, Down, Left, Right, Backspace, Delete, Home, End, PageUp, PageDown, Insert, Print, F1 to F12, a digit, a letter, a punctuation mark, or a chord like Ctrl+L. One press per call: \"Tab Tab\" is not a key, call press_key twice."},
+						"keys":    {Type: genai.TypeString, Description: "One key, or one chord. Enter, Escape, Tab, Space, Up, Down, Left, Right, Backspace, Delete, Home, End, PageUp, PageDown, Insert, Print, F1 to F12, a digit, a letter, a punctuation mark, or a chord like Ctrl+L. One press per call: \"Tab Tab\" is not a key, call press_key twice."},
+						"commits": {Type: genai.TypeString, Description: commitsDescription},
 					},
-					Required: []string{"keys"},
+					Required: []string{"keys", "commits"},
 				},
 			},
 			{

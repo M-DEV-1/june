@@ -68,7 +68,7 @@ func TestExecuteTool_ObserveScreen_ListsNumberedNodes(t *testing.T) {
 func TestExecuteTool_PointAt_RingsTheObservedNode(t *testing.T) {
 	a, rings := observingAgent(t)
 	a.executeTool(context.Background(), "observe_screen", map[string]any{})
-	got := a.executeTool(context.Background(), "point_at", map[string]any{"n": float64(2), "label": "here"})
+	got := a.executeTool(context.Background(), "point_at", map[string]any{"commits": "nothing", "n": float64(2), "label": "here"})
 	if len(*rings) != 1 || (*rings)[0] != "here 100 200 60 20" {
 		t.Errorf("rings = %v, want one ring on node 2 labelled here", *rings)
 	}
@@ -79,12 +79,12 @@ func TestExecuteTool_PointAt_RingsTheObservedNode(t *testing.T) {
 
 func TestExecuteTool_PointAt_RefusesWhatItHasNotSeen(t *testing.T) {
 	a, rings := observingAgent(t)
-	got := a.executeTool(context.Background(), "point_at", map[string]any{"n": float64(1)})
+	got := a.executeTool(context.Background(), "point_at", map[string]any{"commits": "nothing", "n": float64(1)})
 	if len(*rings) != 0 || !strings.Contains(got, "observe_screen") {
 		t.Errorf("before any observation point_at must refuse and say to observe first; rings=%v result=%q", *rings, got)
 	}
 	a.executeTool(context.Background(), "observe_screen", map[string]any{})
-	got = a.executeTool(context.Background(), "point_at", map[string]any{"n": float64(9)})
+	got = a.executeTool(context.Background(), "point_at", map[string]any{"commits": "nothing", "n": float64(9)})
 	if len(*rings) != 0 || !strings.Contains(got, "9") {
 		t.Errorf("an unknown number must be refused by number; rings=%v result=%q", *rings, got)
 	}
@@ -132,7 +132,7 @@ func actingAgent(t *testing.T) (*Agent, *fakeActions) {
 func TestExecuteTool_Click_PressesTheObservedNode(t *testing.T) {
 	a, f := actingAgent(t)
 	a.executeTool(context.Background(), "observe_screen", map[string]any{})
-	got := a.executeTool(context.Background(), "click", map[string]any{"n": float64(1)})
+	got := a.executeTool(context.Background(), "click", map[string]any{"commits": "nothing", "n": float64(1)})
 	if len(f.clicked) != 1 || f.clicked[0] != "r-merge" {
 		t.Errorf("clicked = %v, want the Merge button's ref", f.clicked)
 	}
@@ -145,7 +145,7 @@ func TestExecuteTool_Click_PressesTheObservedNode(t *testing.T) {
 func TestExecuteTool_Click_RightButtonOpensTheContextMenuWithThePointer(t *testing.T) {
 	a, f := actingAgent(t)
 	a.executeTool(context.Background(), "observe_screen", map[string]any{})
-	got := a.executeTool(context.Background(), "click", map[string]any{"n": float64(2), "button": "right"})
+	got := a.executeTool(context.Background(), "click", map[string]any{"commits": "nothing", "n": float64(2), "button": "right"})
 	if len(f.rightClicked) != 1 || f.rightClicked[0] != "400,210" {
 		t.Errorf("right clicks = %v, want one at the centre of the address bar", f.rightClicked)
 	}
@@ -171,7 +171,7 @@ func TestExecuteTool_Click_RefusesWhenTheFrontWindowHasChanged(t *testing.T) {
 		return "gnome-shell", "Activities", nil, nil
 	}
 	a.executeTool(context.Background(), "observe_screen", map[string]any{})
-	got := a.executeTool(context.Background(), "click", map[string]any{"n": float64(1)})
+	got := a.executeTool(context.Background(), "click", map[string]any{"commits": "nothing", "n": float64(1)})
 	if len(f.clicked) != 0 {
 		t.Errorf("clicked = %v, want no click once the front window changed out from under the list", f.clicked)
 	}
@@ -183,11 +183,11 @@ func TestExecuteTool_Click_RefusesWhenTheFrontWindowHasChanged(t *testing.T) {
 // type_text sends keystrokes to whatever has keyboard focus, which is why the description tells the model to click the field first; "enter" appends a newline so a search can be submitted in the same call.
 func TestExecuteTool_TypeText_TypesAndOptionallySubmits(t *testing.T) {
 	a, f := actingAgent(t)
-	got := a.executeTool(context.Background(), "type_text", map[string]any{"text": "hello"})
+	got := a.executeTool(context.Background(), "type_text", map[string]any{"commits": "nothing", "text": "hello"})
 	if len(f.typed) != 1 || f.typed[0] != "hello" || !strings.Contains(got, "typed") {
 		t.Errorf("typed = %v result = %q", f.typed, got)
 	}
-	a.executeTool(context.Background(), "type_text", map[string]any{"text": "june", "enter": true})
+	a.executeTool(WithGo(context.Background()), "type_text", map[string]any{"commits": "nothing", "text": "june", "enter": true})
 	if len(f.typed) != 2 || f.typed[1] != "june\n" {
 		t.Errorf("typed = %v, want june with a newline when enter is set", f.typed)
 	}
@@ -229,7 +229,7 @@ func TestExecuteTool_ObserveScreen_SaysUnchangedWhenNothingMoved(t *testing.T) {
 		t.Errorf("a repeat look must say it is unchanged and how many items stand: %q", second)
 	}
 	// The numbers have to keep working: a repeat look is a shorter answer, not a forgotten list.
-	if got := a.executeTool(context.Background(), "point_at", map[string]any{"n": float64(1)}); !strings.Contains(got, "ringed [1]") {
+	if got := a.executeTool(context.Background(), "point_at", map[string]any{"commits": "nothing", "n": float64(1)}); !strings.Contains(got, "ringed [1]") {
 		t.Errorf("point_at after a repeat look = %q, want the number still to resolve", got)
 	}
 }

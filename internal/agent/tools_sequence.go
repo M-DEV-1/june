@@ -38,6 +38,9 @@ func (a *Agent) clickSequence(ctx context.Context, args map[string]any) string {
 		return toolError(fmt.Sprintf("a click carries at most %d taps in one burst; a longer run is a task, not a burst, so take it one action at a time", maxSequenceSteps))
 	}
 
+	if commits, _ := args["commits"].(string); !strings.EqualFold(strings.TrimSpace(commits), commitsNothing) {
+		return toolError("a burst cannot carry a step that commits to something; click up to it, then click that one on its own")
+	}
 	window := a.frontWindow(ctx)
 	steps := make([]sequenceStep, 0, len(raw))
 	for i, r := range raw {
@@ -50,7 +53,7 @@ func (a *Agent) clickSequence(ctx context.Context, args map[string]any) string {
 			// A step that names nothing is an error the model can mend, not a stop line: a refusal opening "Stopped before" is put to the user as a job's one question (see internal/actjob), and a bad number or a point with no picture behind it is nothing the user can answer.
 			return toolError(fmt.Sprintf("no tap fired: step %d, %s", i+1, strings.TrimPrefix(errText, "error: ")))
 		}
-		if stop := a.guardPoint(ctx, resolved.x, resolved.y, window); stop != "" {
+		if stop := a.guardPoint(ctx, "click", args, resolved.x, resolved.y, window); stop != "" {
 			return fmt.Sprintf("Stopped before any tap fired: step %d, %s", i+1, stop)
 		}
 		steps = append(steps, resolved)
@@ -143,20 +146,22 @@ func (a *Agent) resolveStep(ctx context.Context, step map[string]any) (sequenceS
 	return sequenceStep{x: x, y: y, label: label}, ""
 }
 
-// guardPoint runs the checks a single click at a point would face: a password or other secret field, and an irreversible action the user has not said go to. Input: the screen point and the front window's "app · title". Output: "" when the tap may fire, or the sentence explaining why it may not.
-func (a *Agent) guardPoint(ctx context.Context, x, y int, window string) string {
+// guardPoint runs the checks on a press at a point: a secret field, then the gate. Output: "" when the tap may fire, or the sentence explaining why it may not.
+func (a *Agent) guardPoint(ctx context.Context, how string, args map[string]any, x, y int, window string) string {
 	it, ok := itemAt(a.seen(ctx), x, y)
-	if !ok {
-		if verb := matchedVerb(act.Item{}, window); verb != "" && !consented(questionFrom(ctx), verb) && !goAllowed(ctx) {
-			return fmt.Sprintf("%d,%d carries no label, so the window's own title in %q is all I have to go on, and it names a %s. %s", x, y, window, verb, consentPrompt(verb))
-		}
-		return ""
-	}
-	if secretField(it, window) {
+	if ok && secretField(it, window) {
 		return fmt.Sprintf("%d,%d lands on %s %q in %q, which holds a password or another secret. Click it yourself if you want it focused.", x, y, it.Role, it.Label, window)
 	}
-	if irreversible(it, window, false) && !consented(questionFrom(ctx), matchedVerb(it, window)) && !goAllowed(ctx) {
-		return fmt.Sprintf("%d,%d lands on [%d] %s %q in %q. %s", x, y, it.N, it.Role, it.Label, window, consentPrompt(matchedVerb(it, window)))
+	if !ok {
+		// Two different points with nothing listed under them are two different targets.
+		it = act.Item{Ref: fmt.Sprintf("%d,%d", x, y)}
+	}
+	commits, _ := args["commits"].(string)
+	if stop := a.mayAct(ctx, step{how: how, commits: commits, item: it, window: window}); stop != "" {
+		if !ok {
+			return fmt.Sprintf("%d,%d carries no label in %q, %s", x, y, window, stop)
+		}
+		return fmt.Sprintf("%d,%d lands on [%d] %s %q in %q, %s", x, y, it.N, it.Role, it.Label, window, stop)
 	}
 	return ""
 }
@@ -194,8 +199,9 @@ func (a *Agent) clickNumbered(ctx context.Context, args map[string]any) string {
 		return errText
 	}
 	window := a.currentWindow(ctx)
-	if irreversible(it, window, false) && !consented(questionFrom(ctx), matchedVerb(it, window)) && !goAllowed(ctx) {
-		return a.stopBeforeClick(ctx, it, window)
+	commits, _ := args["commits"].(string)
+	if stop := a.mayAct(ctx, step{how: "click", commits: commits, item: it, window: window}); stop != "" {
+		return a.stopBeforeClick(ctx, it, window, stop)
 	}
 	// The tap is shown at the element's live centre before the click fires, not only on the pointer fallback below: most clicks go through doAction, and those clicks deserve the same pointer indicator.
 	fx, fy, fw, fh, frErr := a.freshRect(ctx, it)
@@ -278,18 +284,12 @@ func (a *Agent) clickPoint(ctx context.Context, args map[string]any) string {
 		return errText
 	}
 	window := a.frontWindow(ctx)
-	// A point does have a name when the last observe_screen listed something covering it, and then the click is checked exactly as a numbered click on that item would be. Only a point no listed rectangle covers falls back to the window's own title.
 	lands := ""
 	if it, ok := itemAt(a.seen(ctx), x, y); ok {
 		lands = fmt.Sprintf("; the point lands on [%d] %s %q", it.N, it.Role, it.Label)
-		if secretField(it, window) {
-			return fmt.Sprintf("Stopped before clicking %d,%d, the point lands on %s %q in %q, which holds a password or another secret. Click it yourself if you want it focused.", x, y, it.Role, it.Label, window)
-		}
-		if irreversible(it, window, false) && !consented(questionFrom(ctx), matchedVerb(it, window)) && !goAllowed(ctx) {
-			return fmt.Sprintf("Stopped before clicking %d,%d, the point lands on [%d] %s %q in %q. %s", x, y, it.N, it.Role, it.Label, window, consentPrompt(matchedVerb(it, window)))
-		}
-	} else if verb := matchedVerb(act.Item{}, window); verb != "" && !consented(questionFrom(ctx), verb) && !goAllowed(ctx) {
-		return fmt.Sprintf("Stopped before clicking %d,%d in %q. A point on the screen carries no label, so the window's own title is all I have to go on, and it names a %s. %s", x, y, window, verb, consentPrompt(verb))
+	}
+	if stop := a.guardPoint(ctx, "click", args, x, y, window); stop != "" {
+		return "Stopped before clicking " + stop
 	}
 	dev, errText := a.inputDevice(ctx)
 	if errText != "" {
@@ -322,7 +322,7 @@ func (a *Agent) rightClick(ctx context.Context, args map[string]any) string {
 	}
 	// The same stop line a left click at that point would face. Opening a menu commits to nothing on its own, but the point is resolved against the same listing, and a control this session may not press is not one it may open a menu on either.
 	window := a.frontWindow(ctx)
-	if stop := a.guardPoint(ctx, step.x, step.y, window); stop != "" {
+	if stop := a.guardPoint(ctx, "right", args, step.x, step.y, window); stop != "" {
 		return "Stopped before right-clicking: " + stop
 	}
 	dev, errText := a.inputDevice(ctx)

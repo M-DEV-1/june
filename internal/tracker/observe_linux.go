@@ -18,6 +18,21 @@ import (
 // stateShowing is the AtspiStateType bit for STATE_SHOWING: the node and every ancestor are visible, so it is on screen or scrolled just off it.
 const stateShowing uint = 25
 
+// stateIsDefault is the AtspiStateType bit for STATE_IS_DEFAULT, the button a dialog presses on Enter.
+const stateIsDefault uint = 39
+
+// markKind records what the toolkit itself says about a node: whether it is showing, a dialog's default button, or a search field. It reads the node's states once for all of them.
+func markKind(ctx context.Context, conn *dbus.Conn, ref aref, n *act.Node) {
+	states := readStates(ctx, conn, ref)
+	n.Showing, n.Default = stateSet(states, stateShowing), stateSet(states, stateIsDefault)
+	if n.Role == "entry" {
+		var attrs map[string]string
+		if conn.Object(ref.Name, ref.Path).CallWithContext(ctx, "org.a11y.atspi.Accessible.GetAttributes", 0).Store(&attrs) == nil {
+			n.Search = attrs["xml-roles"] == "searchbox" || attrs["text-input-type"] == "search"
+		}
+	}
+}
+
 // observeTimeout bounds one read of a window; a page that has not finished in this time is answered with what was read so far.
 const observeTimeout = 4 * time.Second
 
@@ -95,7 +110,7 @@ func observeWalk(ctx context.Context, conn *dbus.Conn, ref aref, depth int, visi
 		if r, err := readPlace(ctx, conn, ref); err == nil {
 			n.X, n.Y, n.W, n.H = r.X, r.Y, r.W, r.H
 		}
-		n.Showing = hasState(ctx, conn, ref, stateShowing)
+		markKind(ctx, conn, ref, &n)
 		out = append(out, n)
 	}
 	children, err := getChildren(ctx, conn, ref)

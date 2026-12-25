@@ -35,7 +35,7 @@ func guardedClickAgent(t *testing.T) (*Agent, *fakeActions, *[]string) {
 func TestExecuteTool_Click_StopsBeforeIrreversibleWithoutConsent(t *testing.T) {
 	a, f, rings := guardedClickAgent(t)
 	a.executeTool(context.Background(), "observe_screen", map[string]any{})
-	got := a.executeTool(context.Background(), "click", map[string]any{"n": float64(1)})
+	got := a.executeTool(context.Background(), "click", map[string]any{"commits": "nothing", "n": float64(1)})
 	if len(f.clicked) != 0 {
 		t.Errorf("click must not have run, clicked = %v", f.clicked)
 	}
@@ -57,7 +57,7 @@ func TestExecuteTool_Click_ProceedsWhenTheQuestionAlreadyConsented(t *testing.T)
 	a, f, _ := guardedClickAgent(t)
 	a.executeTool(context.Background(), "observe_screen", map[string]any{})
 	ctx := WithQuestion(context.Background(), "yes, send it")
-	got := a.executeTool(ctx, "click", map[string]any{"n": float64(1)})
+	got := a.executeTool(ctx, "click", map[string]any{"commits": "nothing", "n": float64(1)})
 	if len(f.clicked) != 1 || f.clicked[0] != "r-send" {
 		t.Errorf("click should have run with consent, clicked = %v", f.clicked)
 	}
@@ -104,8 +104,8 @@ func TestExecuteTool_TypeText_RefusesSecretFieldOutright(t *testing.T) {
 				ctx = WithQuestion(ctx, c.question)
 			}
 			a.executeTool(context.Background(), "observe_screen", map[string]any{})
-			a.executeTool(context.Background(), "click", map[string]any{"n": float64(1)})
-			got := a.executeTool(ctx, "type_text", map[string]any{"text": c.text})
+			a.executeTool(context.Background(), "click", map[string]any{"commits": "nothing", "n": float64(1)})
+			got := a.executeTool(ctx, "type_text", map[string]any{"commits": "nothing", "text": c.text})
 			if len(f.typed) != 0 {
 				t.Errorf("must never type into a secret field, typed = %v", f.typed)
 			}
@@ -123,7 +123,7 @@ func TestExecuteTool_Click_RefusesWhenVerifyFails(t *testing.T) {
 		return context.DeadlineExceeded
 	}
 	a.executeTool(context.Background(), "observe_screen", map[string]any{})
-	got := a.executeTool(context.Background(), "click", map[string]any{"n": float64(1)})
+	got := a.executeTool(context.Background(), "click", map[string]any{"commits": "nothing", "n": float64(1)})
 	if len(f.clicked) != 0 {
 		t.Errorf("click must not have run when verify fails, clicked = %v", f.clicked)
 	}
@@ -138,9 +138,9 @@ func TestExecuteTool_TypeText_RefusesWhenTheFieldNoLongerHoldsTheKeyboard(t *tes
 	a.focused = func(context.Context, string) (bool, error) { return false, nil }
 	holdsKeyboard(t, act.Node{Role: "push button", Label: "Send", Ref: "r-send"}, true)
 	a.executeTool(context.Background(), "observe_screen", map[string]any{})
-	a.executeTool(context.Background(), "click", map[string]any{"n": float64(2)})
+	a.executeTool(context.Background(), "click", map[string]any{"commits": "nothing", "n": float64(2)})
 
-	got := a.executeTool(context.Background(), "type_text", map[string]any{"text": "june"})
+	got := a.executeTool(context.Background(), "type_text", map[string]any{"commits": "nothing", "text": "june"})
 
 	if len(f.typed) != 0 {
 		t.Errorf("typed = %v, want nothing typed when the field definitely does not hold the keyboard", f.typed)
@@ -167,8 +167,8 @@ func TestAsk_ToolCallsSeeTheQuestionOnEveryCLIBrain(t *testing.T) {
 	const question = "yes, submit it"
 	calls := []stubCall{
 		{name: "observe_screen"},
-		{name: "click", args: map[string]any{"n": 1.0}},
-		{name: "click", args: map[string]any{"n": 2.0}},
+		{name: "click", args: map[string]any{"commits": "nothing", "n": 1.0}},
+		{name: "click", args: map[string]any{"commits": "nothing", "n": 2.0}},
 	}
 	brains := []struct {
 		name string
