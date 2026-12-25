@@ -57,6 +57,11 @@ type Store interface {
 	// ActionItemsByOwner is what maybeTaskNotices (see notify.go) reads to find the user's own action items, oldest first and note id included, so it can tell a meeting's newly-lifted items from ones already announced.
 	ActionItemsByOwner(ctx context.Context, owner string) ([]memory.ActionItem, error)
 
+	// What the after-call card is built from and its buttons change, see card.go.
+	MeetingActionItems(ctx context.Context, noteID int64) ([]memory.ActionItem, error)
+	Identity(ctx context.Context) string
+	SetOwnerClass(ctx context.Context, noteID int64, class string) error
+
 	// The day's material the close writes from, plus the store's own notion of "now".
 	SummaryTimeline(ctx context.Context, since, until time.Time) ([]db.WindowSummary, error)
 	GetLiveThreads(ctx context.Context, limit int) ([]memory.Thread, error)
@@ -286,7 +291,7 @@ func notifyArgs(icon, title, body string) []string {
 	return append(args, title, body)
 }
 
-// Notice is one moment June has something to say about, drawn by the desktop window as its own card instead of being handed to GNOME. Title is the card's first line and Body the few lines under it. Place and ID say what a click on the card opens — Place names one of the app window's screens ("tasks", "days") and ID the row to select there, both empty when the moment points at nothing in particular. Kind names the moment: "brief", "close", "meeting", "task", "routine", "stale" or "note". Action and Until are empty on the notice itself and set only when the user has since dealt with it from one of its buttons (see Act): Action is "snoozed", "done", or the key of the notice's own button that was pressed ("dropped", "record"), and Until is the RFC 3339 moment a snoozed notice comes back, so the window can say "snoozed until 18:00" instead of drawing the card again.
+// Notice is one moment June has something to say about, drawn by the desktop window as its own card instead of being handed to GNOME. Title is the card's first line and Body the few lines under it. Place and ID say what a click on the card opens — Place names one of the app window's screens ("tasks", "days") and ID the row to select there, both empty when the moment points at nothing in particular. Kind names the moment: "brief", "close", "meeting", "task", "routine", "stale", "card" or "note". Action and Until are empty on the notice itself and set only when the user has since dealt with it from one of its buttons (see Act): Action is "snoozed", "done", or the key of the notice's own button that was pressed ("dropped", "record"), and Until is the RFC 3339 moment a snoozed notice comes back, so the window can say "snoozed until 18:00" instead of drawing the card again.
 type Notice struct {
 	Title  string
 	Body   string

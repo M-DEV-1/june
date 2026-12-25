@@ -51,9 +51,9 @@ function noticeLabel(word: string, title: string): string {
 const NOTICE_LABELS: Record<string, string> = { done: "Done", hour: "1 h", evening: "Evening", tomorrow: "Tomorrow" };
 
 /** The buttons the rail draws for a live notice. Input: the actions the notice named, which the daemon decides — a task and the stale-task question carry their own, and a notice with nothing to complete carries only Open (see openOnlyActions and noticeActions in internal/proactive). Output: key and label per button, dropping Open, which the app window is already the answer to. Before this, both windows drew Done and three snoozes for every notice, so a routine's report or a transcription offered four buttons the daemon then refused with "Could not do that". */
-function noticeButtons(actions: { key: string; label: string }[] | undefined): { key: string; label: string }[] {
+function noticeButtons(kind: string, actions: { key: string; label: string }[] | undefined): { key: string; label: string }[] {
   return (actions ?? [])
-    .filter(({ key }) => key !== "default" && key !== "open")
+    .filter(({ key }) => key !== "default" && (key !== "open" || kind === "card"))
     .map(({ key, label }) => ({ key, label: NOTICE_LABELS[key] ?? label }));
 }
 
@@ -147,6 +147,8 @@ function NoticeCard({ notice, now }: { notice: LiveNotice; now: Date }) {
   }, [notice.expires, dispatch]);
   const act = (action: string) => {
     setPressFailed(false);
+    // A card's Open shows its meeting here, and is still sent so the daemon can count it.
+    if (action === "open") dispatch(ui.meetingOpened(notice.id));
     void actOnNotice({ ...notice, action })
       .unwrap()
       .catch(() => setPressFailed(true));
@@ -175,7 +177,7 @@ function NoticeCard({ notice, now }: { notice: LiveNotice; now: Date }) {
         </p>
         {/* The four words on their own tell a screen reader nothing about what is being done or snoozed, so each button's own label names the notice it belongs to. They wrap because the rail is narrow and a notice may name buttons of its own: "Not happening" and "Start recording" are wider than the four this rail has short words for, and in one row they ran off the edge. */}
         <div className="mt-1 flex flex-wrap gap-1">
-          {noticeButtons(notice.actions).map(({ key, label }) => (
+          {noticeButtons(notice.kind, notice.actions).map(({ key, label }) => (
             <Button key={key} variant="outline" size="xs" aria-label={noticeLabel(label, notice.title)} onClick={() => act(key)}>
               {label}
             </Button>

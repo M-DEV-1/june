@@ -452,6 +452,8 @@ noticeEl.addEventListener("click", (e) => {
     return;
   }
   const act = el.closest<HTMLElement>("button.na")?.dataset.act;
+  // A card's Open is also sent to the daemon so it can be counted.
+  if (act === "open" && view.notice?.kind === "card") actOnNotice(view.notice, act);
   dispatch(act ? { kind: "noticeAct", act } : { kind: "noticeClick" });
 });
 

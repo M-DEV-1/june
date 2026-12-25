@@ -242,10 +242,11 @@ func (sendNotifier) Notify(noticeKey, title, body string, actions []Action, chos
 // Close is a no-op: notify-send is a blocking process per banner with no id this notifier can reach back into, so a window press cannot also dismiss the notify-send fallback's own banner. A machine on this fallback has no session bus, which is the same reason it has no other way to close one either.
 func (sendNotifier) Close(string) error { return nil }
 
-// noticeNotifier and noticeOpen are the desktop notifier and the "Open in June" callback the package-level Notify below posts through — wired by SetNotifier and SetOpenWindow alongside the Scheduler's own copies, and guarded by noticeMu, the same lock sendNotice uses. Nil means neither has been wired yet (or the daemon never calls SetNotifier), in which case Notify falls back to raw notify-send.
+// noticeNotifier and noticeOpen are the desktop notifier and the "Open in June" callback the package-level Notify below posts through — wired by SetNotifier and SetOpenWindow alongside the Scheduler's own copies, and guarded by noticeMu, the same lock sendNotice uses. noticeCards is the scheduler PostCard posts the after-call card through. Nil means nothing has been wired yet (or the daemon never calls SetNotifier), in which case Notify falls back to raw notify-send.
 var (
 	noticeNotifier Notifier
 	noticeOpen     func()
+	noticeCards    *Scheduler
 )
 
 // SetNotifier wires the desktop notifier every notice is posted through — cmd/daemon.go is the only production caller. Unset, notices fall back to the plain notification func New was built with, which carries no buttons. Also wires the package-level Notify below onto the same notifier, since a meeting's own moments reach this package outside the scheduler entirely.
@@ -253,6 +254,7 @@ func (s *Scheduler) SetNotifier(n Notifier) {
 	s.notifier = n
 	noticeMu.Lock()
 	noticeNotifier = n
+	noticeCards = s
 	noticeMu.Unlock()
 }
 
@@ -269,12 +271,16 @@ func (s *Scheduler) SetTaskDone(fn func(ctx context.Context, id string) error) {
 	s.taskDone = fn
 }
 
-// post shows one notice on the desktop with the full set of buttons and applies whatever the user presses. Input: the notice. Output: nothing. Falls back to the plain notification func when no notifier is wired or the desktop refuses the notification, which loses the buttons but never the message.
+// post shows one notice on the desktop with its own buttons, or the full set when it names none, and applies whatever the user presses. Input: the notice. Output: nothing. Falls back to the plain notification func when no notifier is wired or the desktop refuses the notification, which loses the buttons but never the message.
 //
 // ponytail: the press is applied on a background context, because it arrives long after the tick that posted the notice has returned and there is no longer a request to be cancelled with.
 func (s *Scheduler) post(n Notice) {
 	if s.notifier != nil {
-		if err := s.notifier.Notify(noticeKey(n), n.Title, n.Body, noticeActions, func(key string) {
+		actions := n.Actions
+		if len(actions) == 0 {
+			actions = noticeActions
+		}
+		if err := s.notifier.Notify(noticeKey(n), n.Title, n.Body, actions, func(key string) {
 			s.chose(context.Background(), n, key)
 		}); err == nil {
 			return
@@ -288,6 +294,12 @@ func (s *Scheduler) post(n Notice) {
 // chose applies the button the user pressed on a notice. Input: the notice it was posted for, and the pressed button's key — "" for a notification dismissed without pressing anything, which deliberately leaves nothing behind and lets the moment come round again on its own. Output: nothing; a failure is logged, since the notification it would be reported on is already gone.
 // Done and the three snooze buttons go through Act — the exact path POST /notices/{kind}/{id}/action answers through — so a task closed or snoozed from the banner takes the same code, with the same banner-closing side effect, as one closed or snoozed from the window's own rail line. Open has no equivalent on the window's rail line (the window is already open) and a dismissal changes nothing, so both stay here.
 func (s *Scheduler) chose(ctx context.Context, n Notice, key string) {
+	if n.Kind == cardKind && key != "" {
+		if err := s.Act(ctx, n.Kind, n.ID, n.Title, n.Body, key); err != nil {
+			slog.Warn("could not apply a card's button", "kind", n.Kind, "id", n.ID, "key", key, "error", err)
+		}
+		return
+	}
 	switch key {
 	case "":
 		return
@@ -399,6 +411,9 @@ func (s *Scheduler) Act(ctx context.Context, kind, id, title, body, action strin
 // apply runs one pressed button for Act. Input: the notice, whose Action is set to the pressed key ("snoozed" and Until for a snooze) for Act to send on, and the key. Output: ErrBadNoticeAction for a key nothing answers, otherwise whatever running the button returned.
 func (s *Scheduler) apply(ctx context.Context, n *Notice, action string) error {
 	n.Action = action
+	if n.Kind == cardKind {
+		return s.pressCard(ctx, n.ID, action)
+	}
 	// A notice that asked a question of its own is answered by the goroutine waiting on it, whatever its button was called: that is what carries "dropped" and "low", neither of them one of the four this switch knows, back to the stale-item question. A key that notice never offered falls through to the switch and is refused there.
 	if deliverAnswer(noticeKey(*n), action) {
 		return nil
@@ -521,6 +536,20 @@ func (s *Scheduler) maybeTaskNotices(ctx context.Context) {
 			order = append(order, a.Source)
 		}
 		byMeeting[a.Source] = append(byMeeting[a.Source], a)
+	}
+
+	// A meeting's items are announced by its after-call card (see PostCard), not one by one.
+	if len(order) > 0 {
+		carded, err := s.store.MeetingActionItems(ctx, 0)
+		if err != nil {
+			slog.Warn("task notices: reading meeting items failed", "error", err)
+			return
+		}
+		for meeting, group := range byMeeting {
+			byMeeting[meeting] = slices.DeleteFunc(group, func(a memory.ActionItem) bool {
+				return slices.ContainsFunc(carded, func(c memory.ActionItem) bool { return c.NoteID == a.NoteID })
+			})
+		}
 	}
 
 	// Every item held back this tick, by either cap, is counted once and named once, on the last notice posted, so nothing is dropped without the user being told how much waited.

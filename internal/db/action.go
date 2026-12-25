@@ -7,6 +7,7 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
+	"slices"
 	"strings"
 	"time"
 
@@ -68,6 +69,28 @@ func (s *Store) DeleteMeetingActionItems(ctx context.Context, minutes string, st
 		removed++
 	}
 	return removed, nil
+}
+
+// MeetingActionItems returns the action items named in the minutes of the meeting filed under noteID, or of any filed meeting when noteID is zero. Items are matched on owner and work, the same key AddActionItems files them under.
+func (s *Store) MeetingActionItems(ctx context.Context, noteID int64) ([]memory.ActionItem, error) {
+	notes, err := s.NotesOfKindSince(ctx, "meeting", time.Time{})
+	if err != nil {
+		return nil, err
+	}
+	keys := map[string]bool{}
+	for _, n := range notes {
+		if noteID != 0 && n.ID != noteID {
+			continue
+		}
+		for _, a := range memory.ParseMinutesActions(n.Content, "", time.Time{}) {
+			keys[actionKey(a)] = true
+		}
+	}
+	all, err := s.actionItems(ctx)
+	if err != nil {
+		return nil, err
+	}
+	return slices.DeleteFunc(all, func(a memory.ActionItem) bool { return !keys[actionKey(a)] }), nil
 }
 
 // OpenActionItems returns the action items still owed by the user, oldest first. Deliberately unwindowed: an owed task does not stop being owed because the meeting that raised it was a while ago, which is the whole reason action items live outside the minutes that mention them.

@@ -22,6 +22,7 @@ import (
 	"june/internal/db"
 	"june/internal/memory"
 	"june/internal/obs"
+	"june/internal/proactive"
 	"june/internal/util"
 )
 
@@ -100,7 +101,9 @@ type Recorder struct {
 	notify      func(title, body string)
 	// notifyAt posts a notice that opens somewhere in the window: the meeting prep, which opens the conversation it was filed as, and the "Meeting summary ready" notice, which opens the meeting in Meetings by the id its minutes were filed under. Input: title, body, and the place and row id the card's Open goes to, both "" for a notice that opens nothing in particular.
 	notifyAt func(title, body, place, id string)
-	onAC     func() bool
+	// card posts the after-call card and reports false when the call left nothing owed by or to the user.
+	card func(ctx context.Context, noteID int64, name string) bool
+	onAC func() bool
 }
 
 // New returns a Recorder that writes under dataDir/recordings, reads desktop context from and files minutes into store, and summarises with the Gemini API key apiKey.
@@ -121,6 +124,7 @@ func New(ctx context.Context, dataDir string, store Store, apiKey string) *Recor
 	r.minutes = r.defaultBrain
 	r.notify = notifySend
 	r.notifyAt = notifySendAt
+	r.card = proactive.PostCard
 	r.onAC = OnACPower
 	r.silenceAfter = defaultSilenceAfter
 	r.retryEvery = defaultRetryEvery
@@ -624,6 +628,9 @@ func (r *Recorder) process(ctx context.Context, s *session) (err error) {
 	// The card opens the meeting in the window's Meetings screen, whose rows are the minutes' note ids, and its body is the title that list shows it under. It used to be the plain notice with minutes.md's path as its body: a path nobody can click, on a card whose Open went nowhere. When memory refused the minutes there is no row to open and minutes.md is the only copy, so that notice still says where the file is rather than sending the user to a list the meeting is not in.
 	title := minutesTitle(text)
 	if noteID > 0 {
+		if r.card != nil && r.card(ctx, noteID, title) {
+			return nil
+		}
 		r.notifyAt("Meeting summary ready", title, "meetings", strconv.FormatInt(noteID, 10))
 	} else {
 		r.notify("Meeting summary ready", fmt.Sprintf("%s. June could not file it in Meetings; the minutes are in %s", title, filepath.Join(s.dir, "minutes.md")))
