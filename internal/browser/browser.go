@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"net/url"
 	"os"
 	"os/exec"
 	"sync"
@@ -193,6 +194,11 @@ func (t *Tab) SignIn(address string) error {
 		return err
 	}
 	b.closeLocked()
+	if u, err := url.Parse(address); err == nil && !t.Agreed(Site(u.Hostname())) {
+		if err := SetLogin(b.profile, Site(u.Hostname()), Window); err != nil {
+			return err
+		}
+	}
 	if err := cmd.Start(); err != nil {
 		return err
 	}

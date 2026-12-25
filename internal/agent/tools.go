@@ -228,7 +228,7 @@ func (a *Agent) executeTool(ctx context.Context, name string, args map[string]an
 		a.holdScreen(ctx, name)
 	}
 	if brainRequiredTools[name] {
-		a.noteRecall(ctx)
+		a.notePrivate(ctx, memorySource)
 	}
 	if rec := recorderFrom(ctx); rec != nil {
 		rec(ToolRecord{

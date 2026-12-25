@@ -25,22 +25,25 @@ func Site(host string) string {
 
 func loginsFile(profile string) string { return filepath.Join(profile, "brave-logins.json") }
 
-// Logins lists the sites the owner has answered for: true is agreed, false is withdrawn and waiting for its cookies to be removed.
-func Logins(profile string) map[string]bool {
-	sites := map[string]bool{}
+// The kinds of sign-in June's browser holds for a site; forgotten is waiting for its cookies to be removed.
+const Brave, Window, Forgotten = "brave", "window", ""
+
+// Logins lists the sites June's browser is signed in to, and how.
+func Logins(profile string) map[string]string {
+	sites := map[string]string{}
 	raw, _ := os.ReadFile(loginsFile(profile))
 	_ = json.Unmarshal(raw, &sites)
 	return sites
 }
 
-// SetLogin records that a site's Brave login is agreed to or withdrawn.
-func SetLogin(profile, site string, agreed bool) error {
+// SetLogin records how June's browser is signed in to a site.
+func SetLogin(profile, site, kind string) error {
 	sites := Logins(profile)
-	sites[site] = agreed
+	sites[site] = kind
 	return saveLogins(profile, sites)
 }
 
-func saveLogins(profile string, sites map[string]bool) error {
+func saveLogins(profile string, sites map[string]string) error {
 	raw, err := json.MarshalIndent(sites, "", "  ")
 	if err != nil {
 		return err
@@ -51,11 +54,14 @@ func saveLogins(profile string, sites map[string]bool) error {
 	return util.WriteFileAtomic(loginsFile(profile), raw, 0o600)
 }
 
-// Agreed reports whether the owner has agreed to this site.
-func (t *Tab) Agreed(site string) bool { return Logins(t.b.profile)[site] }
+// Agreed reports whether the owner has agreed to lend this site's Brave login.
+func (t *Tab) Agreed(site string) bool { return Logins(t.b.profile)[site] == Brave }
+
+// SignedIn reports whether June's browser is signed in to a site, so that its pages may hold private things.
+func (t *Tab) SignedIn(site string) bool { return Logins(t.b.profile)[site] != Forgotten }
 
 // Agree records the owner's yes for a site.
-func (t *Tab) Agree(site string) error { return SetLogin(t.b.profile, site, true) }
+func (t *Tab) Agree(site string) error { return SetLogin(t.b.profile, site, Brave) }
 
 // Site is the site of the page the tab is on, or "" when it is on no web page.
 func (t *Tab) Site(ctx context.Context) string {
@@ -82,14 +88,14 @@ func (t *Tab) UseBraveLogin(ctx context.Context, site string) error {
 	return t.call(ctx, "Storage.setCookies", map[string]any{"cookies": cookies}, nil)
 }
 
-// dropWithdrawn removes the cookies of withdrawn sites from June's browser, then forgets those sites.
+// dropWithdrawn removes the cookies of forgotten sites from June's browser, then forgets those sites.
 func (b *Browser) dropWithdrawn(ctx context.Context, r *running) error {
 	sites := Logins(b.profile)
 	var held struct {
 		Cookies []map[string]any `json:"cookies"`
 	}
-	for site, agreed := range sites {
-		if agreed {
+	for site, kind := range sites {
+		if kind != Forgotten {
 			continue
 		}
 		// A page session is not needed: the browser's own Storage domain reads and writes every cookie.

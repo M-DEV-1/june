@@ -67,6 +67,7 @@ func (a *Agent) readWindow(ctx context.Context) (app, title string, nodes []act.
 		return webApp, "", nil, errors.New("no page is open yet")
 	}
 	page, err := tab.Read(ctx)
+	a.notePage(ctx, tab)
 	return webApp, page.Title, page.Nodes, err
 }
 
@@ -78,6 +79,7 @@ func (a *Agent) webObserve(ctx context.Context, tab *browser.Tab, _ map[string]a
 	if err != nil {
 		return toolError("could not read the page: " + err.Error())
 	}
+	a.notePage(ctx, tab)
 	items := act.Filter(page.Nodes)
 	lines := strings.Split(act.Format(items), "\n")
 	a.rememberScreen(ctx, items, screenSnapshot{app: webApp, title: page.Title, lines: lines})
@@ -122,6 +124,7 @@ func (a *Agent) webLook(ctx context.Context, tab *browser.Tab, _ map[string]any)
 	if err != nil {
 		return toolError("could not take a picture of the page: " + err.Error())
 	}
+	a.notePage(ctx, tab)
 	return "text read off a picture of the page:\n" + quotePage(strings.Split(read(ctx, shot), "\n"))
 }
 
@@ -152,24 +155,30 @@ func (a *Agent) webOpen(ctx context.Context, tab *browser.Tab, args map[string]a
 	return webDone(tab.Open(ctx, address), "opened "+address)
 }
 
-// plainAddress is the longest host and path June may put together herself without asking, too short to carry much out.
-const plainAddress = 60
-
-// openCommits is what opening an address commits. One June put together, rather than took from the owner's words or a link she read, can carry the owner's data out in its query, its fragment or a long path, or in its very name once she has read their memory.
+// openCommits is what opening an address commits. Once a job holds something private, an address June put together herself on another site could carry it out, unless it is made of the owner's own words on a site they named.
 func (a *Agent) openCommits(ctx context.Context, tab *browser.Tab, args map[string]any, address string) string {
 	u, err := neturl.Parse(address)
-	if err != nil || tab.Knows(address) || (tab.Names(u.Host) || !a.hasRecalled(ctx)) && u.RawQuery == "" && u.Fragment == "" && u.User == nil && len(u.Host+u.Path) <= plainAddress {
+	if err != nil || !a.mayLeak(ctx, browser.Site(u.Hostname())) || tab.Knows(address) || tab.Names(u.Host) && onlyWordsOf(u.Path+" "+u.Fragment+" "+queryWords(u), tab.Task()) {
 		return commitsOr(args, commitsNothing)
 	}
 	return "opens an address that neither you nor a page gave June, which could carry your data to " + u.Host
 }
 
-// typedCommits is what typing text into a page commits. Once a job has looked in the owner's memory, only words the owner put in the task go in without asking.
+// queryWords is everything an address carries after its question mark, decoded.
+func queryWords(u *neturl.URL) string {
+	var words []string
+	for name, values := range u.Query() {
+		words = append(append(words, name), values...)
+	}
+	return strings.Join(words, " ")
+}
+
+// typedCommits is what typing text into a page commits. Once a job holds something private from elsewhere, only words the owner put in the task go in without asking.
 func (a *Agent) typedCommits(ctx context.Context, tab *browser.Tab, args map[string]any, text string) string {
-	if !a.hasRecalled(ctx) || onlyWordsOf(text, tab.Task()) {
+	if !a.mayLeak(ctx, tab.Site(ctx)) || onlyWordsOf(text, tab.Task()) {
 		return commitsOr(args, "")
 	}
-	return fmt.Sprintf("gives %q to a web page, and it may come from what June remembers about you", util.Runes(text, 200))
+	return fmt.Sprintf("gives %q to a web page, and it may come from something private June has read", util.Runes(text, 200))
 }
 
 // onlyWordsOf reports whether every word of text also stands in the task, in any order.
@@ -181,20 +190,38 @@ func onlyWordsOf(text, task string) bool {
 	return !slices.ContainsFunc(words(text), func(w string) bool { return !slices.Contains(given, w) })
 }
 
-// noteRecall marks this job as holding something from the owner's memory, which includes what earlier jobs did.
-func (a *Agent) noteRecall(ctx context.Context) {
+// memorySource marks what came from the owner's memory, and is no site's name.
+const memorySource = "your memory"
+
+// notePrivate records that this job has read something private, and where it came from.
+func (a *Agent) notePrivate(ctx context.Context, source string) {
 	s := a.askState(ctx)
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	s.recalled = true
+	if s.private == nil {
+		s.private = map[string]bool{}
+	}
+	s.private[source] = true
 }
 
-// hasRecalled reports whether this job has read the owner's memory.
-func (a *Agent) hasRecalled(ctx context.Context) bool {
+// notePage records a read of a page on a site June's browser is signed in to.
+func (a *Agent) notePage(ctx context.Context, tab *browser.Tab) {
+	if site := tab.Site(ctx); site != "" && tab.SignedIn(site) {
+		a.notePrivate(ctx, site)
+	}
+}
+
+// mayLeak reports whether this job holds something private that did not come from the site it is about to give words to.
+func (a *Agent) mayLeak(ctx context.Context, site string) bool {
 	s := a.askState(ctx)
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	return s.recalled
+	for source := range s.private {
+		if source != site {
+			return true
+		}
+	}
+	return false
 }
 
 // commitsOr is what the call says it commits, or a default for a tool that is not asked to say.
@@ -369,7 +396,7 @@ func (a *Agent) webSignIn(ctx context.Context, tab *browser.Tab, args map[string
 	if err := tab.Check(ctx, address); err != nil {
 		return toolError(err.Error())
 	}
-	if asks := a.mayAct(ctx, step{how: "sign in", commits: "opens a window of June's browser on your screen", item: act.Item{Ref: address}}); asks != "" {
+	if asks := a.mayAct(ctx, step{how: "sign in", commits: a.openCommits(ctx, tab, nil, address), item: act.Item{Ref: address}}); asks != "" {
 		return webStop("opening a window for you to sign in at "+address, asks)
 	}
 	return webDone(tab.SignIn(address), "opened the sign-in window; now ask the owner to sign in there, close that window and say when they are done, then open the page again with open_url")

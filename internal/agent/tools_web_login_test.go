@@ -127,7 +127,7 @@ func TestBraveLoginIsTakenOnlyForTheAgreedSite(t *testing.T) {
 	if strings.Contains(seen.String(), madeUpSecret) || !strings.Contains(seen.String(), "copied the owner") {
 		t.Fatalf("the cookie is in the record or log, or nothing was copied: %s", seen.String())
 	}
-	if err := browser.SetLogin(profile, "127.0.0.1", false); err != nil {
+	if err := browser.SetLogin(profile, "127.0.0.1", browser.Forgotten); err != nil {
 		t.Fatal(err)
 	}
 	shows(agreed, "Please sign in")
