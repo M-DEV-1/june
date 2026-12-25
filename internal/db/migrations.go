@@ -645,6 +645,31 @@ var migrations = []Migration{
 			return ensureColumnInTx(ctx, tx, "episodes", "url", "TEXT NOT NULL DEFAULT ''")
 		},
 	},
+	{
+		Version: 13,
+		Name:    "0013_index_episode_titles",
+		Up: func(ctx context.Context, tx *sql.Tx) error {
+			// The index is rebuilt from the episodes table, which holds all the text, so no row is touched. The update trigger names its columns so that recording an image path does not index the capture again.
+			_, err := tx.ExecContext(ctx, `
+				DROP TRIGGER IF EXISTS episodes_ai;
+				DROP TRIGGER IF EXISTS episodes_ad;
+				DROP TRIGGER IF EXISTS episodes_au;
+				DROP TABLE IF EXISTS episodes_fts;
+				CREATE VIRTUAL TABLE episodes_fts USING fts5(title, screen_text, content = 'episodes', content_rowid = 'id', tokenize = 'unicode61');
+				CREATE TRIGGER episodes_ai AFTER INSERT ON episodes BEGIN
+					INSERT INTO episodes_fts(rowid, title, screen_text) VALUES (NEW.id, NEW.title, NEW.screen_text);
+				END;
+				CREATE TRIGGER episodes_ad AFTER DELETE ON episodes BEGIN
+					INSERT INTO episodes_fts(episodes_fts, rowid, title, screen_text) VALUES ('delete', OLD.id, OLD.title, OLD.screen_text);
+				END;
+				CREATE TRIGGER episodes_au AFTER UPDATE OF title, screen_text ON episodes BEGIN
+					INSERT INTO episodes_fts(episodes_fts, rowid, title, screen_text) VALUES ('delete', OLD.id, OLD.title, OLD.screen_text);
+					INSERT INTO episodes_fts(rowid, title, screen_text) VALUES (NEW.id, NEW.title, NEW.screen_text);
+				END;
+				INSERT INTO episodes_fts(episodes_fts) VALUES ('rebuild')`)
+			return err
+		},
+	},
 }
 
 // runMigrations applies all pending schema migrations sequentially in transactions.
