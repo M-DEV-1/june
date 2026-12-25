@@ -548,7 +548,13 @@ func (s *Store) leadWithUnderstanding(ctx context.Context, branch []string) []st
 	return append([]string{"[understanding] " + util.RunesEllipsis(flat, UnderstandingContextCap)}, branch...)
 }
 
+// ContextReadAt is when the working state was last read into a prompt, which the daemon's refresh rule uses.
+func (s *Store) ContextReadAt() time.Time {
+	return time.Unix(0, s.contextReadAt.Load())
+}
+
 func (s *Store) GetImplicitContext(ctx context.Context) ([]string, error) {
+	s.contextReadAt.Store(time.Now().UnixNano())
 	// init tracer to db module
 	tracer := obs.GetTracer(ctx, "june.db")
 

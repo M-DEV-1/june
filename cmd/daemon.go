@@ -219,8 +219,12 @@ func startDaemonServices(ctx context.Context, listener net.Listener) (stop func(
 	}
 
 	// The embedding server below answers only /v1/embeddings, so it cannot write the working state; this is a second llama-server on its own port running the instruction-tuned GGUF, spawned on the first derive and reaped when it goes idle. Built ahead of the summarizer because, with no Gemini key, it is what the memory duties run on.
-	textEngine := embed.NewTextEngine(appConfig)
-	if textEngine == nil {
+	var textEngine *embed.TextEngine
+	usesLocalText := appConfig.UsesLocalText(apiKey)
+	if usesLocalText {
+		textEngine = embed.NewTextEngine(appConfig)
+	}
+	if usesLocalText && textEngine == nil {
 		slog.Warn("no local text model configured (local_text.model_path / dream.model_path), the working-state derive stays on the metered API")
 	}
 	// localMemory is a machine with no Gemini key and a local text model: every memory duty that is text in and text out runs on the local model. Before, the whole summarizer was built only with a key, so a configured local model was never launched, the working state was never derived and the memory compiled to raw activity logs only (2026-10-03). memoryOn is whether the memory duties have anything to run on at all.
@@ -381,6 +385,10 @@ func startDaemonServices(ctx context.Context, listener net.Listener) (stop func(
 		// recompute the working-state cache from recent summaries + notes.
 		// The tick stays at five minutes, but memory.StateGate decides whether the call is actually made: at least ten minutes since the last derive, and either a window the user was not in before or enough new summaries to be worth re-reading. Before this gate every tick that found a single new summary made an API call, which is how one unattended job spent a 500-request day by noon on 2026-09-04.
 		var gate memory.StateGate
+		if !usesLocalText {
+			// A cloud derive spends the user's plan, so the next one waits until the last has been read.
+			gate.LastRead = store.ContextReadAt
+		}
 		// The ten-minute floor belongs to the store, not to this process: an empty gate let the first tick of every restart through however recently the state had been derived, so a day of june-restart cycles bought a derive call each. The working state's own updated_at is when the last derive succeeded, so the loop starts from there and the first tick inside the floor records it in the gate instead of calling the model.
 		var lastDerive time.Time
 		if at, err := store.MemoryAsOf(ctx, "working_state"); err != nil {
@@ -434,6 +442,10 @@ func startDaemonServices(ctx context.Context, listener net.Listener) (stop func(
 			recent = append(threadLines, recent...)
 			// relevance-gated, not the whole notes table — same fix GetImplicitContext already applies for identity notes.
 			noteStrings, _ := store.RelevantNotes(ctx, strings.Join(recent, " "), maxDeriveStateNotes)
+			if !usesLocalText {
+				redact(recent)
+				redact(noteStrings)
+			}
 			state, err := summarizer.DeriveState(ctx, recent, noteStrings)
 			if err != nil {
 				slog.Warn("working-state derive failed", "error", err)
@@ -495,6 +507,9 @@ func startDaemonServices(ctx context.Context, listener net.Listener) (stop func(
 		if textEngine != nil {
 			// This is what takes the five-minute working-state job off the user's free-tier daily request allowance. A derive the local model cannot answer — the card is held by a whisper decode, or the server would not start — goes through the router instead of being lost. A background_brains entry for the same job overrides both, because naming a provider in the config is the more deliberate act.
 			summarizer.SetJobBackend(config.JobWorkingState, memory.TextBackend(fallThrough(textEngine.Generate, liveJobBrain(config.JobWorkingState))))
+		}
+		if !usesLocalText {
+			summarizer.SetJobBackend(config.JobWorkingState, memory.TextBackend(liveJobBrain(config.JobWorkingState)))
 		}
 		if localMemory {
 			// With no key the compiler's own duties run on the local model too: attributing a flush to threads, reconciling the notes it names, and the periodic consolidation and compaction. They are not handed on to the router when the local model cannot answer — a flush happens many times an hour and each would be a full command-line run on the user's plan — and a duty that fails keeps its raw activity log and runs again on its next tick.
@@ -593,7 +608,8 @@ func startDaemonServices(ctx context.Context, listener net.Listener) (stop func(
 		dreamer.CurfewExempt = p != config.BrainClaudeCLI
 	}
 	// Nightly dual-run: a local Gemma shadows the primary dream brain on the same prompts, replies logged for comparison, never acted on. The daemon owns the llama-server child for exactly one night's run — started before the stages, stopped after. The binary is the same llama-server the embedder already runs (appConfig.Embed.LlamaServer); a config with a dream model_path but no embed.llama_server falls back to PATH.
-	if appConfig.Dream.ModelPath != "" {
+	// The shadow loads the same local model, so it is off when the local text model is.
+	if appConfig.Dream.ModelPath != "" && usesLocalText {
 		port := appConfig.Dream.DreamPort()
 		binary := appConfig.Embed.LlamaServer
 		if binary == "" {

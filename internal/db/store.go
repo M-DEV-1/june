@@ -22,6 +22,8 @@ type Store struct {
 	mu              sync.RWMutex
 	currentParentID int64 // bookmark for session
 	currentTaskID   int64 // bookmark for task
+	// contextReadAt is when GetImplicitContext last ran, in Unix nanoseconds.
+	contextReadAt atomic.Int64
 	// currentTaskName is the content of the node currentTaskID points at, so LogSemanticNode can tell "the same thread as the last write" from "a different thread that happened to be written next". Without it SameTask files a summary under whichever task was touched last.
 	currentTaskName string
 	// userID is the root node every day node hangs off, kept so a day can be created after New has returned.

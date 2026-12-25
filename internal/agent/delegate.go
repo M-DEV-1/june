@@ -97,7 +97,7 @@ const delegateThreadBudget = 4000
 // BuildBrief writes the one page handed to a delegate. Input: the goal in the user's own words, the conversation thread it grew out of (oldest first, as db.Store.ConversationTurns returns it — nil for none), and the personal-context block to include (as personalContextBlock renders it, "" for none). Output: the brief text: the goal, what June knows of the thread so far (the newest lines that fit delegateThreadBudget runes), the personal-context block, the constraints every delegate call carries, and where to report. Every one of those three sources — goal, thread, personal context — is filtered line by line through redactLine before it is written; see that function's own comment for exactly what it catches and what still gets through.
 func BuildBrief(goal string, thread []db.Turn, personal string) string {
 	var b strings.Builder
-	b.WriteString("Goal: " + strings.TrimSpace(redactBlock(goal)) + "\n")
+	b.WriteString("Goal: " + strings.TrimSpace(RedactBlock(goal)) + "\n")
 
 	lines := make([]string, 0, len(thread))
 	for _, t := range thread {
@@ -129,7 +129,7 @@ func BuildBrief(goal string, thread []db.Turn, personal string) string {
 		}
 	}
 
-	if p := strings.TrimSpace(redactBlock(personal)); p != "" {
+	if p := strings.TrimSpace(RedactBlock(personal)); p != "" {
 		b.WriteString("\n" + p + "\n")
 	}
 
@@ -156,8 +156,8 @@ func redactLine(line string) bool {
 	return secretPattern.MatchString(line) || isSensitivePath(line)
 }
 
-// redactBlock filters s line by line through redactLine, dropping any matching line and rejoining what is left with newlines. Input: any block of text bound for a delegate brief (the goal, or the personal-context block) — not just a conversation thread. Output: the same text with every secret-naming line removed.
-func redactBlock(s string) string {
+// RedactBlock filters s line by line through redactLine, dropping any matching line and rejoining what is left with newlines. Input: any block of text bound for a delegate brief (the goal, or the personal-context block) — not just a conversation thread. Output: the same text with every secret-naming line removed.
+func RedactBlock(s string) string {
 	lines := strings.Split(s, "\n")
 	kept := lines[:0]
 	for _, l := range lines {
@@ -213,7 +213,7 @@ func (a *Agent) delegate(ctx context.Context, run Runner, d Delegation, thread [
 	brief := BuildBrief(d.Brief, thread, personal)
 	// The goal goes to the delegate twice, inside the brief and as the prompt itself, so it is redacted on both paths: a secret the user pasted must not reach the child on stdin after the system prompt stripped it.
 	started := time.Now()
-	result, err := run.Run(ctx, d.CWD, brief, redactBlock(d.Brief))
+	result, err := run.Run(ctx, d.CWD, brief, RedactBlock(d.Brief))
 	if err != nil {
 		if errors.Is(ctx.Err(), context.DeadlineExceeded) {
 			// The deadline that fired may be the delegate's own budget or a shorter one the caller set, so the message says how long it actually ran rather than naming a budget that may not have been the one that ended it.
