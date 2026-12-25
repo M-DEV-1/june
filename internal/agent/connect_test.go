@@ -1023,8 +1023,8 @@ func TestReceiveLoop_SpokenGoAhead_UnlocksOnlyTheClickItNames(t *testing.T) {
 	}}
 	fs.msgCh <- &genai.LiveServerMessage{ToolCall: &genai.LiveServerToolCall{FunctionCalls: []*genai.FunctionCall{
 		{ID: "1", Name: "observe_screen", Args: map[string]any{}},
-		{ID: "2", Name: "click", Args: map[string]any{"n": float64(1)}},
-		{ID: "3", Name: "click", Args: map[string]any{"n": float64(2)}},
+		{ID: "2", Name: "click", Args: map[string]any{"commits": "nothing", "n": float64(1)}},
+		{ID: "3", Name: "click", Args: map[string]any{"commits": "nothing", "n": float64(2)}},
 	}}}
 
 	results := map[string]string{}
@@ -1073,13 +1073,13 @@ func TestReceiveLoop_SpokenGoAhead_EndsWithTheTurn(t *testing.T) {
 	fs.msgCh <- &genai.LiveServerMessage{ServerContent: &genai.LiveServerContent{InputTranscription: &genai.Transcription{Text: "yes, submit it"}}}
 	call("1", "observe_screen", map[string]any{})
 	fs.msgCh <- &genai.LiveServerMessage{ServerContent: &genai.LiveServerContent{GenerationComplete: true}}
-	if got := call("2", "click", map[string]any{"n": float64(1)}); strings.HasPrefix(got, "Stopped") {
+	if got := call("2", "click", map[string]any{"commits": "nothing", "n": float64(1)}); strings.HasPrefix(got, "Stopped") {
 		t.Fatalf("click in the same turn after a GenerationComplete = %q, want it to run", got)
 	}
 
 	fs.msgCh <- &genai.LiveServerMessage{ServerContent: &genai.LiveServerContent{TurnComplete: true}}
 	call("3", "observe_screen", map[string]any{})
-	if got := call("4", "click", map[string]any{"n": float64(1)}); !strings.HasPrefix(got, "Stopped before clicking") {
+	if got := call("4", "click", map[string]any{"commits": "nothing", "n": float64(1)}); !strings.HasPrefix(got, "Stopped before clicking") {
 		t.Errorf("click in a later turn = %q, want it stopped", got)
 	}
 	if len(screen.clicked) != 1 {

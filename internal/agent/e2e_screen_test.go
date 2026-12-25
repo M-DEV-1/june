@@ -180,8 +180,8 @@ func TestE2E_ScreenTasksThatUsedToStall(t *testing.T) {
 			},
 			run: func(t *testing.T, a *Agent, ctx context.Context, d *fakeDesktop) []string {
 				return []string{
-					a.executeTool(ctx, "click", map[string]any{"n": 1.0}),
-					a.executeTool(ctx, "click", map[string]any{"n": 1.0}),
+					a.executeTool(ctx, "click", map[string]any{"commits": "nothing", "n": 1.0}),
+					a.executeTool(ctx, "click", map[string]any{"commits": "nothing", "n": 1.0}),
 				}
 			},
 			check: func(t *testing.T, d *fakeDesktop, listing string, said []string) {
@@ -204,7 +204,7 @@ func TestE2E_ScreenTasksThatUsedToStall(t *testing.T) {
 			run: func(t *testing.T, a *Agent, ctx context.Context, d *fakeDesktop) []string {
 				// The page scrolls between the listing and the click, exactly the 32 pixels the shift was out by.
 				d.items[0].Y = 191
-				return []string{a.executeTool(ctx, "click", map[string]any{"n": 1.0})}
+				return []string{a.executeTool(ctx, "click", map[string]any{"commits": "nothing", "n": 1.0})}
 			},
 			check: func(t *testing.T, d *fakeDesktop, listing string, said []string) {
 				if len(d.clicks) != 1 {
@@ -230,8 +230,8 @@ func TestE2E_ScreenTasksThatUsedToStall(t *testing.T) {
 			},
 			run: func(t *testing.T, a *Agent, ctx context.Context, d *fakeDesktop) []string {
 				return []string{
-					a.executeTool(ctx, "click", map[string]any{"n": 1.0}),
-					a.executeTool(ctx, "click", map[string]any{"n": 2.0}),
+					a.executeTool(ctx, "click", map[string]any{"commits": "nothing", "n": 1.0}),
+					a.executeTool(ctx, "click", map[string]any{"commits": "nothing", "n": 2.0}),
 				}
 			},
 			check: func(t *testing.T, d *fakeDesktop, listing string, said []string) {
@@ -253,7 +253,7 @@ func TestE2E_ScreenTasksThatUsedToStall(t *testing.T) {
 			},
 			run: func(t *testing.T, a *Agent, ctx context.Context, d *fakeDesktop) []string {
 				d.app, d.title = "gnome-shell", ""
-				return []string{a.executeTool(ctx, "click", map[string]any{"n": 1.0})}
+				return []string{a.executeTool(ctx, "click", map[string]any{"commits": "nothing", "n": 1.0})}
 			},
 			check: func(t *testing.T, d *fakeDesktop, listing string, said []string) {
 				if len(d.clicks) != 0 {
@@ -272,8 +272,8 @@ func TestE2E_ScreenTasksThatUsedToStall(t *testing.T) {
 			},
 			run: func(t *testing.T, a *Agent, ctx context.Context, d *fakeDesktop) []string {
 				return []string{
-					a.executeTool(ctx, "press_key", map[string]any{"keys": "Page_Down"}),
-					a.executeTool(ctx, "press_key", map[string]any{"keys": "ctrl+Page_Up"}),
+					a.executeTool(ctx, "press_key", map[string]any{"commits": "nothing", "keys": "Page_Down"}),
+					a.executeTool(ctx, "press_key", map[string]any{"commits": "nothing", "keys": "ctrl+Page_Up"}),
 				}
 			},
 			check: func(t *testing.T, d *fakeDesktop, listing string, said []string) {
@@ -322,12 +322,12 @@ func TestE2E_ScreenTasksThatUsedToStall(t *testing.T) {
 				holdsKeyboard(t, act.Node{Role: "list item", Label: "", Ref: "digits"}, true)
 				return []string{
 					a.executeTool(ctx, "look", map[string]any{}),
-					a.executeTool(ctx, "click", map[string]any{"n": 4.0}),
+					a.executeTool(ctx, "click", map[string]any{"commits": "nothing", "n": 4.0}),
 					a.executeTool(ctx, "look", map[string]any{}),
 					a.executeTool(ctx, "observe_screen", map[string]any{}),
-					a.executeTool(ctx, "press_key", map[string]any{"keys": "Down"}),
+					a.executeTool(ctx, "press_key", map[string]any{"commits": "nothing", "keys": "Down"}),
 					a.executeTool(ctx, "look", map[string]any{}),
-					a.executeTool(ctx, "type_text", map[string]any{"text": "15"}),
+					a.executeTool(ctx, "type_text", map[string]any{"commits": "nothing", "text": "15"}),
 				}
 			},
 			check: func(t *testing.T, d *fakeDesktop, listing string, said []string) {
@@ -394,9 +394,9 @@ func TestE2E_AScreenTaskGetsToLookAfterEachAction(t *testing.T) {
 	rounds := []string{
 		toolCallResponse("observe_screen", nil),
 		toolCallResponse("look", nil),
-		toolCallResponse("click", map[string]any{"n": 1}),
+		toolCallResponse("click", map[string]any{"commits": "nothing", "n": 1}),
 		toolCallResponse("look", nil),
-		toolCallResponse("click", map[string]any{"n": 1}),
+		toolCallResponse("click", map[string]any{"commits": "nothing", "n": 1}),
 		toolCallResponse("look", nil),
 		`{"candidates":[{"content":{"role":"model","parts":[{"text":"Read it, it is about laptop GPUs."}]}}]}`,
 	}
@@ -469,19 +469,19 @@ func TestE2E_TwoTasksDoNotFightOverTheScreen(t *testing.T) {
 
 	jobCtx, endJob := context.WithCancel(WithQuestion(withAskLookState(context.Background()), "play a song on Spotify"))
 	a.executeTool(jobCtx, "observe_screen", map[string]any{})
-	if got := a.executeTool(jobCtx, "click", map[string]any{"n": 1.0}); strings.HasPrefix(got, "error") {
+	if got := a.executeTool(jobCtx, "click", map[string]any{"commits": "nothing", "n": 1.0}); strings.HasPrefix(got, "error") {
 		t.Fatalf("the first task's click = %q", got)
 	}
 
 	askCtx := WithQuestion(withAskLookState(context.Background()), "open the WhatsApp group")
 	a.executeTool(askCtx, "observe_screen", map[string]any{})
-	got := a.executeTool(askCtx, "click", map[string]any{"n": 1.0})
+	got := a.executeTool(askCtx, "click", map[string]any{"commits": "nothing", "n": 1.0})
 	if !strings.Contains(got, "play a song on Spotify") {
 		t.Errorf("a second task's click while the first drives the screen = %q, want a refusal naming the task that has it", got)
 	}
 
 	endJob()
-	if got := a.executeTool(askCtx, "click", map[string]any{"n": 1.0}); strings.HasPrefix(got, "error") {
+	if got := a.executeTool(askCtx, "click", map[string]any{"commits": "nothing", "n": 1.0}); strings.HasPrefix(got, "error") {
 		t.Errorf("the click once the first task ended = %q, want it to go ahead", got)
 	}
 }

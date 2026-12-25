@@ -235,10 +235,17 @@ func (a *Agent) executeTool(ctx context.Context, name string, args map[string]an
 	return result
 }
 
+// actingTools are the tools that press or type, and so must say what they commit.
+var actingTools = map[string]bool{"click": true, "click_at": true, "type_text": true, "press_key": true}
+
 // runTool is the tool switch itself: what each tool name does, with no recording or timing around it.
 func (a *Agent) runTool(ctx context.Context, name string, args map[string]any) string {
 	if a.brain == nil && brainRequiredTools[name] {
 		return toolError(storeUnavailable)
+	}
+	commits, _ := args["commits"].(string)
+	if actingTools[name] && strings.TrimSpace(commits) == "" {
+		return toolError(`nothing was done: call ` + name + ` again with commits set. ` + commitsDescription)
 	}
 	switch name {
 	case "read_file":
@@ -495,8 +502,8 @@ func (a *Agent) runTool(ctx context.Context, name string, args map[string]any) s
 		if secretField(focused, window) {
 			return fmt.Sprintf("Stopped before typing into %s %q in %q, I never type passwords, card numbers or other secrets, so say it yourself once the field is focused.", focused.Role, focused.Label, window)
 		}
-		if irreversible(focused, window, true) && !consented(questionFrom(ctx), matchedVerb(focused, window)) && !goAllowed(ctx) {
-			return fmt.Sprintf("Stopped before typing into %s %q in %q. %s", focused.Role, focused.Label, window, consentPrompt(matchedVerb(focused, window)))
+		if stop := a.mayAct(ctx, step{how: "type", keys: text, enter: enter, addressBar: a.inAddressBar(ctx), commits: commits, item: focused, window: window}); stop != "" {
+			return fmt.Sprintf("Stopped before typing into %s %q in %q, %s", focused.Role, focused.Label, window, stop)
 		}
 		if enter {
 			text += "\n"
@@ -525,12 +532,9 @@ func (a *Agent) runTool(ctx context.Context, name string, args map[string]any) s
 		if errText != "" {
 			return errText
 		}
-		if pressesFocused(keys) {
-			// Enter, Space and the Send chords press whatever has keyboard focus, which is a click by another name, so they go through the same stop line the click tool does — against the control the keys will reach (see keysGoTo), checked against the window's own title as well when nothing readable holds the keyboard.
-			focused, window := target.field, target.window
-			if irreversible(focused, window, false) && !consented(questionFrom(ctx), matchedVerb(focused, window)) && !goAllowed(ctx) {
-				return fmt.Sprintf("Stopped before pressing %s on %s %q in %q. %s", keys, focused.Role, focused.Label, window, consentPrompt(matchedVerb(focused, window)))
-			}
+		// Every key passes the gate against the control the keys will reach (see keysGoTo).
+		if stop := a.mayAct(ctx, step{how: "key", keys: keys, addressBar: a.inAddressBar(ctx), commits: commits, item: target.field, window: target.window}); stop != "" {
+			return fmt.Sprintf("Stopped before pressing %s on %s %q in %q, %s", keys, target.field.Role, target.field.Label, target.window, stop)
 		}
 		dev, errText := a.inputDevice(ctx)
 		if errText != "" {
@@ -542,6 +546,8 @@ func (a *Agent) runTool(ctx context.Context, name string, args map[string]any) s
 			}
 			return toolError(fmt.Sprintf("could not press %s: %v", keys, err))
 		}
+		// Ctrl+L in a browser puts the keyboard in the address bar, where Enter only opens a page.
+		a.askState(ctx).addressBar = strings.EqualFold(keys, "ctrl+l") && isBrowser(frontApp(target.window))
 		// Tab, Shift+Tab and the arrows move the keyboard off whatever the last click focused, and nothing here can say where to, so the next Enter or Space has to be refused rather than checked against a control this session can no longer vouch for.
 		if movesFocus(keys) {
 			a.focusLost(ctx)
@@ -1265,13 +1271,16 @@ var typingPlaces = map[string]bool{"entry": true, "text": true, "password text":
 // keyboardHolder reads which element of the window in front holds the keyboard. The tracker's read in production, a stand-in in the tests; it is a package variable rather than a field on Agent because the stop lines it serves are the package's, not one session's.
 var keyboardHolder = tracker.FocusedElement
 
+// inAddressBar reports whether the last thing that moved the keyboard was Ctrl+L in a browser.
+func (a *Agent) inAddressBar(ctx context.Context) bool { return a.askState(ctx).addressBar }
+
 // holderItem is the element keyboardHolder read, as the item the stop lines and the result line are put against. A label that is only the box's own contents is dropped: UI Automation names a box that has no name by its value, so that label is what is in the box, up to an observe line's 500 characters, which the stop lines would quote back and a job's result would keep. Input: the element read. Output: the item.
 func holderItem(n act.Node) act.Item {
 	label := n.Label
 	if v := strings.TrimSpace(n.Value); v != "" && label == v {
 		label = ""
 	}
-	return act.Item{Role: n.Role, Label: label, Ref: n.Ref}
+	return act.Item{Role: n.Role, Label: label, Ref: n.Ref, Search: n.Search, Default: n.Default}
 }
 
 // keyboardField says which control the keys are about to reach and whether this session can vouch for the answer. Input: the call's context and the item the last numbered click acted on. Output: the control to put the stop lines against, false when the keyboard is provably somewhere the keys have no place to land, a note naming where they are going when that is not the clicked control, and whether that control was read as holding the keyboard rather than assumed to.

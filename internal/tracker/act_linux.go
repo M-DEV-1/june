@@ -495,6 +495,7 @@ func focusedElement(ctx context.Context, contents bool) (act.Node, bool) {
 		hit, role = kid, kidRole
 	}
 	n := act.Node{Role: role, Label: getName(ctx, w.conn, hit), Ref: refString(hit)}
+	markKind(ctx, w.conn, hit, &n)
 	if contents && typableRoles[role] && role != "password text" {
 		n.Value = getText(ctx, w.conn, hit)
 	}

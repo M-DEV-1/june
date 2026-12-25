@@ -691,9 +691,8 @@ func (r *Runner) loop(ctx context.Context, l *live) {
 		stopLine := strings.HasPrefix(result, stopLineRefusal)
 
 		// Nothing was clicked, typed or pressed, and no rewording of the same action gets past the stop line, so the refusal goes to the user as the job's one question rather than back to the model as a result to try around — which is what the ask loop does with the same sentinel (see ask.go).
-		// ponytail: the user's answer is kept with the goal and shown to the model, but it is not put on the context the next tool call runs with, so a guarded control still cannot be clicked and the job will ask again; carrying agent.WithGo through the Executor seam is the upgrade path.
 		if stopLine && failedAt == 0 {
-			if !r.askUser(ctx, l, result) {
+			if !r.askApproval(ctx, l, result) {
 				r.endedWaiting(ctx, l)
 				return
 			}
@@ -764,7 +763,7 @@ func (r *Runner) loop(ctx context.Context, l *live) {
 
 		// The stop line refused an action part way through a burst, after the ones before it had gone out: those are on record above, and the refusal goes to the user as it would have on its own.
 		if stopLine {
-			if !r.askUser(ctx, l, result) {
+			if !r.askApproval(ctx, l, result) {
 				r.endedWaiting(ctx, l)
 				return
 			}
@@ -803,6 +802,20 @@ func (r *Runner) endedWaiting(ctx context.Context, l *live) {
 		return
 	}
 	r.end(l, Stopped, "", stoppedSay(l.snapshot()))
+}
+
+// askApproval puts a stopped step to the user and passes the answer to the executor, so a yes lets that step run once.
+func (r *Runner) askApproval(ctx context.Context, l *live, question string) bool {
+	if !r.askUser(ctx, l, question) {
+		return false
+	}
+	if gate, ok := r.exec.(interface {
+		Approve(context.Context, string)
+	}); ok {
+		answers := l.snapshot().Answers
+		gate.Approve(ctx, answers[len(answers)-1])
+	}
+	return true
 }
 
 // askUser puts the job in stuck with one plain question and waits for the answer, which is kept with the goal so every later round sees it. Input: the job's context, the live job and the question. Output: true when an answer came, false when the job was stopped or its time ran out while waiting.

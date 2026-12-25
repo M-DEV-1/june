@@ -103,6 +103,9 @@ type ToolActivity struct {
 }
 
 type Agent struct {
+	// asked is the step the owner was last asked to OK, guarded by askedMu.
+	askedMu sync.Mutex
+	asked   askedStep
 	// evalWrites lets the eval entry points run write tools; see AllowEvalWrites.
 	evalWrites bool
 	mic        audio.Microphone

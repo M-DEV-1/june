@@ -253,6 +253,11 @@ type askLookState struct {
 	acted string
 	// job marks the state of a computer-use job (see NewScreenScope) rather than of an ask: its brain reads text only, so no picture can be shown to it, and its own prompt offers it branch, which an ask is not offered (see jobAllowedTools).
 	job bool
+	// approved is the owner having said yes to the step last asked about, and spent the turn whose up-front OK has been used.
+	approved bool
+	spent    string
+	// addressBar is the keyboard being in a browser's address bar.
+	addressBar bool
 }
 
 // maxBranchesPerAsk is how many background web searches one ask may run. The old cap went when the Gemini-subtask engine it guarded was retired, and nothing replaced it, so an agentic loop could call branch as often as it liked. It no longer spends the daily Gemini allowance, but it does spend a real search allowance — Tavily's free tier is a thousand calls a month, which one determined session could make a dent in.
@@ -411,6 +416,7 @@ func (a *Agent) focusHeld(ctx context.Context, it act.Item) (held, read bool) {
 
 // rememberClick records the item a numbered click just acted on as the control the keyboard is now pointing at. Input: the call's context and the clicked item. Output: none.
 func (a *Agent) rememberClick(ctx context.Context, it act.Item) {
+	a.askState(ctx).addressBar = false
 	s := a.askState(ctx)
 	s.mu.Lock()
 	defer s.mu.Unlock()
@@ -980,8 +986,8 @@ func labelNote(label string) string {
 	return fmt.Sprintf(" labelled %q", label)
 }
 
-// stopBeforeClick refuses to click an element that trips the stop-line rule (irreversible) without the user's explicit go-ahead for this exact step. It rings the element first when this session can draw, so the user sees exactly what would have been clicked before being asked to say go — and the ring goes around where the element is now, since that ring is the whole of what the user is answering. Input: a context, the observed item that tripped irreversible, and the window it sits in. Output: a result beginning "Stopped before " naming the control and window plus the one-line question to unlock it; when the element cannot be read the refusal is replaced by the error telling the model to look again, and either way the click does not happen.
-func (a *Agent) stopBeforeClick(ctx context.Context, it act.Item, window string) string {
+// stopBeforeClick refuses to click an element the gate stopped (see mayAct) without the user's explicit go-ahead for this exact step. It rings the element first when this session can draw, so the user sees exactly what would have been clicked before being asked to say go — and the ring goes around where the element is now, since that ring is the whole of what the user is answering. Input: a context, the observed item that tripped irreversible, and the window it sits in. Output: a result beginning "Stopped before " naming the control and window plus the one-line question to unlock it; when the element cannot be read the refusal is replaced by the error telling the model to look again, and either way the click does not happen.
+func (a *Agent) stopBeforeClick(ctx context.Context, it act.Item, window, why string) string {
 	unseen := ""
 	if a.Point != nil {
 		x, y, w, h, errText := a.freshRect(ctx, it)
@@ -993,7 +999,7 @@ func (a *Agent) stopBeforeClick(ctx context.Context, it act.Item, window string)
 			unseen = " I could not ring it: " + err.Error() + "."
 		}
 	}
-	return fmt.Sprintf("Stopped before clicking [%d] %s %q in %q.%s %s", it.N, it.Role, it.Label, window, unseen, consentPrompt(matchedVerb(it, window)))
+	return fmt.Sprintf("Stopped before clicking [%d] %s %q in %q.%s %s", it.N, it.Role, it.Label, window, unseen, why)
 }
 
 // stillThere runs the staleness check on an element the model named by number, before anything is drawn around it or done to it. Input: a context and the item observe_screen listed. Output: the item to act on, and "" when the element is still what the list showed, or the tool error to hand back when it is not.

@@ -41,7 +41,7 @@ func TestExecuteTool_ClickAt_ReportsAPressThatChangedNothing(t *testing.T) {
 	still := shot(t, nil)
 	a.capture = func(ctx context.Context) (tracker.Capture, error) { return still, nil }
 	ctx := lookedAt(t, a)
-	got := a.executeTool(ctx, "click_at", map[string]any{"x": 100.0, "y": 100.0})
+	got := a.executeTool(WithGo(ctx), "click_at", map[string]any{"commits": "nothing", "x": 100.0, "y": 100.0})
 	if len(in.calls) != 1 {
 		t.Fatalf("pointer = %v, want the click sent", in.calls)
 	}
@@ -68,7 +68,7 @@ func TestExecuteTool_ClickAt_APressThatChangedTheScreenElsewhereIsNotAMiss(t *te
 		}
 		return after, nil
 	}
-	got := a.executeTool(ctx, "click_at", map[string]any{"x": 100.0, "y": 100.0})
+	got := a.executeTool(WithGo(ctx), "click_at", map[string]any{"commits": "nothing", "x": 100.0, "y": 100.0})
 	if strings.Contains(got, "landed on nothing") {
 		t.Errorf("result = %q, want the press accepted: the screen changed, just not under the pointer", got)
 	}

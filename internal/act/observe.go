@@ -15,6 +15,8 @@ type Node struct {
 	Ref string
 	// Value is the node's own contents where the toolkit publishes them apart from its name: the text in a box to type in, which a box with a name of its own does not carry in Label (Win11 Notepad's page is named "Text editor"). Read only where a caller needs it: the element that holds the keyboard (see tracker.FocusedContents), so a field_holds check can see what was typed, and on Windows a page of text with a name of its own in an observe walk (see uiaPageValue in internal/tracker), so the listing shows what Notepad holds; "" for a password box and wherever it was not read.
 	Value string
+	// Search marks a search field and Default a dialog's default button, as the toolkit reports them.
+	Search, Default bool
 }
 
 // Item is one line of the list the model sees: a number to refer to it by, and the node's role, label and rectangle.
@@ -25,6 +27,8 @@ type Item struct {
 	Ref         string
 	// Value is the node's contents where it carries them apart from its label (see Node.Value). It is shown after the label and never judged: the stop lines and every result line name an item by its label alone, so a note that begins "buy milk" is still only "Text editor" to them.
 	Value string
+	// Search and Default are the node's own (see Node).
+	Search, Default bool
 }
 
 // MaxItems caps the list; a longer one costs more tokens without making the choice any easier. Each line is about thirteen tokens, so the cap is also what one look at the screen costs the model: a hundred items is roughly 1,300 tokens, and a screen task takes many looks.
@@ -105,7 +109,7 @@ func Filter(nodes []Node) []Item {
 			}
 			room--
 		}
-		items = append(items, Item{N: len(items) + 1, Role: n.Role, Label: n.Label, X: n.X, Y: n.Y, W: n.W, H: n.H, Ref: n.Ref, Value: n.Value})
+		items = append(items, Item{N: len(items) + 1, Role: n.Role, Label: n.Label, X: n.X, Y: n.Y, W: n.W, H: n.H, Ref: n.Ref, Value: n.Value, Search: n.Search, Default: n.Default})
 	}
 	return items
 }

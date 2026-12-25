@@ -31,7 +31,7 @@ func ScreenTool(name string) bool { return screenTools[name] }
 
 // droppedArgs names, per tool, the arguments that are never stored because they carry the user's own content rather than a description of the step. type_text's text is whatever they dictated — a passphrase, a card number, a private message — and a stored step is rendered either into a note that gets embedded and searched, or straight into another ask's prompt (see this file's header), so a string kept here comes back on a later, unrelated question.
 var droppedArgs = map[string]map[string]bool{
-	"type_text": {"text": true},
+	"type_text": {"text": true, "commits": true},
 }
 
 // storableArgs copies one step's arguments into the form kept on disk: the content arguments dropped, every string cut to stepArgRuneCap runes, every other value as it was. Input: the tool's name and the arguments the model called it with. Output: a new map, or nil when the step had none.

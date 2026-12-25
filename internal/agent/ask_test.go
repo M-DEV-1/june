@@ -273,7 +273,7 @@ func TestAskText_StopsBeforeIrreversibleClickAndEndsTheTurn(t *testing.T) {
 			io.WriteString(w, `{"candidates":[{"content":{"role":"model","parts":[{"functionCall":{"name":"observe_screen","args":{}}}]}}]}`)
 			return
 		}
-		io.WriteString(w, `{"candidates":[{"content":{"role":"model","parts":[{"functionCall":{"name":"click","args":{"n":1}}}]}}]}`)
+		io.WriteString(w, `{"candidates":[{"content":{"role":"model","parts":[{"functionCall":{"name":"click","args":{"commits":"nothing","n":1}}}]}}]}`)
 	}))
 	defer backend.Close()
 	geminiBaseURL = backend.URL
