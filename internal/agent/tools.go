@@ -657,10 +657,10 @@ func (a *Agent) runTool(ctx context.Context, name string, args map[string]any) s
 			return "no memory matches"
 		}
 		lines := make([]string, 0, len(hits))
-		// A minute-sampled screen produces runs of byte-identical captures, and ten copies of one row crowd nine real answers out of the result. Dedupe on the content itself (not the whole line — the same text five minutes apart is still the same information).
+		// A minute-sampled screen produces runs of near-identical captures, so a hit whose excerpt was already shown is skipped.
 		seen := make(map[string]bool, len(hits))
 		for _, h := range hits {
-			if key := strings.TrimSpace(h.Content); key != "" {
+			if key := strings.TrimSpace(h.Excerpt(0)); key != "" {
 				if seen[key] {
 					continue
 				}

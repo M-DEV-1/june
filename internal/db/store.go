@@ -34,6 +34,8 @@ type Store struct {
 	// embedder/vectorIndex back HybridSearch's semantic half (see hybrid.go). Both nilable, wired via SetEmbedder/SetVectorIndex — a Store with neither set runs lexical-only.
 	embedder    embedder
 	vectorIndex vectorIndex
+	// vectorSweep lets one ReconcileVectors run at a time, so two sweeps never embed the same rows.
+	vectorSweep sync.Mutex
 	// embedsAreFree is set by SetEmbedsAreFree when the embedder is the local engine rather than a metered API. See reconcileBackfillCandidates.
 	embedsAreFree bool
 	// vectorSimilarityFloor overrides minVectorSimilarity for embedders whose cosine scale differs from Gemini's. Zero means use the default. See SetVectorSimilarityFloor.

@@ -1,0 +1,4 @@
+[
+  {"call": "query_memory", "args": {"query": "{{query}}", "since": "{{since}}", "until": "{{until}}"}},
+  {"say": "{{say}}"}
+]

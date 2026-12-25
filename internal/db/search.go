@@ -27,14 +27,34 @@ type MemoryHit struct {
 	App       string    // episode framing; empty for non-episodes
 	Title     string
 	ImagePath string // relative JPEG path when vision captured a frame
+	Query     string // the search this hit answers, which Excerpt centres on; empty for a hit no search found
 }
 
-// excerptContent caps content to maxRunes (defaulting to maxEpisodeExcerpt when maxRunes <= 0) — shared by FormatHit and FormatNoteHit so every caller excerpts identically instead of each re-implementing the rune cap.
-func excerptContent(content string, maxRunes int) string {
+// Excerpt is the part of the hit's content that best answers its query. Input: the most runes to show, or 0 for the source's own budget. Output: the content when it fits, else a window centred on the place holding the most query terms, led by "…" when text before it was cut.
+func (h MemoryHit) Excerpt(maxRunes int) string {
 	if maxRunes <= 0 {
-		maxRunes = maxEpisodeExcerpt
+		maxRunes = excerptBudget(h.Source)
 	}
-	return util.Runes(content, maxRunes)
+	text, terms := []rune(h.Content), tokenizeQuery(h.Query)
+	if len(text) <= maxRunes {
+		return h.Content
+	}
+	// Overlapping windows are scored, and the middle of a run of equally good ones has the matched terms at its centre. The last such run wins, since the top of a page mostly repeats its title and the foot of a chat or terminal is the newest part.
+	step := max(maxRunes/4, 1)
+	best, first, last := 0, 0, 0
+	for at := step - maxRunes; at < len(text); at += step {
+		n := lexicalTermOverlap(string(text[max(at, 0):min(at+maxRunes, len(text))]), terms)
+		if n == best && at == last+step {
+			last = at
+		} else if n >= best {
+			best, first, last = n, at, at
+		}
+	}
+	start := max(0, min((first+last)/2, len(text)-maxRunes))
+	if best == 0 || start == 0 {
+		return string(text[:maxRunes])
+	}
+	return "…" + string(text[start:start+maxRunes])
 }
 
 // FormatHit renders a hit for the model in the established tool/inject shape:
@@ -43,14 +63,10 @@ func excerptContent(content string, maxRunes int) string {
 //	[summary] …
 //	[episode] App — Title: …
 //
-// Source labels stay as stored (episode/note/summary/…) — kind-aware ranking happens in HybridSearch/RankedEpisodes, not in the prefix.
-// Episode hits carry App/Title provenance (which window/app the capture came from) — without it the model can't tell two episodes from different, unrelated projects apart, which is exactly how cross-project confabulation happens (see systemInstructionText's synthesis-rule comment, WP12 Part C). Other sources are left as they were: threads/summaries/digests already carry their own framing (subject, kind) baked into content itself.
-// Content is excerpted for inject budget; full content still lives in the DB.
+// Episode hits name the window they came from, so the model can tell captures of different projects apart.
+// The content is cut to maxRunes around the matched words (see Excerpt).
 func FormatHit(h MemoryHit, maxRunes int) string {
-	if maxRunes <= 0 {
-		maxRunes = excerptBudget(h.Source)
-	}
-	content := excerptContent(h.Content, maxRunes)
+	content := h.Excerpt(maxRunes)
 	if h.Source == "note" {
 		return fmt.Sprintf("[note] %s", content)
 	}
@@ -58,20 +74,19 @@ func FormatHit(h MemoryHit, maxRunes int) string {
 	if src == "" {
 		src = "unknown"
 	}
-	// Threads carry their ref id for the same reason notes do: a thread's summary can be wrong, the model can see that it is, and revise needs an id to name. Nothing else here has a repair tool.
+	// Threads carry their ref id because revise needs one to name.
 	if h.Source == "thread" && h.RefID > 0 {
 		src = fmt.Sprintf("thread#%d", h.RefID)
 	}
 	label := src
-	// The age carries the calendar date past the first day, because "which day was that" is a question the rows themselves have to be able to answer — a row that only says "4d ago" makes the model do date arithmetic it reliably gets wrong out loud.
+	// Past the first day the age carries the date and clock time, so the model need not work out which day or hour a row is from.
 	if age := formatRelativeAge(h.CreatedAt); age != "" {
 		if time.Since(h.CreatedAt) >= 24*time.Hour {
-			// The clock time rides along with the date. Without it a whole class of question cannot be answered from any number of rows: "when do I usually stop working" was refused by every model arm while the rows in front of them plainly described wrapping up for the night, because each one said only "Fri Aug 28" and the hour had been dropped here.
 			age = h.CreatedAt.Local().Format("Mon Jan 2 15:04") + ", " + age
 		}
 		label = fmt.Sprintf("%s (%s)", src, age)
 	}
-	// Content leads and the window provenance trails in a parenthetical: the model reads the row left to right, so what it should say comes first and the machine names it should not say come last (taste audit T1 — the provenance still guards cross-project confabulation, it just stops being the headline).
+	// Content leads and the window follows in brackets, so the model reads what was said before where.
 	if h.Source == "episode" && (h.App != "" || h.Title != "") {
 		line := fmt.Sprintf("[%s] %s (%s — %s)", label, content, h.App, h.Title)
 		if h.ImagePath != "" {
@@ -143,13 +158,9 @@ func FormatNoteHitWithSource(h MemoryHit, maxRunes int) string {
 	return withSourceTag(FormatNoteHit(h, maxRunes), h)
 }
 
-// FormatNoteHit renders a note hit with its ref_id in the "[note#N] …" shape — notes are the only source with a revise follow-up tool, so a caller (query_memory) needs the id in hand to act on a correction. Content is excerpted identically to FormatHit.
+// FormatNoteHit renders a note hit as "[note#N] …", because revise needs the id. The content is excerpted as in FormatHit.
 func FormatNoteHit(h MemoryHit, maxRunes int) string {
-	if maxRunes <= 0 {
-		// Same budget FormatHit gives a note, and for the same reason. query_memory routes note hits here and everything else to FormatHit, so leaving this on the default meant meeting minutes reached the live agent at 200 runes while the eval — which formats every source through FormatHit — reported the excerpt fix as working.
-		maxRunes = excerptBudget(h.Source)
-	}
-	return fmt.Sprintf("[note#%d] %s", h.RefID, excerptContent(h.Content, maxRunes))
+	return fmt.Sprintf("[note#%d] %s", h.RefID, h.Excerpt(maxRunes))
 }
 
 // ftsStopwords are short function words dropped when tokenizing a query for buildFTSMatch — they carry no retrieval signal and just add noise to the OR-matched term set.
@@ -272,6 +283,7 @@ func (s *Store) searchMemoryWindow(ctx context.Context, query, source string, si
 			span.RecordError(err)
 			return nil, fmt.Errorf("scan fts5 row: %w", err)
 		}
+		h.Query = query
 		out = append(out, h)
 	}
 	if err := rows.Err(); err != nil {
@@ -309,7 +321,7 @@ func (s *Store) hitCreatedAt(ctx context.Context, source string, refID int64) ti
 	return parseSQLiteTime(created)
 }
 
-// maxEpisodeExcerpt caps how much of an episode's screen_text is surfaced in RetrieveRelevant output — this is context meant to orient the model, not a full transcript.
+// maxEpisodeExcerpt caps how much of an episode's screen_text one hit shows the model.
 const maxEpisodeExcerpt = 200
 
 // A hit's excerpt is budgeted by what kind of thing it is, because these sources differ in length by more than an order of magnitude and one cap cannot serve them all.
@@ -320,7 +332,7 @@ const (
 	maxSummaryExcerpt = 700
 )
 
-// excerptBudget is how many runes one hit of this source is worth showing when the caller has no opinion. Episodes keep the original cap: a screen capture is a window title and a scrap of text, and 200 runes is genuinely enough for one.
+// excerptBudget is how many runes one hit of this source shows when the caller has no opinion.
 // ponytail: a fixed budget per source, not a budget shared across the whole result set. Ten note hits at the note cap is a large prompt; if that ever bites, the fix is to divide a total allowance across the hits actually returned rather than to shrink this constant back down.
 func excerptBudget(source string) int {
 	switch source {
@@ -443,6 +455,7 @@ func (s *Store) RankedEpisodes(ctx context.Context, focus string, limit int) ([]
 				Title:     c.title,
 				Domain:    c.domain,
 				CreatedAt: c.createdAt,
+				Query:     focus,
 			},
 			score: rankWeightRecency*recencyNorm[i] + rankWeightImportance*importanceNorm[i] + rankWeightRelevance*relevanceNorm[i],
 		}

@@ -14,8 +14,8 @@ const (
 	maxVocabularyValueLen = 40
 )
 
-// ftsShadowSuffixes are the tables sqlite creates to store a full-text index. They are storage internals: their columns are segment blobs and row sizes, and no question anyone asks is answered by reading them.
-var ftsShadowSuffixes = []string{"_data", "_idx", "_content", "_docsize", "_config"}
+// indexTableSuffixes are the tables behind the search indexes: the five sqlite creates for a full-text index, and the _vectors tables of embeddings. They hold blobs, sizes and copies of text kept elsewhere, and no question anyone asks is answered by reading them.
+var indexTableSuffixes = []string{"_data", "_idx", "_content", "_docsize", "_config", "_vectors"}
 
 // DescribeSchema returns the store's tables, their columns, and — for any column that only ever holds a handful of short values — the values themselves.
 //
@@ -52,7 +52,7 @@ func (s *Store) DescribeSchema(ctx context.Context) (string, error) {
 	return b.String(), nil
 }
 
-// describableTables lists the tables worth describing, in a stable order and without the shadow tables a full-text index brings with it.
+// describableTables lists the tables worth describing, in a stable order and without the tables behind the search indexes.
 func (s *Store) describableTables(ctx context.Context) ([]string, error) {
 	rows, err := s.db.QueryContext(ctx, `SELECT name FROM sqlite_master WHERE type='table' AND name NOT LIKE 'sqlite_%'`)
 	if err != nil {
@@ -66,7 +66,7 @@ func (s *Store) describableTables(ctx context.Context) ([]string, error) {
 		if err := rows.Scan(&name); err != nil {
 			return nil, err
 		}
-		if isFTSShadow(name) {
+		if isIndexTable(name) {
 			continue
 		}
 		out = append(out, name)
@@ -78,9 +78,9 @@ func (s *Store) describableTables(ctx context.Context) ([]string, error) {
 	return out, nil
 }
 
-// isFTSShadow reports whether a table is one of the five sqlite creates behind a full-text index.
-func isFTSShadow(name string) bool {
-	for _, suffix := range ftsShadowSuffixes {
+// isIndexTable reports whether a table is storage behind a search index.
+func isIndexTable(name string) bool {
+	for _, suffix := range indexTableSuffixes {
 		if strings.HasSuffix(name, suffix) {
 			return true
 		}

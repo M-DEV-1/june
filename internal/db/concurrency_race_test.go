@@ -55,23 +55,11 @@ func (m *memIndex) Add(ctx context.Context, id, content string, embedding []floa
 	return nil
 }
 
-func (m *memIndex) Search(ctx context.Context, queryEmbedding []float32, n int, where map[string]string) ([]db.Result, error) {
+func (m *memIndex) Search(ctx context.Context, queryEmbedding []float32, n int, since, until time.Time) ([]db.Result, error) {
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	var out []db.Result
 	for id, d := range m.docs {
-		if where != nil {
-			skip := false
-			for k, v := range where {
-				if d.meta[k] != v {
-					skip = true
-					break
-				}
-			}
-			if skip {
-				continue
-			}
-		}
 		out = append(out, db.Result{ID: id, Content: d.content, Metadata: d.meta, Similarity: 0.5})
 		if len(out) >= n {
 			break

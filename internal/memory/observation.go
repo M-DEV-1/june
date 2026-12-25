@@ -33,8 +33,24 @@ const (
 	SignalTitleOnly SignalKind = "title_only"
 )
 
-// signalMaxWords caps moment content — better one short observation than a multi-KB accessibility dump that drowns FTS and embeddings.
-const signalMaxWords = 120
+// openingWords is how many words of a capture Opening keeps.
+const openingWords = 120
+
+// Opening is the first openingWords words of a capture, for the prompts that read many captures at once. Input: stored screen text. Output: the text cut after that many words, with its line breaks kept.
+func Opening(text string) string {
+	words, inWord := 0, false
+	for i, r := range text {
+		if unicode.IsSpace(r) {
+			inWord = false
+		} else if !inWord {
+			if inWord = true; words == openingWords {
+				return strings.TrimSpace(text[:i])
+			}
+			words++
+		}
+	}
+	return text
+}
 
 // Context is the framing around content: where/when/what kind of memory.
 type Context struct {
@@ -51,24 +67,13 @@ type Observation struct {
 	Context Context
 }
 
-// Normalize builds an Observation from a raw capture: cleans chrome, caps length at signalMaxWords, classifies domain, and always fills context fields from app/title even when content ends up empty.
-// This is what the compiler and the summaries read, where one short observation really is better than a multi-KB dump.
-func Normalize(app, title, raw string) Observation {
-	return normalize(app, title, raw, signalMaxWords)
-}
-
-// NormalizeFull is Normalize without the word cap — the same chrome-stripping, vision-tail preference and whitespace collapsing, over the whole capture.
-// It exists for the embedding path. The cap was written when a long capture could only be truncated or rejected, and it meant a 96,061-character screen reached the vector index as roughly 700 characters: stored in full, keyword-searchable in full, and semantically searchable for 1% of itself. With a local embedder there is no per-token cost to protect, and chunkText splits a long document into passages rather than dropping its tail, so the reason for the cap no longer holds here.
+// NormalizeFull builds an Observation from a raw capture: it strips window chrome, collapses whitespace, classifies the domain, and fills the context from app and title even when no content is left. The store and the embedder both use it.
 func NormalizeFull(app, title, raw string) Observation {
-	return normalize(app, title, raw, 0)
-}
-
-func normalize(app, title, raw string, maxWords int) Observation {
 	app = strings.TrimSpace(app)
 	title = strings.TrimSpace(title)
 	domain := Classify(app, title)
 
-	content, sk := extractSignal(raw, title, maxWords)
+	content, sk := extractSignal(raw, title)
 	return Observation{
 		Content: content,
 		Context: Context{
@@ -118,7 +123,7 @@ func KindOf(source string) Kind {
 }
 
 // extractSignal cleans raw capture text into primary content.
-func extractSignal(raw, title string, maxWords int) (string, SignalKind) {
+func extractSignal(raw, title string) (string, SignalKind) {
 	raw = stripControls(raw)
 	raw = strings.TrimSpace(raw)
 	if raw == "" {
@@ -143,14 +148,7 @@ func extractSignal(raw, title string, maxWords int) (string, SignalKind) {
 		}
 		kept = append(kept, line)
 	}
-	text := strings.Join(kept, "\n")
-	// maxWords of 0 means keep everything: the caller is the embedding path, where a capture is split into passages rather than truncated.
-	// capWords splits on whitespace and rejoins with single spaces, so it already flattens the text; running a separate collapsing pass first split and rejoined a hundred-kilobyte capture for nothing.
-	if maxWords > 0 {
-		text = capWords(text, maxWords)
-	} else {
-		text = util.OneLine(text)
-	}
+	text := util.OneLine(strings.Join(kept, "\n"))
 
 	if text == "" {
 		t := strings.TrimSpace(title)
@@ -180,7 +178,7 @@ func preferVisionTail(raw string) string {
 	for _, b := range blocks[:len(blocks)-1] {
 		headWords += wordCount(b)
 	}
-	if lastWords >= 8 && lastWords <= signalMaxWords && headWords > signalMaxWords && looksLikeVision(last) {
+	if lastWords >= 8 && lastWords <= openingWords && headWords > openingWords && looksLikeVision(last) {
 		return last
 	}
 	return raw
@@ -212,7 +210,7 @@ func looksLikeVision(s string) bool {
 		return false
 	}
 	words := wordCount(s)
-	if words < 5 || words > signalMaxWords+20 {
+	if words < 5 || words > openingWords+20 {
 		return false
 	}
 	letters, glyphs, total := 0, 0, 0
@@ -317,17 +315,6 @@ func stripControls(s string) string {
 		}
 		return r
 	}, s)
-}
-
-func capWords(s string, max int) string {
-	if max <= 0 {
-		return s
-	}
-	words := strings.Fields(s)
-	if len(words) <= max {
-		return strings.Join(words, " ")
-	}
-	return strings.Join(words[:max], " ")
 }
 
 // wordCount counts the whitespace-separated words in s. Input: any string. Output: the number of words, counted the same way strings.Fields splits them but without allocating the slice of every word, which on a hundred-kilobyte capture was megabytes of string headers built only to be measured.

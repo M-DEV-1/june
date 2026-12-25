@@ -1,5 +1,5 @@
 // Package embed turns text into vectors for the hybrid retrieval layer
-// (internal/db's HybridSearch) and the vector index (internal/vector).
+// (internal/db's HybridSearch) and the vector index (internal/db's VectorIndex).
 package embed
 
 import "context"

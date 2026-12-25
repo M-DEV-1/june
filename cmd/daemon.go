@@ -30,7 +30,6 @@ import (
 	"june/internal/study"
 	"june/internal/tally"
 	"june/internal/tracker"
-	"june/internal/vector"
 	"june/internal/window"
 )
 
@@ -279,8 +278,7 @@ func startDaemonServices(ctx context.Context, listener net.Listener) (stop func(
 	textEngine.SetGPUGate(recorder.GPUBusy)
 
 	if embedEngine != nil {
-		// 10000 = the deck's agreed pruning cap for the vector index.
-		index, err := vector.NewChromemIndex(filepath.Join(config.DataDir(), "vectors"), config.LocalEmbedDim, 10000)
+		index, err := db.NewVectorIndex(ctx, store, config.LocalEmbedDim)
 		if err != nil {
 			slog.Warn("failed to init vector index, hybrid search degrades to lexical-only", "error", err)
 		} else {
@@ -291,16 +289,20 @@ func startDaemonServices(ctx context.Context, listener net.Listener) (stop func(
 			store.SetVectorSimilarityFloor(float32(appConfig.Embed.Floor()))
 			// The floor the act run reference block scores past screen questions against, on the same embedder's scale as the one above.
 			store.SetActRunSimilarityFloor(appConfig.Embed.ActRunFloor())
-			store.SetVectorIndex(&vectorIndexAdapter{inner: index})
+			store.SetVectorIndex(index)
 
 			// Startup sweep: heals a store carried over from before targeted vector deletes existed (orphaned notes/summaries/thinned episodes) and backfills anything wired in later that never got a vector. Async — a sweep of a large dirty store can spend real time on embeds and must not delay the rest of startup.
+			// A sweep that used its whole budget is followed by another, so a store with no vectors yet is indexed in one start.
 			go func() {
-				report, err := store.ReconcileVectors(ctx, reconcileCap(embedsFree))
-				if err != nil {
-					slog.Error("startup vector reconciliation failed", "error", err)
-					return
+				for full := true; full; {
+					report, err := store.ReconcileVectors(ctx, localReconcileEmbedCap)
+					if err != nil {
+						slog.Error("startup vector reconciliation failed", "error", err)
+						return
+					}
+					slog.Info("startup vector reconciliation complete", "deleted", report.Deleted, "backfilled", report.Backfilled)
+					full = report.Backfilled >= localReconcileEmbedCap
 				}
-				slog.Info("startup vector reconciliation complete", "deleted", report.Deleted, "backfilled", report.Backfilled)
 			}()
 		}
 	}

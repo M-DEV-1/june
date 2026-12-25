@@ -3,17 +3,22 @@
 package taskeval
 
 import (
+	"cmp"
+	"context"
 	"fmt"
 	"regexp"
 	"strings"
 	"testing"
 
+	"june/internal/db"
 	"june/taskeval/fixture"
 )
 
 // memoryTask is one question template. Scripted mode grades what the tools returned to the model (toolsHave) and the answer (answerOK); live mode grades the answer alone.
 type memoryTask struct {
 	name      string
+	script    string // the scripts/ file to replay, when it is not named after the task
+	seed      func(ctx context.Context, store *db.Store, w fixture.World) error
 	question  func(w fixture.World) string
 	vars      func(w fixture.World) map[string]string
 	toolsHave func(w fixture.World, tools string) error
@@ -114,10 +119,14 @@ func TestMemory(t *testing.T) {
 	for _, s := range seeds(t) {
 		world := fixture.Build(s.Seed)
 		t.Run(fmt.Sprintf("seed=%d", s.Seed), func(t *testing.T) {
-			for _, task := range memoryTasks {
+			for _, task := range append(memoryTasks, recallTasks...) {
 				t.Run(task.name, func(t *testing.T) {
-					d := startDaemon(t, world)
-					run, err := runTask(t, d, task.name, task.question(world), task.vars(world))
+					w := world
+					if task.seed != nil {
+						w.Extra = func(ctx context.Context, store *db.Store) error { return task.seed(ctx, store, world) }
+					}
+					d := startDaemon(t, w)
+					run, err := runTask(t, d, cmp.Or(task.script, task.name), task.question(world), task.vars(world))
 					if err == nil && !live {
 						err = task.toolsHave(world, run.Tools)
 					}

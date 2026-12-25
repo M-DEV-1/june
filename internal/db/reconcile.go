@@ -22,6 +22,8 @@ type ReconcileReport struct {
 // A Store with no vector index configured is a no-op (zero report, no error).
 func (s *Store) ReconcileVectors(ctx context.Context, embedCap int) (ReconcileReport, error) {
 	var report ReconcileReport
+	s.vectorSweep.Lock()
+	defer s.vectorSweep.Unlock()
 
 	s.mu.RLock()
 	vidx := s.vectorIndex
@@ -82,7 +84,7 @@ func (s *Store) ReconcileVectors(ctx context.Context, embedCap int) (ReconcileRe
 			return
 		}
 		if err := batchAdder.AddBatch(ctx, batchIDs, batchContents, batchEmbeddings, batchMetadatas); err != nil {
-			// The embeddings in a failed batch have already been paid for, so each document is offered again on its own rather than dropped. This also closes the hole a half-applied batch leaves in a *vector.ChromemIndex, where a document the batch added but never stamped with a createdAt is invisible to eviction: the single Add stamps it.
+			// The embeddings in a failed batch have already been paid for, so each document is offered again on its own rather than dropped.
 			slog.Error("reconcile: backfill batch add failed, retrying one at a time", "count", len(batchIDs), "error", err)
 			for i, id := range batchIDs {
 				if err := vidx.Add(ctx, id, batchContents[i], batchEmbeddings[i], batchMetadatas[i]); err != nil {
@@ -101,7 +103,8 @@ func (s *Store) ReconcileVectors(ctx context.Context, embedCap int) (ReconcileRe
 	}
 
 	for _, c := range s.reconcileBackfillCandidates(ctx, existing, embedCap) {
-		if existing[c.id] {
+		// The embedder refuses blank text, so a blank row would be tried again on every sweep.
+		if existing[c.id] || strings.TrimSpace(c.content) == "" {
 			continue
 		}
 		if report.Backfilled+len(batchIDs) >= embedCap {
@@ -156,11 +159,11 @@ const reconcileCandidateBound = 4
 // reconcileEpisodeWindow bounds how far back an episode is still eligible for vector backfill — matches the "recent" framing the rest of the memory system uses (e.g. RankedEpisodes' recency decay); re-embedding arbitrarily old raw captures indefinitely isn't worth the API cost.
 const reconcileEpisodeWindow = 10 * 24 * time.Hour
 
-// reconcileBackfillCandidates returns notes, live (non-digested) summary and digest nodes, threads, and episodes (within reconcileEpisodeWindow unless embeds are free) — every source whose vector lifecycle ReconcileVectors owns. Metadata and embed text are built to match each source's own write-path goroutine exactly (LogNote/LogSemanticNode/LogEpisode) — a backfilled vector missing e.g. domain would silently drop out of every domain-filtered search (chromem's exact-match where fails on a missing key), and a missing created_at defeats HybridSearch's moment recency decay for episodes. Query errors are logged and treated as "no candidates from this source" rather than failing the whole sweep.
+// reconcileBackfillCandidates returns notes, live (non-digested) summary and digest nodes, threads, and episodes (within reconcileEpisodeWindow unless embeds are free) — every source whose vector lifecycle ReconcileVectors owns. Metadata and embed text are built to match each source's own write-path goroutine exactly (LogNote/LogSemanticNode/LogEpisode) — a backfilled episode or summary vector missing its domain would silently drop out of every domain-filtered search, and a missing created_at defeats HybridSearch's moment recency decay for episodes. Query errors are logged and treated as "no candidates from this source" rather than failing the whole sweep.
 func (s *Store) reconcileBackfillCandidates(ctx context.Context, existing map[string]bool, embedCap int) []reconcileCandidate {
 	var out []reconcileCandidate
 
-	noteRows, err := s.db.QueryContext(ctx, `SELECT id, content, created_at FROM notes`)
+	noteRows, err := s.db.QueryContext(ctx, `SELECT id, content, created_at FROM notes ORDER BY id DESC`)
 	if err != nil {
 		slog.Error("reconcile: query notes for backfill failed", "error", err)
 	} else {
@@ -186,7 +189,7 @@ func (s *Store) reconcileBackfillCandidates(ctx context.Context, existing map[st
 
 	// nodes.content for a summary is the full JSON-marshaled TaskSummary (see LogSemanticNode), not the plain summary text — LogSemanticNode's own embed goroutine embeds only summary.Summary, so backfill must extract the same field rather than embedding the raw JSON blob.
 	// digest rows are included alongside summaries (both are "live" period nodes whose vector lifecycle this sweep owns) — a digest's content is already plain text, so the JSON-unmarshal below just fails and falls through to using it as-is.
-	summaryRows, err := s.db.QueryContext(ctx, `SELECT id, type, content, domain, created_at FROM nodes WHERE type IN ('summary', 'digest')`)
+	summaryRows, err := s.db.QueryContext(ctx, `SELECT id, type, content, domain, created_at FROM nodes WHERE type IN ('summary', 'digest') ORDER BY id DESC`)
 	if err != nil {
 		slog.Error("reconcile: query summaries for backfill failed", "error", err)
 	} else {
@@ -217,7 +220,7 @@ func (s *Store) reconcileBackfillCandidates(ctx context.Context, existing map[st
 	}
 
 	// Threads carry the arc layer — the weeks-long throughlines. No write path has ever embedded them, so until this sweep picks them up the whole layer is reachable only through the lexical half of hybrid search. The embed text matches the threads_ai FTS trigger's ("subject — state") so both halves see the same thread.
-	threadRows, err := s.db.QueryContext(ctx, `SELECT id, subject, IFNULL(state,''), created_at FROM threads`)
+	threadRows, err := s.db.QueryContext(ctx, `SELECT id, subject, IFNULL(state,''), created_at FROM threads ORDER BY id DESC`)
 	if err != nil {
 		slog.Error("reconcile: query threads for backfill failed", "error", err)
 	} else {
@@ -250,10 +253,10 @@ func (s *Store) reconcileBackfillCandidates(ctx context.Context, existing map[st
 	free := s.embedsAreFree
 	s.mu.RUnlock()
 
-	episodeQuery := `SELECT id, app, title, screen_text, domain, created_at FROM episodes WHERE created_at >= datetime('now', '-' || ? || ' seconds') AND screen_text != ''`
+	episodeQuery := `SELECT id, app, title, screen_text, domain, created_at FROM episodes WHERE created_at >= datetime('now', '-' || ? || ' seconds') AND screen_text != '' ORDER BY id DESC`
 	args := []any{int64(reconcileEpisodeWindow.Seconds())}
 	if free {
-		episodeQuery = `SELECT id, app, title, screen_text, domain, created_at FROM episodes WHERE screen_text != ''`
+		episodeQuery = `SELECT id, app, title, screen_text, domain, created_at FROM episodes WHERE screen_text != '' ORDER BY id DESC`
 		args = nil
 	}
 	episodeCandidates := 0
@@ -263,7 +266,7 @@ func (s *Store) reconcileBackfillCandidates(ctx context.Context, existing map[st
 	} else {
 		for episodeRows.Next() {
 			// Episodes are the one unbounded source here: the store holds every capture ever taken, and with a free embedder there is no age window either, so reading them all in would materialise every screen capture's full text for a sweep that can only ever embed embedCap of them. Stopping the scan a few multiples past that cap keeps the memory proportional to the work.
-			// The already-indexed ids are skipped here rather than after the list is built, so the bounded budget goes to episodes that actually need a vector — and since the scan is in rowid order, each sweep resumes on the oldest ones still missing and the backlog drains instead of the same rows being rebuilt every time.
+			// The already-indexed ids are skipped here rather than after the list is built, so the bounded budget goes to episodes that actually need a vector — and since the scan is newest first, each sweep resumes on the newest ones still missing and the backlog drains instead of the same rows being rebuilt every time.
 			if episodeCandidates >= reconcileCandidateBound*embedCap {
 				break
 			}
