@@ -22,19 +22,19 @@
   --shadow: 0 16px 40px -12px rgba(0, 0, 0, .6), 0 0 0 1px var(--line);
 }
 * { box-sizing: border-box; }
-/* The OS window is transparent; only .W paints. The body's padding is the room the card's shadow needs, and main.ts reads the bottom value back when it sizes the window. */
+/* The OS window is transparent; only the surface paints. The body's padding is the room the surface's shadow needs, and main.ts reads the bottom value back when it sizes the window. */
 html, body { height: auto; margin: 0; background: transparent; }
-body { padding: 10px 18px 40px; color: var(--fg); font: 16px/1.5 var(--body); }
+body { padding: 8px 18px 40px; color: var(--fg); font: 16px/1.5 var(--body); overflow: hidden; }
+/* One material for the bar and the card, light or dark with the theme, so opening never changes colour. The edge and shadow keep the light one visible on white. */
+:root { --surface: #ffffff; --surface-edge: rgba(0, 0, 0, .16); --surface-drop: 0 8px 24px -10px rgba(0, 0, 0, .4), 0 2px 6px rgba(0, 0, 0, .14); }
+:root[data-theme="dark"] { --surface: #0d0c10; --surface-edge: #ffffff30; --surface-drop: 0 10px 28px -10px #000c; }
+#surface { position: relative; margin: 0 auto; overflow: hidden; background: var(--surface); color: var(--fg); box-shadow: 0 0 0 1px var(--surface-edge) inset, var(--surface-drop); }
+#sheet { position: absolute; top: 0; left: 50%; translate: -50% 0; width: max-content; }
 
 .W {
-  width: 100%;
-  background: var(--bg);
-  color: var(--fg);
+  width: 684px;
   display: grid;
   overflow: hidden;
-  border: 1px solid var(--line);
-  border-radius: var(--card-radius);
-  box-shadow: var(--shadow);
 }
 
 .W .in { display: flex; align-items: center; gap: 14px; padding: var(--pad); border-bottom: 1px solid var(--line); }
@@ -49,7 +49,7 @@ body { padding: 10px 18px 40px; color: var(--fg); font: 16px/1.5 var(--body); }
 .W .voicebox { display: grid; justify-items: center; gap: 13px; padding: 22px 24px 16px; }
 .W .vs-state { font: 600 10px/1.2 var(--body); letter-spacing: .08em; text-transform: uppercase; color: var(--mute); }
 /* A dot wave on the card, dark like the bar it comes from. */
-.W canvas[data-dots] { box-sizing: content-box; padding: 6px 14px; border-radius: 26px; background: #0d0c10; }
+.W canvas[data-dots] { box-sizing: content-box; padding: 6px 14px; }
 /* The last thing the user said and the last thing June said, one line each, clipped rather than wrapped — a live session's transcript is a glance, not something to read in full here. */
 .W .vs-transcript { display: grid; gap: 4px; justify-items: center; max-width: 100%; }
 .W .vs-you, .W .vs-june { font-size: 14px; line-height: 1.5; max-width: 420px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
@@ -180,36 +180,36 @@ body { padding: 10px 18px 40px; color: var(--fg); font: 16px/1.5 var(--body); }
 /* The dot breathes for the whole time a live voice session is running, amber while listening or thinking and green while speaking, so the session stays visible at a glance rather than only readable by its steady colour. */
 @keyframes pulse { 0%, 100% { opacity: 1; } 50% { opacity: .3; } }
 
-/* The bar: a dark pill in both themes, holding the dots and whatever goes beside them. While the card is open it dissolves and only the notice is left, stacked above the card. */
-#bar { position: relative; margin: 8px auto 0; display: flex; align-items: center; justify-content: center; gap: 12px; padding: 0 15px; overflow: hidden; border-radius: 26px; background: #0d0c10; color: #f5f2f7; box-shadow: 0 0 0 1px #ffffff1f inset, 0 6px 16px -6px #0009; font-size: 14px; line-height: 1.35; cursor: pointer; }
-body:not(.open) { padding: 0 0 24px; }
+/* The bar: a pill holding the dots and whatever goes beside them. While the card is open it dissolves and only the notice is left, stacked above the card. */
+#bar { position: relative; margin: 0 auto; display: flex; align-items: center; justify-content: center; gap: 12px; padding: 0 15px; overflow: hidden; color: var(--fg); font-size: 14px; line-height: 1.35; cursor: pointer; }
 body:not(.open) .W { display: none; }
 body.open #bar { display: contents; }
-body.open .open-june, body.open .say { display: none; }
+body.open .say { display: none; }
+/* The pill's dots leave as the card opens. */
+body.open .open-june { position: absolute; top: 0; left: 50%; translate: -50% 0; opacity: 0; transition: opacity 80ms; pointer-events: none; }
 .open-june { flex: none; display: flex; align-items: center; justify-content: center; min-width: 32px; min-height: 16px; padding: 0; border: 0; background: none; cursor: pointer; }
 /* The resting pill is thinner than a comfortable target, so its button reaches past it. */
 #bar[data-state="rest"] { padding: 0; overflow: visible; }
 #bar[data-state="rest"] .open-june::after { content: ""; position: absolute; inset: -8px 0; }
 #bar:is([data-state="rest"], [data-state="listen"], [data-state="done"], [data-state="notice"]) .say { display: none; }
-.say .quiet { display: block; color: #a9a3b3; font-size: 13px; }
+.say .quiet { display: block; color: var(--mute); font-size: 13px; }
 .say .ask { width: 310px; white-space: normal; }
 .say .ask b { display: -webkit-box; max-width: none; font-size: 16px; -webkit-line-clamp: 4; -webkit-box-orient: vertical; }
 .say form { display: flex; gap: 6px; margin-top: 8px; }
-.say input { flex: 1; min-width: 0; min-height: 32px; padding: 0 12px; border: 1px solid #ffffff24; border-radius: 16px; background: none; color: inherit; font: 13px var(--body); }
-.say .go { min-height: 32px; padding: 0 14px; border: 0; border-radius: 16px; background: #f5f2f7; color: #0d0c10; font: 500 13px var(--body); cursor: pointer; }
+.say input { flex: 1; min-width: 0; min-height: 32px; padding: 0 12px; border: 1px solid var(--border-strong); border-radius: 16px; background: none; color: inherit; font: 13px var(--body); }
+.say .go { min-height: 32px; padding: 0 14px; border: 0; border-radius: 16px; background: var(--fg); color: var(--surface); font: 500 13px var(--body); cursor: pointer; }
 .say .work { margin-top: 8px; }
-.say .shut { align-self: flex-start; width: 32px; height: 32px; padding: 0; border: 0; background: none; color: #a9a3b3; font: 20px/1 var(--body); cursor: pointer; }
+.say .shut { align-self: flex-start; width: 32px; height: 32px; padding: 0; border: 0; background: none; color: var(--mute); font: 20px/1 var(--body); cursor: pointer; }
 .say .words { width: 290px; white-space: normal; display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; }
 #bar[data-state="rest"] .open-june { width: 100%; height: 100%; }
 .say { display: flex; align-items: center; gap: 12px; white-space: nowrap; min-width: 0; }
 .say:empty { display: none; }
 .say b { font-weight: 600; max-width: 170px; overflow: hidden; text-overflow: ellipsis; }
-.say .stop { min-height: 32px; padding: 0 14px; border: 0; border-radius: 16px; background: #ffffff1f; color: #ff8a80; font: 500 13px var(--body); cursor: pointer; }
+.say .stop { min-height: 32px; padding: 0 14px; border: 0; border-radius: 16px; background: var(--well); color: var(--bad); font: 500 13px var(--body); cursor: pointer; }
 #bar input:focus-visible, #bar button:focus-visible { outline: 2px solid var(--accent); outline-offset: -2px; }
 
-/* The notice: one of June's own moments with its answers on it, dark like the bar it sits in. */
+/* The notice: one of June's own moments with its answers on it, on the same surface as the bar. */
 .N {
-  --fg: #f5f2f7; --mute: #a9a3b3; --line: #ffffff24; --well: #ffffff1f;
   position: relative;
   flex: 1;
   min-width: 0;
@@ -223,8 +223,8 @@ body.open .open-june, body.open .say { display: none; }
   overflow: hidden;
 }
 body:not(.open) .N { flex: none; width: 363px; }
-.N .na:first-child { background: #f5f2f7; color: #0d0c10; }
-body.open .N { margin-bottom: 8px; padding-left: 14px; border-radius: var(--card-radius); background: #0d0c10; }
+.N .na:first-child { background: var(--fg); color: var(--surface); }
+body.open .N { padding-left: 14px; border-bottom: 1px solid var(--line); }
 .N .nh { font: 500 11px/1.3 var(--body); letter-spacing: .02em; color: var(--mute); margin-bottom: 2px; }
 /* The title is cut off after two lines for the same reason the body is cut off after three: a card is read in a glance, and a meeting title long enough to wrap five times would otherwise push the buttons off the bottom of the card. */
 .N .nt { font-weight: 600; padding-right: 28px; display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; }
@@ -248,8 +248,3 @@ body.open .N { margin-bottom: 8px; padding-left: 14px; border-radius: var(--card
 @keyframes nEmpty { from { transform: scaleX(1); } to { transform: scaleX(0); } }
 /* Someone who has asked for less motion still needs to see the window closing, so the bar steps down instead of sliding. */
 @media (prefers-reduced-motion: reduce) { .N .np > i { animation-timing-function: steps(4, end); } }
-
-/* Where the window passes clicks it never moves, so the pill and the card share their top edge. */
-body.fixed.open { padding: 8px 18px 0; }
-body.fixed .W { position: relative; margin: 0 auto; }
-.W::after { content: ""; position: absolute; inset: 0; border-radius: inherit; background: #0d0c10; opacity: 0; pointer-events: none; }

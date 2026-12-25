@@ -10,7 +10,8 @@ describe("the bar", () => {
     expect(barState({ ...idle, call }).id).toBe("record");
     expect(barState({ ...idle, call, done: true }).id).toBe("record");
     expect(barState({ ...idle, done: true }).id).toBe("done");
-    expect(barState({ ...idle, call, done: true, voice: "thinking" }).id).toBe("listen");
+    expect(barState({ ...idle, thinking: true }).id).toBe("think");
+    expect(barState({ ...idle, call, done: true, voice: "thinking" }).id).toBe("think");
     expect(barState({ ...idle, voice: "speaking" }).id).toBe("speak");
     expect(barState({ call, done: true, voice: "speaking", notice: true }).id).toBe("notice");
   });

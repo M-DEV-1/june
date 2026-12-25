@@ -291,6 +291,42 @@ fn active_window(display: *mut x11::xlib::Display) -> u64 {
     }
 }
 
+/// Runs a program and kills it if it outlives the limit. A missing or failing program is ignored.
+#[cfg(target_os = "linux")]
+fn run_limited(mut command: std::process::Command, limit: std::time::Duration) {
+    use std::process::Stdio;
+    let Ok(mut child) = command.stdin(Stdio::null()).stdout(Stdio::null()).stderr(Stdio::null()).spawn() else { return };
+    let end = std::time::Instant::now() + limit;
+    while std::time::Instant::now() < end {
+        if !matches!(child.try_wait(), Ok(None)) {
+            return;
+        }
+        std::thread::sleep(std::time::Duration::from_millis(50));
+    }
+    let _ = child.kill();
+    let _ = child.wait();
+}
+
+/// Tauri command: a soft sound for the moments June has something for the user. It plays outside the web page and returns at once.
+#[tauri::command]
+fn chime() {
+    #[cfg(target_os = "linux")]
+    std::thread::spawn(|| {
+        let mut play = std::process::Command::new("paplay");
+        play.arg("/usr/share/sounds/freedesktop/stereo/message.oga");
+        run_limited(play, std::time::Duration::from_secs(3));
+    });
+    #[cfg(windows)]
+    {
+        #[link(name = "user32")]
+        extern "system" {
+            fn MessageBeep(kind: u32) -> i32;
+        }
+        // MB_ICONASTERISK, which Windows queues and returns from at once.
+        unsafe { MessageBeep(0x40) };
+    }
+}
+
 /// Tauri command: gives the keyboard back to the window that had it before `raise`, if the hover still has it. Where that window is unknown, as for a native Wayland one, the hover is unmapped and mapped again so the window manager picks the previous window itself.
 #[tauri::command]
 fn release(app: AppHandle) {
@@ -749,6 +785,7 @@ pub fn run() {
             system_theme,
             raise,
             release,
+            chime,
             dock_anchor,
             input_region,
             overlay_layout,
@@ -797,6 +834,18 @@ pub fn run() {
 
 #[cfg(test)]
 mod tests {
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn a_player_that_hangs_is_killed_and_a_missing_one_is_ignored() {
+        let limit = std::time::Duration::from_millis(200);
+        let start = std::time::Instant::now();
+        let mut hangs = std::process::Command::new("sleep");
+        hangs.arg("30");
+        super::run_limited(hangs, limit);
+        super::run_limited(std::process::Command::new("/nonexistent"), limit);
+        assert!(start.elapsed() < std::time::Duration::from_secs(5));
+    }
+
     use super::{union_bounds, window_action};
 
     #[test]

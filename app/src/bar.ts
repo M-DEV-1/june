@@ -1,4 +1,4 @@
-/** June's bar: a dark pill of moving dots that the hover window shows while it is not open as a card. main.ts says what is happening, and this file picks the state, draws the dots and springs the pill between sizes. */
+/** June's bar: a pill of moving dots that the hover window shows while it is not open as a card. main.ts says what is happening, and this file picks the state, draws the dots and says how big the pill is. */
 
 import type { Ask, Job } from "./barwork";
 import { esc } from "./markdown";
@@ -10,6 +10,8 @@ export interface BarInput {
   voice: "" | "listening" | "speaking" | "thinking";
   /** The running call recording, undefined when none is. */
   call?: { name: string; startedAt: number };
+  /** June has the question and no answer yet. */
+  thinking?: boolean;
   /** What June is saying. */
   words?: string;
   done: boolean;
@@ -27,6 +29,8 @@ const RED: Rgb = [255, 98, 86];
 const GREEN: Rgb = [92, 214, 146];
 const AMBER: Rgb = [255, 190, 92];
 
+/** The same colours deepened for the light bar. */
+const INK = new Map<Rgb, Rgb>([[WHITE, [23, 24, 28]], [VIOLET, [90, 69, 234]], [RED, [195, 55, 43]], [GREEN, [22, 128, 74]], [AMBER, [153, 96, 9]]]);
 /** The distance between dot centres, in pixels. */
 const PITCH = 5;
 /** How much of June's reply fits on the two lines beside the wave. */
@@ -115,6 +119,16 @@ export const STATES: BarState[] = [
     dot: (c, r, f) => [waveDot(c, 20, r, 7, f.speaker, f.t), VIOLET],
   },
   {
+    // Dots gather towards the middle while they turn.
+    id: "think", when: (i) => i.thinking === true || i.voice === "thinking", cols: 9, rows: 7, width: 120, height: 32, fps: 30,
+    dot: (c, r, f) => {
+      const d = Math.hypot(c - 4, r - 3);
+      const arm = Math.cos(Math.atan2(r - 3, c - 4) * 2 + d * 1.3 + f.t * 7);
+      const ring = Math.cos(d * 1.8 + f.t * 6);
+      return [d > 4 ? 0 : Math.max(0.08, arm * ring), VIOLET];
+    },
+  },
+  {
     id: "listen", when: (i) => i.voice !== "", cols: 26, rows: 7, fps: 30,
     dot: (c, r, f) => [waveDot(c, 26, r, 7, f.mic, f.t), WHITE],
   },
@@ -155,12 +169,6 @@ export function latestWords(text: string): string {
   return `…${tail.slice(tail.indexOf(" ") + 1)}`;
 }
 
-/** Moves a value one frame along a damped spring. */
-export function spring(value: number, speed: number, target: number): [value: number, speed: number] {
-  const next = (speed + (target - value) * 0.14) * 0.68;
-  return Math.abs(next) < 0.1 && Math.abs(target - value) < 0.5 ? [target, 0] : [value + next, next];
-}
-
 /** Sizes a canvas for a state's grid. */
 function fitCanvas(canvas: HTMLCanvasElement, state: BarState): void {
   const d = devicePixelRatio || 1;
@@ -175,11 +183,12 @@ function paintDots(canvas: HTMLCanvasElement, state: BarState, f: Frame): void {
   const g = canvas.getContext("2d");
   if (!g) return;
   g.clearRect(0, 0, canvas.width, canvas.height);
+  const light = document.documentElement.dataset.theme !== "dark";
   for (let c = 0; c < state.cols; c++)
     for (let r = 0; r < state.rows; r++) {
       const [alpha, colour] = state.dot(c, r, f);
       if (alpha <= 0) continue;
-      g.fillStyle = `rgba(${colour},${Math.min(1, alpha)})`;
+      g.fillStyle = `rgba(${(light && INK.get(colour)) || colour},${Math.min(1, alpha)})`;
       g.beginPath();
       g.arc(c * PITCH + 2.5, r * PITCH + 2.5, 1.15 + 0.65 * Math.min(1, alpha), 0, 7);
       g.fill();
@@ -242,20 +251,12 @@ export function createBar(el: HTMLElement, levels: () => LevelDetail | undefined
   const notice = el.querySelector(".N") as HTMLElement;
   let mic = 0;
   let speaker = 0;
-  const box = { width: 0, height: 0, vw: 0, vh: 0 };
   let state = STATES[STATES.length - 1];
   let target = pillSize(state);
   let input: BarInput = { notice: false, voice: "", done: false };
   let since = performance.now();
   let timer: ReturnType<typeof setTimeout> | undefined;
-  let raf = 0;
   let said = "";
-
-  /** Moves one side of the pill a frame along the spring. Returns whether it is still moving. */
-  function stretch(side: "width" | "height", speed: "vw" | "vh"): boolean {
-    [box[side], box[speed]] = reduce ? [target[side], 0] : spring(box[side], box[speed], target[side]);
-    return box[side] !== target[side] || box[speed] !== 0;
-  }
 
   function paint(now: number): void {
     const level = levels();
@@ -268,18 +269,12 @@ export function createBar(el: HTMLElement, levels: () => LevelDetail | undefined
     paintDots(canvas, state, { t: now / 1000, since: reduce ? 1 : (now - since) / 1000, mic, speaker, jobs: input.jobs ?? [] });
   }
 
-  /** Paints one frame and books the next: every screen frame while the spring moves, the state's own slow rate after that. */
+  /** Paints one frame and books the next at the state's own rate. */
   function tick(): void {
     clearTimeout(timer);
-    cancelAnimationFrame(raf);
-    const moving = [stretch("width", "vw"), stretch("height", "vh")].includes(true);
-    el.style.width = `${box.width}px`;
-    el.style.height = `${box.height}px`;
+    el.style.width = `${target.width}px`;
+    el.style.height = `${target.height}px`;
     if (!document.hidden) paint(performance.now());
-    if (moving) {
-      raf = requestAnimationFrame(tick);
-      return;
-    }
     // With reduced motion only real sound and the call's clock still change.
     if (state.fps === 0 || (reduce && state.id !== "record" && !input.voice)) return;
     if (state.breathes && !document.hidden) canvas.animate?.([{ opacity: 1 }, { opacity: 0.45 }, { opacity: 1 }], { duration: BREATH_MS, easing: "ease-in-out" });
@@ -307,23 +302,4 @@ export function createBar(el: HTMLElement, levels: () => LevelDetail | undefined
       return target;
     },
   };
-}
-
-let audio: AudioContext | undefined;
-/** A soft two-note sound for the moments June has something for the user. */
-export function chime(): void {
-  if (typeof AudioContext === "undefined") return;
-  audio ??= new AudioContext();
-  [660, 880].forEach((hz, i) => {
-    const at = (audio as AudioContext).currentTime + i * 0.12;
-    const tone = (audio as AudioContext).createOscillator();
-    const gain = (audio as AudioContext).createGain();
-    tone.frequency.value = hz;
-    gain.gain.setValueAtTime(0, at);
-    gain.gain.linearRampToValueAtTime(0.05, at + 0.02);
-    gain.gain.exponentialRampToValueAtTime(0.0001, at + 0.3);
-    tone.connect(gain).connect((audio as AudioContext).destination);
-    tone.start(at);
-    tone.stop(at + 0.3);
-  });
 }
