@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"log/slog"
 	"math"
+	"slices"
 	"sort"
 	"strconv"
 	"strings"
@@ -21,8 +22,12 @@ const rrfK = 50
 // domainBoostFactor multiplies the fused score of a candidate whose domain matches the inferred current domain, applied only when the caller didn't pass an explicit domain filter. A mis-tagged/unset item still surfaces, just lower — boost, not a wall.
 const domainBoostFactor = 1.15
 
-// momentRecencyHalfLife is the exponential half-life applied only to moments (episodes) after RRF. Facts/arcs/periods are not decayed — durable or tree-structured memory shouldn't fade like ambient screen observations.
-const momentRecencyHalfLife = 7 * 24 * time.Hour
+// momentRecencyHalfLife is the half-life of the part of a moment's score that fades with age, and momentRecencyFloor is the part that never does. Facts, arcs and periods do not fade at all.
+// The tenth item of a list scores 85% of its first, so a lower floor hides an old capture behind ten matching notes, and a floor near 1 lets it outrank a new capture with the same words.
+const (
+	momentRecencyHalfLife = 7 * 24 * time.Hour
+	momentRecencyFloor    = 0.9
+)
 
 // rrfCandidate is one item in a pre-ranked list going into fusion.
 type rrfCandidate struct {
@@ -310,9 +315,9 @@ func (s *Store) HybridSearch(ctx context.Context, query, domainFilter string, li
 	return s.HybridSearchWindow(ctx, query, domainFilter, time.Time{}, time.Time{}, limit)
 }
 
-// HybridSearchWindow is HybridSearch constrained to items whose timestamp falls in [since, until]. A zero bound is open on that side; both zero means no time constraint at all.
-// The window is applied inside the lexical SQL (before each FTS query's LIMIT) and to the vector candidate pool before fusion — never to the fused top-k after ranking, which for a sparse window (the whole point of a dated question) usually leaves nothing. A window containing nothing returns an honestly empty result, not a fallback to unwindowed matches.
-// Under a window, a vector candidate with no readable created_at metadata is dropped: its membership in the window can't be shown. Unwindowed search keeps such candidates.
+// HybridSearchWindow is HybridSearch constrained to items whose timestamp falls in [since, until]; a zero bound is open on that side.
+// The window is applied before each candidate list is cut to size, so a sparse window still yields its rows and an empty one yields nothing.
+// Under a window, a vector candidate with no readable created_at is dropped.
 func (s *Store) HybridSearchWindow(ctx context.Context, query, domainFilter string, since, until time.Time, limit int) ([]MemoryHit, error) {
 	ctx, span := obs.StartSpan(ctx, "DB.HybridSearchWindow")
 	defer span.End()
@@ -332,8 +337,7 @@ func (s *Store) HybridSearchWindow(ctx context.Context, query, domainFilter stri
 		return nil, err
 	}
 
-	// domain is looked up for every lexical candidate up front (not just when domainFilter is set) — it backs both the hard-filter below and the same-domain boost applied later when domainFilter == "". Doing this only inside the filter branch would leave every lexical/FTS5 hit's domain permanently "" for the common no-filter case, silently defeating the boost.
-	// Only summary and digest hits need the lookup: searchMemoryWindow does not select the nodes.domain column, while searchEpisodesWindow already selects episodes.domain, so re-reading an episode's domain could only ever return the empty string it already carries.
+	// Both the domain filter and the same-domain boost need each candidate's domain, and only summary and digest hits come back without one.
 	var nodeIDs []int64
 	for _, h := range memHits {
 		if h.Domain == "" && (h.Source == "summary" || h.Source == "digest") {
@@ -342,7 +346,8 @@ func (s *Store) HybridSearchWindow(ctx context.Context, query, domainFilter stri
 	}
 	domains := s.nodeDomains(ctx, nodeIDs)
 
-	lexical := make([]rrfCandidate, 0, len(memHits)+len(episodeHits))
+	// Notes, summaries and threads are one ranked list and episodes another, so fusion interleaves them instead of putting every episode last.
+	lexical := make([]rrfCandidate, 0, len(memHits))
 	for _, h := range memHits {
 		domain := h.Domain
 		if domain == "" {
@@ -356,8 +361,9 @@ func (s *Store) HybridSearchWindow(ctx context.Context, query, domainFilter stri
 			createdAt: h.CreatedAt,
 		})
 	}
+	episodes := make([]rrfCandidate, 0, len(episodeHits))
 	for _, h := range episodeHits {
-		lexical = append(lexical, rrfCandidate{
+		episodes = append(episodes, rrfCandidate{
 			id:        fmt.Sprintf("%s:%d", h.Source, h.RefID),
 			content:   h.Content,
 			source:    h.Source,
@@ -368,31 +374,14 @@ func (s *Store) HybridSearchWindow(ctx context.Context, query, domainFilter stri
 		})
 	}
 
-	// Relevance floor for multi-term queries: buildFTSMatch ORs every significant term together, so FTS5 alone returns any row matching even one of them. A candidate matching a small fraction of a long query is coincidental noise, not a real match — this is what "10 junk rows for an absent-topic query" traces back to.
-	// The floor is half the query's terms, capped at two, so it scales with the question instead of turning short queries into a strict AND: two-term queries need one term (unchanged from plain FTS5, since "june daemon" must still find "the daemon crashed"), three or more need two.
-	if queryTerms := tokenizeQuery(query); len(queryTerms) >= 3 {
-		need := (len(queryTerms) + 1) / 2
-		if need > 2 {
-			need = 2
-		}
-		filtered := lexical[:0:0]
-		for _, c := range lexical {
-			if lexicalTermOverlap(c.content, queryTerms) >= need {
-				filtered = append(filtered, c)
-			}
-		}
-		lexical = filtered
+	// buildFTSMatch ORs the query's terms, so a lexical hit must hold at least two of them once the query has three or more, or it is a one-word coincidence.
+	queryTerms := tokenizeQuery(query)
+	unrelated := func(c rrfCandidate) bool {
+		return len(queryTerms) >= 3 && lexicalTermOverlap(c.title+" "+c.content, queryTerms) < 2 ||
+			domainFilter != "" && !domainMatches(c.source, c.domain, domainFilter)
 	}
-
-	if domainFilter != "" {
-		filtered := lexical[:0:0]
-		for _, c := range lexical {
-			if domainMatches(c.source, c.domain, domainFilter) {
-				filtered = append(filtered, c)
-			}
-		}
-		lexical = filtered
-	}
+	lexical = slices.DeleteFunc(lexical, unrelated)
+	episodes = slices.DeleteFunc(episodes, unrelated)
 
 	// --- vector candidates: only if both an embedder and a vector index are wired. ---
 	s.mu.RLock()
@@ -400,7 +389,7 @@ func (s *Store) HybridSearchWindow(ctx context.Context, query, domainFilter stri
 	vidx := s.vectorIndex
 	s.mu.RUnlock()
 
-	// An embed or vector-search failure degrades to lexical-only fusion (logged, not returned) rather than failing the whole call — with the client depending on daemon IPC for the vector half, "daemon down" must not take query_memory down with it.
+	// An embed or vector-search failure is logged and leaves a lexical-only search.
 	var vector []rrfCandidate
 	if emb != nil && vidx != nil {
 		queryVec, err := emb.Embed(ctx, "RETRIEVAL_QUERY", query)
@@ -410,14 +399,14 @@ func (s *Store) HybridSearchWindow(ctx context.Context, query, domainFilter stri
 		}
 
 		if queryVec != nil {
-			// The domain filter is applied in Go below rather than through chromem's where clause, for the same reason the time window is: exact-match metadata would drop every note and thread, which are written with no domain key at all.
+			// The domain filter is applied below rather than in the index, whose exact match would drop every note and thread for having no domain.
 			_, vecSpan := obs.StartSpan(ctx, "DB.VectorSearch")
 			results, err := vidx.Search(ctx, queryVec, hybridVectorPoolSize, nil)
 			vecSpan.End()
 			if err != nil {
 				slog.Warn("hybrid search: vector search failed, degrading to lexical-only", "error", err)
 			} else {
-				// The floor is relative to the best hit in this result set, with the embedder's absolute floor as its lower bound. Computed from the results rather than assuming they arrive sorted.
+				// The floor is relative to the best hit in this result set, never below the embedder's absolute floor.
 				floor := s.vectorFloor()
 				for _, r := range results {
 					if band := r.Similarity - vectorSimilarityBand; band > floor {
@@ -438,7 +427,7 @@ func (s *Store) HybridSearchWindow(ctx context.Context, query, domainFilter stri
 					if ts := r.Metadata["created_at"]; ts != "" {
 						createdAt = parseSQLiteTime(ts)
 					}
-					// chromem's where clause is exact-match only, so the time window is applied here on the candidate pool (hybridVectorPoolSize wide, not the final top-k).
+					// The index cannot filter by range, so the time window is applied to the candidate pool here.
 					if windowed {
 						if createdAt.IsZero() ||
 							(!since.IsZero() && createdAt.Before(since)) ||
@@ -458,16 +447,9 @@ func (s *Store) HybridSearchWindow(ctx context.Context, query, domainFilter stri
 		}
 	}
 
-	var lists [][]rrfCandidate
-	if len(lexical) > 0 {
-		lists = append(lists, lexical)
-	}
-	if len(vector) > 0 {
-		lists = append(lists, vector)
-	}
-	// Collapsed to one hit per row before anything downstream spends its budget: a screen matching in three passages is three vectors but one moment, and the ten rows the model gets should cover ten moments.
-	fused := bestPassagePerRow(reciprocalRankFusion(rrfK, lists...))
-	// A summary whose day was already rolled into a digest survives compaction (ReplaceSummariesWithDigest reparents rather than deletes it), so it can still surface here alongside its own digest — same day's content counted twice. Drop it when its parent digest is also in this result set; keep it when the digest isn't, since then it's the only record of that day.
+	// One hit per row, so a screen matching in three passages takes one of the ten places.
+	fused := bestPassagePerRow(reciprocalRankFusion(rrfK, lexical, episodes, vector))
+	// A summary whose digest is also in the results would count the same day twice.
 	fused = s.dropSummariesShadowedByDigest(ctx, fused)
 
 	// Kind-aware score shaping after fusion:
@@ -498,8 +480,7 @@ func (s *Store) HybridSearchWindow(ctx context.Context, query, domainFilter stri
 		if age < 0 {
 			age = 0
 		}
-		// boost = 2^(-age/halfLife); never zero, so old moments can still match an explicit topical query, just rank lower than recent ones.
-		fused[i].score *= math.Exp2(-age.Hours() / momentRecencyHalfLife.Hours())
+		fused[i].score *= momentRecencyFloor + (1-momentRecencyFloor)*math.Exp2(-age.Hours()/momentRecencyHalfLife.Hours())
 		needRescore = true
 	}
 	if needRescore {
@@ -532,6 +513,7 @@ func (s *Store) HybridSearchWindow(ctx context.Context, query, domainFilter stri
 			App:       c.app,
 			Title:     c.title,
 			CreatedAt: c.createdAt,
+			Query:     query,
 		}
 	}
 	return out, nil

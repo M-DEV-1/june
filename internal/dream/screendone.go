@@ -84,11 +84,11 @@ func (r *Runner) screenDoneStage(ctx context.Context, night string) (int, error)
 		}
 		var moments []string
 		for _, h := range hits {
-			text := strings.TrimSpace(h.Content)
+			text := strings.TrimSpace(h.Excerpt(screenDoneExcerpt))
 			if text == "" {
 				continue
 			}
-			moments = append(moments, fmt.Sprintf("%s — %s, %s:\n%s", h.App, h.Title, h.CreatedAt.Local().Format("2 Jan 15:04"), util.Runes(text, screenDoneExcerpt)))
+			moments = append(moments, fmt.Sprintf("%s — %s, %s:\n%s", h.App, h.Title, h.CreatedAt.Local().Format("2 Jan 15:04"), text))
 		}
 		if len(moments) == 0 {
 			continue

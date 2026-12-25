@@ -546,7 +546,7 @@ func (s *Server) MemorySearch(w http.ResponseWriter, r *http.Request) {
 		facts = append(facts, Fact{
 			ID:          h.Source + ":" + strconv.FormatInt(h.RefID, 10),
 			Kind:        h.Source,
-			Text:        util.Runes(h.Content, maxContextText),
+			Text:        h.Excerpt(maxContextText),
 			SourceTitle: title,
 			When:        rfc3339(h.CreatedAt),
 		})

@@ -6,7 +6,6 @@ import (
 	"go.opentelemetry.io/otel/attribute"
 	"june/internal/memory"
 	"june/internal/obs"
-	"june/internal/util"
 	"log/slog"
 	"math"
 	"os"
@@ -441,14 +440,14 @@ func (s *Store) RecallSubject(ctx context.Context, subject string, limit int) ([
 		return nil, err
 	}
 	for _, h := range episodes {
-		out = append(out, fmt.Sprintf("[episode] %s", util.Runes(h.Content, maxEpisodeExcerpt)))
+		out = append(out, "[episode] "+h.Excerpt(0))
 	}
 
 	span.SetAttributes(attribute.Int("db.recall_subject_lines", len(out)))
 	return out, nil
 }
 
-// SearchEpisodes runs FTS5 MATCH over episodes_fts, returning the matching episodes' screen_text as MemoryHit.Content (Source="episode"), ordered by rank. Empty query -> empty result, no error, mirroring SearchMemory.
+// SearchEpisodes runs FTS5 MATCH over the window title and screen text in episodes_fts, returning the matching episodes' screen_text as MemoryHit.Content (Source="episode"), ordered by rank. Empty query -> empty result, no error, mirroring SearchMemory.
 func (s *Store) SearchEpisodes(ctx context.Context, query string) ([]MemoryHit, error) {
 	return s.searchEpisodesWindow(ctx, query, time.Time{}, time.Time{})
 }
@@ -505,6 +504,7 @@ func (s *Store) searchEpisodesWindow(ctx context.Context, query string, since, u
 			span.RecordError(err)
 			return nil, fmt.Errorf("scan episode fts5 row: %w", err)
 		}
+		h.Query = query
 		h.Source = "episode"
 		h.CreatedAt = parseSQLiteTime(created)
 		out = append(out, h)
