@@ -4,6 +4,7 @@ import (
 	"context"
 	"june/internal/act"
 	"june/internal/audio"
+	"june/internal/codejob"
 	"june/internal/db"
 	"june/internal/memory"
 	"june/internal/tracker"
@@ -126,6 +127,8 @@ type Agent struct {
 	// RunJob hands a whole chain of work to the daemon's job runner and returns when the job has ended, for the do tool. The daemon sets it to the runner (see internal/actjob); nil means this session cannot start a job, and do says so rather than promising one.
 	// A func rather than the runner itself because the runner's own executor is an Agent, so a package-level dependency here would be a cycle. The waiting and the wording of the outcome belong to whoever wires it, which is why this returns the sentence the model reads rather than a job.
 	RunJob func(ctx context.Context, goal string) (string, error)
+	// CodeJobs runs the code_job tool's jobs; nil means this session cannot run them.
+	CodeJobs *codejob.Runner
 	// Draw draws an arrow, line, path, box or circle on the screen with a label beside it, for the draw tool. Points carries the path for arrow/line/path; x, y, w, h carry the rectangle to draw around or inscribe within for box/circle, and are ignored otherwise. The daemon sets it to the overlay hub's Draw method; nil means this session cannot draw, and draw says so. Returns an error naming what was wrong when shape is none of the five.
 	// group names the one draw call every shape of a drawing came from, so the overlay keeps them on screen together instead of each one wiping the last. A drawing is several shapes and the overlay is told them one at a time; without a name shared by all of them the only thing it can do with the second is replace the first, which is why a twenty-shape formula showed up as one stroke on 2026-09-07.
 	Draw func(group, shape string, points [][2]int, x, y, w, h int, label string) error

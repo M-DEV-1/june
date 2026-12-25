@@ -398,6 +398,10 @@ func (r *Runner) Resume(ctx context.Context, id string, budget Budget) error {
 // resumable reads a job's checkpoint and says whether it may be started again, and on what budget. Input: a context for the store read, the id and the budget asked for. Output: the job to launch, or the reason it may not be.
 // A job the user stopped and a job that reached its goal stay ended. One that ran out of budget comes back only when the caller raises that budget, and its old failure is cleared so the resumed run does not carry the last one's words.
 func (r *Runner) resumable(ctx context.Context, id string, budget Budget) (Job, error) {
+	// A code job shares the act_runs table, and reading one here would run its goal on the screen.
+	if strings.HasPrefix(id, db.CodeJobPrefix) {
+		return Job{}, fmt.Errorf("%s is a code job", id)
+	}
 	stored, err := r.store.ActJob(ctx, id)
 	if err != nil {
 		if db.NoActJob(err) {

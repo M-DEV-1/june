@@ -1114,10 +1114,10 @@ var askAllowedTools = map[string]bool{
 	"look": true, "observe_screen": true, "point_at": true, "show_marks": true, "draw": true, "click": true, "scroll_to": true, "type_text": true, "wait_for": true,
 	"press_key": true, "click_at": true, "scroll_at": true, "open_app": true,
 	"save_note": true, "add_task": true, "personal_context": true, "revise": true, "action_items": true, "query_store": true, "open_url": true,
-	"delegate": true,
+	"code_job": true,
 }
 
-// jobAllowedTools are the tools a computer-use job may run on top of an ask's (see inJob), because its own prompt offers them and nothing else would reach them: branch is a job's one way to the web. An ask is not offered branch, since its brains search the web themselves and delegate hands a task to one that does; a job's brain is held to one JSON action a round, and with branch refused here its prompt's "the only way to reach the web" was a way to nowhere.
+// jobAllowedTools are the tools a computer-use job may run on top of an ask's (see inJob), because its own prompt offers them and nothing else would reach them: branch is a job's one way to the web. An ask is not offered branch, since its brains search the web themselves and code_job hands coding work to another; a job's brain is held to one JSON action a round, and with branch refused here its prompt's "the only way to reach the web" was a way to nowhere.
 // switch_window is the job prompt's old name for open_app, which runTool still answers as open_app. A job's brain writes its tool's name as free text rather than picking from a declared list, so one that reaches for the old name gets the window raised rather than a refusal and a step filed as failed.
 var jobAllowedTools = map[string]bool{"branch": true, "switch_window": true}
 

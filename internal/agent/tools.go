@@ -1009,8 +1009,8 @@ func (a *Agent) runTool(ctx context.Context, name string, args map[string]any) s
 		}
 		return strings.TrimRight(b.String(), "\n")
 
-	case "delegate":
-		return delegateHandler(ctx, a, args)
+	case "code_job":
+		return a.codeJob(ctx, args)
 
 	default:
 		slog.Warn("unknown tool called", "tool", name)

@@ -165,6 +165,10 @@ func registerDaemonRoutes(mux *http.ServeMux, d routeDependencies) {
 	mux.HandleFunc("POST /open", auth(ipc.Open(ipc.OpenCommand)))
 
 	// A long computer-use goal: POST /act starts one and returns its id, GET /act/{id} is its whole record, and the four control routes stop it, hold it, carry it on and answer the one question a stuck job asks. Progress rides the same /events stream as an ask, tagged type "act" with the job's id.
+	// Code jobs: POST /code starts one, GET /code/{id} reads it, and /answer and /stop control it (internal/ipc/codejob.go).
+	if ipcServer.CodeJobs != nil {
+		ipc.CodeRoutes(mux, auth, ipcServer.CodeJobs)
+	}
 	mux.HandleFunc("POST /act", auth(actJobs.Start))
 	mux.HandleFunc("GET /act/{id}", auth(actJobs.Get))
 	mux.HandleFunc("POST /act/{id}/stop", auth(actJobs.Stop))
