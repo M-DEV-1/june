@@ -149,7 +149,7 @@ func (m *pulseMic) storeAmp(samples []int16) {
 	if len(samples) == 0 {
 		return
 	}
-	m.currentAmp.Store(math.Float64bits(math.Min(sampleRMS(samples)/32768.0*3.0, 1.0)))
+	m.currentAmp.Store(math.Float64bits(LevelFromRMS(sampleRMS(samples))))
 }
 
 func (m *pulseMic) CurrentAmplitude() float64 {

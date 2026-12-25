@@ -516,8 +516,7 @@ describe("notice", () => {
     });
     const { view: next } = step(asking, {
       kind: "notice",
-      notice: brief,
-      hoverOpen: true,
+      notice: brief
     });
     expect(next.state).toBe("asking");
     expect(next.input).toBe("half a thought");
@@ -527,11 +526,10 @@ describe("notice", () => {
   it("a second notice replaces the first and starts its timer again", () => {
     let v = step(view(), {
       kind: "notice",
-      notice: brief,
-      hoverOpen: false,
+      notice: brief
     }).view;
     v = step(v, { kind: "noticeHold" }).view;
-    v = step(v, { kind: "notice", notice: close, hoverOpen: false }).view;
+    v = step(v, { kind: "notice", notice: close }).view;
     expect(v.notice).toEqual(close);
     expect(v.noticeHeld).toBe(false);
   });
@@ -540,8 +538,7 @@ describe("notice", () => {
   it("noticeGone leaves a held card up", () => {
     let v = step(view(), {
       kind: "notice",
-      notice: brief,
-      hoverOpen: false,
+      notice: brief
     }).view;
     v = step(v, { kind: "noticeHold" }).view;
     expect(step(v, { kind: "noticeGone" }).view.notice).toEqual(brief);
@@ -561,7 +558,7 @@ describe("notice", () => {
         { key: "later", label: "Not urgent" },
       ],
     };
-    const up = step(view(), { kind: "notice", notice: ask, hoverOpen: false })
+    const up = step(view(), { kind: "notice", notice: ask })
       .view;
     expect(up.notice?.actions).toEqual(ask.actions);
     const { view: next, effect } = step(up, {
@@ -702,11 +699,10 @@ describe("noticeAct", () => {
   const task = { title: "Still open", body: "Send the invoice", place: "tasks", id: "42", kind: "task" };
 
   it("hands Done and the snoozes to the daemon and leaves the card up until the daemon answers", () => {
-    const up = step(view(), { kind: "notice", notice: task, hoverOpen: false }).view;
+    const up = step(view(), { kind: "notice", notice: task }).view;
     const { view: next, effect } = step(up, { kind: "noticeAct", act: "hour" });
     expect(effect).toEqual({ kind: "noticeAct", notice: task, act: "hour" });
     expect(next.notice).toEqual(task);
-    expect(next.noticeAlone).toBe(true);
   });
 
 });

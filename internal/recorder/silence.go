@@ -5,8 +5,11 @@ import (
 	"fmt"
 	"io"
 	"log/slog"
+	"math"
 	"sync/atomic"
 	"time"
+
+	"june/internal/audio"
 )
 
 // defaultSilenceAfter is how long either stream may stay quiet before the user is told. It is minutes rather than seconds because a call where everyone else is muted, or one that has ended, sends exact zeros for a while.
@@ -17,8 +20,9 @@ const silenceFloor = 64
 
 // silenceWatch passes samples through to the real writer while remembering when sound last came through. A meeting playing to a sink June is not recording writes an unbroken run of zeros, which is indistinguishable from a working recording until the transcript comes back empty.
 type silenceWatch struct {
-	w    io.Writer
-	last atomic.Int64 // unix nanoseconds of the last sample above the noise floor
+	w     io.Writer
+	last  atomic.Int64  // unix nanoseconds of the last sample above the noise floor
+	level atomic.Uint64 // math.Float64bits of the loudness of the latest block
 }
 
 func newSilenceWatch(w io.Writer) *silenceWatch {
@@ -28,11 +32,15 @@ func newSilenceWatch(w io.Writer) *silenceWatch {
 }
 
 func (s *silenceWatch) Write(p []byte) (int, error) {
+	s.level.Store(math.Float64bits(audio.PCMLevel(p)))
 	if hasSound(p) {
 		s.last.Store(time.Now().UnixNano())
 	}
 	return s.w.Write(p)
 }
+
+// loudness is how loud the latest block was, 0 to 1.
+func (s *silenceWatch) loudness() float64 { return math.Float64frombits(s.level.Load()) }
 
 // quietFor returns how long it has been since sound last came through.
 func (s *silenceWatch) quietFor() time.Duration {

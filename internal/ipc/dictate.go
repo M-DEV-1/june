@@ -174,7 +174,12 @@ func (d *Dictation) capture(cur *dictating, chunks <-chan []byte) {
 	// How much speech has been heard in total, and how long it has been quiet since the last of it. Both are measured from the audio itself rather than from the clock, so the gate behaves the same against a test's canned chunks as against a live microphone.
 	var spoken, quiet time.Duration
 	selfStopped := false
+	var told time.Time
 	for chunk := range chunks {
+		if time.Since(told) >= 100*time.Millisecond {
+			told = time.Now()
+			d.hub.level(cur.id, audio.PCMLevel(chunk), 0)
+		}
 		cur.mu.Lock()
 		cur.pcm = append(cur.pcm, chunk...)
 		full := len(cur.pcm) >= capBytes

@@ -174,6 +174,16 @@ export async function matters(): Promise<MatterRow[] | null> {
   return body ? body.matters : null;
 }
 
+/** The meeting recording running now, or null when none is. */
+export async function meetingLive(): Promise<{ started_at: string; window: string } | null> {
+  return readJson("/meetings/live");
+}
+
+/** Ends the recording running now; the daemon writes it up afterwards. */
+export async function meetingStop(): Promise<void> {
+  await post("/meetings/live/stop");
+}
+
 /** Starts a long computer-use job on the daemon (POST /act). Input: the goal in the user's own words. Output: the job's id, or null when the daemon refused (an empty goal or an unknown brain) or could not be reached; its progress then arrives on the /events stream tagged with that id. */
 export async function actStart(goal: string): Promise<string | null> {
   const res = await post("/act", { goal });

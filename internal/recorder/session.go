@@ -62,6 +62,7 @@ type session struct {
 	startedAt, stoppedAt time.Time
 	cap                  capturer
 	mic, sys             *wavWriter
+	micWatch, sysWatch   *silenceWatch
 	micOffset, sysOffset time.Duration
 	done                 chan struct{} // closed when the recording stops, which retires the silence watchdog
 

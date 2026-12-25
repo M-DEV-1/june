@@ -77,7 +77,7 @@ export function fakeLevelAt(ms: number): { mic: number; speaker: number } {
   };
 }
 
-/** Wires ?mock=1&voice=1: starts a fake live-voice session so the hover's voice-mode surface can be driven and screenshotted without a daemon or a microphone. Input: the page's query params. Output: a function that ends the fake session, since otherwise its 50ms tick runs for the life of the page; it dispatches "voiceOn" and then, straight into main.ts's real dispatch, a "level" event every 50ms (see fakeLevelAt for the envelope) plus a fixed one-off script — a "heard" transcript line, then "thinking", then "speaking" with a "said" reply — timed against that same envelope so a capture at 1300ms (still in the first, speaker-silent cycle) shows the surface listening with a breathing grid, and one at 2000ms (the second cycle's speaker burst, cycle 1 of fakeLevelAt) shows it mid-reply with the grid driven by the real reading. main.ts imports this module (for initialView/venueScript), so importing dispatch back from "./main" at the top of this file would be a circular static import — main.ts would still be mid-load, before its own view/root/Waveform locals exist, the moment this file's top level ran. A dynamic import() instead resolves once main.ts has actually finished loading (immediately, since by then it already has), sidestepping that. */
+/** Wires ?mock=1&voice=1: starts a fake live-voice session so the hover's voice-mode surface can be driven and screenshotted without a daemon or a microphone. Input: the page's query params. Output: a function that ends the fake session, since otherwise its 50ms tick runs for the life of the page; it dispatches "voiceOn" and then, straight into main.ts's real dispatch, a "level" event every 50ms (see fakeLevelAt for the envelope) plus a fixed one-off script — a "heard" transcript line, then "thinking", then "speaking" with a "said" reply — timed against that same envelope so a capture at 1300ms (still in the first, speaker-silent cycle) shows the surface listening with a silent wave, and one at 2000ms (the second cycle's speaker burst, cycle 1 of fakeLevelAt) shows it mid-reply with the wave driven by the real reading. main.ts imports this module (for initialView/venueScript), so importing dispatch back from "./main" at the top of this file would be a circular static import — main.ts would still be mid-load, before its own view/root locals exist, the moment this file's top level ran. A dynamic import() instead resolves once main.ts has actually finished loading (immediately, since by then it already has), sidestepping that. */
 export function startMockVoice(params: URLSearchParams): () => void {
   let timer: ReturnType<typeof setInterval> | undefined;
   let stopped = false;
@@ -152,7 +152,6 @@ export function startMockNotice(params: URLSearchParams): void {
     dispatch({
       kind: "notice",
       notice: { title: "New task from Daily standup", body: "Carry on with the Meridian formatting work and bring a first draft on Monday.", place: "tasks", id: "42", kind: "task" },
-      hoverOpen: mode === "stack",
     });
   });
 }

@@ -1,5 +1,6 @@
 import {
   availableMonitors,
+  primaryMonitor,
   currentMonitor,
   cursorPosition,
   getCurrentWindow,
@@ -7,7 +8,7 @@ import {
 import { invoke } from "@tauri-apps/api/core";
 import { applyTheme, readTheme, themeChoice } from "./shared/theme";
 import { listen } from "@tauri-apps/api/event";
-import { PhysicalPosition } from "@tauri-apps/api/dpi";
+import { PhysicalPosition, PhysicalSize } from "@tauri-apps/api/dpi";
 import {
   faceState,
   dotLabel,
@@ -35,7 +36,7 @@ import {
 import { OPEN_AT_KEY } from "./app/state";
 import { isJobLive } from "./shared/job";
 import { costLine } from "./next/format";
-import type { Notice } from "./shared/wire";
+import type { DaemonEvent, Notice } from "./shared/wire";
 import { FACE_TICK_MS, face } from "./shared/faces";
 import { esc, markdown } from "./markdown";
 import { initialView, venueScript } from "./mock";
@@ -48,6 +49,8 @@ import {
   context,
   events,
   matters,
+  meetingLive,
+  meetingStop,
   probe,
   setPort,
   post,
@@ -61,24 +64,27 @@ import {
   voiceStop,
 } from "./daemon";
 import { dictationKey } from "./dictate";
-import { Waveform, workingRow } from "./waveform";
+import { renderLevelEvent, workingRow, type LevelDetail } from "./waveform";
+import { animateDots, chime, createBar, spring, type Bar, type BarInput } from "./bar";
 import {
   fitWindow as winplaceFitWindow,
-  noticePlacement,
+  barPlacement,
   resolveContext,
   threadMaxHeight,
   storedHoverPosition,
   toggleWindow,
   type Desktop,
+  type MonitorLike,
   type Dock,
   type PlaceContext,
   type WinLike,
 } from "./winplace";
 
 const root = document.getElementById("w") as HTMLElement;
-/** The notice bubble, a sibling above the card rather than part of it: a notice that arrives while a question is on screen has to stack over that question, and the card is rebuilt from scratch on every render. */
+/** The notice, kept in the bar rather than in the card: it stacks above an open card, and the card is rebuilt from scratch on every render. */
 const noticeEl = document.getElementById("n") as HTMLElement;
 const reduce = matchMedia("(prefers-reduced-motion: reduce)").matches;
+const barEl = document.getElementById("bar");
 
 const params = new URLSearchParams(location.search);
 
@@ -98,6 +104,56 @@ const devVoice = devMode && params.get("voice") === "1";
 if (devPort) setPort(devPort);
 
 let view: View = mockMode ? initialView() : emptyView();
+
+/** Whether the hover is open as a card. The page starts that way and wireWindow closes it into the bar. */
+let cardOpen = true;
+/** The call being recorded, as /meetings/live last described it. */
+let call: BarInput["call"];
+/** Whether the short tick is showing. */
+let done = false;
+let doneTimer: ReturnType<typeof setTimeout> | undefined;
+/** How long the tick stays up. */
+const DONE_MS = 2400;
+
+/** How loud a recording or a dictation is right now, which the view does not carry. */
+let heard: LevelDetail | undefined;
+/** The sound the dots move to. */
+const levels = () => (view.voice ? view.voiceLevel : heard);
+/** True inside the desktop shell, which reads the daemon's stream itself and hands each event to this page. */
+let shellEvents = false;
+
+const bar: Bar | undefined = barEl ? createBar(barEl, levels, reduce) : undefined;
+
+/** Tells the bar what is true now. Does nothing while the card is open. */
+function showBar(): void {
+  if (cardOpen || !bar) return;
+  const voice = view.voice ? (view.voiceState === "speaking" ? "speaking" : "listening") : view.dictating ? "listening" : "";
+  const turns = view.matters[view.current]?.turns;
+  const words = view.voice ? turns?.[turns.length - 1]?.a : undefined;
+  const size = bar.show({ notice: view.notice !== undefined, voice, call, done, words });
+  barShown(size, barEl?.dataset.state === "rest");
+}
+/** Told the pill's size on every change, so the shell can move the clickable area with it. */
+let barShown: (size: { width: number; height: number }, resting: boolean) => void = () => {};
+
+/** Shows the tick and sounds the chime for work that finished while the card was closed. */
+function finished(): void {
+  if (cardOpen) return;
+  done = true;
+  chime();
+  clearTimeout(doneTimer);
+  doneTimer = setTimeout(() => {
+    done = false;
+    showBar();
+  }, DONE_MS);
+}
+
+/** Reads the running recording off the daemon, for the bar's name and timer. */
+async function syncCall(): Promise<void> {
+  const live = await meetingLive();
+  call = live ? { name: live.window || "Recording a call", startedAt: Date.parse(live.started_at) } : undefined;
+  showBar();
+}
 
 /** The view before anything has been asked: one placeholder matter, no context chip. Input: none. Output: the view. */
 function emptyView(): View {
@@ -126,12 +182,6 @@ let askId: string | undefined;
 /** The daemon's id for the computer-use job this window started with "do:", the same way askId tracks an ask's. Undefined until the POST /act reply lands, and again once the job is done — a fresh "do:" always starts a fresh job, never answers a stale one. */
 let jobId: string | undefined;
 
-/** How many columns wide the live-voice waveform is: the centrepiece grid of the voice-mode surface that takes over the whole card while a session runs (see cardHtml's v.voice branch), not a sliver beside the input any more. Roughly the terminal client's own width (see internal/ui/waveform.go) at the larger 16px type the surface reads at. */
-const VOICE_WAVE_WIDTH = 40;
-
-/** The speaker's smoothed amplitude for the live-voice waveform (June's voice, not the user's mic — see voiceWaveInnerHtml), owned here rather than in the view: it updates up to 20 times a second off the daemon's "level" events (see voiceEvent in state.ts), and running that through the full reducer-and-render path on every tick would rebuild the whole card that often for nothing. Reset to a fresh (silent) instance every time a session starts, in dispatch's "voiceOn" case, so a new session never shows the tail end of the last one's bar. */
-let speakerWave = new Waveform(VOICE_WAVE_WIDTH);
-
 /** How many probes in a row have gone unanswered. The probe gives the daemon 500ms (see probe in daemon.ts), and a daemon mid-whisper-decode or mid-AT-SPI-read can miss that and still be there, so one miss is not enough to call it gone: the last known-good answer stands until a second miss in a row. */
 let probeMisses = 0;
 
@@ -143,6 +193,48 @@ function daemonUpAfter(probed: boolean): boolean {
   }
   probeMisses++;
   return probeMisses >= 2 ? false : daemonUp;
+}
+
+/** Applies one event off the daemon's stream. */
+function onDaemonEvent(ev: DaemonEvent): void {
+  // June speaking first, which is nobody's answer and belongs to no session: taken before every filter below, all of which are about matching an event to something this window asked for.
+  if (ev.type === "notice" && ev.notice) {
+    dispatch({ kind: "notice", notice: ev.notice });
+    return;
+  }
+  if (ev.type === "recording") {
+    void syncCall();
+    return;
+  }
+  // A recording's and a dictation's loudness only move the dots, which read it on their own clock.
+  if (ev.type === "level" && ev.id !== view.voice) {
+    heard = renderLevelEvent(ev.detail ?? "");
+    return;
+  }
+  // Everything a live voice session hears, says and calls arrives on this same stream under the session's id.
+  if (view.voice && ev.id === view.voice) {
+    dispatch({ kind: "voiceEvent", ev });
+    return;
+  }
+  // The daemon's silence gate ends a dictation without being asked, and the words come back here rather than on a stop reply.
+  if (ev.type === "dictation") {
+    // A failed one carries no words, and its text is not words to type.
+    if (ev.id === dictateId) {
+      if (ev.failed) void voiceTypingState().then((state) => failDictation(voiceTypingLine(state)));
+      else finishDictation(ev.text ?? "");
+    }
+    return;
+  }
+  // A computer-use job's progress, tagged with its own id rather than an ask's — matched against jobId the same way an ask is matched against askId, and dropped rather than guessed at when it belongs to some other job (or beats the POST /act reply that would have told this window the id to match).
+  if (ev.type === "act") {
+    if (jobId && ev.id === jobId) dispatch({ kind: "daemonEvent", ev });
+    return;
+  }
+  // Only the answer to the question this window is waiting on is applied: anything that arrives while nothing is pending, or that names a different ask, belongs to another client.
+  // ponytail: an event that beats the POST /ask reply is accepted because askId is not known yet; that only picks up the wrong answer if another client asks in the same instant. Have the daemon accept a client-supplied id if that ever matters.
+  if (view.state !== "asking") return;
+  if (ev.id && askId && ev.id !== askId) return;
+  dispatch({ kind: "daemonEvent", ev });
 }
 
 /** Re-reads the daemon's token (it changes on every daemon restart), probes it and opens the event stream once. Input: none. Output: nothing; leaves daemonUp set and the view rendered either way. This is everything the hotkey waits on before the window is shown, and the probe is the only call in it with a network round trip — what fills the card in (the context chip, the matters, a live session) runs after the window is up, see hydrate. */
@@ -157,43 +249,9 @@ async function connect(): Promise<void> {
   if (daemonUp) {
     if (!eventsStarted) {
       eventsStarted = true;
-      events((ev) => {
-        // June speaking first, which is nobody's answer and belongs to no session: taken before every filter below, all of which are about matching an event to something this window asked for.
-        if (ev.type === "notice" && ev.notice) {
-          void showNotice(ev.notice).catch((e) =>
-            console.error("june: showing the notice failed", e),
-          );
-          return;
-        }
-        // Everything a live voice session hears, says and calls arrives on this same stream under the session's id.
-        if (view.voice && ev.id === view.voice) {
-          dispatch({ kind: "voiceEvent", ev });
-          return;
-        }
-        // The daemon's silence gate ends a dictation without being asked, and the words come back here rather than on a stop reply.
-        if (ev.type === "dictation") {
-          // A failed one carries no words, and its text is not words to type.
-          if (ev.id === dictateId) {
-            if (ev.failed) void voiceTypingState().then((state) => failDictation(voiceTypingLine(state)));
-            else finishDictation(ev.text ?? "");
-          }
-          return;
-        }
-        // A computer-use job's progress, tagged with its own id rather than an ask's — matched against jobId the same way an ask is matched against askId, and dropped rather than guessed at when it belongs to some other job (or beats the POST /act reply that would have told this window the id to match).
-        if (ev.type === "act") {
-          if (jobId && ev.id === jobId) dispatch({ kind: "daemonEvent", ev });
-          return;
-        }
-        // Only the answer to the question this window is waiting on is applied: anything that arrives while nothing is pending, or that names a different ask, belongs to another client.
-        // ponytail: an event that beats the POST /ask reply is accepted because askId is not known yet; that only picks up the wrong answer if another client asks in the same instant. Have the daemon accept a client-supplied id if that ever matters.
-        if (view.state !== "asking") return;
-        if (ev.id && askId && ev.id !== askId) return;
-        dispatch({ kind: "daemonEvent", ev });
-      });
+      if (!shellEvents) events(onDaemonEvent);
     }
   }
-  // The breath runs on this window's own clock and is stopped when the window is hidden (see hideWindow), so a live session that outlived a hide gets its grid moving again here, on the way back to being shown.
-  syncBreath(Boolean(view.voice));
   render(view);
 }
 
@@ -201,6 +259,7 @@ async function connect(): Promise<void> {
 function hydrate(): void {
   if (!daemonUp) return;
   contextRead = loadFromDaemon().catch((e) => console.error("june: context read failed", e));
+  void syncCall();
   void syncVoice().catch((e) => console.error("june: voice status read failed", e));
 }
 
@@ -284,6 +343,7 @@ function render(v: View): void {
   const thread = root.querySelector<HTMLElement>(".thread");
   if (thread) thread.scrollTop = thread.scrollHeight;
   renderNotice(v);
+  animateDots(root, levels);
   fit();
 
   const input = root.querySelector<HTMLInputElement>(".q");
@@ -356,15 +416,10 @@ function clearDeferredWrites(): void {
 /** The notice drawn into the bubble right now, so an unrelated render — a tool event landing while the notice is up — leaves it alone instead of rewriting its markup and replaying its entrance. The reducer builds a new view object for every event but only replaces the notice itself when the notice changes, so identity is what says whether anything has to be redrawn. */
 let drawnNotice: Notice | undefined;
 
-/** Draws the notice bubble from the current state: the title in bold, up to three lines of body under it, and the card underneath hidden when the notice is the only thing this window is up to say. Input: the view. Output: nothing, the DOM is the output. */
+/** Draws the notice from the current state: the title in bold and the body under it. Input: the view. Output: nothing, the DOM is the output. */
 function renderNotice(v: View): void {
   const n = v.notice;
-  // One fact, read once: this notice is the only thing this window is up to say. It decides both the card's margin and whether the ask card under it is hidden, which used to be read from two flags that only agreed on the Tauri path.
-  const alone = n !== undefined && v.noticeAlone === true;
   noticeEl.hidden = n === undefined;
-  document.body.classList.toggle("alone", alone);
-  // The two classes are margins, one above and one below (see styles.css): a card on its own is placed under the top bar by noticePlacement whatever position the hover itself is set to, so it takes its air above; one stacked over an open card takes its air below, between itself and that card.
-  noticeEl.className = alone ? "N up" : "N down";
   if (n === drawnNotice) return;
   drawnNotice = n;
   if (!n) {
@@ -480,19 +535,6 @@ function stopStepTicker(): void {
   stepTicker = undefined;
 }
 
-/** The four-row braille bar for June's voice, read straight off the speaker Waveform. Input: the Waveform to render. Output: the row markup, one ".vw-row" span per line. */
-function voiceWaveRowsHtml(w: Waveform): string {
-  return w
-    .render()
-    .map((row) => `<span class="vw-row">${esc(row)}</span>`)
-    .join("");
-}
-
-/** The live-voice waveform's inner content: June's own four rows, always — the silent centreline while she listens, animated once she speaks — split out from voiceWaveHtml so a level event can patch just this in place (see scheduleVoiceWaveRepaint) instead of tearing down and rebuilding the ".vwave" span, title attribute included, on every one of up to 20 ticks a second. There is no user-microphone grid: this is a hands-free session, so only June's voice is drawn, and it stays on screen for the session's whole length rather than appearing only once she starts speaking (gating it on speakerWave.smoothed > 0 made the row jump in and out). Input: none, reads the module's own speakerWave. Output: the inner HTML. */
-function voiceWaveInnerHtml(): string {
-  return `<span class="vw-spk">${voiceWaveRowsHtml(speakerWave)}</span>`;
-}
-
 /** The live transcript under the voice-mode grid: the last thing the user said and the last thing June said, one line each. Both come straight off the current matter's last turn — a live session's "heard" and "said" events already fold into a turn's q and a the same way a typed question and its answer do (see the voiceEvent case in state.ts) — so there is nothing new to store here, only to read. Input: the matter the session's turns are landing in. Output: the two lines' HTML, either one left out while it has nothing yet, or "" while neither does. */
 function voiceTranscriptHtml(m: Matter): string {
   const last = m.turns[m.turns.length - 1];
@@ -506,12 +548,12 @@ function voiceStopIcon(): string {
   return `<svg viewBox="0 0 16 16" width="12" height="12"><rect x="3" y="3" width="10" height="10" rx="1.5"/></svg>`;
 }
 
-/** The whole card while a live voice session runs, replacing the input and the thread entirely — the way Gemini Live and ChatGPT's own voice mode take over the screen instead of sharing it with the composer. June's braille rows (see voiceWaveInnerHtml) sit centred as the surface's centrepiece; the state word and transcript above and below it read off the same view and matter the resting card would; the state word is bare, because the wave already says June is there; the stop control ends the session the same way Shift+Space does (see the click handler in render()). Input: the view and the matter the session's turns are landing in. Output: the surface's HTML. */
+/** The whole card while a live voice session runs, replacing the input and the thread entirely — the way Gemini Live and ChatGPT's own voice mode take over the screen instead of sharing it with the composer. The dot wave sits centred as the surface's centrepiece; the state word and transcript above and below it read off the same view and matter the resting card would; the state word is bare, because the wave already says June is there; the stop control ends the session the same way Shift+Space does (see the click handler in render()). Input: the view and the matter the session's turns are landing in. Output: the surface's HTML. */
 function voiceSurfaceHtml(v: View, m: Matter): string {
   return `
     <div class="voicebox">
       <div class="vs-state">${esc(voiceStateWord(v.voiceState))}</div>
-      <span class="vwave">${voiceWaveInnerHtml()}</span>
+      <canvas data-dots="${v.voiceState === "speaking" ? "speak" : "listen"}" aria-hidden="true"></canvas>
       ${voiceTranscriptHtml(m)}
       <div class="vs-ctl">
         <button type="button" class="vs-stop" aria-label="Stop voice">${voiceStopIcon()}</button>
@@ -546,61 +588,11 @@ function cardHtml(v: View, m: Matter): string {
     <div class="in${v.dictating ? " holding" : ""}">
       ${status}
       <input class="q" value="${esc(v.input)}" aria-label="Ask June" placeholder="${esc(displayPlaceholder(v))}" />
-      <span class="wave"><i></i><i></i><i></i></span>
+      <canvas data-dots="listen" aria-hidden="true"></canvas>
       ${ctx}
     </div>
     ${threadHtml(v, m)}
   `;
-}
-
-/** Repaints just the live-voice waveform's rows in place, patching the ".vwave" span's own inner HTML rather than going through render()'s full card rebuild. Scheduled at most once per animation frame (see scheduleVoiceWaveRepaint), so however many "level" events arrive between two frames, the DOM only gets touched once. Input: none. Output: nothing; a no-op once the session has ended and render() has already removed the span. */
-function repaintVoiceWave(): void {
-  const el = root.querySelector<HTMLElement>(".vwave");
-  if (el) el.innerHTML = voiceWaveInnerHtml();
-}
-
-/** Coalesces a burst of "level" events (up to 20 a second) into at most one DOM write per animation frame. Input: none. Output: nothing; a repaint already pending for this frame is left to run rather than queuing a second one. */
-let voiceWaveFrame: number | undefined;
-function scheduleVoiceWaveRepaint(): void {
-  if (voiceWaveFrame !== undefined) return;
-  voiceWaveFrame = requestAnimationFrame(() => {
-    voiceWaveFrame = undefined;
-    repaintVoiceWave();
-  });
-}
-
-/** When the last real "level" event arrived, in milliseconds since the epoch, so the breath below knows whether the daemon is still driving the grid. */
-let lastLevelAt = 0;
-
-/** How long the grid waits after the last level event before breathing on its own, in milliseconds: three of the daemon's 50 ms ticks, so a real reading always wins. */
-const BREATH_AFTER_MS = 150;
-
-/** The timer that keeps the voice grid breathing while the daemon is quiet. The daemon skips a level tick when nothing changed (see levelChangeThreshold in internal/ipc/voice.go), which is exactly the silent stretch the breath exists for, so the breath cannot be driven off the daemon's events and runs on this window's own clock instead. */
-let breathTimer: ReturnType<typeof setInterval> | undefined;
-
-/** Starts or stops the breath with the session. Input: whether a live voice session is on. Output: nothing. Under reduced motion the grid holds still, so nothing is started. */
-function syncBreath(voiceOn: boolean): void {
-  if (voiceOn && breathTimer === undefined && !reduce) {
-    breathTimer = setInterval(() => {
-      // A session outlives a hide of this window, and nothing this draws is on screen while it is hidden, so the ten wakeups a second do no work until it comes back — the same guard tickSteps has. hideWindow stops the timer outright as well, because a hidden GTK window under X11 does not reliably set document.hidden.
-      if (document.hidden) return;
-      if (Date.now() - lastLevelAt < BREATH_AFTER_MS) return;
-      speakerWave.update(voiceGridAmplitude(0));
-      scheduleVoiceWaveRepaint();
-    }, 100);
-  }
-  if (!voiceOn && breathTimer !== undefined) {
-    clearInterval(breathTimer);
-    breathTimer = undefined;
-  }
-}
-
-/** The amplitude fed to the voice-mode grid's Waveform for one "level" tick. A real reading above the noise floor drives it as-is; below that — June listening rather than speaking, which is most of a session — a small deterministic sine (0.05-0.12 at 0.4Hz, so one full breath takes about 2.5s) takes over instead, the same idle "breathing" a voice orb does, so the grid still reads as alive instead of flatlining the moment she stops talking. Input: the level event's speaker reading (0-1). Output: the amplitude to update the Waveform with. */
-function voiceGridAmplitude(speaker: number): number {
-  const BREATH_FLOOR = 0.02;
-  if (speaker > BREATH_FLOOR) return speaker;
-  const t = Date.now() / 1000;
-  return 0.085 + 0.035 * Math.sin(2 * Math.PI * 0.4 * t);
 }
 
 /** The check or cross a finished step's mark draws itself with (see the "draw" keyframe in styles.css) — an SVG stroke rather than a character so it can animate stroke-dashoffset instead of just popping in. Input: which one. Output: the svg's HTML; its colour comes from .step-mark's CSS via currentColor, the same way the old plain "✓"/"✕" text did. */
@@ -873,17 +865,11 @@ function evidenceBlock(e: {
 
 /** Applies an event to the pure state, re-renders, and carries out any effect it returns. Typing is the one event that skips the re-render, because the input element already holds the new value and rebuilding it on every keystroke would move the caret and resize the OS window each time. A "tool" or "status" event that leaves the ask still running patches the live step list in place instead (see patchLiveSteps), which is what keeps its shimmer and breathe animations from restarting on every single tool call. Input: the event. Output: nothing. */
 export function dispatch(event: Parameters<typeof step>[1]): void {
-  // A fresh session starts its waveform silent: reusing the smoothed values a just-ended session left behind would show a leftover bar for a moment before the first real level arrives.
-  if (event.kind === "voiceOn") {
-    speakerWave = new Waveform(VOICE_WAVE_WIDTH);
-  }
   const before = view.state;
   const wasAsking = before === "asking";
-  // A window that was only up to show a notice goes again with it, whether its time ran out or the card was clicked through.
-  const wasNoticeAlone = view.notice !== undefined && view.noticeAlone === true;
+  const hadNotice = view.notice;
   const result = step(view, event);
   view = result.view;
-  syncBreath(Boolean(view.voice));
   // The moment an ask finishes gets its own render below (see collapseStepsThenRender), timed to land after the 200ms shrink instead of snapping the step list down immediately.
   const justFinished = wasAsking && view.state !== "asking";
   const stillRunning =
@@ -892,12 +878,8 @@ export function dispatch(event: Parameters<typeof step>[1]): void {
     wasAsking &&
     view.state === "asking";
   const patched = stillRunning && patchLiveSteps(view);
-  // A "level" tick can arrive up to 20 times a second; it only ever moves the waveform, so it feeds the Waveform instance directly and patches its rows in place (see scheduleVoiceWaveRepaint) instead of taking the full render() path below. The event still carries a mic reading (see renderLevelEvent in waveform.ts) — nothing draws it any more, so it is read into view.voiceLevel and left there unused rather than drawn, which is harmless.
+  // A "level" tick only moves the dots, which read it on their own clock.
   const isVoiceLevel = event.kind === "voiceEvent" && event.ev.type === "level";
-  if (isVoiceLevel) {
-    lastLevelAt = Date.now();
-    speakerWave.update(voiceGridAmplitude(view.voiceLevel?.speaker ?? 0));
-  }
   // "asked" only writes down which conversation the daemon put the question in, which nothing on the card draws, so it is not worth a rebuild and a window resize mid-question.
   if (
     event.kind !== "type" &&
@@ -907,11 +889,14 @@ export function dispatch(event: Parameters<typeof step>[1]): void {
     !isVoiceLevel
   )
     render(view);
-  if (isVoiceLevel) scheduleVoiceWaveRepaint();
   // Only the notice's own events restart its time: a brief that arrived while a question was being answered must not be held up by every tool event that follows.
   if (event.kind.startsWith("notice")) armNotice(view);
-  if (wasNoticeAlone && !view.notice) hideWindow();
   if (result.effect?.kind === "close") hideWindow();
+  // A failed ask carries its detail on the turn, and gets no tick.
+  const turns = view.matters[view.current]?.turns;
+  if (justFinished && view.state === "answered" && !turns?.[turns.length - 1]?.detail) finished();
+  if (view.notice && view.notice !== hadNotice && !view.notice.action && !cardOpen) chime();
+  showBar();
   if (result.effect?.kind === "openNotice")
     openNotice(result.effect.place, result.effect.id);
   if (result.effect?.kind === "noticeAct")
@@ -1193,25 +1178,21 @@ function onInputKeydown(e: KeyboardEvent): void {
 // Tauri wiring; harmless in a plain browser.
 /** Hides the OS window. Replaced by the real one below when this page is running inside Tauri. */
 let hide: () => Promise<void> = async () => {};
-/** The last hide's own promise. A notice arriving milliseconds behind a hide has to wait for it before asking whether the window is visible, or isVisible() answers true for a window on its way out and the notice takes the "already open" branch and is never shown (see showNotice). */
-let hidden: Promise<void> = Promise.resolve();
-/** Hides the hover and stops the step ticker with it, whichever way the hide was asked for — Escape, a notice's time running out, or the card being clicked through. Input: none. Output: nothing; the hide's promise is kept in `hidden` for showNotice to wait on. */
+/** Hides the hover and stops the step ticker with it, whichever way the hide was asked for — Escape or the card being clicked through. Input: none. Output: nothing. */
 function hideWindow(): void {
   stopStepTicker();
-  // A live voice session outlives a hide, so its grid's breath is stopped here rather than left running ten times a second against a window nobody can see; connect() starts it again on the way back to being shown.
-  syncBreath(false);
   clearDeferredWrites();
-  // showNotice waits on this before asking whether the window is visible, so a hide that failed has to settle rather than reject there.
-  hidden = hide().catch((e) => console.error("june: hiding the window failed", e));
+  void hide().catch((e) => console.error("june: hiding the window failed", e));
 }
-/** Shows the hover so it can say one of June's own moments, and takes no focus doing it: the notice arrives while the user is working in another window, so the window is placed and shown exactly as the hotkey path places and shows it but with no raise() and nothing else that asks GNOME for focus. Input: the notice off the daemon's stream. Output: a promise for when the window is up. */
-let showNotice: (n: Notice) => Promise<void> = async () => {};
 /** How wide the hover is, in logical pixels: the width of the ask card. */
 const HOVER_WIDTH = 720;
-/** How wide a window showing nothing but a notice is, in logical pixels: the notice card's own 420 maximum (see .N in styles.css) plus the 18 of body padding on each side. The window is transparent and paints nothing outside the card, but it still takes the pointer, so a window any wider than this would sit as an invisible band over the top right of the screen swallowing clicks meant for whatever is under it. */
-const NOTICE_WIDTH = 456;
-/** How wide the hover is while a live voice session runs, in logical pixels. A voice session has no composer and no thread — a state word, June's forty braille columns, two clipped transcript lines and the stop control — and all of that sits centred, so at the ask card's own 720 the sides were empty.
- * The wave is what sets this rather than the transcript: measured off a screenshot of a live session, forty braille columns at 16px came to about 460 logical pixels, so ~430 at the 15px they are drawn at now. 500 clears that plus the 18 of body padding each side with room to spare; anything near the transcript's own 420 maximum would cut the ends off the wave, which does not wrap. */
+/** The bar's window: fixed, so the pill can spring inside it, with only the pill itself taking clicks. */
+const BAR_WINDOW = { width: 480, height: 340 };
+/** The room the window keeps above the pill and for its shadow. */
+const BAR_MARGIN = 32;
+/** The smallest height a press can be aimed at. */
+const MIN_TARGET = 32;
+/** How wide the hover is while a live voice session runs, in logical pixels. A voice session has no composer and no thread — a state word, the dot wave, two clipped transcript lines and the stop control — and all of that sits centred, so at the ask card's own 720 the sides were empty. */
 const VOICE_WIDTH = 580;
 
 /** Sizes the OS window to the rendered content so the empty state is a short strip and an answer grows the window, keeping it anchored to the dock whenever that height changes while the window is visible. Input: none. Output: the logical size the window was set to. */
@@ -1220,10 +1201,7 @@ let fitWindow: () => Promise<{ width: number; height: number }> = async () => ({
   height: 0,
 });
 
-/** Whether this window is up only to show a notice, which is a different window from the hover: it is the width of the notice card rather than of the ask card, it sits under the top bar at the right rather than where the hover opens, and it goes again when the notice does. Set when a notice arrives at a shut window and cleared when the hotkey opens the hover proper, so a second notice landing on top of the first is still treated as a notice-only window rather than as a hover the user opened. Read by the sizing and the placement, which is why it lives out here rather than inside wireWindow; what the card itself draws comes from the view's own noticeAlone (see renderNotice), which the mock sets too. */
-let noticeOnly = false;
-
-/** What the Tauri shell hands this module: the window itself, the desktop the placement reads, the one focus request, and a way to hear the toggle hotkey. Passed in rather than reached for, so the show, the notice-only window and the sizing can all be driven from a fake — under jsdom getCurrentWindow() throws, and everything wired up below it was unreachable from any test. */
+/** What the Tauri shell hands this module: the window itself, the desktop the placement reads, the one focus request, and a way to hear the toggle hotkey. Passed in rather than reached for, so the show, the bar and the sizing can all be driven from a fake — under jsdom getCurrentWindow() throws, and everything wired up below it was unreachable from any test. */
 export interface Shell {
   win: WinLike;
   desktop: Desktop;
@@ -1231,45 +1209,127 @@ export interface Shell {
   onToggle: (run: () => void) => void;
   /** Called with true when the daemon is about to photograph the screen and false once it has. June's hover is drawn over whatever the user was looking at, so a picture taken while it is up has June's own card in the middle of the thing the question was about. Optional: a shell that cannot listen for it simply never steps out of the picture. */
   onConceal?: (run: (hiding: boolean) => void) => void;
+  /** Hands over each event the shell reads off the daemon's stream. Optional: without it this page reads the stream itself. */
+  onDaemonEvent?: (run: (ev: DaemonEvent) => void) => void;
+  /** Keeps the bar on screen while the card is closed. Optional: without it closing the card just hides the window. */
+  bar?: {
+    monitor: () => Promise<MonitorLike | null>;
+    /** Lets only this rectangle take clicks, or the whole window for null. False means this system cannot, so no bar is shown. */
+    clickable: (rect: [number, number, number, number] | null) => Promise<boolean>;
+  };
 }
 
-/** Wires the window calls this module cannot make on its own: hide, fitWindow, showNotice and the toggle hotkey. Input: the shell. Output: nothing; the four module-level bindings above are what it leaves behind. */
+/** Wires the window calls this module cannot make on its own: hide, fitWindow, the bar and the toggle hotkey. Input: the shell. Output: nothing; the module-level bindings above are what it leaves behind. */
 export function wireWindow(shell: Shell): void {
   const { win, desktop } = shell;
-  hide = () => win.hide();
+  shellEvents = shell.onDaemonEvent !== undefined;
+  shell.onDaemonEvent?.(onDaemonEvent);
+  /** Whether this system can pass clicks through part of a window. Without that the window is only as big as the pill, and is hidden while there is nothing to show. */
+  let passesClicks = false;
+  /** The card window's last logical width. */
+  let lastWidth = 0;
+  /** Where the bar's window and the card's window sit, and the pill's size, which the card grows from and shrinks to. */
+  let barAt: { x: number; y: number; scale: number } | undefined;
+  let cardAt: PhysicalPosition | undefined;
+  let pillNow = { width: 80, height: 16 };
+  let morphs = 0;
+  /** Springs the card between the bar's place (0) and its own (100). A newer call takes over from an older one. */
+  const morph = (from: number, to: number): Promise<void> => {
+    const mine = ++morphs;
+    return new Promise((settled) => {
+      let p = from;
+      let speed = 0;
+      const frame = (): void => {
+        if (mine !== morphs || !barAt || !cardAt) return settled();
+        [p, speed] = reduce ? [to, 0] : spring(p, speed, to);
+        const t = p / 100;
+        const small = { x: pillNow.width / root.offsetWidth, y: pillNow.height / root.offsetHeight };
+        root.style.transform = p === 100 ? "" : `scale(${small.x + (1 - small.x) * t}, ${small.y + (1 - small.y) * t})`;
+        const startX = barAt.x + ((BAR_WINDOW.width - lastWidth) / 2) * barAt.scale;
+        const at = new PhysicalPosition(Math.round(startX + (cardAt.x - startX) * t), Math.round(barAt.y + (cardAt.y - barAt.y) * t));
+        void win.setPosition(at).then(() => (p === to && speed === 0 ? settled() : void requestAnimationFrame(frame)), settled);
+      };
+      frame();
+    });
+  };
+  /** Sizes the window and centres it under the main monitor's top bar. */
+  const placeBar = async (s: { width: number; height: number }): Promise<void> => {
+    const monitor = await shell.bar?.monitor();
+    if (!monitor) return;
+    const scale = monitor.scaleFactor || 1;
+    await win.setSize(new PhysicalSize(Math.round(s.width * scale), Math.round(s.height * scale)));
+    const at = barPlacement(monitor, s);
+    barAt = { ...barPlacement(monitor, BAR_WINDOW), scale };
+    await win.setPosition(new PhysicalPosition(at.x, at.y));
+  };
+  barShown = (pill, resting) => {
+    pillNow = pill;
+    if (passesClicks) {
+      const height = Math.max(MIN_TARGET, Math.ceil(pill.height));
+      const top = (barEl?.offsetTop ?? 0) - (height - Math.ceil(pill.height)) / 2;
+      void shell.bar?.clickable([Math.round((BAR_WINDOW.width - pill.width) / 2), Math.round(top), Math.ceil(pill.width), height]);
+      return;
+    }
+    void (async () => {
+      if (resting) return win.hide();
+      await placeBar({ width: pill.width, height: pill.height + BAR_MARGIN });
+      await win.show();
+    })().catch((e) => console.error("june: showing the bar failed", e));
+  };
+
+  /** Turns the window into the bar: placed under the top bar while hidden, then shown without asking for focus. */
+  const closeCard = async (): Promise<void> => {
+    const wasOpen = cardOpen;
+    cardOpen = false;
+    if (wasOpen) await morph(100, 0);
+    // The hotkey can reopen the card while it is still shrinking.
+    if (wasOpen && cardOpen) return;
+    await win.hide();
+    root.style.transform = "";
+    if (!shell.bar) return;
+    passesClicks = await shell.bar.clickable([0, 0, 1, 1]);
+    document.body.classList.remove("open");
+    if (passesClicks) await placeBar(BAR_WINDOW);
+    showBar();
+    if (passesClicks) await win.show();
+  };
+  /** The window as the card sees it: visible only while open, and hiding it leaves the bar behind. */
+  const card: WinLike = {
+    isVisible: async () => cardOpen,
+    show: async () => {
+      cardOpen = true;
+      const grows = barAt !== undefined && cardAt !== undefined;
+      if (grows) void morph(0, 100);
+      await win.show();
+    },
+    hide: () => closeCard(),
+    setPosition: (p) => {
+      cardAt = p;
+      return win.setPosition(p);
+    },
+    setSize: (s) => win.setSize(s),
+    scaleFactor: () => win.scaleFactor(),
+  };
+  hide = card.hide;
 
   // The monitor, dock and chosen position this open used, held for as long as the window stays up so that an answer growing the window keeps sitting where it opened instead of following the pointer onto another screen.
   let placeCtx: PlaceContext | null = null;
 
   // The card does not fill the window: the body keeps a gutter around it so the card's shadow has somewhere to fall, so the window has to be as tall as the card's bottom edge plus that gutter. Growing it downwards alone would walk it off the position it opened at, so every height change is followed by a move (see winplace.fitWindow).
   let lastHeight = 0;
-  let lastWidth = 0;
   fitWindow = async () => {
+    if (!cardOpen && shell.bar) return { width: 0, height: 0 };
     const gutter =
       parseFloat(getComputedStyle(document.body).paddingBottom) || 0;
-    // Whichever of the two reaches lowest: the card, or the notice bubble above it when a notice is the only thing on screen and the card is hidden.
-    const bottom = Math.max(
-      root.getBoundingClientRect().bottom,
-      noticeEl.getBoundingClientRect().bottom,
-    );
-    // The 96px floor is the card's own minimum height; a notice showing on its own has no card under it, so it is only as tall as the bubble and would otherwise float half a card's height off the dock.
-    const floor = noticeOnly ? 0 : 96;
-    const height = Math.max(floor, Math.ceil(bottom + gutter));
-    const width = noticeOnly ? NOTICE_WIDTH : view.voice ? VOICE_WIDTH : HOVER_WIDTH;
+    const bottom = Math.max(root.getBoundingClientRect().bottom, noticeEl.getBoundingClientRect().bottom);
+    const height = Math.max(96, Math.ceil(bottom + gutter));
+    const width = view.voice ? VOICE_WIDTH : HOVER_WIDTH;
     const changed = height !== lastHeight || width !== lastWidth;
     lastHeight = height;
     lastWidth = width;
     const size = { width, height };
-    // Both kinds of window are sized here and each is then moved exactly once: the hover by winplace.fitWindow, which puts it back where it opened, and a notice-only window by placeNotice, which puts it under the top bar at the right. winplace.fitWindow is told not to move a notice-only window, or it would fly off to the hover's own position (placementFor, which is bottom-centre by default) and be moved back a moment later.
-    await winplaceFitWindow(win, size, changed, placeCtx, !noticeOnly);
-    if (noticeOnly && changed) await placeNotice(size);
+    await winplaceFitWindow(card, size, changed, placeCtx);
     return size;
-  };
-  /** Puts the window where a notice-only window belongs. Input: the window's logical size. Output: nothing; does nothing when no monitor was resolved for this open. */
-  const placeNotice = async (size: { width: number; height: number }): Promise<void> => {
-    if (!placeCtx) return;
-    const at = noticePlacement(placeCtx, size);
-    await win.setPosition(new PhysicalPosition(at.x, at.y));
   };
   /** Sets the thread's ceiling for the screen this open landed on; the stylesheet reads it as --thread-max and scrolls the thread inside itself past it. The cap is written as CSS pixels, so it is worked out with this window's own scale factor rather than with the pointer monitor's, which is a different number on a mixed-DPI desk. Input: the placement context, or null when no monitor was resolved. Output: nothing. */
   const capThread = async (ctx: PlaceContext | null): Promise<void> => {
@@ -1277,33 +1337,12 @@ export function wireWindow(shell: Shell): void {
     const cap = threadMaxHeight(ctx.work, await win.scaleFactor());
     document.body.style.setProperty("--thread-max", `${cap}px`);
   };
-  showNotice = async (n) => {
-    // A notice pressed on a notice-only window hides that window and the daemon's confirmation follows milliseconds later; without waiting for the hide to land, isVisible() answers true for a window on its way out and the confirmation takes the "already open" branch below and is never seen.
-    await hidden;
-    const open = await win.isVisible();
-    // A hover already on screen keeps the position it opened at; one that is shut is placed for this notice the same way the hotkey path places it, before anything is shown.
-    if (!open) {
-      placeCtx = await resolveContext(desktop, storedHoverPosition());
-      // A shut window is about to be placed for this notice against a context that may name a different monitor from the last one's, so the fit below has to run even if the card comes out exactly the height the last one was.
-      lastHeight = 0;
-    }
-    await capThread(placeCtx);
-    // A window that is up only for the notice before this one is still a notice-only window: the card stays on its own and goes with the notice, rather than un-hiding an empty ask card that nothing would then take down.
-    if (!open) noticeOnly = true;
-    dispatch({ kind: "notice", notice: n, hoverOpen: open && !noticeOnly });
-    if (open) return;
-    // One call: fitWindow sizes the window and, for a notice-only window, puts it under the top bar at the right — where notices go, not where the hover opens for a question.
-    await fitWindow();
-    // show() and nothing else. No raise(), no setFocus(): the user is typing in another window and a notice must not take the keyboard off them.
-    await win.show();
-  };
-
   // The hover is a dock-type window so that it stacks above ordinary windows without the always-on-top flag that stops other windows being focused (see arm_hover in lib.rs). Mutter never gives a dock the keyboard on its own and a click on one moves no focus at all, so a press inside the hover has to ask for it, or everything typed after clicking the card would go to whatever window had the keyboard before.
   root.addEventListener("pointerdown", () => {
     void shell.raise().catch((e) => console.error("june: could not take the keyboard", e));
   });
-  noticeEl.addEventListener("pointerdown", () => {
-    void shell.raise().catch(() => {});
+  barEl?.addEventListener("pointerdown", (e) => {
+    if ((e.target as HTMLElement).closest("button, .N")) void shell.raise().catch(() => {});
   });
 
   // The daemon takes the hover off the screen for the moment it photographs the screen, and puts it back only if it was up in the first place. Nothing else about the window changes: no re-placing, no re-sizing, so it comes back where it was rather than where it would be opened.
@@ -1323,13 +1362,21 @@ export function wireWindow(shell: Shell): void {
   });
 
   // The desktop hotkey signals the Rust side, which emits an event the shell passes on here; showing and hiding from here keeps every window call on the main loop.
-  shell.onToggle(() => {
-    void toggleWindow(win, {
+  const toggle = (): void => {
+    void toggleWindow(card, {
       // Probe the daemon and open its stream before this window takes focus; what fills the card in follows behind the show (see beforeShow and hydrate).
-      beforeShow,
+      beforeShow: async () => {
+        await beforeShow();
+        await win.hide();
+        // The card counts as open from here, so nothing the bar does can narrow the clickable area under it.
+        cardOpen = true;
+        await shell.bar?.clickable(null);
+        document.body.classList.add("open");
+        // A wave drawn while the card was off screen starts moving now.
+        animateDots(root, levels);
+        lastHeight = 0;
+      },
       openContext: async () => {
-        // The hotkey opens the hover proper, so whatever notice-only window came before it is over: full width, the chosen position, and the card underneath on show again.
-        noticeOnly = false;
         // The position is re-read from storage on every open, so choosing a different one on the Settings screen takes effect on the next hotkey press without a restart.
         placeCtx = await resolveContext(desktop, storedHoverPosition());
         await capThread(placeCtx);
@@ -1339,7 +1386,19 @@ export function wireWindow(shell: Shell): void {
       raise: shell.raise,
       focusInput: () => root.querySelector<HTMLInputElement>(".q")?.focus(),
     }).catch((e) => console.error("june: the toggle failed", e));
+  };
+  shell.onToggle(toggle);
+  // GTK can hand the whole window back to the pointer on a resize, so the clickable area is sent again.
+  window.addEventListener("resize", showBar);
+  // A press on the resting pill opens the card, the same as the hotkey.
+  barEl?.addEventListener("click", (e) => {
+    const t = e.target as HTMLElement;
+    if (t.closest(".stop")) void meetingStop();
+    else if (!cardOpen && !t.closest(".N")) toggle();
   });
+  // The window starts hidden, so the card starts closed.
+  cardOpen = false;
+  if (shell.bar) void closeCard().catch((e) => console.error("june: showing the bar failed", e));
 }
 
 try {
@@ -1358,6 +1417,15 @@ try {
       },
     },
     raise: () => invoke("raise"),
+    bar: {
+      monitor: () => primaryMonitor(),
+      clickable: (rect) => invoke<boolean>("input_region", { rect }).catch(() => false),
+    },
+    onDaemonEvent: (run) => {
+      void listen<string>("june://daemon-event", (e) => run(JSON.parse(e.payload) as DaemonEvent)).catch((e) =>
+        console.error("june: the daemon event listener would not attach", e),
+      );
+    },
     onToggle: (run) => {
       void listen("june://toggle", run).catch((e) =>
         console.error("june: the toggle listener would not attach", e),
@@ -1387,4 +1455,21 @@ if (!devTheme) {
   });
 }
 
+/** Dev switch ?bar=rest|listen|speak|record|done|notice: closes the card into the bar with made-up facts, so each state can be photographed. */
+const devBar = devMode ? params.get("bar") : null;
+if (devBar) {
+  cardOpen = false;
+  document.body.classList.remove("open");
+  if (devBar === "listen" || devBar === "speak") {
+    view = { ...view, voice: "dev", voiceState: devBar === "speak" ? "speaking" : "listening", voiceLevel: { mic: 0.5, speaker: 0.5 } };
+  }
+  if (devBar === "speak") view = { ...view, matters: [{ ...placeholderMatter(), turns: [{ q: "", a: "Four are done and checked. One needs you: the login fix changes the database." }] }] };
+  if (devBar === "record") {
+    call = { name: "Platform sync", startedAt: Date.now() - 760_000 };
+    heard = { mic: 0.5, speaker: 0.2 };
+  }
+  if (devBar === "done") done = true;
+  if (devBar === "notice") view = { ...view, notice: { title: "The login fix works, but it changes the database.", body: "Ship it now, or hold it for review.", place: "", id: "", kind: "brief", actions: [{ key: "default", label: "Open" }, { key: "hour", label: "In an hour" }] } };
+}
 render(view);
+showBar();
