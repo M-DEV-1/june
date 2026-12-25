@@ -181,33 +181,30 @@ describe("the window the hotkey shows", () => {
     await vi.waitFor(() => expect(document.querySelector(".in")?.textContent).toContain("Not connected"));
   });
 
-  it("leaves the bar on screen when the card closes, and takes the card's clickable area back when it opens", async () => {
+  it("places the window once where clicks pass, and ends where the presses say however fast they come", async () => {
     document.body.innerHTML = `<div id="bar"><canvas></canvas><div class="say"></div><div class="N" id="n" hidden></div></div><div class="W" id="w"></div>`;
     const { wireWindow } = await import("./main");
     const { shell, calls, pressHotkey } = fakeShell();
-    const rects: unknown[] = [];
-    wireWindow({
-      ...shell,
-      bar: {
-        monitor: async () => (await shell.desktop.monitors())[0],
-        clickable: async (rect) => {
-          rects.push(rect);
-          return true;
-        },
-      },
-    });
-    // The bar's window is centred on the 1920 wide screen, right under its 32px top bar.
-    await vi.waitFor(() => expect(calls).toEqual(["hide", "setSize(480x340)", "setPosition(720,32)", "show"]));
+    let conceal: (hiding: boolean) => void = () => {};
+    const release = vi.fn(async () => {});
+    wireWindow({ ...shell, release, onConceal: (run) => (conceal = run), bar: { monitor: async () => (await shell.desktop.monitors())[0], clickable: async () => true } });
+    // Centred on the 1920 wide screen, right under its 32px top bar, as tall as the work area.
+    const once = ["setSize(720x1048)", "setPosition(600,32)", "show"];
+    await vi.waitFor(() => expect(calls).toEqual(once));
 
-    pressHotkey();
-    await vi.waitFor(() => expect(calls).toContain("raise"));
-    expect(rects[rects.length - 1]).toBeNull();
+    // A resting bar stays in the picture.
+    conceal(true);
+    expect(document.body.style.opacity).toBe("");
 
-    calls.length = 0;
+    for (let i = 0; i < 51; i++) pressHotkey();
+    await vi.waitFor(() => expect(document.body.classList.contains("open")).toBe(true));
+    conceal(true);
+    expect(document.body.style.opacity).toBe("0");
+    conceal(false);
     pressHotkey();
-    await vi.waitFor(() => expect(calls[calls.length - 1]).toBe("show"));
-    expect(calls).toContain("setSize(480x340)");
-    expect(rects[rects.length - 1]).not.toBeNull();
+    await vi.waitFor(() => expect(document.body.classList.contains("open")).toBe(false));
+    expect(release).toHaveBeenCalled();
+    expect(calls.filter((c) => c !== "raise")).toEqual(once);
   });
 
   it("shows a job's question, answers it from the keyboard and keeps it closed", async () => {

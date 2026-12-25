@@ -67,11 +67,12 @@ import {
 } from "./daemon";
 import { dictationKey } from "./dictate";
 import { renderLevelEvent, workingRow, type LevelDetail } from "./waveform";
-import { animateDots, chime, createBar, spring, type Bar, type BarInput } from "./bar";
+import { animateDots, chime, createBar, type Bar, type BarInput } from "./bar";
 import * as barwork from "./barwork";
 import {
   fitWindow as winplaceFitWindow,
   barPlacement,
+  usableArea,
   resolveContext,
   threadMaxHeight,
   storedHoverPosition,
@@ -178,6 +179,9 @@ async function syncWork(): Promise<void> {
   workChanged(list.headline);
 }
 
+/** Set by the shell wiring. */
+let releaseKeyboard: () => void = () => {};
+
 /** Sends the typed answer to the job that asked, and closes the question once the daemon has it. */
 async function answerAsk(form: HTMLFormElement): Promise<void> {
   const ask = asked;
@@ -191,6 +195,7 @@ async function answerAsk(form: HTMLFormElement): Promise<void> {
 function closeAsk(ask = asked): void {
   if (ask) barwork.close(ask);
   showBar();
+  releaseKeyboard();
 }
 
 /** The view before anything has been asked: one placeholder matter, no context chip. Input: none. Output: the view. */
@@ -1242,10 +1247,10 @@ function hideWindow(): void {
 }
 /** How wide the hover is, in logical pixels: the width of the ask card. */
 const HOVER_WIDTH = 720;
-/** The bar's window: fixed, so the pill can spring inside it, with only the pill itself taking clicks. */
-const BAR_WINDOW = { width: 480, height: 340 };
 /** The room the window keeps above the pill and for its shadow. */
 const BAR_MARGIN = 32;
+/** The room beside the card for its shadow. */
+const CARD_GUTTER = 18;
 /** The smallest height a press can be aimed at. */
 const MIN_TARGET = 32;
 /** How wide the hover is while a live voice session runs, in logical pixels. A voice session has no composer and no thread — a state word, the dot wave, two clipped transcript lines and the stop control — and all of that sits centred, so at the ask card's own 720 the sides were empty. */
@@ -1262,6 +1267,8 @@ export interface Shell {
   win: WinLike;
   desktop: Desktop;
   raise: () => Promise<void>;
+  /** Gives the keyboard back to the window that had it before `raise`. */
+  release?: () => Promise<void>;
   onToggle: (run: () => void) => void;
   /** Called with true when the daemon is about to photograph the screen and false once it has. June's hover is drawn over whatever the user was looking at, so a picture taken while it is up has June's own card in the middle of the thing the question was about. Optional: a shell that cannot listen for it simply never steps out of the picture. */
   onConceal?: (run: (hiding: boolean) => void) => void;
@@ -1280,93 +1287,113 @@ export function wireWindow(shell: Shell): void {
   const { win, desktop } = shell;
   shellEvents = shell.onDaemonEvent !== undefined;
   shell.onDaemonEvent?.(onDaemonEvent);
-  /** Whether this system can pass clicks through part of a window. Without that the window is only as big as the pill, and is hidden while there is nothing to show. */
-  let passesClicks = false;
+  releaseKeyboard = () => void shell.release?.().catch((e) => console.error("june: could not give the keyboard back", e));
+  /** Whether this system can pass clicks through part of a window. If it can, one window is placed once and never hidden, moved or resized, and the bar and the card are both drawn in it. If it cannot, the window is only as big as the pill or the card, and is hidden while there is nothing to show. */
+  let passes = false;
   /** The card window's last logical width. */
   let lastWidth = 0;
-  /** Where the bar's window and the card's window sit, and the pill's size, which the card grows from and shrinks to. */
-  let barAt: { x: number; y: number; scale: number } | undefined;
-  let cardAt: PhysicalPosition | undefined;
   let pillNow = { width: 80, height: 16 };
-  let morphs = 0;
-  /** Springs the card between the bar's place (0) and its own (100). A newer call takes over from an older one. */
-  const morph = (from: number, to: number): Promise<void> => {
-    const mine = ++morphs;
-    return new Promise((settled) => {
-      let p = from;
-      let speed = 0;
-      const frame = (): void => {
-        if (mine !== morphs || !barAt || !cardAt) return settled();
-        [p, speed] = reduce ? [to, 0] : spring(p, speed, to);
-        const t = p / 100;
-        const small = { x: pillNow.width / root.offsetWidth, y: pillNow.height / root.offsetHeight };
-        root.style.transform = p === 100 ? "" : `scale(${small.x + (1 - small.x) * t}, ${small.y + (1 - small.y) * t})`;
-        const startX = barAt.x + ((BAR_WINDOW.width - lastWidth) / 2) * barAt.scale;
-        const at = new PhysicalPosition(Math.round(startX + (cardAt.x - startX) * t), Math.round(barAt.y + (cardAt.y - barAt.y) * t));
-        void win.setPosition(at).then(() => (p === to && speed === 0 ? settled() : void requestAnimationFrame(frame)), settled);
-      };
-      frame();
-    });
-  };
-  /** Sizes the window and centres it under the main monitor's top bar. */
-  const placeBar = async (s: { width: number; height: number }): Promise<void> => {
+  let placed = "";
+  /** Puts the window under the main monitor's top bar, as tall as the work area, when the monitor, scale or work area has changed. */
+  const place = async (): Promise<void> => {
     const monitor = await shell.bar?.monitor();
     if (!monitor) return;
+    const area = usableArea(monitor);
     const scale = monitor.scaleFactor || 1;
-    await win.setSize(new PhysicalSize(Math.round(s.width * scale), Math.round(s.height * scale)));
-    const at = barPlacement(monitor, s);
-    barAt = { ...barPlacement(monitor, BAR_WINDOW), scale };
+    const key = JSON.stringify([area, scale]);
+    if (key === placed) return;
+    placed = key;
+    await win.setSize(new PhysicalSize(Math.round(HOVER_WIDTH * scale), area.height));
+    const at = barPlacement(monitor, { width: HOVER_WIDTH, height: 0 });
     await win.setPosition(new PhysicalPosition(at.x, at.y));
+    document.body.style.setProperty("--thread-max", `${threadMaxHeight(area, scale)}px`);
   };
   barShown = (pill, resting) => {
     pillNow = pill;
-    if (passesClicks) {
+    if (passes) {
       const height = Math.max(MIN_TARGET, Math.ceil(pill.height));
       const top = (barEl?.offsetTop ?? 0) - (height - Math.ceil(pill.height)) / 2;
-      void shell.bar?.clickable([Math.round((BAR_WINDOW.width - pill.width) / 2), Math.round(top), Math.ceil(pill.width), height]);
+      void shell.bar?.clickable([Math.round((HOVER_WIDTH - pill.width) / 2), Math.round(top), Math.ceil(pill.width), height]);
       return;
     }
     void (async () => {
       if (resting) return win.hide();
-      await placeBar({ width: pill.width, height: pill.height + BAR_MARGIN });
+      const monitor = await shell.bar?.monitor();
+      if (!monitor) return;
+      const scale = monitor.scaleFactor || 1;
+      const size = { width: pill.width, height: pill.height + BAR_MARGIN };
+      await win.setSize(new PhysicalSize(Math.round(size.width * scale), Math.round(size.height * scale)));
+      const at = barPlacement(monitor, size);
+      await win.setPosition(new PhysicalPosition(at.x, at.y));
       await win.show();
     })().catch((e) => console.error("june: showing the bar failed", e));
   };
 
-  /** Turns the window into the bar: placed under the top bar while hidden, then shown without asking for focus. */
-  const closeCard = async (): Promise<void> => {
-    const wasOpen = cardOpen;
-    cardOpen = false;
-    if (wasOpen) await morph(100, 0);
-    // The hotkey can reopen the card while it is still shrinking.
-    if (wasOpen && cardOpen) return;
-    await win.hide();
-    root.style.transform = "";
-    if (!shell.bar) return;
-    passesClicks = await shell.bar.clickable([0, 0, 1, 1]);
-    document.body.classList.remove("open");
-    if (passesClicks) await placeBar(BAR_WINDOW);
-    showBar();
-    if (passesClicks) await win.show();
+  /** Animates the card from the pill's shape to its own, or back. The text shows once the shape has mostly arrived. */
+  const morph = (opening: boolean): Animation[] => {
+    root.getAnimations?.({ subtree: true }).forEach((a) => a.cancel());
+    if (reduce || !root.animate) return [];
+    const card = root.getBoundingClientRect();
+    const side = (card.width - pillNow.width) / 2;
+    const pill = `inset(0px ${side}px ${card.height - pillNow.height}px ${side}px round ${pillNow.height / 2}px)`;
+    // The clip stays inside the card so its corners are always round, and the shadow shows once the opening clip is gone.
+    const full = "inset(0px 0px 0px 0px round 16px)";
+    const timing: KeyframeAnimationOptions = { duration: 220, fill: opening ? "backwards" : "both", direction: opening ? "normal" : "reverse" };
+    return [
+      root.animate([{ clipPath: pill }, { clipPath: full }], { ...timing, easing: "cubic-bezier(.2,.8,.2,1)" }),
+      root.animate([{ opacity: 1 }, { opacity: 1, offset: 0.5 }, { opacity: 0 }], { ...timing, pseudoElement: "::after" }),
+    ];
   };
-  /** The window as the card sees it: visible only while open, and hiding it leaves the bar behind. */
+  /** Lets the card and its notice take clicks, once their size is known. */
+  const openRegion = async (): Promise<void> => {
+    const card = root.getBoundingClientRect();
+    const top = noticeEl.hidden ? card.top : noticeEl.getBoundingClientRect().top;
+    await shell.bar?.clickable([Math.round(card.left), Math.round(top), Math.ceil(card.width), Math.ceil(card.bottom - top)]);
+  };
+  const openCard = async (): Promise<void> => {
+    cardOpen = true;
+    document.body.classList.add("open");
+    animateDots(root, levels);
+    void fitWindow();
+    morph(true);
+    void place();
+    // The screen is read before this window takes the keyboard.
+    await beforeShow();
+    if (!cardOpen) return;
+    await shell.raise();
+    if (!cardOpen) return shell.release?.();
+    root.querySelector<HTMLInputElement>(".q")?.focus();
+  };
+  const closeCard = async (): Promise<void> => {
+    cardOpen = false;
+    (document.activeElement as HTMLElement | null)?.blur?.();
+    const shrinking = morph(false);
+    await shell.release?.();
+    await Promise.all(shrinking.map((a) => a.finished)).catch(() => {});
+    if (cardOpen) return;
+    document.body.classList.remove("open");
+    shrinking.forEach((a) => a.cancel());
+    showBar();
+  };
+  /** The window as the card sees it where clicks cannot pass: visible only while open, and hiding it leaves the bar behind. */
   const card: WinLike = {
     isVisible: async () => cardOpen,
     show: async () => {
       cardOpen = true;
-      const grows = barAt !== undefined && cardAt !== undefined;
-      if (grows) void morph(0, 100);
       await win.show();
     },
-    hide: () => closeCard(),
-    setPosition: (p) => {
-      cardAt = p;
-      return win.setPosition(p);
+    hide: async () => {
+      cardOpen = false;
+      await win.hide();
+      if (!shell.bar) return;
+      document.body.classList.remove("open");
+      showBar();
     },
+    setPosition: (p) => win.setPosition(p),
     setSize: (s) => win.setSize(s),
     scaleFactor: () => win.scaleFactor(),
   };
-  hide = card.hide;
+  hide = () => (passes ? closeCard() : card.hide());
 
   // The monitor, dock and chosen position this open used, held for as long as the window stays up so that an answer growing the window keeps sitting where it opened instead of following the pointer onto another screen.
   let placeCtx: PlaceContext | null = null;
@@ -1375,6 +1402,12 @@ export function wireWindow(shell: Shell): void {
   let lastHeight = 0;
   fitWindow = async () => {
     if (!cardOpen && shell.bar) return { width: 0, height: 0 };
+    if (passes) {
+      const width = view.voice ? VOICE_WIDTH : HOVER_WIDTH;
+      root.style.width = `${width - 2 * CARD_GUTTER}px`;
+      await openRegion();
+      return { width, height: 0 };
+    }
     const gutter =
       parseFloat(getComputedStyle(document.body).paddingBottom) || 0;
     const bottom = Math.max(root.getBoundingClientRect().bottom, noticeEl.getBoundingClientRect().bottom);
@@ -1397,13 +1430,20 @@ export function wireWindow(shell: Shell): void {
   root.addEventListener("pointerdown", () => {
     void shell.raise().catch((e) => console.error("june: could not take the keyboard", e));
   });
+  // Only the answer field needs the keyboard; a button works without it.
   barEl?.addEventListener("pointerdown", (e) => {
-    if ((e.target as HTMLElement).closest("button, input, .N")) void shell.raise().catch(() => {});
+    if ((e.target as HTMLElement).closest("input")) void shell.raise().catch(() => {});
   });
 
   // The daemon takes the hover off the screen for the moment it photographs the screen, and puts it back only if it was up in the first place. Nothing else about the window changes: no re-placing, no re-sizing, so it comes back where it was rather than where it would be opened.
   let concealed = false;
   shell.onConceal?.((hiding) => {
+    // Where clicks pass the window stays mapped. It goes transparent only when it shows something to read, so a resting bar never blinks.
+    if (passes) {
+      const reading = cardOpen || view.notice !== undefined || barEl?.dataset.state === "ask";
+      document.body.style.opacity = hiding && reading ? "0" : "";
+      return;
+    }
     void (async () => {
       if (hiding) {
         if (concealed || !(await win.isVisible())) return;
@@ -1418,8 +1458,12 @@ export function wireWindow(shell: Shell): void {
   });
 
   // The desktop hotkey signals the Rust side, which emits an event the shell passes on here; showing and hiding from here keeps every window call on the main loop.
+  let ready: Promise<void> = Promise.resolve();
   const toggle = (): void => {
-    void toggleWindow(card, {
+    void ready.then(() => (passes ? (cardOpen ? closeCard() : openCard()) : toggleCard())).catch((e) => console.error("june: the toggle failed", e));
+  };
+  const toggleCard = (): Promise<void> =>
+    toggleWindow(card, {
       // Probe the daemon and open its stream before this window takes focus; what fills the card in follows behind the show (see beforeShow and hydrate).
       beforeShow: async () => {
         await beforeShow();
@@ -1441,11 +1485,10 @@ export function wireWindow(shell: Shell): void {
       sizeToContent: fitWindow,
       raise: shell.raise,
       focusInput: () => root.querySelector<HTMLInputElement>(".q")?.focus(),
-    }).catch((e) => console.error("june: the toggle failed", e));
-  };
+    });
   shell.onToggle(toggle);
   // GTK can hand the whole window back to the pointer on a resize, so the clickable area is sent again.
-  window.addEventListener("resize", showBar);
+  window.addEventListener("resize", () => (cardOpen ? fit() : showBar()));
   // A press on the resting pill opens the card, the same as the hotkey, and a press on running jobs opens the Work page.
   barEl?.addEventListener("click", (e) => {
     const t = e.target as HTMLElement;
@@ -1463,7 +1506,16 @@ export function wireWindow(shell: Shell): void {
   });
   // The window starts hidden, so the card starts closed.
   cardOpen = false;
-  if (shell.bar) void closeCard().catch((e) => console.error("june: showing the bar failed", e));
+  const bar = shell.bar;
+  if (bar)
+    ready = (async () => {
+      passes = await bar.clickable([0, 0, 1, 1]);
+      document.body.classList.remove("open");
+      document.body.classList.toggle("fixed", passes);
+      if (passes) await place();
+      showBar();
+      if (passes) await win.show();
+    })().catch((e) => console.error("june: showing the bar failed", e));
 }
 
 try {
@@ -1482,6 +1534,7 @@ try {
       },
     },
     raise: () => invoke("raise"),
+    release: () => invoke("release"),
     bar: {
       monitor: () => primaryMonitor(),
       clickable: (rect) => invoke<boolean>("input_region", { rect }).catch(() => false),

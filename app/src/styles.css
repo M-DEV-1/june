@@ -248,3 +248,8 @@ body.open .N { margin-bottom: 8px; padding-left: 14px; border-radius: var(--card
 @keyframes nEmpty { from { transform: scaleX(1); } to { transform: scaleX(0); } }
 /* Someone who has asked for less motion still needs to see the window closing, so the bar steps down instead of sliding. */
 @media (prefers-reduced-motion: reduce) { .N .np > i { animation-timing-function: steps(4, end); } }
+
+/* Where the window passes clicks it never moves, so the pill and the card share their top edge. */
+body.fixed.open { padding: 8px 18px 0; }
+body.fixed .W { position: relative; margin: 0 auto; }
+.W::after { content: ""; position: absolute; inset: 0; border-radius: inherit; background: #0d0c10; opacity: 0; pointer-events: none; }
