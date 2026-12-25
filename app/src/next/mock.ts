@@ -21,6 +21,8 @@ import type {
   UpdateView,
   Usage,
   Voice,
+  WorkItem,
+  CodeJob,
 } from "./api";
 import type { DaemonEvent } from "../shared/wire";
 import { isoDay } from "./format";
@@ -28,6 +30,9 @@ import { isoDay } from "./format";
 /** What the fake daemon holds. Anything left out answers as an empty list or an empty object, which is what a daemon with nothing recorded would say. */
 export type Canned = {
   conversations?: ConversationSummary[];
+  /** The rows of GET /work, and the records of GET /code/{id} by job id. */
+  work?: WorkItem[];
+  codeJobs?: Record<string, CodeJob>;
   /** One entry per conversation id, the answer to GET /conversations/{id}. */
   turns?: Record<string, ConversationView>;
   tasks?: Task[];
@@ -293,6 +298,17 @@ export function daemonFetch(canned: Canned = {}, calls: Call[] = [], emit?: (ev:
   // Whether no brain is pinned, which POST /brains changes and GET /brains reads back.
   let automatic = canned.automatic ?? false;
 
+  let work = [...(canned.work ?? [])];
+  const marks = new Map<string, string>();
+  const codeJobs: Record<string, CodeJob> = { ...(canned.codeJobs ?? {}) };
+  const changed = () => emit?.({ id: "work", type: "work", text: "" });
+  /** Moves a job's row and record on, as the daemon does when a job changes. */
+  const moveJob = (id: string, state: WorkItem["state"], running: boolean, last: string) => {
+    work = work.map((i) => (i.id === `job:${id}` ? { ...i, state, running, question: undefined, last_at: new Date().toISOString() } : i));
+    codeJobs[id] = { ...codeJobs[id], state: running ? "running" : "stopped", last };
+    changed();
+  };
+
   const answer = (method: string, path: string, body: unknown, params: URLSearchParams): { status: number; body: unknown } => {
     const conversation = /^\/conversations\/([^/]+)$/.exec(path);
     const title = /^\/conversations\/([^/]+)\/title$/.exec(path);
@@ -307,6 +323,29 @@ export function daemonFetch(canned: Canned = {}, calls: Call[] = [], emit?: (ev:
     const jobPause = /^\/act\/([^/]+)\/pause$/.exec(path);
     const jobResume = /^\/act\/([^/]+)\/resume$/.exec(path);
     const jobAnswer = /^\/act\/([^/]+)\/answer$/.exec(path);
+    const mark = /^\/work\/([^/]+)\/mark$/.exec(path);
+    const code = /^\/code\/([^/]+?)(\/answer|\/stop)?$/.exec(path);
+    if (method === "GET" && path === "/work") {
+      const items = work.filter((i) => marks.get(i.id) !== "hidden").map((i) => (marks.get(i.id) === "done" ? { ...i, state: "done", running: false, question: undefined, last_at: new Date().toISOString() } : i));
+      return { status: 200, body: { items } };
+    }
+    if (method === "POST" && mark) {
+      marks.set(decodeURIComponent(mark[1]), (body as { mark: string }).mark);
+      return { status: 204, body: null };
+    }
+    if (method === "POST" && path === "/code") {
+      const { goal, dir } = body as { goal: string; dir: string };
+      const id = `new-${work.length}`;
+      work = [{ id: `job:${id}`, state: "in_progress", running: true, source: "job", title: goal, dir, last_at: new Date().toISOString() }, ...work];
+      codeJobs[id] = { id, goal, state: "running", last: "Copying the project" };
+      return { status: 202, body: { id } };
+    }
+    if (code) {
+      if (method === "GET" && codeJobs[code[1]]) return { status: 200, body: codeJobs[code[1]] };
+      if (method === "POST" && code[2] === "/answer") moveJob(code[1], "in_progress", true, "Reading your answer");
+      if (method === "POST" && code[2] === "/stop") moveJob(code[1], "done", false, "Stopped");
+      if (method === "POST") return { status: 204, body: null };
+    }
     if (method === "GET" && path === "/conversations") return { status: 200, body: { conversations } };
     if (method === "GET" && conversation) return { status: 200, body: canned.turns?.[decodeURIComponent(conversation[1])] ?? { id: conversation[1], title: "", brain: "", turns: [] } };
     if (method === "POST" && path === "/conversations") {
@@ -603,7 +642,30 @@ function featuresFixture(gpu: boolean, states: Record<string, Feature["state"]> 
 }
 
 /** What ?mock=1 shows: enough of every screen to see the design working — a conversation with an answer, its sources and a failed ask; work of both kinds; a recording with real minutes; a day's page; brains signed in and not; and a week of token use. This is the only fixture the browser mode has, because its whole job is to make one page look at. */
+const minutesAgo = (n: number) => new Date(Date.now() - n * 60_000).toISOString();
+
+/** Invented work for the Work page. */
+const demoWork: WorkItem[] = [
+  { id: "session:7f3a1c2e-0b4d-4e8a-9a51-2c6d8e9f1a20", state: "needs_you", source: "claude", title: "Offline sync for field notes", question: "Two notes edited offline can collide. Should the newer one win, or should I keep both and flag it?", dir: "/home/you/code/lantern", last_at: minutesAgo(190) },
+  { id: "job:j1", state: "needs_you", source: "job", title: "Add CSV export to the tide tables", question: "The harbour names contain commas. Quote them, or switch the file to tabs?", dir: "/home/you/code/tidepool", last_at: minutesAgo(12) },
+  { id: "job:j2", state: "in_progress", running: true, source: "job", title: "Cut the cold start of the reader app", dir: "/home/you/code/paper-kite", last_at: minutesAgo(1) },
+  { id: "session:1b9e4d70-5c2a-4f13-8e6b-7a0c3d5f9b11", state: "in_progress", running: true, source: "claude", title: "Rewrite the importer's date parsing", dir: "/home/you/code/lantern", last_at: minutesAgo(3) },
+  { id: "session:c4d2a8f1-93b7-4a60-bf2d-15e8c7a0d642", state: "in_progress", source: "claude", title: "Dark theme for the print stylesheet", dir: "/home/you/code/paper-kite", pr: "open", link: "https://example.com/paper-kite/pull/41", last_at: minutesAgo(140) },
+  { id: "session:e5f60718-2a3b-4c5d-8e9f-001122334455", state: "in_progress", source: "claude", title: "Flaky upload test on slow disks", dir: "/home/you/code/tidepool", last_at: minutesAgo(400) },
+  { id: "session:a1b2c3d4-e5f6-4a5b-9c8d-7e6f5a4b3c2d", state: "in_progress", source: "claude", title: "Spike: search inside scanned pages", dir: "/home/you/code/paper-kite", last_at: minutesAgo(1500) },
+  { id: "session:0f1e2d3c-4b5a-4968-8776-655443322110", state: "in_progress", source: "claude", title: "Tidy the settings screen copy", dir: "/home/you/code/lantern", last_at: minutesAgo(1700) },
+  { id: "session:99887766-5544-4332-9110-aabbccddeeff", state: "done", source: "claude", title: "Retry uploads after a dropped connection", dir: "/home/you/code/lantern", pr: "merged", link: "https://example.com/lantern/pull/212", last_at: minutesAgo(5) },
+  { id: "job:j3", state: "done", source: "job", title: "Remove the unused map tiles", dir: "/home/you/code/tidepool", branch: "june/j3", last_at: minutesAgo(9) },
+  { id: "task:4", state: "not_started", source: "task", title: "Write the release note for 1.4", last_at: minutesAgo(600) },
+  { id: "owed:88", state: "not_started", source: "meeting", title: "Send Noor the sensor calibration numbers", last_at: minutesAgo(1600) },
+];
+
 export const demo: Canned = {
+  work: demoWork,
+  codeJobs: {
+    j1: { id: "j1", goal: "Add CSV export to the tide tables", state: "stuck" },
+    j2: { id: "j2", goal: "Cut the cold start of the reader app", state: "running", last: "Measuring the start before changing anything" },
+  },
   conversations: [
     { id: "c1", title: "Flights to Zurich", brain: "claude", last: "Both are refundable until the 12th.", updated: ago(0, 15, 12) },
     { id: "c2", title: "Meridian statement pattern analysis", brain: "claude", last: "She wants the file before Friday.", updated: ago(0, 11, 40) },
@@ -986,6 +1048,7 @@ const newerRelease: UpdateView = {
 function fixtureFor(search: string): Canned {
   const q = new URLSearchParams(search);
   let canned: Canned = demo;
+  if (q.get("empty") === "1") canned = { ...canned, work: [] };
   if (q.get("firstrun") === "1") canned = { ...demo, brains: demo.brains?.map((b) => ({ ...b, signed_in: false })), settings: { ...demo.settings, first_run: firstRunSteps } };
   if (q.get("onboarding") === "1") {
     const nobrain = q.get("nobrain") === "1";

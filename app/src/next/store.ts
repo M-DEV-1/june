@@ -15,7 +15,7 @@ export type { Theme };
 export const DRAFT_CHAT = "__draft__";
 
 /** The screens the window can be showing. Each of Tasks, Meetings and Days is one page whose header carries a picker; none of them holds a list of its own beside the sidebar, because the sidebar is for chats and nothing else. */
-export type Place = "chats" | "tasks" | "days" | "meetings" | "settings" | "routines";
+export type Place = "work" | "chats" | "tasks" | "days" | "meetings" | "settings" | "routines";
 
 /** What each searchable list is being filtered by. Empty strings mean the whole list shows. */
 export type Queries = { chats: string; tasks: string; days: string; meetings: string };
@@ -56,8 +56,8 @@ export type LiveNotice = Pick<Notice, "kind" | "id" | "title" | "body" | "action
 export const escaped = createAction("escaped");
 
 const initialUi: UiState = {
-  place: "chats",
-  back: "chats",
+  place: "work",
+  back: "work",
   query: { chats: "", tasks: "", days: "", meetings: "" },
   ask: {},
   newTask: "",
@@ -621,7 +621,7 @@ export const progress = progressSlice.actions;
 export const setupUi = setupSlice.actions;
 
 /** Every tag the window reads, for the moments everything on screen may be stale at once: the stream coming back after a drop, and a restarted daemon. */
-const EVERY_TAG = ["Conversation", "Task", "Day", "Meeting", "Settings", "Brain", "Usage", "Tracker", "Routine", "Job", "Setup", "Component", "Update"] as const;
+const EVERY_TAG = ["Conversation", "Task", "Day", "Meeting", "Settings", "Brain", "Usage", "Tracker", "Routine", "Job", "Setup", "Component", "Update", "Work"] as const;
 
 /** How often a restart is checked on. */
 const RESTART_POLL_MS = 600;
@@ -689,6 +689,10 @@ export function streamMiddleware(open: typeof events = events) {
             if (ev.failed || ev.text === "failed" || ev.text === "available") api.dispatch(juneApi.util.invalidateTags(["Update"]));
             // The installer closes this daemon, and in the desktop app this window with it; in a browser tab the window is still here to wait for the new one.
             else if (ev.text === "installing") api.dispatch(setupSlice.actions.restartBegan("update"));
+            return;
+          }
+          if (ev.type === "work") {
+            api.dispatch(juneApi.util.invalidateTags(["Work"]));
             return;
           }
           if (ev.type === "lifecycle") {

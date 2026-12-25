@@ -1,7 +1,7 @@
 /** The one rail every screen shares: New chat, a search over the conversations, the conversations themselves under their date headings with a menu on each row, and the rows at the foot that lead to Tasks, Meetings, Days and Settings. Clicking a conversation from any screen is the way back to Chats, and clicking the lit foot row is the way back too, which is the behaviour the current window settled on. */
 
 import { useEffect, useMemo, useRef, useState } from "react";
-import { Calendar, ListTodo, MoreHorizontal, Pencil, Plus, Repeat, Search, Settings as SettingsIcon, Trash2, Video, X } from "lucide-react";
+import { Calendar, Inbox, ListTodo, MoreHorizontal, Pencil, Plus, Repeat, Search, Settings as SettingsIcon, Trash2, Video, X } from "lucide-react";
 
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
@@ -274,6 +274,12 @@ export function AppSidebar() {
           ) : null}
         </div>
         <SidebarMenu>
+          <SidebarMenuItem>
+            <SidebarMenuButton isActive={place === "work"} aria-pressed={place === "work"} onClick={() => dispatch(ui.placeShown("work"))} tooltip="Work" className="h-8 rounded-sm data-active:bg-selected">
+              <Inbox />
+              <span>Work</span>
+            </SidebarMenuButton>
+          </SidebarMenuItem>
           <SidebarMenuItem>
             <SidebarMenuButton onClick={() => void newChat()} tooltip="New chat" className="h-8 bg-card font-medium shadow-sm hover:bg-card hover:text-primary [&_svg]:text-primary">
               <Plus />
