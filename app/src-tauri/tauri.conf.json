@@ -27,6 +27,7 @@
       },
       {
         "label": "app",
+        "create": false,
         "url": "next.html",
         "title": "June",
         "width": 1140,
@@ -38,6 +39,7 @@
       },
       {
         "label": "overlay",
+        "create": false,
         "url": "overlay.html",
         "title": "June",
         "width": 640,
