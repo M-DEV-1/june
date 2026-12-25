@@ -633,9 +633,10 @@ func startDaemonServices(ctx context.Context, listener net.Listener) (stop func(
 	if err != nil {
 		slog.Error("failed to generate IPC auth token, daemon IPC will be unreachable", "error", err)
 	}
-	// Every authenticated request comes from a live client such as the desktop window, so the auth wrapper doubles as the presence signal that pins the embedding server in memory and warms it. The daemon has no other notion of a client session, and adding one just for this would be more machinery than a timestamp.
-	auth := func(h http.HandlerFunc) http.HandlerFunc {
-		return requireIPCToken(ipcToken, func(w http.ResponseWriter, r *http.Request) {
+	auth := func(h http.HandlerFunc) http.HandlerFunc { return requireIPCToken(ipcToken, h) }
+	// authAsking is auth for the requests that come with or just before a question, which start the embedding server early and keep it for a while. The window's own reads must not, or the server would never stop.
+	authAsking := func(h http.HandlerFunc) http.HandlerFunc {
+		return auth(func(w http.ResponseWriter, r *http.Request) {
 			if embedEngine != nil {
 				embedEngine.MarkClientPresence(ctx)
 			}
@@ -850,6 +851,7 @@ func startDaemonServices(ctx context.Context, listener net.Listener) (stop func(
 		work:            workList,
 		ctx:             ctx,
 		auth:            auth,
+		authAsking:      authAsking,
 		daemon:          daemon,
 		ipcServer:       ipcServer,
 		actJobs:         actJobs,
