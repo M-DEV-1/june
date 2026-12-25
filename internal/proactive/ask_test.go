@@ -27,7 +27,7 @@ func TestAsk_AnsweredOnTheCardPostsNoBanner(t *testing.T) {
 		}
 	}()
 
-	if got := Ask(n, time.Second, banner, nil); got != "record" {
+	if got := Ask(n, time.Second, banner); got != "record" {
 		t.Errorf("Ask returned %q, want the key pressed on the card", got)
 	}
 	if bannered {
@@ -47,30 +47,10 @@ func TestAsk_FallsBackToTheBannerWithNoWindow(t *testing.T) {
 		return "record", nil
 	}
 
-	if got := Ask(n, time.Second, banner, nil); got != "record" {
+	if got := Ask(n, time.Second, banner); got != "record" {
 		t.Errorf("Ask returned %q, want the banner's answer", got)
 	}
 	if len(gotActions) != 1 || gotActions[0] != "record=Start recording" {
 		t.Errorf("banner actions = %v, want one \"record=Start recording\"", gotActions)
-	}
-}
-
-// A question's own buttons keep working after the question has timed out. The goroutine that asked is gone, so the press falls through to Act's four-action switch, which knows only Done and the snoozes — every other key was refused there and the card said "Could not do that" while nothing was tried. Ask registers what its buttons do so this cannot happen to a question that has not been given the registration by hand.
-func TestAsk_ButtonsStillWorkAfterTheQuestionGaveUp(t *testing.T) {
-	n := Notice{Title: "Still open", Kind: "stale", ID: "77", Actions: []Action{{Key: "dropped", Label: "Not happening"}, {Key: "low", Label: "Not urgent"}}}
-	SetNoticeSender(func(Notice) bool { return true })
-	defer SetNoticeSender(nil)
-
-	applied := ""
-	if got := Ask(n, time.Millisecond, nil, func(key string) error { applied = key; return nil }); got != "" {
-		t.Fatalf("Ask returned %q, want the empty answer of a question nobody pressed", got)
-	}
-
-	s := &Scheduler{}
-	if err := s.Act(t.Context(), "stale", "77", "Still open", "", "dropped"); err != nil {
-		t.Fatalf("pressing the card's own button after the question gave up: %v", err)
-	}
-	if applied != "dropped" {
-		t.Errorf("applied %q, want the button that was pressed", applied)
 	}
 }

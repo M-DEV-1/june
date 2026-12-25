@@ -366,7 +366,7 @@ func askToRecord(ctx context.Context, users []string) bool {
 		Actions: []proactive.Action{{Key: "record", Label: "Start recording"}},
 	}
 	// apply is nil: the watcher registers what Start recording does for as long as it is running, which outlives this one question and is what lets a press land after it has timed out.
-	return proactive.Ask(n, notifyWait, proactive.NotifySendAsk, nil) == "record"
+	return proactive.Ask(n, notifyWait, proactive.NotifySendAsk) == "record"
 }
 
 // setupNudgeEvery is how often a call may bring up the "set up meeting transcripts" notice in place of the question, when transcripts are not installed. Once a day: the microphone opens for Discord, games and voice notes as readily as for meetings, and a user who has not set transcripts up yet should hear about it, not be asked on every call.

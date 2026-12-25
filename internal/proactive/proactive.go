@@ -1,4 +1,4 @@
-// Package proactive is the daemon's initiative seam: a per-minute scheduler that, once per day, writes June's diary after the evening close hour and delivers a short brief when the user first shows up after the morning hour. Everything here is best-effort — a failed store read or brain call is logged and simply retried on the next tick, never fatal.
+// Package proactive is the daemon's initiative seam: a per-minute scheduler that, once per day, writes June's diary after the evening close hour and, when something is owed, delivers a short brief once the user shows up after the morning hour. Everything here is best-effort — a failed store read or brain call is logged and simply retried on the next tick, never fatal.
 package proactive
 
 import (
@@ -48,10 +48,9 @@ type Store interface {
 	DiaryEntry(ctx context.Context, day, kind string) (string, error)
 	SetDiaryEntry(ctx context.Context, day, kind, content string) error
 
-	// The open action items the brief names, and the status/priority edits a one-click answer applies to one.
+	// The open action items the brief names, and the earlier brief rows that cap how often it names one.
 	OpenActionItems(ctx context.Context) ([]memory.ActionItem, error)
-	SetActionStatus(ctx context.Context, noteID int64, status string) error
-	SetActionPriority(ctx context.Context, noteID int64, priority string) error
+	DiaryEntriesThrough(ctx context.Context, kind, through string) ([]db.DiaryDay, error)
 	// CloseDoneActionItems is the evidence sweep the nightly dream runs, run again right before the brief so the brief never chases work that later writing already says is finished (see deliverBrief).
 	CloseDoneActionItems(ctx context.Context, since time.Time) (int, error)
 	// ActionItemsByOwner is what maybeTaskNotices (see notify.go) reads to find the user's own action items, oldest first and note id included, so it can tell a meeting's newly-lifted items from ones already announced.
@@ -59,7 +58,6 @@ type Store interface {
 
 	// The day's material the close writes from, plus the store's own notion of "now".
 	SummaryTimeline(ctx context.Context, since, until time.Time) ([]db.WindowSummary, error)
-	GetLiveThreads(ctx context.Context, limit int) ([]memory.Thread, error)
 	NotesOfKindSince(ctx context.Context, kind string, since time.Time) ([]db.Note, error)
 	PersonalContext(ctx context.Context) ([]db.PersonalEntry, error)
 	MemoryAsOf(ctx context.Context, source string) (time.Time, error)
@@ -79,8 +77,6 @@ type Store interface {
 
 // Scheduler owns the two daily proactive duties. Construct with New and run with Run; both duties key their once-per-day state off the diary table itself (the close is done when today's kind='day' row exists, the brief when today's kind='brief' row does), so a daemon restart never repeats or loses a delivery.
 type Scheduler struct {
-	// ask posts the one-click question about a stale action item and blocks until the user answers. Nil disables asking.
-	ask    func(title, body string, actions []string) (string, error)
 	store  Store
 	brain  brain.Brain
 	notify func(title, body string)
@@ -99,8 +95,6 @@ type Scheduler struct {
 	openWindow func()
 	// taskDone closes one task through the daemon's own task-done path when "Done" is pressed on a task notice; unset, Done only records the dismissal. See SetTaskDone.
 	taskDone func(ctx context.Context, id string) error
-	// askWait is how long the stale-item question waits on the window's card before giving up on it. Set to notifyWait in New, which is the same hour the notify-send fallback is given, and shortened by tests.
-	askWait time.Duration
 	// dutyTimeout is how long one duty on a tick may take before its context is cancelled. Set from defaultDutyTimeout in New and shortened by tests.
 	dutyTimeout time.Duration
 	// retryAfter is the earliest moment a duty that failed may be attempted again, keyed by duty name, and retries counts its consecutive failures, which is what picks the backoff step. Both are read and written only on the tick goroutine, so neither needs a lock.
@@ -121,17 +115,11 @@ func New(store Store, b brain.Brain, notify func(title, body string), cfg config
 	return &Scheduler{
 		store: store, brain: b, notify: notify,
 		briefHour: briefHour, closeHour: closeHour, now: time.Now,
-		askWait:     notifyWait,
 		dutyTimeout: defaultDutyTimeout,
 		retryAfter:  map[string]time.Time{},
 		retries:     map[string]int{},
 		lastRun:     map[int64]time.Time{},
 	}
-}
-
-// SetAsk wires the one-click question the brief asks about an item that has gone quiet. Unset, the brief still names stale items in its text and simply never asks about one — cmd/daemon.go is the only production caller. The func posts the question and blocks until the user answers or dismisses it, returning the action they chose ("" for a dismissal).
-func (s *Scheduler) SetAsk(fn func(title, body string, actions []string) (string, error)) {
-	s.ask = fn
 }
 
 // SetBrainTimeout sizes the per-duty deadline from the hard limit one brain call is allowed. Input: the configured brain timeout (config.BrainConfig.TimeoutSeconds, as a duration) — cmd/daemon.go is the only production caller. Output: nothing; unset, the deadline is sized for config.DefaultBrainTimeoutSeconds.
@@ -286,7 +274,7 @@ func notifyArgs(icon, title, body string) []string {
 	return append(args, title, body)
 }
 
-// Notice is one moment June has something to say about, drawn by the desktop window as its own card instead of being handed to GNOME. Title is the card's first line and Body the few lines under it. Place and ID say what a click on the card opens — Place names one of the app window's screens ("tasks", "days") and ID the row to select there, both empty when the moment points at nothing in particular. Kind names the moment: "brief", "close", "meeting", "task", "routine", "stale" or "note". Action and Until are empty on the notice itself and set only when the user has since dealt with it from one of its buttons (see Act): Action is "snoozed", "done", or the key of the notice's own button that was pressed ("dropped", "record"), and Until is the RFC 3339 moment a snoozed notice comes back, so the window can say "snoozed until 18:00" instead of drawing the card again.
+// Notice is one moment June has something to say about, drawn by the desktop window as its own card instead of being handed to GNOME. Title is the card's first line and Body the few lines under it. Place and ID say what a click on the card opens — Place names one of the app window's screens ("tasks", "days") and ID the row to select there, both empty when the moment points at nothing in particular. Kind names the moment: "brief", "meeting", "task", "routine" or "note". Action and Until are empty on the notice itself and set only when the user has since dealt with it from one of its buttons (see Act): Action is "snoozed", "done", or the key of the notice's own button that was pressed ("record"), and Until is the RFC 3339 moment a snoozed notice comes back, so the window can say "snoozed until 18:00" instead of drawing the card again.
 type Notice struct {
 	Title  string
 	Body   string
@@ -295,7 +283,7 @@ type Notice struct {
 	Kind   string
 	Action string
 	Until  string
-	// Actions is the notice's own buttons, empty for all but a notice that asked a question of its own — the stale-item "Still open", so far. The window draws exactly these in place of the buttons its kind implies, and POSTs the pressed one's Key back on /notices/{kind}/{id}/action, where Act hands it to the goroutine waiting on the answer (see awaitAnswer in notify.go).
+	// Actions is the notice's own buttons, empty for all but a notice that asked a question of its own — the meeting recorder's "In a meeting?". The window draws exactly these in place of the buttons its kind implies, and POSTs the pressed one's Key back on /notices/{kind}/{id}/action, where Act hands it to the goroutine waiting on the answer (see awaitAnswer in notify.go).
 	Actions []Action
 	// Expires is the RFC 3339 moment a question stops being answerable, set by Ask and empty on every notice that asked nothing. Past it the goroutine waiting on the answer has gone, so the button would 400; the window counts down to it and takes the card off screen rather than leaving a button on screen that no longer does anything.
 	Expires string
@@ -322,7 +310,7 @@ func sendNotice(n Notice) bool {
 	if send == nil {
 		return false
 	}
-	// The card draws exactly the buttons its notice names, so a notice that names none offers only Open. Done and the three snoozes belong to a task and to the stale-task question, both of which name their own; a routine's report, a meeting moment or a transcription has nothing to complete and nowhere to push to later, and the card that offered them those answered "Could not do that" on every press.
+	// The card draws exactly the buttons its notice names, so a notice that names none offers only Open. Done and the three snoozes belong to a task, which names its own; a routine's report, a meeting moment or a transcription has nothing to complete and nowhere to push to later, and the card that offered them those answered "Could not do that" on every press.
 	if len(n.Actions) == 0 {
 		n.Actions = openOnlyActions
 	}

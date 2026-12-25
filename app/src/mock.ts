@@ -144,28 +144,14 @@ export function startMockVoice(params: URLSearchParams): () => void {
 const stopMockVoice = startMockVoice(new URLSearchParams(location.search));
 window.addEventListener("pagehide", stopMockVoice);
 
-/** The stale-task question the daemon asks once a day, the one notice that names its own three answers rather than taking the Done/snooze/Open set (see maybeStaleAsk in internal/proactive). */
-const askNotice: Notice = {
-  title: "Still open",
-  body: "Vexil — send the invoice for the venue. Open since 28 Aug. Any progress?",
-  place: "tasks",
-  id: "42",
-  kind: "task",
-  actions: [
-    { key: "done", label: "Done" },
-    { key: "dropped", label: "Not happening" },
-    { key: "later", label: "Not urgent" },
-  ],
-};
-
-/** Wires ?mock=1&notice=1 (a notice on its own, the card underneath hidden), ?mock=1&notice=stack (a notice above an open card) and ?mock=1&notice=ask (the stale-task question with its own three answers), so the notice card can be looked at and screenshotted with no daemon. Input: the page's query params. Output: nothing; one "notice" event goes into main.ts's real dispatch once it has loaded, for the same reason startMockVoice imports it dynamically. */
+/** Wires ?mock=1&notice=1 (a notice on its own, the card underneath hidden) and ?mock=1&notice=stack (a notice above an open card), so the notice card can be looked at and screenshotted with no daemon. Input: the page's query params. Output: nothing; one "notice" event goes into main.ts's real dispatch once it has loaded, for the same reason startMockVoice imports it dynamically. */
 export function startMockNotice(params: URLSearchParams): void {
   const mode = params.get("notice");
-  if (!params.has("mock") || (mode !== "1" && mode !== "stack" && mode !== "ask")) return;
+  if (!params.has("mock") || (mode !== "1" && mode !== "stack")) return;
   void import("./main").then(({ dispatch }) => {
     dispatch({
       kind: "notice",
-      notice: mode === "ask" ? askNotice : { title: "New task from Daily standup", body: "Carry on with the Meridian formatting work and bring a first draft on Monday.", place: "tasks", id: "42", kind: "task" },
+      notice: { title: "New task from Daily standup", body: "Carry on with the Meridian formatting work and bring a first draft on Monday.", place: "tasks", id: "42", kind: "task" },
       hoverOpen: mode === "stack",
     });
   });

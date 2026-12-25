@@ -330,7 +330,7 @@ func (s *Scheduler) markDone(ctx context.Context, n Notice) error {
 	return nil
 }
 
-// answers is the in-process registry of notices waiting on an answer from the window's own card, keyed by noticeKey. A notice that asked a question of its own — the stale-item "Still open", so far — registers here before it goes out, and Act consults it before its own switch, which is what lets a card button whose key is none of the five a desktop notification offers reach the goroutine that asked. Guarded by answersMu, since the waiter is registered on the goroutine that raised the notice and the answer arrives on an HTTP handler's.
+// answers is the in-process registry of notices waiting on an answer from the window's own card, keyed by noticeKey. A notice that asked a question of its own — the meeting recorder's "In a meeting?" — registers here before it goes out, and Act consults it before its own switch, which is what lets a card button whose key is none of the five a desktop notification offers reach the goroutine that asked. Guarded by answersMu, since the waiter is registered on the goroutine that raised the notice and the answer arrives on an HTTP handler's.
 var (
 	answersMu sync.Mutex
 	answers   = map[string]*answerWaiter{}
@@ -399,12 +399,12 @@ func (s *Scheduler) Act(ctx context.Context, kind, id, title, body, action strin
 // apply runs one pressed button for Act. Input: the notice, whose Action is set to the pressed key ("snoozed" and Until for a snooze) for Act to send on, and the key. Output: ErrBadNoticeAction for a key nothing answers, otherwise whatever running the button returned.
 func (s *Scheduler) apply(ctx context.Context, n *Notice, action string) error {
 	n.Action = action
-	// A notice that asked a question of its own is answered by the goroutine waiting on it, whatever its button was called: that is what carries "dropped" and "low", neither of them one of the four this switch knows, back to the stale-item question. A key that notice never offered falls through to the switch and is refused there.
+	// A notice that asked a question of its own is answered by the goroutine waiting on it, whatever its button was called. A key that notice never offered falls through to the switch and is refused there.
 	if deliverAnswer(noticeKey(*n), action) {
 		return nil
 	}
 	// Nobody was waiting, which happens whenever the question's goroutine has already given up, the daemon has restarted since the card was drawn, or the card was drawn on a second surface. The button still has to work, so the notice's own registered action runs instead.
-	if do := noticeActionFor(n.Kind, n.ID, action); do != nil {
+	if do := noticeActionFor(n.Kind, action); do != nil {
 		slog.Info("notice: no goroutine was waiting, doing what the button asks for directly", "kind", n.Kind, "action", action)
 		return do()
 	}
@@ -475,7 +475,6 @@ var noticePlaces = map[string]string{
 	"task":    "tasks",
 	"brief":   "tasks",
 	"routine": "routine",
-	"close":   "days",
 }
 
 // taskNoticeWatermarkKind is the diary-table row maybeTaskNotices keeps purely as a marker, on the empty day the same way the understanding doc is: the highest action-item note id already turned into a task notice, so a daemon restart never re-announces work it has already surfaced. The kind itself is declared in the store (db.TaskNoticeWatermarkKind), because the diary's search-index triggers name it too: a bare number rewritten on most ticks is the one diary row that must never come back from a search as if June had written it.
@@ -573,33 +572,24 @@ var (
 	noticeDoers   map[string]func() error
 )
 
-// SetNoticeAction registers what one notice kind's own button does when pressed, whichever notice of that kind it was drawn on. Input: the notice kind, the action key its button sends, and what to do — nil to remove it. Output: none.
-// The registration lives as long as whatever owns the work: the meeting watcher registers "record" while it is running and takes it away when it stops, so a press only ever starts a recording something is still there to stop again.
+// SetNoticeAction registers what one notice kind's own button does when pressed, and nil removes it.
+// The registration lives as long as whatever owns the work: the meeting watcher registers "record" while it is running and takes it away when it stops.
 func SetNoticeAction(kind, action string, do func() error) {
-	setNoticeActionFor(kind, "", action, do)
-}
-
-// setNoticeActionFor registers what one button does, against one notice or against every notice of a kind. Input: the notice kind, the notice's id — empty to answer for the whole kind — the action key, and what to do, nil to remove it. Output: none.
-// The id is part of the key because a question's answer belongs to the thing it asked about: the stale-item question names a different note every morning, and a press on a card left over from yesterday must not mark today's item dropped. A kind whose button means the same thing whatever it was drawn on (the meeting watcher's "record") registers under the empty id and answers for all of them.
-func setNoticeActionFor(kind, id, action string, do func() error) {
 	noticeDoersMu.Lock()
 	defer noticeDoersMu.Unlock()
 	if do == nil {
-		delete(noticeDoers, kind+"|"+id+"|"+action)
+		delete(noticeDoers, kind+"|"+action)
 		return
 	}
 	if noticeDoers == nil {
 		noticeDoers = make(map[string]func() error, 1)
 	}
-	noticeDoers[kind+"|"+id+"|"+action] = do
+	noticeDoers[kind+"|"+action] = do
 }
 
-// noticeActionFor returns what a button does, or nil when nothing has registered it. The notice's own registration wins over the kind's, so a question that registered an answer for the item it asked about is the one that runs.
-func noticeActionFor(kind, id, action string) func() error {
+// noticeActionFor returns what a button does, or nil when nothing has registered it.
+func noticeActionFor(kind, action string) func() error {
 	noticeDoersMu.Lock()
 	defer noticeDoersMu.Unlock()
-	if do := noticeDoers[kind+"|"+id+"|"+action]; do != nil {
-		return do
-	}
-	return noticeDoers[kind+"||"+action]
+	return noticeDoers[kind+"|"+action]
 }

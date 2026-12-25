@@ -23,7 +23,7 @@ func TestAct_RunsTheNoticesOwnActionWithNoOneWaiting(t *testing.T) {
 }
 
 // Every button that took tells the window so, whichever of Act's paths applied it: the window's card only drops its buttons when the notice comes back with its action set.
-// Until 2026-09-23 only Done and the snoozes sent that event, so "Not happening" on the stale-item question and "Start recording" on the meeting offer left their buttons up, and a second press ran the action again.
+// Until 2026-09-23 only Done and the snoozes sent that event, so a question's own button and "Start recording" on the meeting offer left their buttons up, and a second press ran the action again.
 func TestAct_TellsTheWindowTheCardIsDealtWith(t *testing.T) {
 	SetNoticeAction("meeting", "record", func() error { return nil })
 	t.Cleanup(func() { SetNoticeAction("meeting", "record", nil) })
@@ -31,13 +31,13 @@ func TestAct_TellsTheWindowTheCardIsDealtWith(t *testing.T) {
 	SetNoticeSender(func(n Notice) bool { sent = append(sent, n); return true })
 	t.Cleanup(func() { SetNoticeSender(nil) })
 
-	n := Notice{Title: "Still open", Kind: staleNoticeKind, ID: "7"}
+	n := Notice{Title: "Still open", Kind: "question", ID: "7"}
 	answered, release := awaitAnswer(noticeKey(n), []string{"dropped"})
 	defer release()
 
 	s := &Scheduler{}
 	for _, press := range []struct{ kind, id, title, action string }{
-		{staleNoticeKind, "7", "Still open", "dropped"},
+		{"question", "7", "Still open", "dropped"},
 		{"meeting", "", "In a meeting?", "record"},
 	} {
 		sent = nil
