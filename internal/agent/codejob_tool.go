@@ -30,7 +30,7 @@ var codeJobTool = &genai.FunctionDeclaration{
 	Name:     "code_job",
 	Description: "Run coding work in the background with Claude Code or Codex in a private clone of a git repository; several can run at once and this returns immediately. " +
 		"action start needs goal and dir, status needs id, answer needs id and text (the user's answer to the job's question), stop needs id. " +
-		"A job cannot see this conversation, so the goal must say everything. It cannot push, send, delete outside its clone or pay. A finished job leaves branch june/<id> in the repository. Do not wait for it or poll it.",
+		"A job cannot see this conversation, so the goal must say everything. It cannot read other projects, push, send, delete outside its clone or pay. A finished job leaves branch june/<id> in the repository. Do not wait for it or poll it.",
 	Parameters: &genai.Schema{
 		Type: genai.TypeObject,
 		Properties: map[string]*genai.Schema{
