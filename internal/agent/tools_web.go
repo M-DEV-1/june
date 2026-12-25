@@ -326,7 +326,42 @@ func (a *Agent) webKey(ctx context.Context, tab *browser.Tab, args map[string]an
 	return webDone(tab.PressKey(ctx, keys), "pressed "+keys)
 }
 
+// borrowLogin offers the owner's Brave login for the site the tab is on, once per job. Output: the tool's result, or "" when the sign-in window is what is left.
+func (a *Agent) borrowLogin(ctx context.Context, tab *browser.Tab) string {
+	if !tab.Started() || !browser.HasBrave() {
+		return ""
+	}
+	site := tab.Site(ctx)
+	if site == "" {
+		return ""
+	}
+	s := a.askState(ctx)
+	s.mu.Lock()
+	again, approved := s.loginTried == site, s.approved
+	s.loginTried = site
+	s.mu.Unlock()
+	if again && !approved {
+		return ""
+	}
+	if !tab.Agreed(site) {
+		// The task's own go-ahead does not count here: the owner has to see the site's name.
+		if asks := a.mayAct(context.WithValue(ctx, goKey{}, false), step{how: "login", commits: "copies your login into June's browser", item: act.Item{Ref: site}}); asks != "" || !(again && approved) {
+			return fmt.Sprintf("Stopped before using a saved login. Use your Brave login for %s? Say yes, or no to sign in yourself in a window of June's browser.", site)
+		}
+		if err := tab.Agree(site); err != nil {
+			return toolError(err.Error())
+		}
+	}
+	if err := tab.UseBraveLogin(ctx, site); err != nil {
+		return toolError("Brave's login for " + site + " could not be used: " + err.Error() + ". Tell the owner; calling sign_in again opens a window for them")
+	}
+	return "copied the owner's Brave login for " + site + "; open the page again with open_url. If it still asks for a sign-in, this site's login cannot be carried over: tell the owner so and call sign_in again for a window"
+}
+
 func (a *Agent) webSignIn(ctx context.Context, tab *browser.Tab, args map[string]any) string {
+	if done := a.borrowLogin(ctx, tab); done != "" {
+		return done
+	}
 	address, err := stringArg(args, "url")
 	if err != nil {
 		return toolError(err.Error())

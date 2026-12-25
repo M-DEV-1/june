@@ -259,6 +259,8 @@ type askLookState struct {
 	spent    string
 	// tab is a job's page in June's own browser, and nil once the job works on the owner's screen.
 	tab *browser.Tab
+	// loginTried is the site whose Brave login this job has already asked about or used, so that asking again goes to the sign-in window.
+	loginTried string
 	// recalled is whether the job has read the owner's memory, after which what it types or opens on the web may carry it out.
 	recalled bool
 	// addressBar is the keyboard being in a browser's address bar.
