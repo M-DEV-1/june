@@ -245,7 +245,7 @@ func TestReplaceAllNotes_ArchivesTheOldFacts(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	if err := store.ReplaceAllNotes(ctx, []string{"the user likes tea and coffee"}); err != nil {
+	if err := ReplaceFacts(ctx, store, "the user likes tea and coffee"); err != nil {
 		t.Fatalf("ReplaceAllNotes: %v", err)
 	}
 	archived, err := store.ArchivedNotes(ctx)

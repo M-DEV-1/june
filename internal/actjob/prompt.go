@@ -126,12 +126,12 @@ func BuildPrompt(j Job) string {
 		} else {
 			b.WriteString("(the reading just taken; its numbers are the ones click and scroll_to resolve against)\n")
 		}
-		b.WriteString(obs + "\n\n")
+		b.WriteString(util.Quote(obs) + "\n")
 	}
 	if len(j.Results) > 0 {
 		b.WriteString("THE LAST FEW TOOL RESULTS\n")
 		for _, res := range j.Results {
-			b.WriteString("- " + res + "\n")
+			b.WriteString(util.Quote("- " + res))
 		}
 	}
 	b.WriteString("\n" + budgetLine(j))
@@ -180,7 +180,7 @@ func SummaryPrompt(j Job) string {
 		b.WriteString(fmt.Sprintf("- %s, expecting %s: %s (%s)\n", s.Tool, s.Expect.Describe(), outcomePhrase(s), s.Why))
 	}
 	if len(j.Observations) > 0 {
-		b.WriteString("\nTHE SCREEN NOW\n" + j.Observations[len(j.Observations)-1])
+		b.WriteString("\nTHE SCREEN NOW\n" + util.Quote(j.Observations[len(j.Observations)-1]))
 	}
 	return b.String()
 }

@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"june/internal/util"
 	"log/slog"
 	"strings"
 	"time"
@@ -50,10 +51,10 @@ func personalUpdatePrompt(entries []db.PersonalEntry, minutes, timeline string) 
 	}
 
 	b.WriteString("\nThe minutes of the meeting that just finished:\n")
-	b.WriteString(minutes)
+	b.WriteString(util.Quote(minutes))
 	if timeline != "" {
 		b.WriteString("\n\nScreen context — what was on their screens while the meeting ran. Names here are not proof anybody was in the call.\n")
-		b.WriteString(timeline)
+		b.WriteString(util.Quote(timeline))
 	}
 	return b.String()
 }

@@ -68,7 +68,7 @@ func (h MemoryHit) Excerpt(maxRunes int) string {
 func FormatHit(h MemoryHit, maxRunes int) string {
 	content := h.Excerpt(maxRunes)
 	if h.Source == "note" {
-		return fmt.Sprintf("[note] %s", content)
+		return fmt.Sprintf("[note] %s%s", noteDate(h), content)
 	}
 	src := h.Source
 	if src == "" {
@@ -160,7 +160,15 @@ func FormatNoteHitWithSource(h MemoryHit, maxRunes int) string {
 
 // FormatNoteHit renders a note hit as "[note#N] …", because revise needs the id. The content is excerpted as in FormatHit.
 func FormatNoteHit(h MemoryHit, maxRunes int) string {
-	return fmt.Sprintf("[note#%d] %s", h.RefID, h.Excerpt(maxRunes))
+	return fmt.Sprintf("[note#%d] %s%s", h.RefID, noteDate(h), h.Excerpt(maxRunes))
+}
+
+// noteDate tells the model how old a note is: when a fact was last confirmed, or when anything else was filed. It is "" when unknown.
+func noteDate(h MemoryHit) string {
+	if h.CreatedAt.IsZero() {
+		return ""
+	}
+	return "(as of " + h.CreatedAt.Local().Format("2 Jan 2006") + ") "
 }
 
 // ftsStopwords are short function words dropped when tokenizing a query for buildFTSMatch — they carry no retrieval signal and just add noise to the OR-matched term set.
@@ -308,7 +316,8 @@ func (s *Store) hitCreatedAt(ctx context.Context, source string, refID int64) ti
 	case "summary", "digest":
 		_ = s.db.QueryRowContext(ctx, `SELECT created_at FROM nodes WHERE id = ?`, refID).Scan(&created)
 	case "note":
-		_ = s.db.QueryRowContext(ctx, `SELECT created_at FROM notes WHERE id = ?`, refID).Scan(&created)
+		// A fact's age is when it was last confirmed; every other note's is when it was filed.
+		_ = s.db.QueryRowContext(ctx, `SELECT CASE kind WHEN 'fact' THEN updated_at ELSE created_at END FROM notes WHERE id = ?`, refID).Scan(&created)
 	case "thread":
 		// last_seen_at, not created_at: a thread's age that matters is when it was last touched, which is also what MemoryAsOf reports for one.
 		_ = s.db.QueryRowContext(ctx, `SELECT last_seen_at FROM threads WHERE id = ?`, refID).Scan(&created)

@@ -70,6 +70,8 @@ func (s *fakeStore) LogNote(ctx context.Context, content, kind string) (int64, e
 	return int64(len(s.notes)), nil
 }
 
+func (s *fakeStore) SetNoteTime(context.Context, int64, time.Time) error { return nil }
+
 func (s *fakeStore) UpdateNote(ctx context.Context, id int64, content string) error {
 	s.mu.Lock()
 	defer s.mu.Unlock()

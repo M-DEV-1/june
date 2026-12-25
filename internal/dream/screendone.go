@@ -96,7 +96,7 @@ func (r *Runner) screenDoneStage(ctx context.Context, night string) (int, error)
 		shown[a.NoteID] = moments
 		fmt.Fprintf(&b, "Task %d: %s\n", a.NoteID, a.Text)
 		for _, m := range moments {
-			fmt.Fprintf(&b, "- %s\n", m)
+			b.WriteString(util.Quote(m))
 		}
 		b.WriteString("\n")
 	}

@@ -3,6 +3,7 @@ package db
 import (
 	"context"
 	"fmt"
+	"june/internal/memory"
 )
 
 // minNotesToConsolidate is the floor below which the notes table is small enough that periodic consolidation isn't worth an LLM call.
@@ -11,7 +12,7 @@ const minNotesToConsolidate = 20
 // NoteConsolidator collapses the full notes set into a deduplicated, durable-only canonical list.
 // It's the curation counterpart to per-flush ReconcileNotes: reconciliation guards the front door, consolidation cleans the whole room.
 type NoteConsolidator interface {
-	ConsolidateNotes(ctx context.Context, notes []string) ([]string, error)
+	ConsolidateNotes(ctx context.Context, notes []string) ([]memory.MergedNote, error)
 }
 
 // NoteCompactor periodically rewrites the notes table into a smaller canonical set, merging near-duplicates and dropping ephemeral task config that leaked in as "facts."
@@ -54,5 +55,5 @@ func (nc *NoteCompactor) Compact(ctx context.Context) error {
 		return nil
 	}
 
-	return nc.store.ReplaceAllNotes(ctx, merged)
+	return nc.store.ReplaceAllNotes(ctx, existing, merged)
 }

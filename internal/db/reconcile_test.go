@@ -113,7 +113,7 @@ func TestReconcileVectors_MatchesTheStoreAfterAnyWrite(t *testing.T) {
 	check("changed")
 
 	must(store.DeleteNote(ctx, other))
-	must(store.ReplaceAllNotes(ctx, []string{"one merged fact"}))
+	must(ReplaceFacts(ctx, store, "one merged fact"))
 	_, err = store.db.Exec(`UPDATE episodes SET screen_text = '' WHERE id = ?`, long)
 	must(err)
 	_, err = store.db.Exec(`DELETE FROM threads`)

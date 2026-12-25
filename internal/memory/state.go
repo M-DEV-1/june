@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"june/internal/config"
 	"june/internal/obs"
+	"june/internal/util"
 	"log/slog"
 	"sort"
 	"strings"
@@ -168,7 +169,7 @@ func (g *GeminiSummarizer) DeriveState(ctx context.Context, recentSummaries []st
 	}
 
 	// Every pending summary goes into this one prompt, so a batch of new material costs one call rather than one call each.
-	prompt := fmt.Sprintf("%s\n\n%s", stateInstruction, strings.Join(parts, "\n\n"))
+	prompt := fmt.Sprintf("%s\n\n%s", stateInstruction, util.Quote(strings.Join(parts, "\n\n")))
 
 	_, genSpan := tracer.Start(ctx, "Generate.DeriveState")
 	text, err := g.text(ctx, config.JobWorkingState, prompt, false)

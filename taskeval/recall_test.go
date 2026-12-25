@@ -48,6 +48,10 @@ func recallTask(name string, build func(project, owner, other, a, b string) reca
 				}
 				if err == nil {
 					_, err = store.DB().ExecContext(ctx, "UPDATE "+table+" SET created_at = ? WHERE id = ?", ago(r.days).Format(time.DateTime), id)
+					// A seeded fact was last confirmed when it was written.
+					if err == nil && table == "notes" {
+						_, err = store.DB().ExecContext(ctx, "UPDATE notes SET updated_at = created_at WHERE id = ?", id)
+					}
 				}
 				if err != nil {
 					return err

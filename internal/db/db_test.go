@@ -499,9 +499,9 @@ type fixedConsolidator struct {
 	seen []string
 }
 
-func (c *fixedConsolidator) ConsolidateNotes(ctx context.Context, notes []string) ([]string, error) {
+func (c *fixedConsolidator) ConsolidateNotes(ctx context.Context, notes []string) ([]memory.MergedNote, error) {
 	c.seen = notes
-	return c.out, nil
+	return db.MergeAll(c.out, len(notes)), nil
 }
 
 // Note consolidation curates the model's facts about the user. Meeting minutes are filed in the same table under a different kind, and they are the only copy of what was said in a meeting, so a consolidation cycle must not show them to the model, and must not delete their row.

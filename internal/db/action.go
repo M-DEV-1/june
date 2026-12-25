@@ -29,8 +29,14 @@ func (s *Store) AddActionItems(ctx context.Context, items []memory.ActionItem) (
 		if known[key] {
 			continue
 		}
-		if _, err := s.LogNote(ctx, a.Note(), memory.ActionNoteKind); err != nil {
+		id, err := s.LogNote(ctx, a.Note(), memory.ActionNoteKind)
+		if err != nil {
 			return added, fmt.Errorf("file action item: %w", err)
+		}
+		if !a.Raised.IsZero() {
+			if err := s.SetNoteTime(ctx, id, a.Raised); err != nil {
+				return added, err
+			}
 		}
 		known[key] = true
 		added++
