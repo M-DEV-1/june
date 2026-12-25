@@ -1,5 +1,7 @@
 /** June's bar: a dark pill of moving dots that the hover window shows while it is not open as a card. main.ts says what is happening, and this file picks the state, draws the dots and springs the pill between sizes. */
 
+import type { Ask, Job } from "./barwork";
+import { esc } from "./markdown";
 import type { LevelDetail } from "./waveform";
 
 /** What is true right now that the bar can show. */
@@ -11,6 +13,11 @@ export interface BarInput {
   /** What June is saying. */
   words?: string;
   done: boolean;
+  /** The queued, running and just finished coding jobs. */
+  jobs?: Job[];
+  needsYou?: number;
+  /** The newest question the owner has not closed. */
+  ask?: Ask;
 }
 
 type Rgb = readonly [number, number, number];
@@ -24,6 +31,11 @@ const AMBER: Rgb = [255, 190, 92];
 const PITCH = 5;
 /** How much of June's reply fits on the two lines beside the wave. */
 const WORDS_SHOWN = 80;
+/** How many jobs get a block of their own. */
+const JOBS_SHOWN = 5;
+/** How often the resting thread takes a breath, and how long one lasts, in milliseconds. */
+const BREATH_EVERY = 20_000;
+const BREATH_MS = 2400;
 const TICK = ["0000001", "0000010", "1000100", "0101000", "0010000"];
 
 /** One moment of drawing: seconds on the clock, seconds since the state began, and how loud each side is, 0 to 1. */
@@ -32,6 +44,7 @@ export interface Frame {
   since: number;
   mic: number;
   speaker: number;
+  jobs: Job[];
 }
 
 /** A level eased toward its newest reading: quick to rise, slower to fall. */
@@ -44,7 +57,12 @@ export interface BarState {
   rows: number;
   width?: number;
   height?: number;
+  /** Redraws a second once the pill is still. */
   fps: number;
+  /** Fades the whole grid out and in once per redraw, on the compositor. */
+  breathes?: boolean;
+  /** The words and controls beside the dots. */
+  say?: (input: BarInput) => string;
   dot: (c: number, r: number, f: Frame) => [alpha: number, colour: Rgb];
 }
 
@@ -60,6 +78,31 @@ export function waveDot(c: number, cols: number, r: number, rows: number, level:
   return off <= height ? 1 : off < 0.6 ? 0.5 : 0.09;
 }
 
+/** One dot of a job's 4 by 5 block: green once done, a short trail that moves only when the job reports progress, and dim while it waits. */
+export function jobDot(c: number, r: number, jobs: Job[]): [number, Rgb] {
+  const job = jobs[Math.floor(c / 5)];
+  const x = c % 5;
+  if (!job || x === 4 || r < 1 || r > 5) return [0, WHITE];
+  if (job.state === "done") return [0.95, GREEN];
+  const behind = (((job.moves * 3 - ((r - 1) * 4 + x)) % 20) + 20) % 20;
+  return [job.state === "running" && behind < 7 ? 1 - behind * 0.11 : 0.14, VIOLET];
+}
+
+const plural = (n: number, one: string, many: string) => `${n} ${n === 1 ? one : many}`;
+
+function jobsSay({ jobs = [], needsYou = 0 }: BarInput): string {
+  const done = jobs.filter((j) => j.state === "done").length;
+  const waiting = needsYou ? plural(needsYou, "needs you", "need you") : "nothing needs you";
+  return `<div><b>${plural(jobs.length - done, "job", "jobs")} running</b><span class="quiet">${done} done, ${waiting}</span></div>`;
+}
+
+function askSay({ ask }: BarInput): string {
+  if (!ask) return "";
+  const where = ["June job", ask.dir.split("/").pop(), ask.title].filter(Boolean).join(" · ");
+  const reply = `<form><input name="answer" aria-label="Your answer" placeholder="Your answer" autocomplete="off" required /><button class="go">Send</button></form>`;
+  return `<div class="ask"><b>${esc(ask.question)}</b><span class="quiet">${esc(where)}</span>${reply}</div><button class="shut" type="button" aria-label="Close this question">&times;</button>`;
+}
+
 /** Every state of the bar, most important first: the bar shows the first one whose `when` holds. */
 export const STATES: BarState[] = [
   {
@@ -68,11 +111,18 @@ export const STATES: BarState[] = [
   },
   {
     id: "speak", when: (i) => i.voice === "speaking", cols: 20, rows: 7, width: 440, height: 46, fps: 30,
+    say: () => `<span class="words"></span>`,
     dot: (c, r, f) => [waveDot(c, 20, r, 7, f.speaker, f.t), VIOLET],
   },
   {
     id: "listen", when: (i) => i.voice !== "", cols: 26, rows: 7, fps: 30,
     dot: (c, r, f) => [waveDot(c, 26, r, 7, f.mic, f.t), WHITE],
+  },
+  {
+    // The user's side is white on the left and the call's side red on the right.
+    id: "record", when: (i) => i.call !== undefined, cols: 21, rows: 7, width: 390, height: 46, fps: 20,
+    say: ({ call }) => `<b>${esc(call?.name ?? "")}</b><span class="clock"></span><button class="stop" type="button" aria-label="Stop recording">Stop</button>`,
+    dot: (c, r, f) => (c === 10 ? [r === 3 ? 1 : 0.09, RED] : [waveDot(c % 11, 10, r, 7, c < 10 ? f.mic : f.speaker, f.t), c < 10 ? WHITE : RED]),
   },
   {
     id: "done", when: (i) => i.done, cols: 7, rows: 5, width: 150, height: 44, fps: 30,
@@ -82,13 +132,17 @@ export const STATES: BarState[] = [
     },
   },
   {
-    // The user's side is white on the left and the call's side red on the right.
-    id: "record", when: (i) => i.call !== undefined, cols: 21, rows: 7, width: 390, height: 46, fps: 20,
-    dot: (c, r, f) => (c === 10 ? [r === 3 ? 1 : 0.09, RED] : [waveDot(c % 11, 10, r, 7, c < 10 ? f.mic : f.speaker, f.t), c < 10 ? WHITE : RED]),
+    id: "ask", when: (i) => i.ask !== undefined, cols: 7, rows: 7, width: 424, fps: 30, say: askSay,
+    dot: (c, r, f) => [Math.max(0.1, 1 - Math.abs(Math.hypot(c - 3, r - 3) - ((f.t * 2.4) % 5)) * 0.8), AMBER],
   },
   {
-    id: "rest", when: () => true, cols: 11, rows: 1, fps: 12,
-    dot: (c, _r, f) => [0.28 + 0.5 * Math.max(0, Math.sin(f.t * 1.6 - c * 0.5)), VIOLET],
+    // Drawn again only when a job reports something.
+    id: "jobs", when: (i) => (i.jobs?.length ?? 0) > 0, cols: JOBS_SHOWN * 5 - 2, rows: 7, width: 356, height: 52, fps: 0, say: jobsSay,
+    dot: (c, r, f) => jobDot(c, r, f.jobs),
+  },
+  {
+    id: "rest", when: () => true, cols: 11, rows: 1, fps: 1000 / BREATH_EVERY, breathes: true,
+    dot: (c) => [0.28 + 0.5 * Math.sin((Math.PI * (c + 0.5)) / 11), VIOLET],
   },
 ];
 
@@ -152,7 +206,7 @@ export function animateDots(root: HTMLElement, levels: () => LevelDetail | undef
       const state = STATES.find((s) => s.id === canvas.dataset.dots);
       if (!state) continue;
       if (!canvas.style.width) fitCanvas(canvas, state);
-      paintDots(canvas, state, { t: performance.now() / 1000, since: 0, mic, speaker });
+      paintDots(canvas, state, { t: performance.now() / 1000, since: 0, mic, speaker, jobs: [] });
     }
   }, 1000 / 30);
 }
@@ -195,6 +249,7 @@ export function createBar(el: HTMLElement, levels: () => LevelDetail | undefined
   let since = performance.now();
   let timer: ReturnType<typeof setTimeout> | undefined;
   let raf = 0;
+  let said = "";
 
   /** Moves one side of the pill a frame along the spring. Returns whether it is still moving. */
   function stretch(side: "width" | "height", speed: "vw" | "vh"): boolean {
@@ -210,7 +265,7 @@ export function createBar(el: HTMLElement, levels: () => LevelDetail | undefined
     if (clock && input.call) clock.textContent = elapsed(Date.now() - input.call.startedAt);
     const words = say.querySelector(".words");
     if (words) words.textContent = latestWords(input.words ?? "");
-    paintDots(canvas, state, { t: now / 1000, since: reduce ? 1 : (now - since) / 1000, mic, speaker });
+    paintDots(canvas, state, { t: now / 1000, since: reduce ? 1 : (now - since) / 1000, mic, speaker, jobs: input.jobs ?? [] });
   }
 
   /** Paints one frame and books the next: every screen frame while the spring moves, the state's own slow rate after that. */
@@ -221,9 +276,14 @@ export function createBar(el: HTMLElement, levels: () => LevelDetail | undefined
     el.style.width = `${box.width}px`;
     el.style.height = `${box.height}px`;
     if (!document.hidden) paint(performance.now());
-    if (moving) raf = requestAnimationFrame(tick);
+    if (moving) {
+      raf = requestAnimationFrame(tick);
+      return;
+    }
     // With reduced motion only real sound and the call's clock still change.
-    else if (!reduce || state.id === "record" || input.voice) timer = setTimeout(tick, 1000 / state.fps);
+    if (state.fps === 0 || (reduce && state.id !== "record" && !input.voice)) return;
+    if (state.breathes && !document.hidden) canvas.animate?.([{ opacity: 1 }, { opacity: 0.45 }, { opacity: 1 }], { duration: BREATH_MS, easing: "ease-in-out" });
+    timer = setTimeout(tick, 1000 / state.fps);
   }
 
   return {
@@ -235,15 +295,14 @@ export function createBar(el: HTMLElement, levels: () => LevelDetail | undefined
         fitCanvas(canvas, to);
         el.dataset.state = to.id;
       }
-      const slot = to.id === "speak" ? "speak" : next.call ? `${next.call.startedAt} ${next.call.name}` : "";
-      if (say.dataset.slot !== slot) {
-        say.dataset.slot = slot;
-        say.innerHTML = to.id === "speak" ? `<span class="words"></span>` : next.call ? `<b></b><span class="clock"></span><button class="stop" type="button" aria-label="Stop recording">Stop</button>` : "";
-        const name = say.querySelector("b");
-        if (name) name.textContent = next.call?.name ?? "";
+      const html = to.say?.(next) ?? "";
+      // Rewritten only when it changes, so a half typed answer survives the events around it.
+      if (html !== said) {
+        said = html;
+        say.innerHTML = html;
       }
       input = next;
-      target = pillSize(to, to.id === "notice" ? notice.offsetHeight : 0);
+      target = pillSize(to, to.id === "notice" ? notice.offsetHeight : to.id === "ask" ? say.offsetHeight + 24 : 0);
       tick();
       return target;
     },

@@ -49,6 +49,8 @@ import {
   context,
   events,
   matters,
+  codeAnswer,
+  workList,
   meetingLive,
   meetingStop,
   probe,
@@ -66,6 +68,7 @@ import {
 import { dictationKey } from "./dictate";
 import { renderLevelEvent, workingRow, type LevelDetail } from "./waveform";
 import { animateDots, chime, createBar, spring, type Bar, type BarInput } from "./bar";
+import * as barwork from "./barwork";
 import {
   fitWindow as winplaceFitWindow,
   barPlacement,
@@ -119,6 +122,10 @@ const DONE_MS = 2400;
 let heard: LevelDetail | undefined;
 /** The sound the dots move to. */
 const levels = () => (view.voice ? view.voiceLevel : heard);
+/** The coding jobs under way, the newest question and how many things need the owner. */
+let jobs: barwork.Job[] = [];
+let asked: barwork.Ask | undefined;
+let needsYou = 0;
 /** True inside the desktop shell, which reads the daemon's stream itself and hands each event to this page. */
 let shellEvents = false;
 
@@ -130,17 +137,18 @@ function showBar(): void {
   const voice = view.voice ? (view.voiceState === "speaking" ? "speaking" : "listening") : view.dictating ? "listening" : "";
   const turns = view.matters[view.current]?.turns;
   const words = view.voice ? turns?.[turns.length - 1]?.a : undefined;
-  const size = bar.show({ notice: view.notice !== undefined, voice, call, done, words });
+  // A question waits until the call or the voice session is over.
+  const ask = asked && !barwork.isClosed(asked) && !call && !voice ? asked : undefined;
+  const size = bar.show({ notice: view.notice !== undefined, voice, call, done, words, jobs, needsYou, ask });
   barShown(size, barEl?.dataset.state === "rest");
 }
 /** Told the pill's size on every change, so the shell can move the clickable area with it. */
 let barShown: (size: { width: number; height: number }, resting: boolean) => void = () => {};
 
-/** Shows the tick and sounds the chime for work that finished while the card was closed. */
+/** Shows the tick for work that finished while the card was closed. */
 function finished(): void {
   if (cardOpen) return;
   done = true;
-  chime();
   clearTimeout(doneTimer);
   doneTimer = setTimeout(() => {
     done = false;
@@ -152,6 +160,36 @@ function finished(): void {
 async function syncCall(): Promise<void> {
   const live = await meetingLive();
   call = live ? { name: live.window || "Recording a call", startedAt: Date.parse(live.started_at) } : undefined;
+  showBar();
+}
+
+/** Takes the counts and the newest question off the work list. */
+function workChanged(headline: { needs_you: number; ask: barwork.Ask | null }): void {
+  needsYou = headline.needs_you;
+  asked = headline.ask ?? undefined;
+  showBar();
+}
+
+/** Reads the work list, for a bar that has only just started listening. */
+async function syncWork(): Promise<void> {
+  const list = await workList();
+  if (!list) return;
+  jobs = barwork.jobsOn(list.items);
+  workChanged(list.headline);
+}
+
+/** Sends the typed answer to the job that asked, and closes the question once the daemon has it. */
+async function answerAsk(form: HTMLFormElement): Promise<void> {
+  const ask = asked;
+  const input = form.querySelector("input");
+  if (!ask || !input?.value.trim()) return;
+  if (await codeAnswer(barwork.jobOf(ask), input.value.trim())) return closeAsk(ask);
+  input.value = "";
+  input.placeholder = "Could not send. Try again.";
+}
+
+function closeAsk(ask = asked): void {
+  if (ask) barwork.close(ask);
   showBar();
 }
 
@@ -200,6 +238,17 @@ function onDaemonEvent(ev: DaemonEvent): void {
   // June speaking first, which is nobody's answer and belongs to no session: taken before every filter below, all of which are about matching an event to something this window asked for.
   if (ev.type === "notice" && ev.notice) {
     dispatch({ kind: "notice", notice: ev.notice });
+    return;
+  }
+  if (ev.type === "code") {
+    jobs = barwork.jobMoved(jobs, JSON.parse(ev.detail ?? "{}"));
+    showBar();
+    return;
+  }
+  if (ev.type === "work") {
+    const headline = JSON.parse(ev.detail ?? "{}");
+    workChanged(headline);
+    if (headline.ping && !call && !view.voice) chime();
     return;
   }
   if (ev.type === "recording") {
@@ -260,6 +309,7 @@ function hydrate(): void {
   if (!daemonUp) return;
   contextRead = loadFromDaemon().catch((e) => console.error("june: context read failed", e));
   void syncCall();
+  void syncWork();
   void syncVoice().catch((e) => console.error("june: voice status read failed", e));
 }
 
@@ -867,7 +917,6 @@ function evidenceBlock(e: {
 export function dispatch(event: Parameters<typeof step>[1]): void {
   const before = view.state;
   const wasAsking = before === "asking";
-  const hadNotice = view.notice;
   const result = step(view, event);
   view = result.view;
   // The moment an ask finishes gets its own render below (see collapseStepsThenRender), timed to land after the 200ms shrink instead of snapping the step list down immediately.
@@ -895,7 +944,6 @@ export function dispatch(event: Parameters<typeof step>[1]): void {
   // A failed ask carries its detail on the turn, and gets no tick.
   const turns = view.matters[view.current]?.turns;
   if (justFinished && view.state === "answered" && !turns?.[turns.length - 1]?.detail) finished();
-  if (view.notice && view.notice !== hadNotice && !view.notice.action && !cardOpen) chime();
   showBar();
   if (result.effect?.kind === "openNotice")
     openNotice(result.effect.place, result.effect.id);
@@ -1141,6 +1189,8 @@ function scheduleAnswer(matterId: string): void {
 document.addEventListener(
   "keydown",
   (e) => {
+    // The bar's own answer field takes its spaces.
+    if ((e.target as HTMLElement | null)?.closest?.("#bar input")) return;
     if (e.code === "Space" && e.shiftKey) {
       e.preventDefault();
       void toggleVoice();
@@ -1342,7 +1392,7 @@ export function wireWindow(shell: Shell): void {
     void shell.raise().catch((e) => console.error("june: could not take the keyboard", e));
   });
   barEl?.addEventListener("pointerdown", (e) => {
-    if ((e.target as HTMLElement).closest("button, .N")) void shell.raise().catch(() => {});
+    if ((e.target as HTMLElement).closest("button, input, .N")) void shell.raise().catch(() => {});
   });
 
   // The daemon takes the hover off the screen for the moment it photographs the screen, and puts it back only if it was up in the first place. Nothing else about the window changes: no re-placing, no re-sizing, so it comes back where it was rather than where it would be opened.
@@ -1390,11 +1440,20 @@ export function wireWindow(shell: Shell): void {
   shell.onToggle(toggle);
   // GTK can hand the whole window back to the pointer on a resize, so the clickable area is sent again.
   window.addEventListener("resize", showBar);
-  // A press on the resting pill opens the card, the same as the hotkey.
+  // A press on the resting pill opens the card, the same as the hotkey, and a press on running jobs opens the Work page.
   barEl?.addEventListener("click", (e) => {
     const t = e.target as HTMLElement;
     if (t.closest(".stop")) void meetingStop();
-    else if (!cardOpen && !t.closest(".N")) toggle();
+    else if (t.closest(".shut")) closeAsk();
+    else if (barEl.dataset.state === "jobs") openNotice("work", "");
+    else if (!cardOpen && !t.closest(".N, .say form, .say .ask")) toggle();
+  });
+  barEl?.addEventListener("submit", (e) => {
+    e.preventDefault();
+    void answerAsk(e.target as HTMLFormElement);
+  });
+  barEl?.addEventListener("keydown", (e) => {
+    if (e.key === "Escape" && barEl.dataset.state === "ask") closeAsk();
   });
   // The window starts hidden, so the card starts closed.
   cardOpen = false;
@@ -1455,7 +1514,7 @@ if (!devTheme) {
   });
 }
 
-/** Dev switch ?bar=rest|listen|speak|record|done|notice: closes the card into the bar with made-up facts, so each state can be photographed. */
+/** Dev switch ?bar=rest|listen|speak|record|done|notice|jobs|ask: closes the card into the bar with made-up facts, so each state can be photographed. */
 const devBar = devMode ? params.get("bar") : null;
 if (devBar) {
   cardOpen = false;
@@ -1469,6 +1528,8 @@ if (devBar) {
     heard = { mic: 0.5, speaker: 0.2 };
   }
   if (devBar === "done") done = true;
+  if (devBar === "jobs") jobs = [{ id: "a", state: "done", moves: 1 }, { id: "b", state: "done", moves: 1 }, { id: "c", state: "running", moves: 2 }, { id: "d", state: "running", moves: 5 }, { id: "e", state: "queued", moves: 0 }];
+  if (devBar === "ask") asked = { id: "job:a", title: "Fix the login bug", question: "The login fix works, but it changes the database. Ship it?", dir: "/home/me/june" };
   if (devBar === "notice") view = { ...view, notice: { title: "The login fix works, but it changes the database.", body: "Ship it now, or hold it for review.", place: "", id: "", kind: "brief", actions: [{ key: "default", label: "Open" }, { key: "hour", label: "In an hour" }] } };
 }
 render(view);
