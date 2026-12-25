@@ -46,6 +46,7 @@ type UserTask struct {
 	Done           bool
 	ConversationID int64
 	Created        time.Time
+	Updated        time.Time
 }
 
 // CreateConversation opens a new conversation. Input: its title and the brain that will answer in it, both allowed to be empty; a title past conversationTitleRuneCap runes is cut to it. Output: the new conversation's id, or an error from the store.
@@ -229,7 +230,7 @@ func (s *Store) AddUserTask(ctx context.Context, title string, conversationID in
 
 // UserTasks returns every task the user typed in, newest first, done ones included — the window shows a closed task struck through rather than hiding it.
 func (s *Store) UserTasks(ctx context.Context) ([]UserTask, error) {
-	rows, err := s.db.QueryContext(ctx, `SELECT id, title, done, conversation_id, created_at FROM user_tasks ORDER BY id DESC`)
+	rows, err := s.db.QueryContext(ctx, `SELECT id, title, done, conversation_id, created_at, updated_at FROM user_tasks ORDER BY id DESC`)
 	if err != nil {
 		return nil, fmt.Errorf("user tasks: %w", err)
 	}
@@ -238,7 +239,7 @@ func (s *Store) UserTasks(ctx context.Context) ([]UserTask, error) {
 	var out []UserTask
 	for rows.Next() {
 		var t UserTask
-		if err := rows.Scan(&t.ID, &t.Title, &t.Done, &t.ConversationID, &t.Created); err != nil {
+		if err := rows.Scan(&t.ID, &t.Title, &t.Done, &t.ConversationID, &t.Created, &t.Updated); err != nil {
 			return nil, fmt.Errorf("scan user task: %w", err)
 		}
 		out = append(out, t)

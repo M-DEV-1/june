@@ -688,6 +688,14 @@ var migrations = []Migration{
 			return err
 		},
 	},
+	{
+		Version: 15,
+		Name:    "0015_add_work_marks",
+		Up: func(ctx context.Context, tx *sql.Tx) error {
+			_, err := tx.ExecContext(ctx, `CREATE TABLE work_marks (item_id TEXT PRIMARY KEY, mark TEXT NOT NULL, at DATETIME NOT NULL)`)
+			return err
+		},
+	},
 }
 
 // runMigrations applies all pending schema migrations sequentially in transactions.
