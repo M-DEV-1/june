@@ -9,10 +9,12 @@ import (
 	"path/filepath"
 	"regexp"
 	"runtime"
+	"slices"
 	"sort"
 	"strconv"
 	"strings"
 	"time"
+	"unicode"
 
 	"june/internal/db"
 	"june/internal/tracker"
@@ -203,6 +205,42 @@ func runWithLibPath(ctx context.Context, dir, name string, args []string, libDir
 	cmd.Dir = dir
 	cmd.Env = append(os.Environ(), pathVar+"="+path)
 	return runChild(cmd)
+}
+
+// The leak rule's limits: how far apart the two streams' timestamps for the same speech may be, the fewest different words a line needs before it can be judged, and the share of them the call must have said.
+const (
+	leakSlack    = 3 * time.Second
+	leakMinWords = 5
+	leakShare    = 0.8
+)
+
+// dropLeakedCall removes the microphone lines that are the call coming out of the speakers, so other people's words are not written down as the user's. Input: the microphone's and the call's segments on one clock. Output: the microphone segments whose words the call did not say at the same moment.
+func dropLeakedCall(mine, theirs []Segment) []Segment {
+	return slices.DeleteFunc(mine, func(m Segment) bool {
+		said := map[string]bool{}
+		for _, t := range theirs {
+			if t.Start <= m.End+leakSlack && t.End >= m.Start-leakSlack {
+				for _, w := range wordsOf(t.Text) {
+					said[w] = true
+				}
+			}
+		}
+		words, shared := map[string]bool{}, 0
+		for _, w := range wordsOf(m.Text) {
+			if !words[w] && said[w] {
+				shared++
+			}
+			words[w] = true
+		}
+		return len(words) >= leakMinWords && float64(shared) >= leakShare*float64(len(words))
+	})
+}
+
+// wordsOf splits text into lower-case words without punctuation, in any script.
+func wordsOf(text string) []string {
+	return strings.FieldsFunc(strings.ToLower(text), func(r rune) bool {
+		return !unicode.IsLetter(r) && !unicode.IsNumber(r) && !unicode.IsMark(r)
+	})
 }
 
 // segmentLine matches whisper's per-segment stdout line, e.g. "[00:00:07.640 --> 00:00:17.840]   text here".

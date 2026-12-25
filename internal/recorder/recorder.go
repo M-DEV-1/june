@@ -772,6 +772,8 @@ func (r *Recorder) transcriptFor(ctx context.Context, s *session) (string, error
 		return "", fmt.Errorf("transcribe system audio: %w", sysErr)
 	}
 
+	mine = dropLeakedCall(mine, theirs)
+
 	// Every remote voice arrived under one pooled label; the diarizer's clusters split it back into people, which is what lets the minutes attribute a line rather than hedge about it.
 	theirs = assignSpeakers(theirs, turns)
 
