@@ -17,6 +17,7 @@ import (
 	"june/internal/actjob"
 	"june/internal/agent"
 	"june/internal/brain"
+	"june/internal/codejob"
 	"june/internal/components"
 	"june/internal/config"
 	"june/internal/db"
@@ -810,9 +811,18 @@ func startDaemonServices(ctx context.Context, listener net.Listener) (stop func(
 		return agent.WithTurnID(agent.WithToolRecorder(ctx, ipc.JobToolRecorder(store)), id)
 	})
 	actJobs := ipc.NewActJobs(actRunner)
+	codeJobs, err := codejob.New(store, filepath.Join(config.DataDir(), "jobs"), ipc.CodeEmitter(ipcServer))
+	if err != nil {
+		slog.Error("code jobs are off: could not load them", "error", err)
+	} else {
+		askAgent.CodeJobs, ipcServer.CodeJobs = codeJobs, codeJobs
+	}
 	// A job the last daemon left in flight is never picked up by itself: resuming one moves things on the user's screen, so it waits to be asked for by name.
 	if unfinished, err := store.UnfinishedActJobs(ctx); err == nil {
 		for _, job := range unfinished {
+			if strings.HasPrefix(job.ID, db.CodeJobPrefix) {
+				continue
+			}
 			slog.Info("act job left unfinished; POST /act/{id}/resume picks it up", "job", job.ID, "goal", job.Goal, "state", job.State)
 		}
 	}
@@ -928,6 +938,10 @@ func startDaemonServices(ctx context.Context, listener net.Listener) (stop func(
 			}
 		})
 		// Local features downloading or installing stop next. A restart never finds one running, as restartBlocker refuses it; a quit does, and a component part-way into place is finished rather than left half-replaced.
+		// Code jobs' processes are killed before the store they are saved in closes.
+		if codeJobs != nil {
+			within("stopping code jobs", 10*time.Second, codeJobs.Close)
+		}
 		within("stopping local feature downloads", featureStopBound, func() {
 			closeCtx, cancelClose := context.WithTimeout(context.Background(), featureStopBound)
 			defer cancelClose()

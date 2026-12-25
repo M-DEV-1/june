@@ -15,6 +15,9 @@ import (
 // actJobOutcome is what a job's row carries in the act_runs outcome column, which is NOT NULL and means "ok" or "error" for every other row in the table. A job's real state is job_state; this only keeps it out of the ok-only lookups.
 const actJobOutcome = "job"
 
+// CodeJobPrefix starts every code job's id, which tells its act_runs row from a computer-use job's.
+const CodeJobPrefix = "code-"
+
 // ActJobRow is one long-running computer-use job as it is stored: the id the routes address it by, the goal it was given, the brain it runs on, the state it reached, the runner's own checkpoint JSON, and — once it ends — what it said and how long it took.
 type ActJobRow struct {
 	ID         string

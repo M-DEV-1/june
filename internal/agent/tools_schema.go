@@ -414,8 +414,8 @@ func toolDefinitions() []*genai.Tool {
 					"can close one straight afterwards.",
 				Parameters: &genai.Schema{Type: genai.TypeObject, Properties: map[string]*genai.Schema{}},
 			},
-			// The delegate tool is declared in delegate.go beside its handler; screen rounds trim to screenRoundTools, so it costs them nothing.
-			delegateTool,
+			// The code_job tool is declared in codejob_tool.go beside its handler; screen rounds trim to screenRoundTools, so it costs them nothing.
+			codeJobTool,
 		},
 	}}
 }

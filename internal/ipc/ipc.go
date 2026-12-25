@@ -16,6 +16,7 @@ import (
 	"time"
 
 	"june/internal/agent"
+	"june/internal/codejob"
 	"june/internal/db"
 	"june/internal/obs"
 	"june/internal/tracker"
@@ -253,7 +254,9 @@ func (h *hub) clientCounts(role string) (all, named int) {
 
 // Server holds the state every route shares: the asker that answers questions, the hub that broadcasts their progress, the store the read-only screens are drawn from, the tracker's live activity buffer, and a synchronous read of the window in focus right now.
 type Server struct {
-	asker Asker
+	// CodeJobs is handed to each voice session's agent; the daemon sets it before serving.
+	CodeJobs *codejob.Runner
+	asker    Asker
 	// brains are the askers a POST /ask can name in its "brain" field (codex, for one); a name not here is refused, and an empty name uses asker.
 	brains  map[string]Asker
 	store   *db.Store
