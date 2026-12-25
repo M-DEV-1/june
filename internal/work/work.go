@@ -1,0 +1,442 @@
+// Package work builds the list of what needs the user, what is in progress, what is done and what has not started, from session files and the store.
+package work
+
+import (
+	"context"
+	"encoding/json"
+	"fmt"
+	"io/fs"
+	"os"
+	"os/exec"
+	"path/filepath"
+	"slices"
+	"strings"
+	"sync"
+	"sync/atomic"
+	"time"
+
+	"june/internal/db"
+	"june/internal/memory"
+)
+
+// State is which of the four columns an item is in.
+type State string
+
+const (
+	NeedsYou   State = "needs_you"
+	InProgress State = "in_progress"
+	Done       State = "done"
+	NotStarted State = "not_started"
+)
+
+// The marks a user can put on an item, besides "" which clears it.
+const (
+	MarkDone   = "done"
+	MarkHidden = "hidden"
+)
+
+// DefaultDays is how far back the list looks when the caller names no number.
+const DefaultDays = 7
+
+const (
+	runningFor    = 10 * time.Minute
+	activeFor     = 2 * 24 * time.Hour
+	prRecheck     = 10 * time.Minute
+	prTimeout     = 20 * time.Second
+	watchEvery    = 30 * time.Second
+	saveEvery     = 200
+	cacheFileName = "work-sessions.json"
+)
+
+// codeCLIs are the brain names a code job's row carries.
+var codeCLIs = []string{"claude", "codex"}
+
+// Item is one line of the list.
+type Item struct {
+	ID       string    `json:"id"`
+	State    State     `json:"state"`
+	Title    string    `json:"title"`
+	Question string    `json:"question"`
+	Running  bool      `json:"running"`
+	Source   string    `json:"source"`
+	Link     string    `json:"link"`
+	Dir      string    `json:"dir"`
+	Branch   string    `json:"branch"`
+	PR       string    `json:"pr"`
+	LastAt   time.Time `json:"last_at"`
+}
+
+// Headline is the count in each state and the newest item that needs the user.
+type Headline struct {
+	NeedsYou   int   `json:"needs_you"`
+	InProgress int   `json:"in_progress"`
+	Done       int   `json:"done"`
+	NotStarted int   `json:"not_started"`
+	Ask        *Item `json:"ask"`
+}
+
+// List is the headline and every item, newest first.
+type List struct {
+	Headline Headline `json:"headline"`
+	Items    []Item   `json:"items"`
+}
+
+type pull struct {
+	State   string    `json:"state"`
+	Checked time.Time `json:"checked"`
+}
+
+func (p pull) final() bool { return p.State == "MERGED" || p.State == "CLOSED" }
+
+type cache struct {
+	Files map[string]session `json:"files"`
+	PRs   map[string]pull    `json:"prs"`
+}
+
+// Service holds the session cache and builds the list.
+type Service struct {
+	// Changed is called with the new headline when it differs from the last one, with ping true when something new needs the user or a job ended.
+	Changed func(h Headline, ping bool)
+	// Listening reports whether a window is reading events.
+	Listening func() bool
+
+	store    *db.Store
+	projects string
+	path     string
+	gh       string
+
+	scanning, asking, publishing sync.Mutex
+
+	// ready is set once the first scan has finished.
+	ready atomic.Bool
+
+	mu    sync.Mutex
+	cache cache
+
+	last      string
+	lastNeeds int
+	lastEnded int
+}
+
+// New builds a service over the session folder projects, keeping its offsets and facts in a private file in dataDir.
+func New(store *db.Store, projects, dataDir string) *Service {
+	s := &Service{store: store, projects: projects, path: filepath.Join(dataDir, cacheFileName), gh: "gh"}
+	if b, err := os.ReadFile(s.path); err == nil {
+		_ = json.Unmarshal(b, &s.cache)
+	}
+	if s.cache.Files == nil || s.cache.PRs == nil {
+		s.cache = cache{Files: map[string]session{}, PRs: map[string]pull{}}
+	}
+	return s
+}
+
+// Run does the first scan at low priority, then rescans when a session file changes while a window is listening.
+func (s *Service) Run(ctx context.Context) {
+	done := make(chan struct{})
+	go func() {
+		defer close(done)
+		lowPriority()
+		s.Scan(ctx)
+	}()
+	<-done
+	s.publish(ctx)
+	s.ready.Store(true)
+	tick := time.NewTicker(watchEvery)
+	defer tick.Stop()
+	for {
+		select {
+		case <-ctx.Done():
+			return
+		case <-tick.C:
+			if s.Listening != nil && s.Listening() && s.Scan(ctx) {
+				s.publish(ctx)
+			}
+		}
+	}
+}
+
+func (s *Service) files() map[string]fs.FileInfo {
+	paths, _ := filepath.Glob(filepath.Join(s.projects, "*", "*.jsonl"))
+	out := make(map[string]fs.FileInfo, len(paths))
+	for _, p := range paths {
+		if info, err := os.Stat(p); err == nil {
+			out[p] = info
+		}
+	}
+	return out
+}
+
+// Scan reads what was added to the session files and reports whether anything changed. It does nothing while another scan is running.
+func (s *Service) Scan(ctx context.Context) bool {
+	if !s.scanning.TryLock() {
+		return false
+	}
+	defer s.scanning.Unlock()
+	files := s.files()
+	changed := 0
+	for path, info := range files {
+		if ctx.Err() != nil {
+			break
+		}
+		s.mu.Lock()
+		old := s.cache.Files[path]
+		s.mu.Unlock()
+		if info.Size() == old.Offset {
+			continue
+		}
+		next, err := read(path, info.Size(), old)
+		if err != nil || next == old {
+			continue
+		}
+		s.mu.Lock()
+		s.cache.Files[path] = next
+		s.mu.Unlock()
+		if changed++; changed%saveEvery == 0 {
+			s.save()
+		}
+	}
+	s.mu.Lock()
+	for path := range s.cache.Files {
+		if _, ok := files[path]; !ok {
+			delete(s.cache.Files, path)
+			changed++
+		}
+	}
+	s.mu.Unlock()
+	if changed > 0 {
+		s.save()
+	}
+	return changed > 0
+}
+
+func (s *Service) save() {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	b, err := json.Marshal(s.cache)
+	if err != nil {
+		return
+	}
+	if os.WriteFile(s.path+".tmp", b, 0o600) == nil {
+		_ = os.Rename(s.path+".tmp", s.path)
+	}
+}
+
+// Mark applies the user's mark to an item and announces the new headline. A task or a promise is finished or reopened in the store itself, so every page agrees; any other mark is kept beside the item.
+func (s *Service) Mark(ctx context.Context, id, mark string) error {
+	if mark != MarkHidden {
+		var n int64
+		var err error
+		if _, scanErr := fmt.Sscanf(id, "task:%d", &n); scanErr == nil {
+			err, mark = s.store.SetUserTaskDone(ctx, n, mark == MarkDone), ""
+		} else if _, scanErr := fmt.Sscanf(id, "owed:%d", &n); scanErr == nil {
+			status := memory.StatusOpen
+			if mark == MarkDone {
+				status = memory.StatusDone
+			}
+			err, mark = s.store.SetActionStatus(ctx, n, status), ""
+		}
+		if err != nil {
+			return err
+		}
+	}
+	if err := s.store.SetWorkMark(ctx, id, mark); err != nil {
+		return err
+	}
+	s.publish(ctx)
+	return nil
+}
+
+// Refresh reads any new session data and announces the headline if it changed, for callers whose own change the list should show. Until the first scan has finished it leaves the reading to that scan.
+func (s *Service) Refresh(ctx context.Context) {
+	if s.ready.Load() {
+		s.Scan(ctx)
+	}
+	s.publish(ctx)
+}
+
+func (s *Service) publish(ctx context.Context) {
+	s.publishing.Lock()
+	defer s.publishing.Unlock()
+	list, err := s.build(ctx, DefaultDays)
+	if err != nil {
+		return
+	}
+	b, _ := json.Marshal(list.Headline)
+	jobs, err := s.store.JobsByBrain(ctx, codeCLIs...)
+	if err != nil {
+		return
+	}
+	ended := 0
+	for _, j := range jobs {
+		if j.State == "done" || j.State == "stopped" || j.State == "failed" {
+			ended++
+		}
+	}
+	ping := s.ready.Load() && (list.Headline.NeedsYou > s.lastNeeds || ended > s.lastEnded)
+	same := string(b) == s.last
+	s.last, s.lastNeeds, s.lastEnded = string(b), list.Headline.NeedsYou, ended
+	if !same && s.Changed != nil {
+		s.Changed(list.Headline, ping)
+	}
+}
+
+// List returns the items of the last days days, and starts a background check of any pull request state that is out of date.
+func (s *Service) List(ctx context.Context, days int) (List, error) {
+	list, err := s.build(ctx, days)
+	if err == nil {
+		go s.checkPRs(context.WithoutCancel(ctx), days)
+	}
+	return list, err
+}
+
+// checkPRs asks gh for the state of each recent session's pull request that is not merged or closed. A failure leaves the state as it was.
+func (s *Service) checkPRs(ctx context.Context, days int) {
+	if !s.asking.TryLock() {
+		return
+	}
+	defer s.asking.Unlock()
+	now := time.Now()
+	var due []string
+	s.mu.Lock()
+	for _, f := range s.cache.Files {
+		p := s.cache.PRs[f.PR]
+		if strings.HasPrefix(f.PR, "https://") && f.Human && !f.headless() && f.Last.After(cutoff(now, days)) && !p.final() && now.Sub(p.Checked) > prRecheck && !slices.Contains(due, f.PR) {
+			due = append(due, f.PR)
+		}
+	}
+	s.mu.Unlock()
+	for _, url := range due {
+		tctx, cancel := context.WithTimeout(ctx, prTimeout)
+		out, err := exec.CommandContext(tctx, s.gh, "pr", "view", url, "--json", "state").Output()
+		cancel()
+		s.mu.Lock()
+		p := s.cache.PRs[url]
+		p.Checked = now
+		var got struct{ State string }
+		if err == nil && json.Unmarshal(out, &got) == nil {
+			p.State = got.State
+		}
+		s.cache.PRs[url] = p
+		s.mu.Unlock()
+	}
+	if len(due) > 0 {
+		s.save()
+		s.publish(ctx)
+	}
+}
+
+func cutoff(now time.Time, days int) time.Time { return now.Add(-time.Duration(days) * 24 * time.Hour) }
+
+// sessionItem applies the state rules to one session, and reports false when it is not listed.
+func sessionItem(f session, pr pull, now time.Time) (Item, bool) {
+	it := Item{Title: f.title(), Source: "claude", Dir: f.Dir, Branch: f.Branch, PR: f.PR, Link: f.PR, LastAt: f.Last}
+	switch {
+	case !f.Human || f.headless():
+		return it, false
+	case pr.final():
+		it.State = Done
+	case !f.Open && f.Question != "":
+		it.State, it.Question = NeedsYou, f.Question
+	case f.Open && now.Sub(f.Last) < runningFor:
+		it.State, it.Running = InProgress, true
+	case now.Sub(f.Last) < activeFor || pr.State == "OPEN":
+		it.State = InProgress
+	default:
+		return it, false
+	}
+	return it, true
+}
+
+func (s *Service) build(ctx context.Context, days int) (List, error) {
+	now := time.Now()
+	since := cutoff(now, days)
+	var items []Item
+
+	s.mu.Lock()
+	for path, f := range s.cache.Files {
+		if it, ok := sessionItem(f, s.cache.PRs[f.PR], now); ok && f.Last.After(since) {
+			it.ID = "session:" + strings.TrimSuffix(filepath.Base(path), ".jsonl")
+			items = append(items, it)
+		}
+	}
+	s.mu.Unlock()
+
+	jobs, err := s.store.JobsByBrain(ctx, codeCLIs...)
+	if err != nil {
+		return List{}, err
+	}
+	for _, j := range jobs {
+		var c struct{ Repo, Branch, Question string }
+		_ = json.Unmarshal(j.Checkpoint, &c)
+		it := Item{ID: "job:" + j.ID, Title: j.Goal, Source: "job", Dir: c.Repo, Branch: c.Branch, LastAt: j.Started}
+		switch j.State {
+		case "stuck":
+			it.State, it.Question = NeedsYou, c.Question
+		case "running":
+			it.State, it.Running = InProgress, true
+		case "queued":
+			it.State = NotStarted
+		case "done":
+			if j.Started.Before(since) {
+				continue
+			}
+			it.State = Done
+		default:
+			continue
+		}
+		items = append(items, it)
+	}
+
+	tasks, err := s.store.UserTasks(ctx)
+	if err != nil {
+		return List{}, err
+	}
+	for _, t := range tasks {
+		it := Item{ID: fmt.Sprintf("task:%d", t.ID), State: NotStarted, Title: t.Title, Source: "task", LastAt: t.Created}
+		if t.Done {
+			if t.Updated.Before(since) {
+				continue
+			}
+			it.State, it.LastAt = Done, t.Updated
+		}
+		items = append(items, it)
+	}
+
+	owed, err := s.store.ActionItemsByOwner(ctx, memory.OwnerMe)
+	if err != nil {
+		return List{}, err
+	}
+	for _, a := range owed {
+		if a.Status == memory.StatusOpen {
+			items = append(items, Item{ID: fmt.Sprintf("owed:%d", a.NoteID), State: NotStarted, Title: a.Text, Source: "meeting", LastAt: a.Created})
+		}
+	}
+
+	marks, err := s.store.WorkMarks(ctx)
+	if err != nil {
+		return List{}, err
+	}
+	list := List{Items: []Item{}}
+	slices.SortFunc(items, func(a, b Item) int { return b.LastAt.Compare(a.LastAt) })
+	h := &list.Headline
+	count := map[State]*int{NeedsYou: &h.NeedsYou, InProgress: &h.InProgress, Done: &h.Done, NotStarted: &h.NotStarted}
+	for _, it := range items {
+		mark := marks[it.ID]
+		// Work that went on after it was marked belongs in the list again.
+		if it.LastAt.After(mark.At) {
+			mark.Mark = ""
+		}
+		switch mark.Mark {
+		case MarkHidden:
+			continue
+		case MarkDone:
+			it.State, it.Question, it.Running = Done, "", false
+		}
+		*count[it.State]++
+		if it.State == NeedsYou && h.Ask == nil {
+			h.Ask = &it
+		}
+		list.Items = append(list.Items, it)
+	}
+	return list, nil
+}

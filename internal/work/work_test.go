@@ -1,0 +1,191 @@
+package work
+
+import (
+	"context"
+	"encoding/json"
+	"fmt"
+	"os"
+	"path/filepath"
+	"strings"
+	"testing"
+	"time"
+
+	"june/internal/db/dbtest"
+)
+
+func line(v map[string]any) string {
+	b, _ := json.Marshal(v)
+	return string(b) + "\n"
+}
+
+func rec(kind, entry string, at time.Time, content any, extra map[string]any) string {
+	m := map[string]any{"type": kind, "entrypoint": entry, "timestamp": at.UTC().Format(time.RFC3339Nano), "message": map[string]any{"content": content}}
+	for k, v := range extra {
+		if k == "stop" {
+			m["message"].(map[string]any)["stop_reason"] = v
+		} else {
+			m[k] = v
+		}
+	}
+	return line(m)
+}
+
+var human = map[string]any{"origin": map[string]any{"kind": "human"}}
+
+// invented builds a session file of one human prompt and one final record.
+func invented(entry, final, reply string, at time.Time) string {
+	s := rec("user", entry, at, "invented prompt", human)
+	switch final {
+	case "finished":
+		return s + rec("assistant", entry, at, []map[string]any{{"type": "text", "text": reply}}, map[string]any{"stop": "end_turn"})
+	case "tool":
+		return s + rec("assistant", entry, at, []map[string]any{{"type": "tool_use"}}, map[string]any{"stop": "tool_use"})
+	}
+	return s
+}
+
+func parse(t *testing.T, body string, old session) session {
+	t.Helper()
+	p := filepath.Join(t.TempDir(), "s.jsonl")
+	if err := os.WriteFile(p, []byte(body), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	s, err := read(p, int64(len(body)), old)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return s
+}
+
+func TestStates(t *testing.T) {
+	now := time.Now()
+	replies := map[string]bool{"Shall I go on?": true, "Is it right? Tell me.": true, "All finished.": false, "See /x?y=1 for it.": false, "Why?" + strings.Repeat(" word", 80): false}
+	for _, entry := range []string{"cli", "claude-desktop", "sdk-cli", "sdk-py"} {
+		for _, final := range []string{"prompt", "tool", "finished"} {
+			for reply, asks := range replies {
+				for _, age := range []time.Duration{time.Minute, time.Hour, 72 * time.Hour} {
+					it, ok := sessionItem(parse(t, invented(entry, final, reply, now.Add(-age)), session{}), pull{}, now)
+					var want State
+					running := false
+					switch {
+					case strings.HasPrefix(entry, "sdk"):
+					case final == "finished" && asks:
+						want = NeedsYou
+					case final != "finished" && age < runningFor:
+						want, running = InProgress, true
+					case age < activeFor:
+						want = InProgress
+					}
+					if ok != (want != "") || ok && (it.State != want || it.Running != running) {
+						t.Fatalf("%s %s %q %v: got %v %q running=%v, want %q", entry, final, reply, age, ok, it.State, it.Running, want)
+					}
+				}
+			}
+		}
+	}
+}
+
+func TestAppendShortenAndLargeRecord(t *testing.T) {
+	at := time.Now()
+	head := invented("cli", "tool", "", at)
+	tail := rec("assistant", "cli", at, []map[string]any{{"type": "text", "text": "Ready?"}}, map[string]any{"stop": "end_turn"}) +
+		line(map[string]any{"type": "attachment", "blob": strings.Repeat("x", 4*classifyBytes)})
+	whole := parse(t, head+tail, session{})
+	for _, cut := range []int{len(head), len(head) + 10, len(head + tail)} {
+		if got := parse(t, head+tail, parse(t, (head + tail)[:cut], session{})); got != whole {
+			t.Fatalf("cut at %d: %+v, want %+v", cut, got, whole)
+		}
+	}
+	if whole.Question != "Ready?" || whole.Open || whole.Offset != int64(len(head+tail)) {
+		t.Fatalf("large trailing record: %+v", whole)
+	}
+	if got := parse(t, head, whole); got != parse(t, head, session{}) {
+		t.Fatalf("shortened file: %+v", got)
+	}
+}
+
+func TestMarkOverridesAndClears(t *testing.T) {
+	ctx := context.Background()
+	dir := t.TempDir()
+	if err := os.Mkdir(filepath.Join(dir, "p"), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	body := invented("cli", "finished", "Go?", time.Now()) + line(map[string]any{"type": "pr-link", "prUrl": "https://example.invalid/pull/1"})
+	if err := os.WriteFile(filepath.Join(dir, "p", "a.jsonl"), []byte(body), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	s := New(dbtest.Open(t), dir, t.TempDir())
+	s.gh = "false"
+	s.Scan(ctx)
+	for _, c := range []struct {
+		mark string
+		want Headline
+	}{{"", Headline{NeedsYou: 1}}, {MarkDone, Headline{Done: 1}}, {MarkHidden, Headline{}}, {"", Headline{NeedsYou: 1}}} {
+		if err := s.Mark(ctx, "session:a", c.mark); err != nil {
+			t.Fatal(err)
+		}
+		s.checkPRs(ctx, DefaultDays)
+		l, err := s.build(ctx, DefaultDays)
+		if err != nil {
+			t.Fatal(err)
+		}
+		l.Headline.Ask = nil
+		if l.Headline != c.want {
+			t.Fatalf("mark %q: %+v, want %+v", c.mark, l.Headline, c.want)
+		}
+	}
+	if New(s.store, dir, filepath.Dir(s.path)).Scan(ctx) {
+		t.Fatal("a restart read the files again")
+	}
+}
+
+func TestMarkEndsWhenWorkGoesOn(t *testing.T) {
+	ctx := context.Background()
+	dir := t.TempDir()
+	path := filepath.Join(dir, "p", "a.jsonl")
+	if err := os.Mkdir(filepath.Dir(path), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	s := New(dbtest.Open(t), dir, t.TempDir())
+	for _, step := range []struct {
+		body string
+		mark string
+		want State
+	}{
+		{invented("cli", "finished", "Go?", time.Now().Add(-time.Hour)), MarkDone, Done},
+		{invented("cli", "finished", "Now?", time.Now().Add(time.Hour)), "", NeedsYou},
+	} {
+		if err := os.WriteFile(path, []byte(step.body), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		s.cache.Files = map[string]session{}
+		s.Scan(ctx)
+		if step.mark != "" {
+			if err := s.Mark(ctx, "session:a", step.mark); err != nil {
+				t.Fatal(err)
+			}
+		}
+		l, err := s.build(ctx, DefaultDays)
+		if err != nil || len(l.Items) != 1 || l.Items[0].State != step.want {
+			t.Fatalf("%+v, error %v; want one item that is %s", l.Items, err, step.want)
+		}
+	}
+}
+
+func TestMarkingATaskFinishesIt(t *testing.T) {
+	ctx := context.Background()
+	s := New(dbtest.Open(t), t.TempDir(), t.TempDir())
+	id, err := s.store.AddUserTask(ctx, "Water the plants", 0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, mark := range []string{MarkDone, ""} {
+		if err := s.Mark(ctx, fmt.Sprintf("task:%d", id), mark); err != nil {
+			t.Fatal(err)
+		}
+		tasks, err := s.store.UserTasks(ctx)
+		if err != nil || tasks[0].Done != (mark == MarkDone) {
+			t.Fatalf("mark %q left the task done=%v, error %v", mark, tasks[0].Done, err)
+		}
+	}
+}

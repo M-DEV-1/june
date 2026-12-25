@@ -31,6 +31,7 @@ import (
 	"june/internal/tally"
 	"june/internal/tracker"
 	"june/internal/window"
+	"june/internal/work"
 )
 
 // meetingRecorder is the tray's handle on the meeting recorder. startDaemonServices assigns it once the store exists, before registerSNI runs; it stays nil if the daemon never got that far, and every read of it is nil-safe.
@@ -841,7 +842,18 @@ func startDaemonServices(ctx context.Context, listener net.Listener) (stop func(
 		},
 	})
 
+	// The work list reads the Claude CLI's session files; its first scan runs in the background.
+	claudeDir := os.Getenv("CLAUDE_CONFIG_DIR")
+	if home, err := os.UserHomeDir(); err == nil && claudeDir == "" {
+		claudeDir = filepath.Join(home, ".claude")
+	}
+	workList := work.New(store, filepath.Join(claudeDir, "projects"), config.DataDir())
+	workList.Changed = ipcServer.WorkChanged
+	workList.Listening = func() bool { return ipcServer.Subscribed(0) }
+	go workList.Run(ctx)
+
 	registerDaemonRoutes(mux, routeDependencies{
+		work:            workList,
 		ctx:             ctx,
 		auth:            auth,
 		daemon:          daemon,

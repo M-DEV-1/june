@@ -23,6 +23,7 @@ import (
 	"june/internal/tracker"
 	"june/internal/update"
 	"june/internal/util"
+	"june/internal/work"
 )
 
 type routeDependencies struct {
@@ -32,6 +33,7 @@ type routeDependencies struct {
 	daemon          *tracker.Daemon
 	ipcServer       *ipc.Server
 	actJobs         *ipc.ActJobs
+	work            *work.Service
 	store           *db.Store
 	apiKey          string
 	meetingRecorder *recorder.Recorder
@@ -205,6 +207,8 @@ func registerDaemonRoutes(mux *http.ServeMux, d routeDependencies) {
 	mux.HandleFunc("/conversations", auth(ipcServer.Conversations))
 	mux.HandleFunc("/conversations/{id}", auth(ipcServer.Conversation)) // GET reads it, DELETE removes it
 	mux.HandleFunc("/conversations/{id}/title", auth(ipcServer.ConversationTitle))
+	mux.HandleFunc("GET /work", auth(ipc.Work(d.work)))
+	mux.HandleFunc("POST /work/{id}/mark", auth(ipc.WorkMark(d.work)))
 	mux.HandleFunc("/tasks", auth(ipcServer.Tasks))
 	mux.HandleFunc("/tasks/{id}/done", auth(ipcServer.TaskDone))
 	mux.HandleFunc("/tasks/{id}", auth(ipcServer.TaskOwner)) // PATCH corrects whose task it is, by hand
