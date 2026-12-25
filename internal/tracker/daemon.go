@@ -202,7 +202,7 @@ func NewDaemon(eye Tracker, interval time.Duration, dwellTime time.Duration, blo
 
 	return &Daemon{
 		eye: eye, interval: interval, dwellTime: dwellTime, blocklist: blocklist, eventChan: eventChan,
-		text: extractText, media: mediaPlaying, screenshot: grabScreen, ocr: newOCR(),
+		text: extractText, media: mediaPlaying, screenshot: grabScreen, ocr: NewOCR(),
 		meeting: extractMeetingWindow, meetingEvery: meetingCaptureInterval,
 		bounds: captureBounds{text: textReadTimeout, media: mediaProbeTimeout, screenshot: screenshotTimeout, vision: visionTimeout, ocr: ocrTimeout, lock: lockProbeTimeout},
 	}

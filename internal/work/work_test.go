@@ -10,6 +10,7 @@ import (
 	"testing"
 	"time"
 
+	"june/internal/actjob"
 	"june/internal/db/dbtest"
 )
 
@@ -187,5 +188,21 @@ func TestMarkingATaskFinishesIt(t *testing.T) {
 		if err != nil || tasks[0].Done != (mark == MarkDone) {
 			t.Fatalf("mark %q left the task done=%v, error %v", mark, tasks[0].Done, err)
 		}
+	}
+}
+
+// A computer-use job that waits for an answer is listed with its question, under the id the window answers it by.
+func TestWaitingJobsNeedYou(t *testing.T) {
+	s := New(dbtest.Open(t), t.TempDir(), t.TempDir())
+	s.Waiting = func() []actjob.Job {
+		return []actjob.Job{{ID: "act-4", Goal: "book the hall", Question: "Which day?", StartedAt: time.Now()}}
+	}
+	list, err := s.List(t.Context(), DefaultDays)
+	if err != nil {
+		t.Fatal(err)
+	}
+	ask := list.Headline.Ask
+	if ask == nil || ask.ID != "job:act-4" || ask.Question != "Which day?" || ask.State != NeedsYou {
+		t.Fatalf("%+v", ask)
 	}
 }

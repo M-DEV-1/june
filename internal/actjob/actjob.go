@@ -218,7 +218,7 @@ type Executor interface {
 
 // ScreenScope creates a fresh screen-tool namespace so concurrent jobs do not stomp on each other's numbered lists or focus state. Optional: when the executor implements it, NewScreenScope is called once per job run.
 type ScreenScope interface {
-	NewScreenScope(ctx context.Context) context.Context
+	NewScreenScope(ctx context.Context, goal, window string, resumed bool) context.Context
 }
 
 // Referencer supplies what this machine did the last few times it was asked something like this goal. Optional: when the executor implements it, it is called once per run and the block goes in every round's prompt.
@@ -501,6 +501,19 @@ func (r *Runner) Answer(id, text string) error {
 	return nil
 }
 
+// Waiting returns the running jobs that have a question for the owner.
+func (r *Runner) Waiting() []Job {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	var out []Job
+	for _, l := range r.live {
+		if job := l.snapshot(); job.Question != "" && !finished(job.State) {
+			out = append(out, job)
+		}
+	}
+	return out
+}
+
 // find returns the live job with this id, or nil.
 func (r *Runner) find(id string) *live {
 	r.mu.Lock()
@@ -515,7 +528,8 @@ func (r *Runner) loop(ctx context.Context, l *live) {
 
 	// Every tool call of this job runs in its own screen scope, so two jobs never share one numbered list, one screenshot or one record of what has keyboard focus.
 	if scoped, ok := r.exec.(ScreenScope); ok {
-		ctx = scoped.NewScreenScope(ctx)
+		job := l.snapshot()
+		ctx = scoped.NewScreenScope(ctx, job.Goal, job.Window, job.Reference != "" || len(job.Steps) > 0)
 	}
 	if r.jobCtx != nil {
 		ctx = r.jobCtx(ctx, l.snapshot().ID)
@@ -613,7 +627,7 @@ func (r *Runner) loop(ctx context.Context, l *live) {
 		if d.Done {
 			// The goal is only reached once something checked that it was: a model may end a job on the step it just watched come true, never on its own say-so before anything has been verified.
 			// A step whose check already held before its action is not something that checked out, so it cannot carry a done either.
-			if n := len(job.Steps); n == 0 || !checkedOut(job.Steps[n-1]) {
+			if !lastActionCheckedOut(job.Steps) {
 				l.set(func(j *Job) {
 					j.Results = pushCapped(j.Results, "you said the goal was reached, but nothing has checked out yet; take the action that would make it true and let the check confirm it before you set done", keptResults, resultCap)
 				})
@@ -862,10 +876,10 @@ func (r *Runner) end(l *live, state State, errText, say string) {
 	r.emit(Event{Job: job.ID, Kind: "done", State: state, Step: len(job.Steps), Text: say, Spend: &spend})
 }
 
-// isRead reports whether a tool only reads the screen. Input: the tool's name. Output: true for look, observe_screen and point_at.
+// isRead reports whether a tool only reads the screen. Input: the tool's name. Output: true for look, observe_screen, point_at and scroll.
 func isRead(tool string) bool {
 	switch tool {
-	case "look", "observe_screen", "point_at":
+	case "look", "observe_screen", "point_at", "scroll":
 		return true
 	// A lookup changes nothing on the screen, so there is nothing for wait_for to wait for. Without this, every search a job ran would be checked against a screen change that was never coming, three in a row would trip the stuck counter, and the job would stop to ask the user why its own research had not moved the page.
 	case "branch", "query_memory", "recall":

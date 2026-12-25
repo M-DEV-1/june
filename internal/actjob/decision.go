@@ -242,6 +242,16 @@ func stuckQuestion(j Job) string {
 // checkedOut reports whether a step is one that actually showed the goal moving: a check that passed and was not already true before the action. It is what the done guard, the progress line and the closing sentence all count, so a job cannot end on, or claim progress from, a check that told it nothing.
 func checkedOut(s Step) bool { return s.Outcome == "pass" && !s.HeldBefore }
 
+// lastActionCheckedOut reports whether the newest step that did more than read is one that checked out.
+func lastActionCheckedOut(steps []Step) bool {
+	for i := len(steps) - 1; i >= 0; i-- {
+		if steps[i].Outcome != "read" {
+			return checkedOut(steps[i])
+		}
+	}
+	return false
+}
+
 // checkHolds reads a step's check once, before the action runs, off a single reading of the screen. Input: the job's context and the change the model wrote down. Output: true when the screen already satisfies it, false when it does not, when the step named no check at all, or when this executor cannot take the reading.
 // It does not go through wait_for: that tool polls for up to five seconds and, on a list check that matches, walks the window a second time to see whether another window came to the front. Neither is worth anything here — nothing has acted yet, so there is nothing to wait for and nothing for the front window to have changed under — and both were paid on every step of every job.
 func (r *Runner) checkHolds(ctx context.Context, expect act.Check) bool {

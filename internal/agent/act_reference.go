@@ -118,6 +118,9 @@ func actReferenceAge(when, now time.Time) string {
 // ActReferenceFor is actReference's block alone, for a caller that has no trace to carry the lesson ids on: a computer-use job (internal/actjob), which reads it through its Referencer interface.
 func (a *Agent) ActReferenceFor(ctx context.Context, question string, now time.Time) string {
 	block, _ := a.actReference(ctx, question, now)
+	if block != "" {
+		a.noteRecall(ctx)
+	}
 	return block
 }
 

@@ -1119,7 +1119,7 @@ var askAllowedTools = map[string]bool{
 
 // jobAllowedTools are the tools a computer-use job may run on top of an ask's (see inJob), because its own prompt offers them and nothing else would reach them: branch is a job's one way to the web. An ask is not offered branch, since its brains search the web themselves and code_job hands coding work to another; a job's brain is held to one JSON action a round, and with branch refused here its prompt's "the only way to reach the web" was a way to nowhere.
 // switch_window is the job prompt's old name for open_app, which runTool still answers as open_app. A job's brain writes its tool's name as free text rather than picking from a declared list, so one that reaches for the old name gets the window raised rather than a refusal and a step filed as failed.
-var jobAllowedTools = map[string]bool{"branch": true, "switch_window": true}
+var jobAllowedTools = map[string]bool{"branch": true, "switch_window": true, "go_back": true, "scroll": true, "sign_in": true, "use_screen": true}
 
 // evalExecute runs a tool for an ask, refusing the ones outside the gate. Input: the tool's name and arguments. Output: the tool's result, or a refusal naming the tool. The refusal used to read "disabled in evals (read-only memory eval)", which describes a situation a person typing a question is not in; askTools now keeps a gated tool off the list in the first place, so anything reaching this refusal is a model calling a tool it was never offered, and the message says the plain true thing instead.
 func (a *Agent) evalExecute(ctx context.Context, name string, args map[string]any) string {

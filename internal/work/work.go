@@ -15,6 +15,7 @@ import (
 	"sync/atomic"
 	"time"
 
+	"june/internal/actjob"
 	"june/internal/db"
 	"june/internal/memory"
 )
@@ -99,6 +100,9 @@ type Service struct {
 	Changed func(h Headline, ping bool)
 	// Listening reports whether a window is reading events.
 	Listening func() bool
+
+	// Waiting returns the computer-use jobs that have a question for the user.
+	Waiting func() []actjob.Job
 
 	store    *db.Store
 	projects string
@@ -385,6 +389,12 @@ func (s *Service) build(ctx context.Context, days int) (List, error) {
 			continue
 		}
 		items = append(items, it)
+	}
+
+	if s.Waiting != nil {
+		for _, j := range s.Waiting() {
+			items = append(items, Item{ID: "job:" + j.ID, State: NeedsYou, Title: j.Goal, Question: j.Question, Source: "job", LastAt: j.StartedAt})
+		}
 	}
 
 	tasks, err := s.store.UserTasks(ctx)

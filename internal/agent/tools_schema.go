@@ -302,13 +302,16 @@ func toolDefinitions() []*genai.Tool {
 					"Use it the moment a request needs more than about three actions, or spans more than one application — \"open Spotify and play this, then open Teams and message Vexil, then see if anyone's replied\", \"open a terminal, start Claude and paste this prompt in\" — and for anything you would otherwise drive by calling observe_screen and click over and over. " +
 					"Pass the whole job as one goal in the user's own words, with everything the job needs inside it: a message to send, a prompt to type, a song to play, all of it, because the job cannot hear the conversation it came from. " +
 					"It runs beside you and takes minutes, so carry on talking while it does; the outcome arrives as this call's result and that is when to say how it went. " +
+					"When a job comes back with a question, ask the user it, and call this again with that job's id and their answer in their own words; never answer for them. " +
 					"For one action on the window already in front, use the screen tools directly instead. For a question about the world, use branch.",
 				Parameters: &genai.Schema{
 					Type: genai.TypeObject,
 					Properties: map[string]*genai.Schema{
-						"goal": {Type: genai.TypeString, Description: "The whole job in one sentence or two, in the user's own words, carrying every detail the job needs."},
+						"goal":   {Type: genai.TypeString, Description: "The whole job in one sentence or two, in the user's own words, carrying every detail the job needs."},
+						"window": {Type: genai.TypeString, Description: "The application or window on the user's own screen, only when they asked for something to be done there while they are at it. Leave it out for anything the web can do: the job then works in June's own browser, out of their way."},
+						"id":     {Type: genai.TypeString, Description: "The waiting job an answer is for."},
+						"answer": {Type: genai.TypeString, Description: "What the user said to that job's question."},
 					},
-					Required: []string{"goal"},
 				},
 			},
 			{

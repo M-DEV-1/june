@@ -17,6 +17,7 @@ import (
 	"june/internal/actjob"
 	"june/internal/agent"
 	"june/internal/brain"
+	"june/internal/browser"
 	"june/internal/codejob"
 	"june/internal/components"
 	"june/internal/config"
@@ -468,6 +469,7 @@ func startDaemonServices(ctx context.Context, listener net.Listener) (stop func(
 	// These duties are unattended, so they run on the background model like every other one: config.TextModel's free tier allows 20 requests a day against DefaultBackgroundModel's 500, and dreaming alone ticks every five minutes all night. No Job* name exists for the proactive duties yet, and BackgroundModel degrades a name it does not know to DefaultBackgroundModel, which is the model wanted here — naming it "proactive" means a later entry in background_models pins it without another change here.
 	// askAgent answers /ask questions the same way the CLI's text-eval path does: no mic/speaker (text only), the daemon's own store as the ContextReader, no compiler (buffer context isn't needed here).
 	askAgent := agent.NewAgent(nil, nil, store, nil, apiKey)
+	askAgent.Browser = browser.New(filepath.Join(config.DataDir(), "browser"))
 	// The window's asks and the live voice session spend the interactive share of the same daily Gemini count the nightly jobs are held to, so the reserve is real.
 	askAgent.SetRequestGate(&geminiRequestGate{state: geminiQuota, opts: geminiQuotaOpts, forAsks: true})
 	// meteredJobBrain builds the brain one unattended duty answers through: the router's providers in order, cfg's own provider first, each on the background model config.BackgroundBrainConfig picks for job and metered against the shared Gemini quota. Codex answers through the ask agent's own ChatGPT login, which is the only way it can answer a prompt. Input: the duty's brain config and its background-model job name. Output: the routed, tallied brain.
@@ -805,18 +807,26 @@ func startDaemonServices(ctx context.Context, listener net.Listener) (stop func(
 	}
 	// askAgent is the job runner's executor, and it also carries the past-run reference block a job plans against: the runner picks that up by asserting actjob.Referencer off the executor it was given, so nothing here passes it explicitly. Asserted at compile time because a silent failure of that assertion looks exactly like a job with no history to plan against, which is what it did before 2026-09-12.
 	var _ actjob.Referencer = askAgent
-	actRunner := actjob.New(store, askAgent, actModels, "default", busy.trackJobs(ipc.ActEmitter(ipcServer)))
-	// Every tool call a job makes is filed with the ask's and the voice session's, under path "act" and the job's id as its turn.
-	actRunner.UseJobContext(func(ctx context.Context, id string) context.Context {
-		return agent.WithTurnID(agent.WithToolRecorder(ctx, ipc.JobToolRecorder(store)), id)
-	})
-	actJobs := ipc.NewActJobs(actRunner)
 	// The work list reads the Claude CLI's session files; its first scan runs in the background.
 	claudeDir := os.Getenv("CLAUDE_CONFIG_DIR")
 	if home, err := os.UserHomeDir(); err == nil && claudeDir == "" {
 		claudeDir = filepath.Join(home, ".claude")
 	}
 	workList := work.New(store, filepath.Join(claudeDir, "projects"), config.DataDir())
+	jobEvents := busy.trackJobs(ipc.ActEmitter(ipcServer))
+	actRunner := actjob.New(store, askAgent, actModels, "default", func(ev actjob.Event) {
+		jobEvents(ev)
+		// The work list shows a job only while it waits for the owner, so these are the events that change it.
+		if ev.Kind == "question" || ev.Kind == "answered" || ev.Kind == "done" {
+			go workList.Refresh(ctx)
+		}
+	})
+	workList.Waiting = actRunner.Waiting
+	// Every tool call a job makes is filed with the ask's and the voice session's, under path "act" and the job's id as its turn.
+	actRunner.UseJobContext(func(ctx context.Context, id string) context.Context {
+		return agent.WithTurnID(agent.WithToolRecorder(ctx, ipc.JobToolRecorder(store)), id)
+	})
+	actJobs := ipc.NewActJobs(actRunner)
 	workList.Changed = ipcServer.WorkChanged
 	workList.Listening = func() bool { return ipcServer.Subscribed(0) }
 	go workList.Run(ctx)
