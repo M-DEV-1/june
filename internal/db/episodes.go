@@ -6,6 +6,7 @@ import (
 	"go.opentelemetry.io/otel/attribute"
 	"june/internal/memory"
 	"june/internal/obs"
+	"june/internal/util"
 	"log/slog"
 	"math"
 	"os"
@@ -49,11 +50,10 @@ func (s *Store) computeImportance(ctx context.Context, app, title, screenText st
 	return 0.5*richness + 0.5*revisitation, nil
 }
 
-// fallbackMaxWords is the word cap on the raw-capture fallback in WriteEpisode. It is memory.Normalize's own signalMaxWords, repeated here because that constant is not exported: the fallback stores a capture the normalizer emptied, and it must not be free to store more than a capture the normalizer kept.
-const fallbackMaxWords = 120
+// maxCaptureRunes is the most text one capture may store, a guard against a window that reads out a whole document.
+const maxCaptureRunes = 12000
 
-// cleanFallback prepares a raw capture for storage when memory.Normalize found no content in it. Input: the raw screen text of one capture. Output: the same text with object-replacement and control characters removed, whitespace collapsed to single spaces, and at most fallbackMaxWords words kept.
-// The chrome filter is not applied here: dropping every chrome line is what emptied the normalized content in the first place, so re-running it would leave nothing at all.
+// cleanFallback prepares a capture that is nothing but window chrome for storage. Input: the raw screen text. Output: the text on one line, without object-replacement and control characters.
 func cleanFallback(raw string) string {
 	cleaned := strings.Map(func(r rune) rune {
 		if r == '￼' || r == '�' {
@@ -64,11 +64,7 @@ func cleanFallback(raw string) string {
 		}
 		return r
 	}, raw)
-	words := strings.Fields(cleaned)
-	if len(words) > fallbackMaxWords {
-		words = words[:fallbackMaxWords]
-	}
-	return strings.Join(words, " ")
+	return util.OneLine(cleaned)
 }
 
 // EpisodeWrite is one capture to persist. LogEpisode fills only App/Title/ScreenText; the daemon uses WriteEpisode when vision produced activity, visible chunks, or a JPEG.
@@ -94,8 +90,8 @@ func (s *Store) WriteEpisode(ctx context.Context, w EpisodeWrite) (int64, error)
 	ctx, span := tracer.Start(ctx, "DB.LogEpisode")
 	defer span.End()
 
-	obs := memory.Normalize(w.App, w.Title, w.ScreenText)
-	// Prefer normalized content; if normalize emptied a non-empty raw capture of only chrome, fall back to raw so we never store an empty row as if it were a real observation.
+	obs := memory.NormalizeFull(w.App, w.Title, w.ScreenText)
+	// A capture of nothing but chrome keeps its raw text, so a real observation is never stored empty.
 	content := obs.Content
 	if content == "" {
 		content = cleanFallback(w.ScreenText)
@@ -103,6 +99,7 @@ func (s *Store) WriteEpisode(ctx context.Context, w EpisodeWrite) (int64, error)
 	if structured := memory.ComposeMoment(w.UserActivity, w.VisibleText, ""); structured != "" {
 		content = structured
 	}
+	content = util.Runes(content, maxCaptureRunes)
 
 	// The title stays off the span: a window title is often the subject line of a mail or the name of a document, and traces are kept in a less guarded place than the store.
 	span.SetAttributes(
@@ -144,9 +141,8 @@ func (s *Store) WriteEpisode(ctx context.Context, w EpisodeWrite) (int64, error)
 		}
 	}
 
-	// Async, best-effort embedding: LogEpisode must return immediately after the synchronous INSERT above (see TestLogEpisode_DoesNotBlockOnSlowEmbedder in db_test.go). The real network call happens inside this goroutine, so it deliberately uses its own context (30s timeout) instead of the caller's ctx — ctx may already be canceled by the time this goroutine runs, and canceling the embed with it would permanently lose that episode's vector-searchability.
-	// Embed content+context (Document) even though screen_text is content-only.
-	// The uncapped variant: the same chrome-stripping, over the whole capture. chunkText below splits it into passages, which is what the 120-word cap used to prevent the need for — and what made a 96,061-character screen reach the index as roughly 700 characters.
+	// The embedding runs in the background with its own timeout, because the caller must not wait for it and may cancel its context first.
+	// The embedded text carries the app and title header that screen_text does not, and chunkText below splits it into passages.
 	embedText := memory.NormalizeFull(obs.Context.App, obs.Context.Title, content).Document()
 	if strings.TrimSpace(embedText) == "" {
 		embedText = content
@@ -165,7 +161,7 @@ func (s *Store) WriteEpisode(ctx context.Context, w EpisodeWrite) (int64, error)
 				"kind":       string(memory.KindMoment),
 				"created_at": nowStamp(),
 			}
-			// One vector per passage, not per screen. A capture longer than the embedder's cap used to be represented by its first 4,000 runes and nothing else; a capture shorter than one chunk still produces exactly one, under the same id it always had.
+			// One vector per passage; a capture shorter than one passage gets exactly one.
 			for i, chunk := range chunkText(text, chunkRunes, chunkOverlap) {
 				vec, err := emb.Embed(embedCtx, "RETRIEVAL_DOCUMENT", chunk)
 				if err != nil {
@@ -205,9 +201,13 @@ type EpisodeQuery struct {
 	NewestFirst  bool
 }
 
-// EpisodesInWindow returns episodes with created_at in [since, until], ordered chronologically (created_at ASC) — this is the "day arc" walk, letting a caller narrate what happened in the order it happened, unlike RankedEpisodes/SearchEpisodes which are relevance-ordered. Capped at limit.
+// EpisodesInWindow returns episodes with created_at in [since, until], ordered chronologically (created_at ASC) and capped at limit. Each capture carries only its opening words, because the callers put a whole window of captures into one prompt; ListEpisodes returns the full text.
 func (s *Store) EpisodesInWindow(ctx context.Context, since, until time.Time, limit int) ([]Episode, error) {
-	return s.ListEpisodes(ctx, EpisodeQuery{Since: since, Until: until, Limit: limit})
+	eps, err := s.ListEpisodes(ctx, EpisodeQuery{Since: since, Until: until, Limit: limit})
+	for i := range eps {
+		eps[i].ScreenText = memory.Opening(eps[i].ScreenText)
+	}
+	return eps, err
 }
 
 // ListEpisodes returns moments matching q. This is the SQL payload filter: app + time range + recency, without going through FTS or chromem.
@@ -504,8 +504,8 @@ func (s *Store) searchEpisodesWindow(ctx context.Context, query string, since, u
 			span.RecordError(err)
 			return nil, fmt.Errorf("scan episode fts5 row: %w", err)
 		}
-		h.Query = query
 		h.Source = "episode"
+		h.Query = query
 		h.CreatedAt = parseSQLiteTime(created)
 		out = append(out, h)
 	}

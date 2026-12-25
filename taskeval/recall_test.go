@@ -86,7 +86,29 @@ func recallTask(name string, build func(project, owner, other, a, b string) reca
 	}
 }
 
+// oneCapture asks for a label seen on a single screen capture that many days old, among six notes and six meetings on the same words.
+func oneCapture(days int) memoryTask {
+	return recallTask(fmt.Sprintf("one_capture_%dd", days), func(p, _, _, a, _ string) recallCase {
+		c := recallCase{question: "What is the rack label of the " + p + " staging server?", query: p + " staging server rack label", say: a, want: [][]string{{a}},
+			rows: []row{{text: p + " staging server rack label " + a, days: days}}}
+		for _, about := range []string{"restart", "backup", "patching", "access", "cost", "logging"} {
+			c.rows = append(c.rows, row{kind: "fact", text: p + " staging server " + about + " is planned."},
+				row{kind: "meeting", text: p + " meeting: discussed staging server " + about + "."})
+		}
+		return c
+	})
+}
+
 var recallTasks = []memoryTask{
+	oneCapture(3), oneCapture(14), oneCapture(40),
+	recallTask("late_in_capture", func(p, _, _, a, _ string) recallCase {
+		return recallCase{question: "What is the " + p + " rollback ticket?", query: p + " rollback ticket", say: a, want: [][]string{{a}},
+			rows: []row{{text: p + " release page. " + strings.Repeat("Routine status line with nothing new. ", 40) + "Rollback ticket " + a + "."}}}
+	}),
+	recallTask("window_title", func(p, _, _, a, _ string) recallCase {
+		return recallCase{question: "What is the " + p + " invoice number?", query: p + " invoice number", say: a, want: [][]string{{a}},
+			rows: []row{{title: p + " invoice " + a, text: "Loading, please wait."}}}
+	}),
 	recallTask("absent", func(p, _, _, a, _ string) recallCase {
 		return recallCase{question: "What is the door code for " + p + "?", query: p + " door code", say: "not in memory", never: a,
 			rows: []row{{kind: "fact", text: "The gym locker code is " + a + "."}}}

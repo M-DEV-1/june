@@ -34,8 +34,8 @@ func ParseScreenSight(raw string) ScreenSight {
 	return s
 }
 
-// ComposeMoment builds the searchable screen_text for a moment. Activity first, then visible chunks, else fallback (title or a11y). Capped at signalMaxWords so FTS/embeddings stay short.
-// Object replacement characters are stripped from every part and parts left empty by that are dropped: AT-SPI renders each image, video, and icon as U+FFFC, and this output overrides Normalize's cleaned text in db.WriteEpisode, so anything not stripped here is stored and embedded as-is.
+// ComposeMoment builds the searchable screen_text for a moment: the activity, then every visible chunk, or the fallback when both are empty.
+// Object replacement characters, which AT-SPI reports for each image and icon, are stripped, and a part left empty is dropped.
 func ComposeMoment(activity string, visible []string, fallback string) string {
 	var parts []string
 	if a := StripObjectChars(activity); a != "" {
@@ -49,23 +49,7 @@ func ComposeMoment(activity string, visible []string, fallback string) string {
 	if len(parts) == 0 {
 		return StripObjectChars(fallback)
 	}
-	if wordCount(strings.Join(parts, " ")) <= signalMaxWords {
-		return strings.Join(parts, "\n")
-	}
-	var kept []string
-	n := 0
-	for _, p := range parts {
-		w := wordCount(p)
-		if n+w > signalMaxWords {
-			break
-		}
-		kept = append(kept, p)
-		n += w
-	}
-	if len(kept) == 0 {
-		return capWords(parts[0], signalMaxWords)
-	}
-	return strings.Join(kept, "\n")
+	return strings.Join(parts, "\n")
 }
 
 // VisibleTextJSON serializes visible chunks for the episodes.visible_text column. Empty slice becomes "".

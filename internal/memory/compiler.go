@@ -202,7 +202,7 @@ func CountWords(s string) int {
 	return n
 }
 
-// fallbackSummaryMaxRunes caps processFlush's LLM-failure fallback ("Raw Activity Log") — this path stores raw app|title lines with no summarization, so an unbounded buffer (or a burst of long titles) would otherwise create a node the same size class as the tens-of-KB junk rows excerptContent/truncateUTF8 exist to defend against reading back.
+// fallbackSummaryMaxRunes caps processFlush's LLM-failure fallback ("Raw Activity Log") — this path stores raw app|title lines with no summarization, so an unbounded buffer (or a burst of long titles) would otherwise create a node the same size class as the tens-of-KB junk rows db.MemoryHit.Excerpt and truncateUTF8 exist to defend against reading back.
 const fallbackSummaryMaxRunes = 2000
 
 // processFlush does the slow LLM/store work for a flushed buffer. Operates only on the local buf snapshot — never touches c.buffer/c.wordCount/c.lastFlush, which are already reset by resetBufferLocked. Never called while holding c.mu.
@@ -297,7 +297,7 @@ func (c *Compiler) processFlush(ctx context.Context, buf []tracker.Activity, sin
 }
 
 // writeFallbackNode records a drained buffer as one "Raw Activity Log" node, the record kept when no summary could be made of it. Input: ctx, the drained activities, and the start of the stretch they cover. Output: none; a write failure is logged.
-// App and title lines only, no ScreenText: this path runs when there was no summarization at all, and dumping every activity's full capture would create exactly the tens-of-KB junk row other code (truncateUTF8, excerptContent) already defends against reading back out.
+// App and title lines only, no ScreenText: this path runs when there was no summarization at all, and dumping every activity's full capture would create exactly the tens-of-KB junk row other code (truncateUTF8, db.MemoryHit.Excerpt) already defends against reading back out.
 func (c *Compiler) writeFallbackNode(ctx context.Context, buf []tracker.Activity, since time.Time) {
 	var fallbackText strings.Builder
 	for _, act := range buf {
