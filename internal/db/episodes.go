@@ -141,40 +141,6 @@ func (s *Store) WriteEpisode(ctx context.Context, w EpisodeWrite) (int64, error)
 		}
 	}
 
-	// The embedding runs in the background with its own timeout, because the caller must not wait for it and may cancel its context first.
-	// The embedded text carries the app and title header that screen_text does not, and chunkText below splits it into passages.
-	embedText := memory.NormalizeFull(obs.Context.App, obs.Context.Title, content).Document()
-	if strings.TrimSpace(embedText) == "" {
-		embedText = content
-	}
-	s.mu.RLock()
-	emb, vidx := s.embedder, s.vectorIndex
-	s.mu.RUnlock()
-	if emb != nil && vidx != nil && strings.TrimSpace(embedText) != "" {
-		go func(id int64, text string, domain memory.Domain) {
-			embedCtx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
-			defer cancel()
-
-			meta := map[string]string{
-				"domain":     string(domain),
-				"source":     "episode",
-				"kind":       string(memory.KindMoment),
-				"created_at": nowStamp(),
-			}
-			// One vector per passage; a capture shorter than one passage gets exactly one.
-			for i, chunk := range chunkText(text, chunkRunes, chunkOverlap) {
-				vec, err := emb.Embed(embedCtx, "RETRIEVAL_DOCUMENT", chunk)
-				if err != nil {
-					slog.Error("async episode embed failed", "episode_id", id, "chunk", i, "error", err)
-					continue
-				}
-				if err := vidx.Add(embedCtx, chunkVectorID("episode", id, i), chunk, vec, meta); err != nil {
-					slog.Error("async episode vector index add failed", "episode_id", id, "chunk", i, "error", err)
-				}
-			}
-		}(id, embedText, domain)
-	}
-
 	return id, nil
 }
 

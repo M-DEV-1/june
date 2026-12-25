@@ -8,7 +8,6 @@ import (
 	"june/internal/memory"
 	"june/internal/obs"
 	"june/internal/util"
-	"log/slog"
 	"strings"
 	"time"
 )
@@ -96,30 +95,6 @@ func (s *Store) LogNote(ctx context.Context, content, kind string) (int64, error
 	}
 	span.SetAttributes(attribute.Int64("db.note_id", id))
 
-	// Async, best-effort embedding — same non-blocking pattern as LogEpisode (own context; see its doc comment for why). notes.domain doesn't exist as a column, so metadata just omits the "domain" key rather than sending it empty.
-	s.mu.RLock()
-	emb, vidx := s.embedder, s.vectorIndex
-	s.mu.RUnlock()
-	if emb != nil && vidx != nil && strings.TrimSpace(content) != "" {
-		go func(id int64, text string) {
-			embedCtx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
-			defer cancel()
-
-			vec, err := emb.Embed(embedCtx, "RETRIEVAL_DOCUMENT", text)
-			if err != nil {
-				slog.Error("async note embed failed", "note_id", id, "error", err)
-				return
-			}
-			meta := map[string]string{
-				"source":     "note",
-				"kind":       string(memory.KindFact),
-				"created_at": nowStamp(),
-			}
-			if err := vidx.Add(embedCtx, fmt.Sprintf("note:%d", id), text, vec, meta); err != nil {
-				slog.Error("async note vector index add failed", "note_id", id, "error", err)
-			}
-		}(id, content)
-	}
 	return id, nil
 }
 
@@ -227,7 +202,7 @@ func (s *Store) RelevantNotes(ctx context.Context, focus string, limit int) ([]s
 	return out, nil
 }
 
-// DeleteNote removes a note by id, erroring when no such note exists. FTS5 mirror is dropped via trigger. Its vector (if any) is deleted async/best-effort — same non-blocking pattern as LogNote's embed goroutine — so a vector-index error never fails the SQL delete the model is waiting on.
+// DeleteNote removes a note by id, erroring when no such note exists. FTS5 mirror is dropped via trigger.
 func (s *Store) DeleteNote(ctx context.Context, id int64) error {
 	tracer := obs.GetTracer(ctx, "june.db")
 	ctx, span := tracer.Start(ctx, "DB.DeleteNote")
@@ -239,7 +214,7 @@ func (s *Store) DeleteNote(ctx context.Context, id int64) error {
 		return err
 	}
 
-	// A no-op DELETE is not success, for the same reason UpdateNote guards its own: the model can hand us an id it invented, and reporting "deleted" tells the user their note is gone when it is not. Returning before the vector work below also stops the "note:<id>" Delete from evicting the vector of some other real note.
+	// A no-op DELETE is not success, for the same reason UpdateNote guards its own: the model can hand us an id it invented, and reporting "deleted" tells the user their note is gone when it is not.
 	if n, rerr := res.RowsAffected(); rerr != nil {
 		span.RecordError(rerr)
 		return fmt.Errorf("delete note: %w", rerr)
@@ -249,22 +224,10 @@ func (s *Store) DeleteNote(ctx context.Context, id int64) error {
 		return err
 	}
 
-	s.mu.RLock()
-	vidx := s.vectorIndex
-	s.mu.RUnlock()
-	if vidx != nil {
-		go func(id int64) {
-			delCtx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
-			defer cancel()
-			if err := vidx.Delete(delCtx, fmt.Sprintf("note:%d", id)); err != nil {
-				slog.Error("async note vector delete failed", "note_id", id, "error", err)
-			}
-		}(id)
-	}
 	return nil
 }
 
-// UpdateNote overwrites the content of an existing note. FTS5 mirror is kept in sync via the notes_au trigger, and updated_at is refreshed atomically. The stale vector is deleted and the corrected content re-embedded async/best-effort, same non-blocking pattern as LogNote — a vector-index error never fails the SQL update.
+// UpdateNote overwrites the content of an existing note. FTS5 mirror is kept in sync via the notes_au trigger, and updated_at is refreshed atomically.
 func (s *Store) UpdateNote(ctx context.Context, id int64, content string) error {
 	tracer := obs.GetTracer(ctx, "june.db")
 	ctx, span := tracer.Start(ctx, "DB.UpdateNote")
@@ -279,7 +242,7 @@ func (s *Store) UpdateNote(ctx context.Context, id int64, content string) error 
 	}
 	span.SetAttributes(attribute.Int64("db.note_id", id))
 
-	// A no-op UPDATE is not success: the model can hand us an id it invented, and reporting "updated" throws the user's correction away. Returning before the vector work below also stops the "note:<id>" Delete from firing on an id that may belong to some other real note.
+	// A no-op UPDATE is not success: the model can hand us an id it invented, and reporting "updated" throws the user's correction away.
 	if n, rerr := res.RowsAffected(); rerr != nil {
 		span.RecordError(rerr)
 		return fmt.Errorf("update note: %w", rerr)
@@ -289,36 +252,6 @@ func (s *Store) UpdateNote(ctx context.Context, id int64, content string) error 
 		return err
 	}
 
-	s.mu.RLock()
-	emb, vidx := s.embedder, s.vectorIndex
-	s.mu.RUnlock()
-	if vidx != nil {
-		go func(id int64, text string) {
-			vecCtx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
-			defer cancel()
-
-			vecID := fmt.Sprintf("note:%d", id)
-			if err := vidx.Delete(vecCtx, vecID); err != nil {
-				slog.Error("async note vector delete (pre-update) failed", "note_id", id, "error", err)
-			}
-			if emb == nil || strings.TrimSpace(text) == "" {
-				return
-			}
-			vec, err := emb.Embed(vecCtx, "RETRIEVAL_DOCUMENT", text)
-			if err != nil {
-				slog.Error("async note re-embed failed", "note_id", id, "error", err)
-				return
-			}
-			meta := map[string]string{
-				"source":     "note",
-				"kind":       string(memory.KindFact),
-				"created_at": nowStamp(),
-			}
-			if err := vidx.Add(vecCtx, vecID, text, vec, meta); err != nil {
-				slog.Error("async note vector re-add failed", "note_id", id, "error", err)
-			}
-		}(id, content)
-	}
 	return nil
 }
 
@@ -371,28 +304,6 @@ func (s *Store) ReplaceAllNotes(ctx context.Context, contents []string) error {
 	}
 	defer tx.Rollback() //nolint:errcheck — no-op after a successful Commit
 
-	// Selected before the DELETE below so the old ids' vectors can be cleaned up — ReplaceAllNotes renumbers the facts it replaces (new AUTOINCREMENT ids on re-insert), so every replaced note's vector would otherwise become a permanent orphan. The kind filter matches the DELETE exactly: a vector is only deleted when its row is.
-	var oldIDs []int64
-	idRows, err := tx.QueryContext(ctx, `SELECT id FROM notes WHERE kind = 'fact'`)
-	if err != nil {
-		span.RecordError(err)
-		return fmt.Errorf("replace notes: select old ids: %w", err)
-	}
-	for idRows.Next() {
-		var id int64
-		if err := idRows.Scan(&id); err != nil {
-			idRows.Close()
-			span.RecordError(err)
-			return fmt.Errorf("replace notes: scan old id: %w", err)
-		}
-		oldIDs = append(oldIDs, id)
-	}
-	idRows.Close()
-	if err := idRows.Err(); err != nil {
-		span.RecordError(err)
-		return fmt.Errorf("replace notes: iterate old ids: %w", err)
-	}
-
 	// The facts being replaced are the source of the merged ones; keep them where a wrong merge can be traced and undone.
 	if _, err := tx.ExecContext(ctx, `INSERT INTO notes_archive (note_id, content, kind, created_at, updated_at) SELECT id, content, kind, created_at, updated_at FROM notes WHERE kind = 'fact'`); err != nil {
 		span.RecordError(err)
@@ -421,19 +332,5 @@ func (s *Store) ReplaceAllNotes(ctx context.Context, contents []string) error {
 	}
 	span.SetAttributes(attribute.Int("db.note_count", len(contents)))
 
-	s.mu.RLock()
-	vidx := s.vectorIndex
-	s.mu.RUnlock()
-	if vidx != nil && len(oldIDs) > 0 {
-		go func(ids []int64) {
-			delCtx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
-			defer cancel()
-			for _, id := range ids {
-				if err := vidx.Delete(delCtx, fmt.Sprintf("note:%d", id)); err != nil {
-					slog.Error("async note vector delete (replace-all) failed", "note_id", id, "error", err)
-				}
-			}
-		}(oldIDs)
-	}
 	return nil
 }

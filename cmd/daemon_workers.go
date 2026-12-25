@@ -55,18 +55,19 @@ func (g *geminiRequestGate) Allow(model string) error {
 	return err
 }
 
-// reconcileEmbedCap bounds how many backfill embeds one ReconcileVectors sweep performs, to protect API quota on a large dirty store — the sweep runs again on the next trigger (startup / note consolidation) and picks up where it left off.
-const reconcileEmbedCap = 200
+// vectorSweepEvery is how often saved text is embedded.
+const vectorSweepEvery = 30 * time.Minute
 
-// localReconcileEmbedCap is the same bound when the embedder is the local llama-server rather than a metered API. The cap exists to protect a quota; with a free embedder there is no quota to protect, and a small cap only means a backlog that never drains. Chunking made that backlog real — a store of 4,866 captures needs about 8,800 passage vectors. It still bounds one sweep, because a sweep holds the text of its candidates in memory.
-const localReconcileEmbedCap = 5000
-
-// reconcileCap picks the sweep's budget from whether embedding costs money.
-func reconcileCap(embedsFree bool) int {
-	if embedsFree {
-		return localReconcileEmbedCap
+// sweepVectors embeds what is new, then stops the embedding server unless a client is present.
+func sweepVectors(ctx context.Context, store *db.Store, engine *embed.Engine) {
+	stored, err := store.ReconcileVectors(ctx)
+	if err != nil {
+		slog.Error("vector reconciliation failed", "error", err)
 	}
-	return reconcileEmbedCap
+	if stored > 0 {
+		engine.StopIfIdle()
+		slog.Info("vector reconciliation complete", "stored", stored)
+	}
 }
 
 // embedderAdapter adapts an embed.Embedder's Embed (which takes embed.TaskType) to the plain-string task param db.Store.SetEmbedder expects.

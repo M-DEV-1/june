@@ -67,7 +67,7 @@ func (s *Store) UpsertThread(ctx context.Context, u memory.ThreadUpdate) (int64,
 }
 
 // UpdateThreadState overwrites an existing thread's state — the one-line summary of where that throughline stands — leaving its subject and kind alone. This is the repair path for a thread whose summary merged two unrelated things or recorded a wrong fact; the model can see that from a "[thread#N]" hit but had no way to act on it, since revise's note path only reaches the notes table.
-// The FTS5 mirror is kept in sync by the threads_au trigger. The stale vector is deleted and the corrected text re-embedded async/best-effort, same non-blocking pattern as UpdateNote — a vector-index error never fails the SQL update. The embed text is "subject — state", matching the threads_ai trigger so both halves of hybrid search see the same thread.
+// The FTS5 mirror is kept in sync by the threads_au trigger.
 // Input: the thread's id and the corrected state. Output: an error if no thread carries that id.
 func (s *Store) UpdateThreadState(ctx context.Context, id int64, state string) error {
 	tracer := obs.GetTracer(ctx, "june.db")
@@ -75,56 +75,19 @@ func (s *Store) UpdateThreadState(ctx context.Context, id int64, state string) e
 	defer span.End()
 	span.SetAttributes(attribute.Int64("db.thread_id", id))
 
-	var subject string
-	// A no-op UPDATE is not success: the model can hand us an id it invented, and reporting the fix as done throws the user's correction away. Reading the subject first both catches that and gives the re-embed its text.
-	if err := s.db.QueryRowContext(ctx, `SELECT subject FROM threads WHERE id = ?`, id).Scan(&subject); err != nil {
-		if err == sql.ErrNoRows {
-			return fmt.Errorf("no thread with id %d", id)
-		}
+	res, err := s.db.ExecContext(ctx,
+		`UPDATE threads SET state = ?, last_seen_at = CURRENT_TIMESTAMP WHERE id = ?`, state, id)
+	if err != nil {
 		span.RecordError(err)
 		return fmt.Errorf("update thread state: %w", err)
 	}
-	if _, err := s.db.ExecContext(ctx,
-		`UPDATE threads SET state = ?, last_seen_at = CURRENT_TIMESTAMP WHERE id = ?`, state, id); err != nil {
-		span.RecordError(err)
+	// A no-op UPDATE is not success: the model can hand us an id it invented.
+	if n, err := res.RowsAffected(); err != nil {
 		return fmt.Errorf("update thread state: %w", err)
+	} else if n == 0 {
+		return fmt.Errorf("no thread with id %d", id)
 	}
 
-	s.mu.RLock()
-	emb, vidx := s.embedder, s.vectorIndex
-	s.mu.RUnlock()
-	if vidx == nil {
-		return nil
-	}
-	text := subject
-	if strings.TrimSpace(state) != "" {
-		text = subject + " — " + state
-	}
-	go func(id int64, text string) {
-		vecCtx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
-		defer cancel()
-
-		vecID := fmt.Sprintf("thread:%d", id)
-		if err := vidx.Delete(vecCtx, vecID); err != nil {
-			slog.Error("async thread vector delete (pre-update) failed", "thread_id", id, "error", err)
-		}
-		if emb == nil {
-			return
-		}
-		vec, err := emb.Embed(vecCtx, "RETRIEVAL_DOCUMENT", text)
-		if err != nil {
-			slog.Error("async thread re-embed failed", "thread_id", id, "error", err)
-			return
-		}
-		meta := map[string]string{
-			"source":     "thread",
-			"kind":       string(memory.KindArc),
-			"created_at": nowStamp(),
-		}
-		if err := vidx.Add(vecCtx, vecID, text, vec, meta); err != nil {
-			slog.Error("async thread vector re-add failed", "thread_id", id, "error", err)
-		}
-	}(id, text)
 	return nil
 }
 

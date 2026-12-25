@@ -267,9 +267,6 @@ func startDaemonServices(ctx context.Context, listener net.Listener) (stop func(
 	}
 	compiler := memory.NewCompiler(compilerLLM, store)
 
-	// embedsFree says the embedder is the local llama-server rather than a metered API. Declared out here because it is set inside the block below and read by the reconciliation sweeps further down, which size their budget by it.
-	embedsFree := false
-
 	// The embedding engine is the local llama-server child process, and only that: there is no API-backed embedder any more. It stays nil when no local embedder is configured, which is what the shutdown path and the /embed IPC handler key off, and means no semantic half at all — HybridSearch already falls back to lexical-only when Store has no embedder/vector index set.
 	embedEngine := embed.NewEngine(appConfig.Embed)
 	if embedEngine == nil {
@@ -289,27 +286,12 @@ func startDaemonServices(ctx context.Context, listener net.Listener) (stop func(
 			slog.Warn("failed to init vector index, hybrid search degrades to lexical-only", "error", err)
 		} else {
 			store.SetEmbedder(&embedderAdapter{inner: embedEngine})
-			// The local engine costs CPU rather than API calls, which is what lets reconciliation backfill episodes of any age instead of only the last ten days.
-			store.SetEmbedsAreFree(true)
-			embedsFree = true
 			store.SetVectorSimilarityFloor(float32(appConfig.Embed.Floor()))
 			// The floor the act run reference block scores past screen questions against, on the same embedder's scale as the one above.
 			store.SetActRunSimilarityFloor(appConfig.Embed.ActRunFloor())
 			store.SetVectorIndex(index)
 
-			// Startup sweep: heals a store carried over from before targeted vector deletes existed (orphaned notes/summaries/thinned episodes) and backfills anything wired in later that never got a vector. Async — a sweep of a large dirty store can spend real time on embeds and must not delay the rest of startup.
-			// A sweep that used its whole budget is followed by another, so a store with no vectors yet is indexed in one start.
-			go func() {
-				for full := true; full; {
-					report, err := store.ReconcileVectors(ctx, localReconcileEmbedCap)
-					if err != nil {
-						slog.Error("startup vector reconciliation failed", "error", err)
-						return
-					}
-					slog.Info("startup vector reconciliation complete", "deleted", report.Deleted, "backfilled", report.Backfilled)
-					full = report.Backfilled >= localReconcileEmbedCap
-				}
-			}()
+			go everyAfter(ctx, 0, vectorSweepEvery, "vector-sweep", func() { sweepVectors(ctx, store, embedEngine) })
 		}
 	}
 
@@ -369,18 +351,14 @@ func startDaemonServices(ctx context.Context, listener net.Listener) (stop func(
 
 		// consolidate the notes table every 6 h: merge near-duplicates and drop transient task detail that leaked in as "facts."
 		noteCompactor := db.NewNoteCompactor(summarizer, store)
-		// Metered: Compact calls the model whenever there are at least twenty fact notes, which on a real store is always, so every restart bought one call and a full ReconcileVectors sweep behind it.
+		// Metered: Compact calls the model whenever there are at least twenty fact notes, which on a real store is always, so every restart bought one call.
 		go everyMetered(ctx, store, 6*time.Hour, "note-consolidation", func() {
 			if err := noteCompactor.Compact(ctx); err != nil {
 				slog.Error("note consolidation failed", "error", err)
 			} else {
 				slog.Info("note consolidation complete")
-				// ReplaceAllNotes (inside Compact) renumbers every note with no vector for the new rows — this sweep backfills them and cleans up anything else that's drifted.
-				if report, err := store.ReconcileVectors(ctx, reconcileCap(embedsFree)); err != nil {
-					slog.Error("post-consolidation vector reconciliation failed", "error", err)
-				} else {
-					slog.Info("post-consolidation vector reconciliation complete", "deleted", report.Deleted, "backfilled", report.Backfilled)
-				}
+				// The new facts have no vectors until a sweep.
+				sweepVectors(ctx, store, embedEngine)
 			}
 		})
 
