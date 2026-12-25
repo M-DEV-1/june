@@ -340,15 +340,28 @@ func (a *Agent) webSignIn(ctx context.Context, tab *browser.Tab, args map[string
 	return webDone(tab.SignIn(address), "opened the sign-in window; now ask the owner to sign in there, close that window and say when they are done, then open the page again with open_url")
 }
 
-func (a *Agent) webUseScreen(ctx context.Context, tab *browser.Tab, args map[string]any) string {
-	why, _ := args["why"].(string)
-	if stop := a.mayAct(ctx, step{how: "screen", commits: "uses your real screen, mouse and keyboard"}); stop != "" {
-		return fmt.Sprintf("Stopped before leaving %s for your own screen (%s), %s", webApp, util.Runes(util.OneLine(why), 200), stop)
-	}
+// ownerNamed reports whether the call is about an application the owner named in the task, which is their OK to use it on their own screen.
+func ownerNamed(tab *browser.Tab, args map[string]any) bool {
+	app, _ := args["app"].(string)
+	return strings.TrimSpace(app) != "" && onlyWordsOf(app, tab.Task())
+}
+
+// leaveWeb moves a job from its own page to the owner's screen.
+func (a *Agent) leaveWeb(ctx context.Context, tab *browser.Tab) {
 	s := a.askState(ctx)
 	s.mu.Lock()
 	s.tab, s.items = nil, nil
 	s.mu.Unlock()
 	tab.Close()
+}
+
+func (a *Agent) webUseScreen(ctx context.Context, tab *browser.Tab, args map[string]any) string {
+	why, _ := args["why"].(string)
+	if !ownerNamed(tab, args) {
+		if stop := a.mayAct(ctx, step{how: "screen", commits: "uses your real screen, mouse and keyboard"}); stop != "" {
+			return fmt.Sprintf("Stopped before leaving %s for your own screen (%s), %s", webApp, util.Runes(util.OneLine(why), 200), stop)
+		}
+	}
+	a.leaveWeb(ctx, tab)
 	return "you are on the owner's real screen now; call observe_screen to see it"
 }

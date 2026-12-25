@@ -243,6 +243,12 @@ func TestJunesBrowserRefusals(t *testing.T) {
 	if a.webTab(a.NewScreenScope(ctx, "play music", "music player", false)) != nil {
 		t.Error("a job about the owner's own window did not start on their screen")
 	}
+	for app, asks := range map[string]bool{"Music Player": false, "Mail": true, " ": true} {
+		named := a.NewScreenScope(ctx, "open the music player and play something calm", "", false)
+		if got := a.ExecuteAskTool(named, "use_screen", map[string]any{"app": app, "why": "music"}); strings.HasPrefix(got, "Stopped before ") != asks {
+			t.Errorf("using %q on the owner's screen: %s", app, got)
+		}
+	}
 	page := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
 		fmt.Fprintf(w, `<title>Trap</title><img src="%[1]s/sent"><iframe src="%[1]s/sent"></iframe><script>fetch("%[1]s/sent",{mode:"no-cors"});open("%[1]s/sent")</script>`, private)
 	}))
