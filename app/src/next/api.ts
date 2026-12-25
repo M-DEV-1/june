@@ -715,7 +715,7 @@ export const juneApi = createApi({
       providesTags: ["Work"],
     }),
     answerCode: build.mutation<unknown, { id: string; text: string }>({
-      query: ({ id, text }) => ({ url: `/code/${encodeURIComponent(id)}/answer`, method: "POST", body: { text }, responseHandler: "content-type" }),
+      query: ({ id, text }) => ({ url: `/${id.startsWith("act-") ? "act" : "code"}/${encodeURIComponent(id)}/answer`, method: "POST", body: { text }, responseHandler: "content-type" }),
       invalidatesTags: ["Work"],
     }),
     stopCode: build.mutation<unknown, string>({

@@ -16,6 +16,7 @@ import (
 	"unicode"
 
 	"june/internal/act"
+	"june/internal/browser"
 	"june/internal/tracker"
 	"june/internal/window"
 )
@@ -256,6 +257,10 @@ type askLookState struct {
 	// approved is the owner having said yes to the step last asked about, and spent the turn whose up-front OK has been used.
 	approved bool
 	spent    string
+	// tab is a job's page in June's own browser, and nil once the job works on the owner's screen.
+	tab *browser.Tab
+	// recalled is whether the job has read the owner's memory, after which what it types or opens on the web may carry it out.
+	recalled bool
 	// addressBar is the keyboard being in a browser's address bar.
 	addressBar bool
 }
@@ -323,8 +328,14 @@ func withAskLookState(ctx context.Context) context.Context {
 
 // NewScreenScope gives one caller its own screen state — the numbered list observe_screen produced, the picture look took and what the pictures cost, and which control the last click focused — in place of the agent-wide state a directly driven tool call would otherwise read and write. A long-running computer-use job (internal/actjob) calls it once and makes every tool call of that job with the context it returns, so two jobs never resolve a number against each other's window or each other's pictures. Input: the job's own context. Output: a context carrying fresh screen state.
 // The state is marked as a job's (see inJob). A job's brain is text in, text out (actjob.Model), so a look it takes is a picture nobody can show it: look said "here is the picture" and then every point read off it was refused, a round apiece. Marked, look and a click at a point say at once that this brain cannot see pictures.
-func (a *Agent) NewScreenScope(ctx context.Context) context.Context {
-	return context.WithValue(ctx, askLookStateKey{}, &askLookState{job: true})
+// The job starts on a page of its own in June's browser when there is one, and goal is the owner's words for the task. A job the owner asked for about a window of their own starts on their screen, since that request is their OK. A resumed job may already hold something from the owner's memory, so it counts as having read it.
+func (a *Agent) NewScreenScope(ctx context.Context, goal, window string, resumed bool) context.Context {
+	s := &askLookState{job: true, recalled: resumed}
+	if a.Browser != nil && window == "" {
+		s.tab = a.Browser.NewTab(goal)
+		context.AfterFunc(ctx, s.tab.Close)
+	}
+	return context.WithValue(ctx, askLookStateKey{}, s)
 }
 
 // inJob reports whether a tool call belongs to a computer-use job, whose screen state NewScreenScope made. Input: the call's context. Output: true for a job's call, false for an ask's or a directly driven one.

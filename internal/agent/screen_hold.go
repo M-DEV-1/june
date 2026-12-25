@@ -27,7 +27,7 @@ type screenHold struct {
 
 // screenBusy reports whether another task has the screen, for a screen action about to run: one whose context has not ended and which acted within screenIdleRelease. Input: the call's context and the tool's name. Output: "" when the call may go ahead, or the refusal to hand the model, naming the task that has the screen.
 func (a *Agent) screenBusy(ctx context.Context, name string) string {
-	if !screenActions[name] {
+	if !screenActions[name] || a.webTab(ctx) != nil {
 		return ""
 	}
 	h := &a.screen
@@ -45,7 +45,7 @@ func (a *Agent) screenBusy(ctx context.Context, name string) string {
 
 // holdScreen gives the screen to the task whose screen action just went through; an action refused or stopped at the stop line claims nothing. Input: the call's context and the tool's name. Output: none.
 func (a *Agent) holdScreen(ctx context.Context, name string) {
-	if !screenActions[name] {
+	if !screenActions[name] || a.webTab(ctx) != nil {
 		return
 	}
 	h := &a.screen

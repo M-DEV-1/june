@@ -35,8 +35,8 @@ type Item struct {
 // A hundred, measured on 2026-09-05 from the element numbers the model actually acted on across every run in the user's store: 49 clicks, rings and scrolls, the highest of them item 84 and the 95th percentile item 56. That leaves the cap about a fifth above the highest number ever needed, and takes roughly 650 tokens off every look at the pages long enough to hit it. What a lower cap gives up first is read-only text, not controls — see the drop order below — so the items being lost are the ones a model could only read, never press.
 const MaxItems = 100
 
-// labelRunes is the longest label a line carries.
-const labelRunes = 60
+// LabelRunes is the longest label a line carries.
+const LabelRunes = 60
 
 // valueRunes is the most of an item's contents a line carries after its label: the 500 characters of a value the Windows walk reads, so a short note is listed whole, at about a hundred and twenty tokens on the one line that has them.
 const valueRunes = 500
@@ -120,8 +120,8 @@ func Format(items []Item) string {
 	lines := make([]string, len(items))
 	for i, it := range items {
 		label := []rune(it.Label)
-		if len(label) > labelRunes {
-			label = append(label[:labelRunes-1], '…')
+		if len(label) > LabelRunes {
+			label = append(label[:LabelRunes-1], '…')
 		}
 		lines[i] = fmt.Sprintf("[%d] %s %q", it.N, it.Role, string(label))
 		// Quoted, so the contents' own line breaks print as "\n" and the item stays on its one line.

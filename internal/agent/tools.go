@@ -220,6 +220,9 @@ func (a *Agent) executeTool(ctx context.Context, name string, args map[string]an
 	if outcome == OutcomeOK {
 		a.holdScreen(ctx, name)
 	}
+	if brainRequiredTools[name] {
+		a.noteRecall(ctx)
+	}
 	if rec := recorderFrom(ctx); rec != nil {
 		rec(ToolRecord{
 			Name:     name,
@@ -246,6 +249,11 @@ func (a *Agent) runTool(ctx context.Context, name string, args map[string]any) s
 	commits, _ := args["commits"].(string)
 	if actingTools[name] && strings.TrimSpace(commits) == "" {
 		return toolError(`nothing was done: call ` + name + ` again with commits set. ` + commitsDescription)
+	}
+	if tab := a.webTab(ctx); tab != nil {
+		if result, handled := a.runWeb(ctx, tab, name, args); handled {
+			return result
+		}
 	}
 	switch name {
 	case "read_file":
@@ -788,18 +796,18 @@ func (a *Agent) runTool(ctx context.Context, name string, args map[string]any) s
 		return result
 
 	case "do":
-		goal, _ := args["goal"].(string)
-		goal = strings.TrimSpace(goal)
-		if goal == "" {
+		arg := func(name string) string { s, _ := args[name].(string); return strings.TrimSpace(s) }
+		job := JobRequest{Goal: arg("goal"), Window: arg("window"), ID: arg("id"), Answer: arg("answer")}
+		if job.Goal == "" && (job.ID == "" || job.Answer == "") {
 			return toolError("do needs the whole job in one goal, in the user's own words")
 		}
 		if a.RunJob == nil {
 			return toolError("this session cannot start a job, so work the screen a step at a time instead")
 		}
-		slog.Info("do: handing a chain of work to the job runner", "goal", goal)
-		said, err := a.RunJob(ctx, goal)
+		slog.Info("do: handing a chain of work to the job runner", "goal", job.Goal, "answers", job.ID)
+		said, err := a.RunJob(ctx, job)
 		if err != nil {
-			slog.Warn("do: the job runner would not take it", "goal", goal, "error", err)
+			slog.Warn("do: the job runner would not take it", "goal", job.Goal, "error", err)
 			return toolError(fmt.Sprintf("that job did not start: %v", err))
 		}
 		return said

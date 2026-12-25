@@ -4,6 +4,7 @@ import (
 	"context"
 	"june/internal/act"
 	"june/internal/audio"
+	"june/internal/browser"
 	"june/internal/codejob"
 	"june/internal/db"
 	"june/internal/memory"
@@ -103,6 +104,9 @@ type ToolActivity struct {
 	Err           bool
 }
 
+// JobRequest is what the owner asked of the job runner: a new job for Goal, about Window when it is something on their own screen, or Answer for the question job ID is waiting on.
+type JobRequest struct{ Goal, Window, ID, Answer string }
+
 type Agent struct {
 	// asked is the step the owner was last asked to OK, guarded by askedMu.
 	askedMu sync.Mutex
@@ -116,6 +120,8 @@ type Agent struct {
 	gate RequestGate
 	// bufferProvider is the source of the handshake's "[working]" current-activity context — nil means skip that part of the handshake entirely. NewAgent seeds it from a non-nil compiler; a caller without one wires its own via SetBufferProvider.
 	bufferProvider func() []tracker.Activity
+	// Browser is June's own browser, where jobs work by default; nil means jobs work on the owner's screen.
+	Browser *browser.Browser
 	// observe reads the window in front for the observe_screen tool: tracker.Observe in production, a fake in tests.
 	observe func(ctx context.Context) (app, title string, nodes []act.Node, err error)
 	// Point draws a ring around a rectangle on the screen with a label beside it, for the point_at tool. The daemon sets it to the overlay hub; nil means this session cannot draw, and point_at says so. It answers an error when the drawing reached no window, which point_at hands back rather than claiming it ringed anything.
@@ -129,7 +135,7 @@ type Agent struct {
 	Marks func(items []act.Item) error
 	// RunJob hands a whole chain of work to the daemon's job runner and returns when the job has ended, for the do tool. The daemon sets it to the runner (see internal/actjob); nil means this session cannot start a job, and do says so rather than promising one.
 	// A func rather than the runner itself because the runner's own executor is an Agent, so a package-level dependency here would be a cycle. The waiting and the wording of the outcome belong to whoever wires it, which is why this returns the sentence the model reads rather than a job.
-	RunJob func(ctx context.Context, goal string) (string, error)
+	RunJob func(ctx context.Context, job JobRequest) (string, error)
 	// CodeJobs runs the code_job tool's jobs; nil means this session cannot run them.
 	CodeJobs *codejob.Runner
 	// Draw draws an arrow, line, path, box or circle on the screen with a label beside it, for the draw tool. Points carries the path for arrow/line/path; x, y, w, h carry the rectangle to draw around or inscribe within for box/circle, and are ignored otherwise. The daemon sets it to the overlay hub's Draw method; nil means this session cannot draw, and draw says so. Returns an error naming what was wrong when shape is none of the five.
