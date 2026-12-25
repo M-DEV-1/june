@@ -319,6 +319,27 @@ export type ActJob = {
   elapsed_ms: number;
 };
 
+/** Where a piece of work stands on the Work page. Mirrors work.State. */
+export type WorkState = "needs_you" | "in_progress" | "done" | "not_started";
+
+/** One row of GET /work. Mirrors work.Item; id is "session:<uuid>", "job:<id>", "task:<n>" or "owed:<n>", question is set only while it needs the owner, and link is the pull request where there is one. */
+export type WorkItem = {
+  id: string;
+  state: WorkState;
+  title: string;
+  question?: string;
+  running?: boolean;
+  source: "claude" | "job" | "task" | "meeting";
+  link?: string;
+  dir?: string;
+  branch?: string;
+  pr?: string;
+  last_at: string;
+};
+
+/** A code job's record from GET /code/{id}, as far as the window reads it; last is its latest step. Mirrors codejob.CodeJob. */
+export type CodeJob = { id: string; goal: string; state: string; question?: string; say?: string; err?: string; last?: string };
+
 /** GET /setup: whether first-run setup is finished, and what its screens say. Mirrors ipc.SetupView. brain_ready is true once anything can answer (a key or a signed-in login); restart_pending says a change is waiting on a restart; hotkey is spelled the way a person reads it ("Ctrl+Alt+Space"). */
 export type SetupView = {
   done: boolean;
@@ -422,7 +443,7 @@ export function errorMessage(e: unknown): string {
 export const juneApi = createApi({
   reducerPath: "june",
   baseQuery: baseQueryWithFreshToken,
-  tagTypes: ["Conversation", "Task", "Day", "Meeting", "Settings", "Brain", "Usage", "Tracker", "Routine", "Job", "Voice", "Setup", "Component", "Update"],
+  tagTypes: ["Conversation", "Task", "Day", "Meeting", "Settings", "Brain", "Usage", "Tracker", "Routine", "Job", "Voice", "Setup", "Component", "Update", "Work"],
   endpoints: (build) => ({
     /** The 50 most recently touched conversations, newest first. The list is tagged with an id of its own so it can be read again without every open conversation being read again with it: an invalidation naming the type alone still matches this, which is what every mutation below relies on. */
     conversations: build.query<ConversationSummary[], void>({
@@ -672,6 +693,33 @@ export const juneApi = createApi({
     openUrl: build.mutation<void, string>({
       query: (href) => ({ url: "/open", method: "POST", body: { url: href } }),
     }),
+    /** The work list, the last seven days of it. */
+    work: build.query<WorkItem[], void>({
+      query: () => "/work?days=7",
+      transformResponse: (r: { items?: WorkItem[] }) => r.items ?? [],
+      providesTags: ["Work"],
+    }),
+    /** Marks a row done or hidden; an empty mark takes the mark back. */
+    markWork: build.mutation<unknown, { id: string; mark: "done" | "hidden" | "" }>({
+      query: ({ id, mark }) => ({ url: `/work/${encodeURIComponent(id)}/mark`, method: "POST", body: { mark }, responseHandler: "content-type" }),
+      invalidatesTags: ["Work"],
+    }),
+    startCode: build.mutation<{ id: string }, { goal: string; dir: string; cli: string }>({
+      query: (body) => ({ url: "/code", method: "POST", body }),
+      invalidatesTags: ["Work"],
+    }),
+    codeJob: build.query<CodeJob, string>({
+      query: (id) => `/code/${encodeURIComponent(id)}`,
+      providesTags: ["Work"],
+    }),
+    answerCode: build.mutation<unknown, { id: string; text: string }>({
+      query: ({ id, text }) => ({ url: `/code/${encodeURIComponent(id)}/answer`, method: "POST", body: { text }, responseHandler: "content-type" }),
+      invalidatesTags: ["Work"],
+    }),
+    stopCode: build.mutation<unknown, string>({
+      query: (id) => ({ url: `/code/${encodeURIComponent(id)}/stop`, method: "POST", responseHandler: "content-type" }),
+      invalidatesTags: ["Work"],
+    }),
     /** Whether first-run setup is finished, which is what decides whether the window opens on its setup screens or on Chats. */
     setup: build.query<SetupView, void>({
       query: () => "/setup",
@@ -779,6 +827,12 @@ export const juneApi = createApi({
 });
 
 export const {
+  useWorkQuery,
+  useMarkWorkMutation,
+  useStartCodeMutation,
+  useCodeJobQuery,
+  useAnswerCodeMutation,
+  useStopCodeMutation,
   useConversationsQuery,
   useConversationQuery,
   useCreateConversationMutation,

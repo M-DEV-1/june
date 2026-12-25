@@ -16,8 +16,8 @@ function reducedMotion(): boolean {
   );
 }
 
-/** One row of braille dots saying June is working, redrawn ten times a second, or held on a single frame for a reader who asked for less motion. Input: the row's width in cells, 24 by default. Output: the row as one span, labelled for a screen reader as an image so its characters are not read out one by one. */
-export function WorkingGrid({ width = 24 }: { width?: number }) {
+/** One row of braille dots saying June is working, redrawn ten times a second, or held on a single frame for a reader who asked for less motion. Input: the row's width in cells, 24 by default, and what a screen reader is told. Output: the row as one span, labelled for a screen reader as an image so its characters are not read out one by one. */
+export function WorkingGrid({ width = 24, label = "June is working" }: { width?: number; label?: string }) {
   const still = reducedMotion();
   const [t, setT] = useState(() => (still ? 0 : Date.now()));
   useEffect(() => {
@@ -27,7 +27,7 @@ export function WorkingGrid({ width = 24 }: { width?: number }) {
   }, [still]);
   return (
     <span
-      aria-label="June is working"
+      aria-label={label}
       role="img"
       className="font-mono text-meta text-muted-foreground select-none"
     >

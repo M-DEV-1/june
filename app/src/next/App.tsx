@@ -2,7 +2,7 @@
 
 import { useCallback, useEffect, useState } from "react";
 import { useStore } from "react-redux";
-import { Calendar, ListTodo, MessageSquare, Repeat, Settings as SettingsIcon, Video } from "lucide-react";
+import { Calendar, ListTodo, Inbox, MessageSquare, Repeat, Settings as SettingsIcon, Video } from "lucide-react";
 
 import { Button } from "@/components/ui/button";
 import { Command, CommandDialog, CommandEmpty, CommandGroup, CommandInput, CommandItem, CommandList } from "@/components/ui/command";
@@ -35,6 +35,7 @@ import {
 import { activeDays, chatsShown, daysShown, meetingsShown, shortWhen, step, tasksShown } from "./format";
 import { useOpenAtOnShow } from "./openAt";
 import { ChatsScreen } from "./chats";
+import { WorkScreen } from "./work";
 import { TasksScreen } from "./tasks";
 import { DaysScreen } from "./days";
 import { MeetingsScreen } from "./meetings";
@@ -52,6 +53,7 @@ const SETUP_RETRY_MS = 2000;
 
 // What the palette offers besides the chats: the five screens, so Ctrl+K reaches a page and not only a conversation. Module scope so it is not rebuilt on every render — it closes over nothing.
 const PAGES: { place: Place; label: string; icon: typeof ListTodo }[] = [
+  { place: "work", label: "Work", icon: Inbox },
   { place: "chats", label: "Chats", icon: MessageSquare },
   { place: "tasks", label: "Tasks", icon: ListTodo },
   { place: "meetings", label: "Meetings", icon: Video },
@@ -64,6 +66,8 @@ const PAGES: { place: Place; label: string; icon: typeof ListTodo }[] = [
 function Screen() {
   const place = useAppSelector((s) => s.ui.place);
   switch (place) {
+    case "work":
+      return <WorkScreen />;
     case "tasks":
       return <TasksScreen />;
     case "days":
@@ -125,7 +129,7 @@ export default function App() {
   useEffect(() => {
     const onShown = () => {
       if (document.visibilityState !== "visible") return;
-      void refreshToken().then(() => dispatch(juneApi.util.invalidateTags(["Conversation", "Task", "Day", "Meeting", "Settings", "Brain", "Usage", "Tracker", "Setup", "Component", "Update"])));
+      void refreshToken().then(() => dispatch(juneApi.util.invalidateTags(["Conversation", "Task", "Day", "Meeting", "Settings", "Brain", "Usage", "Tracker", "Setup", "Component", "Update", "Work"])));
     };
     document.addEventListener("visibilitychange", onShown);
     window.addEventListener("focus", onShown);
