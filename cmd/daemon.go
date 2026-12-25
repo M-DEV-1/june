@@ -708,6 +708,9 @@ func startDaemonServices(ctx context.Context, listener net.Listener) (stop func(
 	askAgent.Point = func(x, y, w, h int, label string) error {
 		return ipcServer.Ring(ipcServer.DrawingAsk(), x, y, w, h, label)
 	}
+	askAgent.Hold = func(x, y, w, h int, label string) error {
+		return ipcServer.Hold(ipcServer.DrawingAsk(), x, y, w, h, label)
+	}
 	askAgent.Draw = ipcServer.Draw
 	// A press through the real pointer is shown first as the overlay's pointer flying to the same point, under the same ask id as a ring would be.
 	askAgent.Tap = func(x, y int, label string) error {

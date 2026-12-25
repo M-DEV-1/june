@@ -1105,7 +1105,7 @@ func nudgeGap(n int) time.Duration {
 func (a *Agent) runToolWithNudge(ctx context.Context, session liveSession, fc *genai.FunctionCall, scheduling genai.FunctionResponseScheduling) string {
 	// The tool gets a road for a picture here, where the session is in hand: look pushes its capture down it rather than trying to return it, which a function response cannot carry.
 	ctx = WithPictureSender(ctx, a.sessionPictureSender(session))
-	if scheduling != genai.FunctionResponseSchedulingInterrupt {
+	if scheduling != genai.FunctionResponseSchedulingInterrupt || waitingCall(fc.Name, fc.Args) {
 		return a.executeTool(ctx, fc.Name, fc.Args)
 	}
 

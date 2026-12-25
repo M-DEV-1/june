@@ -97,6 +97,7 @@ func toolDefinitions() []*genai.Tool {
 					Properties: map[string]*genai.Schema{
 						"n":     {Type: genai.TypeNumber, Description: "Element number"},
 						"label": {Type: genai.TypeString, Description: "Two or three words beside the ring"},
+						"wait":  {Type: genai.TypeBoolean, Description: "In a walkthrough: they press it, and this returns once they act"},
 					},
 					Required: []string{"n"},
 				},

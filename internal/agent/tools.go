@@ -210,6 +210,10 @@ var brainRequiredTools = map[string]bool{
 // Every path that runs a tool comes through here — the ask loop, the sub-task loop, the computer-use job and the live voice session — which is why the record is written at this one point rather than at each of them. Before this the live session recorded nothing at all, so the tools it used most were invisible to anything reading the store.
 func (a *Agent) executeTool(ctx context.Context, name string, args map[string]any) string {
 	start := time.Now()
+	// Any other tool call means the owner or the model has moved on from a walk's wait.
+	if !inJob(ctx) {
+		a.stopWalk()
+	}
 	var result string
 	if busy := a.screenBusy(ctx, name); busy != "" {
 		result = toolError(busy)
@@ -357,6 +361,9 @@ func (a *Agent) runTool(ctx context.Context, name string, args map[string]any) s
 		note := ""
 		if hadRemembered {
 			note = targetMismatchNote(questionFrom(ctx), &remembered, it.Label)
+		}
+		if waitingCall(name, args) && a.Hold != nil && !inJob(ctx) {
+			return a.awaitPress(ctx, it, label) + note
 		}
 		return fmt.Sprintf("ringed [%d] %s %q", it.N, it.Role, it.Label) + note
 
