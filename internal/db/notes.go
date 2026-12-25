@@ -293,7 +293,7 @@ func (s *Store) ExistingNotes(ctx context.Context) ([]memory.NoteRef, error) {
 
 // ReplaceAllNotes atomically swaps every note of kind "fact" for a curated set, used by periodic note consolidation. The new notes are written as kind "fact" too; FTS5 mirror stays in sync via the per-row notes_ad / notes_ai triggers.
 // Notes of any other kind are left exactly as they are, rows and vectors both: meeting minutes live in this table under kind "meeting" and are the only record of what was said in a call, so consolidation must not be able to reach them.
-// Input: the facts the model was shown and the merged set it returned, whose From numbers index into shown. A merged fact keeps the oldest created_at and newest updated_at of its sources, so its date still says when it was last confirmed.
+// Input: the facts the model was shown and the merged set it returned, whose From numbers index into shown. A merged fact keeps the oldest created_at and newest updated_at of its sources, so its date still says when it was last confirmed. A shown fact that was edited or deleted since is left as it is, and so is every fact merged with it.
 func (s *Store) ReplaceAllNotes(ctx context.Context, shown []NoteRef, merged []memory.MergedNote) error {
 	tracer := obs.GetTracer(ctx, "june.db")
 	ctx, span := tracer.Start(ctx, "DB.ReplaceAllNotes")
@@ -310,18 +310,36 @@ func (s *Store) ReplaceAllNotes(ctx context.Context, shown []NoteRef, merged []m
 	}
 	defer tx.Rollback() //nolint:errcheck — no-op after a successful Commit
 
-	written := map[int64]bool{}
+	// changed holds the shown facts whose row no longer reads as the model saw it, and keep the rows consolidation must not remove.
+	changed, keep := map[int]bool{}, map[int64]bool{}
+	for i, n := range shown {
+		var same bool
+		if err := tx.QueryRowContext(ctx, `SELECT EXISTS (SELECT 1 FROM notes WHERE id = ? AND content = ?)`, n.ID, n.Content).Scan(&same); err != nil {
+			return fmt.Errorf("replace notes: compare: %w", err)
+		}
+		if !same {
+			changed[i+1], keep[n.ID] = true, true
+		}
+	}
 	for _, m := range merged {
 		ids := make([]any, len(m.From))
+		stale := false
 		for i, n := range m.From {
 			if n < 1 || n > len(shown) {
 				return fmt.Errorf("replace notes: %q names source %d of %d", m.Text, n, len(shown))
 			}
 			ids[i] = shown[n-1].ID
+			stale = stale || changed[n]
 		}
 		text := strings.TrimSpace(m.Text)
 		if text == "" || len(ids) == 0 {
 			return fmt.Errorf("replace notes: merged fact without text or sources")
+		}
+		if stale {
+			for _, id := range ids {
+				keep[id.(int64)] = true
+			}
+			continue
 		}
 		var id int64
 		query := `INSERT INTO notes (content, kind, created_at, updated_at) SELECT ?, 'fact', MIN(created_at), MAX(updated_at) FROM notes WHERE id IN (?` + strings.Repeat(",?", len(ids)-1) + `) HAVING COUNT(*) > 0 ON CONFLICT(content, kind) DO UPDATE SET updated_at = MAX(updated_at, excluded.updated_at) RETURNING id`
@@ -329,12 +347,12 @@ func (s *Store) ReplaceAllNotes(ctx context.Context, shown []NoteRef, merged []m
 			span.RecordError(err)
 			return fmt.Errorf("replace notes: insert: %w", err)
 		}
-		written[id] = true
+		keep[id] = true
 	}
 
 	// The facts being replaced are the source of the merged ones; keep them where a wrong merge can be traced and undone.
 	for _, n := range shown {
-		if written[n.ID] {
+		if keep[n.ID] {
 			continue
 		}
 		if _, err := tx.ExecContext(ctx, `INSERT INTO notes_archive (note_id, content, kind, created_at, updated_at) SELECT id, content, kind, created_at, updated_at FROM notes WHERE id = ?`, n.ID); err != nil {

@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"june/internal/memory"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -75,6 +76,44 @@ func TestReplaceAllNotes_KeepsWhenFactsWereConfirmed(t *testing.T) {
 		t.Fatal(err)
 	} else if hits, _ := store.SearchMemory(ctx, "Orla paints"); hits[0].RefID != id || time.Since(hits[0].CreatedAt) > time.Hour {
 		t.Errorf("restating a fact must confirm it, got %v", hits[0].CreatedAt)
+	}
+}
+
+// A fact saved, edited or deleted while the model was thinking stays as the user left it, and no merged fact built on it is written.
+func TestReplaceAllNotes_LeavesWhatChangedSinceTheModelLooked(t *testing.T) {
+	ctx := context.Background()
+	store := newFileStore(t)
+	seedFacts(t, store, 4)
+	shown, err := store.ExistingNotes(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := store.UpdateNote(ctx, shown[0].ID, "Orla moved to Porto"); err != nil {
+		t.Fatal(err)
+	}
+	if err := store.DeleteNote(ctx, shown[1].ID); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := store.LogNote(ctx, "Tavi plays chess", "fact"); err != nil {
+		t.Fatal(err)
+	}
+	merged := []memory.MergedNote{{Text: "stale edit", From: []int{1, 3}}, {Text: "stale delete", From: []int{2}}, {Text: "good merge", From: []int{4}}}
+	if err := store.ReplaceAllNotes(ctx, shown, merged); err != nil {
+		t.Fatal(err)
+	}
+	notes, err := store.ExistingNotes(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var got []string
+	for _, n := range notes {
+		got = append(got, n.Content)
+	}
+	slices.Sort(got)
+	want := []string{"Orla moved to Porto", "Tavi plays chess", "good merge", shown[2].Content}
+	slices.Sort(want)
+	if !slices.Equal(got, want) {
+		t.Errorf("facts = %q, want %q", got, want)
 	}
 }
 
