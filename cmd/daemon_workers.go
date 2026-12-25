@@ -357,6 +357,13 @@ func within(name string, bound time.Duration, step func()) {
 	}
 }
 
+// redact drops the secret-naming lines from each string before it is sent to a cloud brain.
+func redact(lines []string) {
+	for i, line := range lines {
+		lines[i] = agent.RedactBlock(line)
+	}
+}
+
 // fallThrough answers from primary, and from fallback when primary fails for any reason. It is for a job the user started and is watching: unlike the unattended duties, which hand over only on a spent allowance, a job that cannot get a plan out of its brain is a job that has visibly died, and on 2026-09-08 three died in a row because the Codex chain was spent while Claude sat idle. Input: the two brains. Output: one brain.
 // A primary asked under a deadline gets half of what is left of it, and the fallback gets the rest,, so a primary that runs out its time cannot leave the fallback an expired context.
 // A caller that has stopped is not handed on: the fallback would be started only to be killed, and its failure would be what the stopped job reported. When both fail the error names both, since the first is usually the one that explains the job — a failed job said only "claude -p failed (success)" while the reason sat in a warn line (2026-10-03).

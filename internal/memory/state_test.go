@@ -59,3 +59,21 @@ func TestQuotaOrOverload(t *testing.T) {
 		})
 	}
 }
+
+func TestStateGateWaitsForARead(t *testing.T) {
+	start := time.Now()
+	read := start.Add(-time.Minute)
+	g := memory.StateGate{LastRead: func() time.Time { return read }}
+	g.Derived(start, "a", 0)
+	later := start.Add(memory.StateInterval)
+	if g.ShouldDerive(later, "b", 0) {
+		t.Fatal("derived again before the last state was read")
+	}
+	read = start.Add(time.Minute)
+	if !g.ShouldDerive(later, "b", 0) {
+		t.Fatal("did not derive after a read and a change")
+	}
+	if g.ShouldDerive(later, "a", 0) {
+		t.Fatal("derived with nothing changed")
+	}
+}

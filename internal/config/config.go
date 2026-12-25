@@ -723,5 +723,19 @@ func (cfg *JuneConfig) SetVoice(name string) error {
 // UpdateCheckEnabled reports whether the daily release check runs: on unless the config turned it off.
 func (c JuneConfig) UpdateCheckEnabled() bool { return c.UpdateCheck == nil || *c.UpdateCheck }
 
+// Subscription reports whether this brain answers through a command-line or ChatGPT login rather than the Gemini API or a local server.
+func (b BrainConfig) Subscription() bool {
+	switch b.Provider {
+	case BrainClaudeCLI, BrainAgyCLI, BrainGrokCLI, BrainCodex:
+		return true
+	}
+	return false
+}
+
+// UsesLocalText reports whether the daemon runs the local text model: always without a Gemini key, since the memory duties then have nothing else, and otherwise only when no subscription brain is configured.
+func (c JuneConfig) UsesLocalText(apiKey string) bool {
+	return apiKey == "" || !c.Brain.Subscription()
+}
+
 // FallbackAllowed reports whether a background duty may go to another signed-in brain when its own fails: allowed unless the config turned it off.
 func (b BrainConfig) FallbackAllowed() bool { return b.AllowFallback == nil || *b.AllowFallback }

@@ -133,3 +133,15 @@ func TestLoadConfig_AConfigsBlocklistLeavesTheDefaultAlone(t *testing.T) {
 		t.Errorf("DefaultBlocklist[0] = %q after loading a config with blocklist %v, want %q", DefaultBlocklist[0], cfg.Tracker.Blocklist, first)
 	}
 }
+
+func TestUsesLocalText(t *testing.T) {
+	for _, provider := range []string{"", BrainGeminiAPI, BrainOllama, BrainClaudeCLI, BrainAgyCLI, BrainGrokCLI, BrainCodex} {
+		c := JuneConfig{Brain: BrainConfig{Provider: provider}}
+		if !c.UsesLocalText("") {
+			t.Errorf("%q with no Gemini key must keep the local model", provider)
+		}
+		if got := c.UsesLocalText("key"); got == c.Brain.Subscription() {
+			t.Errorf("%q with a key: UsesLocalText = %v", provider, got)
+		}
+	}
+}
