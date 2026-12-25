@@ -292,7 +292,7 @@ func codexLoginCheck(ctx context.Context, client *http.Client, url, authPath str
 	}
 	req.Header.Set("Authorization", "Bearer "+tok.Tokens.AccessToken)
 	req.Header.Set("ChatGPT-Account-Id", tok.Tokens.accountID())
-	req.Header.Set("User-Agent", fmt.Sprintf("%s/%s (%s; %s)", codexOriginator, codexClientVersion, runtime.GOOS, runtime.GOARCH))
+	req.Header.Set("User-Agent", fmt.Sprintf("%s/%s (%s; %s)", codexOriginator, codexDefaultVersion, runtime.GOOS, runtime.GOARCH))
 	req.Header.Set("Accept", "application/json")
 	resp, err := client.Do(req)
 	if err != nil {

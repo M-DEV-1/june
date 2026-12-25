@@ -2,6 +2,7 @@ package agent
 
 import (
 	"bytes"
+	"cmp"
 	"context"
 	"encoding/base64"
 	"encoding/json"
@@ -11,6 +12,8 @@ import (
 	"net"
 	"net/http"
 	"os"
+	"path/filepath"
+	"regexp"
 	"runtime"
 	"strconv"
 	"strings"
@@ -29,10 +32,10 @@ const (
 	codexResponsesURL = "https://chatgpt.com/backend-api/codex/responses"
 	codexTokenURL     = "https://auth.openai.com/oauth/token"
 	codexClientID     = "app_EMoamEEZ73f0CkXaXp7hrann"
-	codexDefaultModel = "gpt-5.5"
+	codexDefaultModel = "gpt-5.6-luna"
 	codexOriginator   = "codex_cli_rs"
-	// codexClientVersion is the Codex CLI version June claims, because the backend gates which models an account may use on the codex_cli_rs/<version> user agent.
-	codexClientVersion = "0.144.0"
+	// codexDefaultVersion is the Codex version June reports when Codex has not recorded its own; the backend offers an account only the models that version knows.
+	codexDefaultVersion = "0.166.0"
 	// codexAskTimeout bounds one whole ask, every tool round included, and is generous because a reasoning model can spend a minute on a single round.
 	codexAskTimeout = 12 * time.Minute
 	// codexRefreshWindow is how close to its expiry an access token may come before the next call refreshes it instead of waiting for a 401.
@@ -48,6 +51,7 @@ type codexClient struct {
 	TokenURL     string
 	AuthPath     string
 	Model        string
+	Version      string
 	HTTP         *http.Client
 	// InstallID identifies this installation to the backend, the way the Codex CLI sends its own installation id.
 	InstallID string
@@ -63,13 +67,11 @@ var (
 	defaultCodex     *codexClient
 )
 
-// defaultCodexClient returns the process-wide client for the real backend, using JUNE_CODEX_MODEL when set and gpt-5.5 otherwise.
+// defaultCodexClient returns the process-wide client for the real backend, using JUNE_CODEX_MODEL when set, then the model Codex itself is set to, then codexDefaultModel.
 func defaultCodexClient() *codexClient {
 	defaultCodexOnce.Do(func() {
-		model := os.Getenv("JUNE_CODEX_MODEL")
-		if model == "" {
-			model = codexDefaultModel
-		}
+		model, version := codexSettings(filepath.Dir(codexAuthPath()))
+		model = cmp.Or(os.Getenv("JUNE_CODEX_MODEL"), model, codexDefaultModel)
 		// The client carries no overall timeout, which would cut a streaming answer off mid-sentence; the dial, handshake and header stages are bounded instead, and the ask's own deadline bounds the whole turn.
 		transport := &http.Transport{
 			Proxy:                 http.ProxyFromEnvironment,
@@ -79,9 +81,28 @@ func defaultCodexClient() *codexClient {
 			ForceAttemptHTTP2:     true,
 			MaxIdleConnsPerHost:   2,
 		}
-		defaultCodex = &codexClient{ResponsesURL: codexResponsesURL, TokenURL: codexTokenURL, AuthPath: codexAuthPath(), Model: model, HTTP: &http.Client{Transport: transport}, InstallID: codexInstallID()}
+		defaultCodex = &codexClient{ResponsesURL: codexResponsesURL, TokenURL: codexTokenURL, AuthPath: codexAuthPath(), Model: model, Version: cmp.Or(version, codexDefaultVersion), HTTP: &http.Client{Transport: transport}, InstallID: codexInstallID()}
 	})
 	return defaultCodex
+}
+
+// codexModelLine matches the model setting of a Codex config file.
+var codexModelLine = regexp.MustCompile(`(?m)^\s*model\s*=\s*["']([^"']+)["']`)
+
+// codexSettings reads the model the user's own Codex is set to and the version it last ran as, because an account is not offered every model and not every version may use one. Input: Codex's folder. Output: each, or "" when it is not recorded.
+func codexSettings(dir string) (model, version string) {
+	raw, _ := os.ReadFile(filepath.Join(dir, "config.toml"))
+	// Settings below the first table belong to that table, such as a profile the user is not on.
+	top, _, _ := strings.Cut("\n"+string(raw), "\n[")
+	if m := codexModelLine.FindStringSubmatch(top); m != nil {
+		model = m[1]
+	}
+	var models struct {
+		ClientVersion string `json:"client_version"`
+	}
+	raw, _ = os.ReadFile(filepath.Join(dir, "models_cache.json"))
+	_ = json.Unmarshal(raw, &models)
+	return model, models.ClientVersion
 }
 
 // codexLoggedIn reports whether the Codex CLI auth file exists and holds an access token, so a caller can decide whether Codex is worth trying.
@@ -210,8 +231,8 @@ func (c *codexClient) send(ctx context.Context, payload []byte, session string) 
 	req.Header.Set("chatgpt-account-id", id)
 	req.Header.Set("OpenAI-Beta", "responses=experimental")
 	req.Header.Set("originator", codexOriginator)
-	req.Header.Set("version", codexClientVersion)
-	req.Header.Set("User-Agent", fmt.Sprintf("%s/%s (%s; %s)", codexOriginator, codexClientVersion, runtime.GOOS, runtime.GOARCH))
+	req.Header.Set("version", c.Version)
+	req.Header.Set("User-Agent", fmt.Sprintf("%s/%s (%s; %s)", codexOriginator, c.Version, runtime.GOOS, runtime.GOARCH))
 	if session != "" {
 		req.Header.Set("session-id", session)
 	}

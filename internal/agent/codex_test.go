@@ -246,7 +246,7 @@ func TestAskCodex_StreamedDrawFailureDoesNotDoubleDrawTheNextShape(t *testing.T)
 
 // codexTestClient returns a client pointed at the given fake backend and token endpoint, reading the given auth file.
 func codexTestClient(responsesURL, tokenURL, authPath string) *codexClient {
-	return &codexClient{ResponsesURL: responsesURL, TokenURL: tokenURL, AuthPath: authPath, Model: "gpt-5.5", HTTP: http.DefaultClient}
+	return &codexClient{ResponsesURL: responsesURL, TokenURL: tokenURL, AuthPath: authPath, Model: "m-1", Version: "9.8.7", HTTP: http.DefaultClient}
 }
 
 // A 401 is answered by one refresh through the OAuth token endpoint with the CLI's client id and the refresh token, then the round is retried with the new access token; a second 401 is an error, never a loop.
@@ -290,7 +290,7 @@ func TestCodexClient_RefreshesOnceAfter401(t *testing.T) {
 			t.Errorf("headers = %v", h)
 		}
 		// The backend decides which models an account may use from the client identity, so the user agent and version travel with the originator.
-		if !strings.HasPrefix(h.Get("User-Agent"), codexOriginator+"/") || h.Get("version") != codexClientVersion || h.Get("session-id") != "sess-1" {
+		if !strings.HasPrefix(h.Get("User-Agent"), codexOriginator+"/") || h.Get("version") != "9.8.7" || h.Get("session-id") != "sess-1" {
 			t.Errorf("identity headers = %v", h)
 		}
 	}
@@ -380,7 +380,7 @@ func TestAskCodex_RunsToolsThroughTheGateAndFillsTheTrace(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if tr.Answer != "Done." || tr.Model != "codex/gpt-5.5" || tr.Channel != ChannelText || tr.Question != "list my files" || tr.Duration <= 0 {
+	if tr.Answer != "Done." || tr.Model != "codex/m-1" || tr.Channel != ChannelText || tr.Question != "list my files" || tr.Duration <= 0 {
 		t.Errorf("trace = %+v", tr)
 	}
 	if len(tr.ToolHops) != 1 || tr.ToolHops[0].Name != "shell_exec" || tr.ToolHops[0].Args["command"] != "ls" || !strings.Contains(tr.ToolHops[0].Result, "not available in an ask") {
@@ -689,5 +689,28 @@ func TestCodexLoginCheck_SaysWhenTheLoginIsDeadWithoutSpendingAnything(t *testin
 				}
 			}
 		})
+	}
+}
+
+// June asks for the model the user's Codex is set to, as the version it runs as, and never for one that belongs to a profile.
+func TestCodexSettings(t *testing.T) {
+	for config, want := range map[string]string{
+		"model = \"m-1\"\nmodel_reasoning_effort = \"high\"\n": "m-1",
+		"approval = \"never\"\n  model='m-2' # mine\n":         "m-2",
+		"[profiles.x]\nmodel = \"m-3\"\n":                      "",
+		"model_provider = \"p\"\n":                             "",
+	} {
+		dir := t.TempDir()
+		for name, content := range map[string]string{"config.toml": config, "models_cache.json": `{"client_version":"9.8.7"}`} {
+			if err := os.WriteFile(filepath.Join(dir, name), []byte(content), 0o600); err != nil {
+				t.Fatal(err)
+			}
+		}
+		if model, version := codexSettings(dir); model != want || version != "9.8.7" {
+			t.Errorf("config %q gives %q as %q, want %q", config, model, version, want)
+		}
+	}
+	if model, version := codexSettings(t.TempDir()); model != "" || version != "" {
+		t.Errorf("an empty folder gives %q as %q", model, version)
 	}
 }
