@@ -421,7 +421,7 @@ function noticeFailed(): void {
     noticeEl.insertAdjacentHTML("beforeend", `<div class="nf">Could not do that</div>`);
 }
 
-/** The six seconds a notice stays up. Input: the view. Output: nothing; the timer is cleared and started again from the top whenever the notice itself changes, and left cleared while the pointer is over the card, which is what pauses it — the card then gets its full six seconds again when the pointer leaves. The card is asked directly whether the pointer is on it rather than only reading noticeHeld, because a notice landing under a pointer that is already there fires no pointerenter of its own, so the flag would say the card is free while the user is reading it (a tick can post five notices in a row; see maybeTaskNotices in internal/proactive/notify.go). */
+/** How long a notice stays up (NOTICE_MS). Input: the view. Output: nothing; the timer is cleared and started again from the top whenever the notice itself changes, and left cleared while the pointer is over the card, which is what pauses it — the card then gets its full six seconds again when the pointer leaves. The card is asked directly whether the pointer is on it rather than only reading noticeHeld, because a notice landing under a pointer that is already there fires no pointerenter of its own, so the flag would say the card is free while the user is reading it (a tick can post five notices in a row; see maybeTaskNotices in internal/proactive/notify.go). */
 let noticeTimer: ReturnType<typeof setTimeout> | undefined;
 function armNotice(v: View): void {
   clearTimeout(noticeTimer);
@@ -877,7 +877,7 @@ export function dispatch(event: Parameters<typeof step>[1]): void {
   }
   const before = view.state;
   const wasAsking = before === "asking";
-  // A window that was only up to show a notice goes again with it, whether the six seconds ran out or the card was clicked through.
+  // A window that was only up to show a notice goes again with it, whether its time ran out or the card was clicked through.
   const wasNoticeAlone = view.notice !== undefined && view.noticeAlone === true;
   const result = step(view, event);
   view = result.view;
@@ -906,7 +906,7 @@ export function dispatch(event: Parameters<typeof step>[1]): void {
   )
     render(view);
   if (isVoiceLevel) scheduleVoiceWaveRepaint();
-  // Only the notice's own events restart its six seconds: a brief that arrived while a question was being answered must not be held up by every tool event that follows.
+  // Only the notice's own events restart its time: a brief that arrived while a question was being answered must not be held up by every tool event that follows.
   if (event.kind.startsWith("notice")) armNotice(view);
   if (wasNoticeAlone && !view.notice) hideWindow();
   if (result.effect?.kind === "close") hideWindow();
@@ -1193,7 +1193,7 @@ function onInputKeydown(e: KeyboardEvent): void {
 let hide: () => Promise<void> = async () => {};
 /** The last hide's own promise. A notice arriving milliseconds behind a hide has to wait for it before asking whether the window is visible, or isVisible() answers true for a window on its way out and the notice takes the "already open" branch and is never shown (see showNotice). */
 let hidden: Promise<void> = Promise.resolve();
-/** Hides the hover and stops the step ticker with it, whichever way the hide was asked for — Escape, a notice's six seconds running out, or the card being clicked through. Input: none. Output: nothing; the hide's promise is kept in `hidden` for showNotice to wait on. */
+/** Hides the hover and stops the step ticker with it, whichever way the hide was asked for — Escape, a notice's time running out, or the card being clicked through. Input: none. Output: nothing; the hide's promise is kept in `hidden` for showNotice to wait on. */
 function hideWindow(): void {
   stopStepTicker();
   // A live voice session outlives a hide, so its grid's breath is stopped here rather than left running ten times a second against a window nobody can see; connect() starts it again on the way back to being shown.
