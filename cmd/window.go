@@ -132,8 +132,18 @@ func windowLog(dir string) (*os.File, error) {
 	if err := os.MkdirAll(dir, 0755); err != nil {
 		return nil, err
 	}
-	return os.OpenFile(filepath.Join(dir, "window.log"), os.O_APPEND|os.O_CREATE|os.O_WRONLY, 0600)
+	path := filepath.Join(dir, "window.log")
+	// ponytail: the size is checked only when a window starts, so one long-running window can pass the cap until its next start.
+	if info, err := os.Stat(path); err == nil && info.Size() > maxWindowLogBytes {
+		if err := os.Rename(path, path+".1"); err != nil {
+			slog.Warn("window log not rolled aside", "err", err)
+		}
+	}
+	return os.OpenFile(path, os.O_APPEND|os.O_CREATE|os.O_WRONLY, 0600)
 }
+
+// maxWindowLogBytes is how large window.log may be at a window start before it replaces window.log.1.
+const maxWindowLogBytes = 10 << 20
 
 // superviseWindow keeps the desktop window running for as long as the daemon does, restarting it when it exits on its own. Input: the context that ends when the daemon stops, the binary to run, and the function that starts it (a parameter so a test can stand in for a real process). Output: none; it returns when the context ends or the restart policy gives up.
 func superviseWindow(ctx context.Context, path string, start func(context.Context, string) (*exec.Cmd, error)) {
