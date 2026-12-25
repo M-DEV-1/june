@@ -58,6 +58,7 @@ type capturer interface{ Stop() }
 // session is one recording: where it lives, when it ran, and how far each stream's clock is offset from the recording's own zero.
 type session struct {
 	dir                  string
+	call                 string // the call's name from its window, "" when it had none
 	startedAt, stoppedAt time.Time
 	cap                  capturer
 	mic, sys             *wavWriter

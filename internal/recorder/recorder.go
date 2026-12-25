@@ -74,6 +74,8 @@ type Recorder struct {
 
 	mu   sync.Mutex
 	live *session
+	// call is the name of the call that is on now, "" when none is or its window gave no name.
+	call string
 
 	// inFlight holds the recording directories being processed right now, so the stop path and the retry loop can never transcribe the same recording twice.
 	inFlight map[string]bool
@@ -393,6 +395,33 @@ func (r *Recorder) LiveSnapshot(ctx context.Context) (LiveSnapshot, bool) {
 	return snap, true
 }
 
+// setCall records the name of the call that is on now, which the next recording takes. The watcher sets it when it names the call and clears it when the microphone is free.
+func (r *Recorder) setCall(name string) {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	r.call = name
+}
+
+// liveCall is the name of the call being recorded. A recording started from the tray has none from the watcher, so it is named here and kept for the minutes.
+func (r *Recorder) liveCall() string {
+	r.mu.Lock()
+	s, name := r.live, r.call
+	r.mu.Unlock()
+	if name != "" || s == nil {
+		return name
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), r.prepTimeout)
+	defer cancel()
+	name = firstCallName(r.callsSeen(ctx, readMicUsers(ctx)))
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	// Once stopped, the session belongs to the goroutine processing it.
+	if r.live == s {
+		s.call = name
+	}
+	return name
+}
+
 // Start opens both audio streams and begins writing mic.wav and system.wav under a fresh timestamped directory.
 // It refuses with ErrTranscriptionMissing, and points the user at Local features, when meeting transcripts are not installed: a recording made then is an hour of audio June can do nothing with, and it used to end in a "Meeting transcription failed" card carrying whisper's install paths.
 func (r *Recorder) Start() error {
@@ -406,8 +435,8 @@ func (r *Recorder) Start() error {
 	r.stateChanged()
 	// Notifying happens outside the lock, as it does on the stop path: notify shells out to notify-send, and holding the recorder's lock across a process spawn stalls anything asking whether a recording is running.
 	r.notify("Recording meeting", "June is recording. Stop it from the tray when the call ends.")
-	// The moment recording starts is the moment June knows a call is happening, so it is also the moment to look for what matters from the last time these people met. It runs in its own goroutine and is best-effort throughout: Start must return the instant capture is open, and a slow or empty prep must never hold that up. r.live already guards against Start running twice for one meeting, so this fires at most once per recording the same way the "Recording meeting" notice does.
-	go r.prepMeeting()
+	// Naming the call and preparing for it run in the background, so Start returns as soon as capture is open.
+	go func() { r.prepMeeting(r.liveCall()) }()
 	return nil
 }
 
@@ -457,6 +486,7 @@ func (r *Recorder) open() (err error) {
 	}
 	r.live = &session{
 		dir:       dir,
+		call:      r.call,
 		startedAt: zero,
 		cap:       cap,
 		mic:       mic,
@@ -599,7 +629,7 @@ func (r *Recorder) process(ctx context.Context, s *session) (err error) {
 		return err
 	}
 
-	text, err := r.minutes(ctx, r.buildPrompt(ctx, transcript, s.startedAt, s.stoppedAt))
+	text, err := r.minutes(ctx, r.buildPrompt(ctx, s.call, transcript, s.startedAt, s.stoppedAt))
 	if err != nil {
 		return fmt.Errorf("%w: %w", errSummarise, err)
 	}

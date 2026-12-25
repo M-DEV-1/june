@@ -105,11 +105,15 @@ func hasMicLine(transcript string) bool {
 }
 
 // buildPrompt assembles the model input: the interleaved transcript plus the app-and-window timeline the tracker recorded while the meeting ran, which is what tells the model which app the call was in and what else was on screen.
-func (r *Recorder) buildPrompt(ctx context.Context, transcript string, startedAt, stoppedAt time.Time) string {
+func (r *Recorder) buildPrompt(ctx context.Context, call, transcript string, startedAt, stoppedAt time.Time) string {
 	var b strings.Builder
 	b.WriteString(minutesInstruction)
 	fmt.Fprintf(&b, "\n\nThe meeting ran from %s to %s (%s).\n",
 		startedAt.Format("Mon 2 Jan 2006 15:04"), stoppedAt.Format("15:04"), stoppedAt.Sub(startedAt).Round(time.Minute))
+
+	if call != "" {
+		fmt.Fprintf(&b, "\nThe call's own window named it %q. The meeting's name, in the heading and on the line under it, must contain those words exactly as written.\n", call)
+	}
 
 	if about := r.aboutTheUser(ctx); about != "" {
 		b.WriteString("\nAbout the person recording — what the user has told June for certain about themselves and the people in their life. This is the [me] speaker, the same person in every meeting. It is background, not speech: never quote it as something someone said.\n")
