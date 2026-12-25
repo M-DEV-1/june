@@ -46,7 +46,7 @@ func failedAttempts(dir string) int {
 // noteIDFile is the file in a recording directory holding the id of the note its minutes were filed under, so summarising the same recording again corrects that note instead of filing a second copy of the meeting.
 const noteIDFile = "note-id.txt"
 
-// keepAudio preserves a recording's audio after a successful transcription instead of deleting it; compressRecordings later stores it as Opus.
+// keepAudio preserves mic.wav and system.wav after a successful transcription instead of deleting them.
 const keepAudio = true
 
 // dirTimeLayout is how a recording directory is named, and therefore how its start time is read back when the sweep picks up an unfinished recording.
@@ -179,14 +179,8 @@ func pickupSession(dir string) *session {
 	stopped := modTime(filepath.Join(dir, "transcript.md"))
 	if d := audioDuration(filepath.Join(dir, "mic.wav")); d > 0 && startErr == nil {
 		stopped = started.Add(d)
-	} else {
-		// An Opus copy carries its WAV's modification time, which is when the recording stopped.
-		for _, name := range []string{"mic.wav", opusPath("mic.wav")} {
-			if t := modTime(filepath.Join(dir, name)); !t.IsZero() {
-				stopped = t
-				break
-			}
-		}
+	} else if t := modTime(filepath.Join(dir, "mic.wav")); !t.IsZero() {
+		stopped = t
 	}
 	if startErr != nil {
 		started = stopped
