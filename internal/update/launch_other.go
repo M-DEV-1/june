@@ -4,11 +4,11 @@ package update
 
 import "errors"
 
-// canSelfInstall is false off Windows: the Linux release is a tarball that install.sh unpacks, and its banner links to the release page.
-func canSelfInstall(string) bool { return false }
+// canSelfInstall is false off Windows: the Linux release is a tarball that install.sh unpacks, and its banner links to the release page. It is a variable so update_test.go can run a whole update here.
+var canSelfInstall = func(string) bool { return false }
 
-// startInstaller is never reached off Windows, since canSelfInstall is false there.
-func startInstaller(string, string) (func() error, error) {
+// startInstaller is never reached off Windows, since canSelfInstall is false there; update_test.go replaces it to stand in for the installer.
+var startInstaller = func(string, string) (func() error, error) {
 	return nil, errors.New("June installs its own updates only on Windows")
 }
 
