@@ -2,7 +2,9 @@ package cmd
 
 import (
 	"fmt"
+	"net/url"
 	"path/filepath"
+	"strings"
 
 	"github.com/spf13/cobra"
 
@@ -28,7 +30,19 @@ var forgetLoginCmd = &cobra.Command{
 	Short: "Forget a site and remove its cookies from June's browser",
 	Args:  cobra.ExactArgs(1),
 	RunE: func(_ *cobra.Command, args []string) error {
-		return browser.SetLogin(filepath.Join(config.DataDir(), "browser"), args[0], browser.Forgotten)
+		profile, address := filepath.Join(config.DataDir(), "browser"), strings.ToLower(args[0])
+		if !strings.Contains(address, "://") {
+			address = "https://" + address
+		}
+		u, err := url.Parse(address)
+		if err != nil {
+			return err
+		}
+		site := browser.Site(u.Hostname())
+		if browser.Logins(profile)[site] == browser.Forgotten {
+			return fmt.Errorf("June knows no sign-in for %s", args[0])
+		}
+		return browser.SetLogin(profile, site, browser.Forgotten)
 	},
 }
 

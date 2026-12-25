@@ -529,7 +529,7 @@ func (r *Runner) loop(ctx context.Context, l *live) {
 	// Every tool call of this job runs in its own screen scope, so two jobs never share one numbered list, one screenshot or one record of what has keyboard focus.
 	if scoped, ok := r.exec.(ScreenScope); ok {
 		job := l.snapshot()
-		ctx = scoped.NewScreenScope(ctx, job.Goal, job.Window, job.Reference != "" || len(job.Steps) > 0)
+		ctx = scoped.NewScreenScope(ctx, job.Goal, job.Window, len(job.Steps) > 0)
 	}
 	if r.jobCtx != nil {
 		ctx = r.jobCtx(ctx, l.snapshot().ID)

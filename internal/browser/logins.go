@@ -2,6 +2,7 @@ package browser
 
 import (
 	"context"
+	"database/sql"
 	"encoding/json"
 	"errors"
 	"net"
@@ -9,18 +10,20 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"time"
 
 	"golang.org/x/net/publicsuffix"
 
 	"june/internal/util"
 )
 
-// Site is the registrable domain of a host, the unit the owner agrees to; an IP address or a bare name stands for itself.
+// Site is the registrable domain of a host, the unit the owner agrees to. An IP address or a bare name stands for itself, and a public suffix such as github.io is no site, so "".
 func Site(host string) string {
-	if site, err := publicsuffix.EffectiveTLDPlusOne(host); err == nil && net.ParseIP(host) == nil {
-		return site
+	if net.ParseIP(host) != nil || !strings.Contains(host, ".") {
+		return host
 	}
-	return host
+	site, _ := publicsuffix.EffectiveTLDPlusOne(host)
+	return site
 }
 
 func loginsFile(profile string) string { return filepath.Join(profile, "brave-logins.json") }
@@ -63,17 +66,17 @@ func (t *Tab) SignedIn(site string) bool { return Logins(t.b.profile)[site] != F
 // Agree records the owner's yes for a site.
 func (t *Tab) Agree(site string) error { return SetLogin(t.b.profile, site, Brave) }
 
-// Site is the site of the page the tab is on, or "" when it is on no web page.
-func (t *Tab) Site(ctx context.Context) string {
+// Host is the host of the page the tab is on, or "" when it is on no web page.
+func (t *Tab) Host(ctx context.Context) string {
 	address, _ := get[string](ctx, t, "Runtime.evaluate", map[string]any{"expression": "location.href"}, "result", "value")
 	u, err := url.Parse(address)
 	if err != nil || u.Scheme != "http" && u.Scheme != "https" {
 		return ""
 	}
-	return Site(u.Hostname())
+	return u.Hostname()
 }
 
-// UseBraveLogin copies one site's cookies from the owner's Brave into June's browser, in memory only.
+// UseBraveLogin copies one site's cookies from the owner's Brave into June's browser, which keeps the dated ones in its profile folder, private to the owner.
 func (t *Tab) UseBraveLogin(ctx context.Context, site string) error {
 	cookies, err := braveCookies(ctx, site)
 	if err != nil {
@@ -86,6 +89,37 @@ func (t *Tab) UseBraveLogin(ctx context.Context, site string) error {
 		return err
 	}
 	return t.call(ctx, "Storage.setCookies", map[string]any{"cookies": cookies}, nil)
+}
+
+// recordSignIns marks every site that got a cookie in June's profile since the sign-in window opened.
+func (b *Browser) recordSignIns(since time.Time) error {
+	found, _ := filepath.Glob(filepath.Join(b.profile, "Default", "Cookies"))
+	network, _ := filepath.Glob(filepath.Join(b.profile, "Default", "Network", "Cookies"))
+	for _, path := range append(found, network...) {
+		db, err := sql.Open("sqlite", (&url.URL{Scheme: "file", Path: filepath.ToSlash(path), RawQuery: "mode=ro"}).String())
+		if err != nil {
+			return err
+		}
+		defer db.Close()
+		// The browser counts microseconds from 1601.
+		rows, err := db.Query(`SELECT DISTINCT host_key FROM cookies WHERE creation_utc >= ?`, since.UnixMicro()+11644473600e6)
+		if err != nil {
+			return err
+		}
+		defer rows.Close()
+		sites := Logins(b.profile)
+		for rows.Next() {
+			var host string
+			if err := rows.Scan(&host); err != nil {
+				return err
+			}
+			if site := Site(strings.TrimPrefix(host, ".")); site != "" && sites[site] != Brave {
+				sites[site] = Window
+			}
+		}
+		return errors.Join(rows.Err(), saveLogins(b.profile, sites))
+	}
+	return nil
 }
 
 // dropWithdrawn removes the cookies of forgotten sites from June's browser, then forgets those sites.

@@ -1,6 +1,7 @@
 package browser
 
 import (
+	"cmp"
 	"context"
 	"crypto/aes"
 	"crypto/cipher"
@@ -42,7 +43,9 @@ func braveCookieFile() (newest string) {
 func HasBrave() bool { return braveCookieFile() != "" }
 
 // keyringPassword asks the desktop keyring for the password Brave encrypts v11 cookies with.
-func keyringPassword() (string, error) {
+func keyringPassword(ctx context.Context) (string, error) {
+	ctx, cancel := context.WithTimeout(ctx, 5*time.Second)
+	defer cancel()
 	bus, err := dbus.SessionBus()
 	if err != nil {
 		return "", err
@@ -51,11 +54,11 @@ func keyringPassword() (string, error) {
 	service := bus.Object(name, "/org/freedesktop/secrets")
 	var unused dbus.Variant
 	var session dbus.ObjectPath
-	if err := service.Call("org.freedesktop.Secret.Service.OpenSession", 0, "plain", dbus.MakeVariant("")).Store(&unused, &session); err != nil {
+	if err := service.CallWithContext(ctx, "org.freedesktop.Secret.Service.OpenSession", 0, "plain", dbus.MakeVariant("")).Store(&unused, &session); err != nil {
 		return "", err
 	}
 	var open, locked []dbus.ObjectPath
-	if err := service.Call("org.freedesktop.Secret.Service.SearchItems", 0, map[string]string{"application": "brave"}).Store(&open, &locked); err != nil {
+	if err := service.CallWithContext(ctx, "org.freedesktop.Secret.Service.SearchItems", 0, map[string]string{"application": "brave"}).Store(&open, &locked); err != nil {
 		return "", err
 	}
 	if len(open) == 0 {
@@ -66,7 +69,7 @@ func keyringPassword() (string, error) {
 		Params, Value []byte
 		Type          string
 	}
-	err = bus.Object(name, open[0]).Call("org.freedesktop.Secret.Item.GetSecret", 0, session).Store(&secret)
+	err = bus.Object(name, open[0]).CallWithContext(ctx, "org.freedesktop.Secret.Item.GetSecret", 0, session).Store(&secret)
 	return string(secret.Value), err
 }
 
@@ -119,6 +122,9 @@ func braveCookies(ctx context.Context, site string) ([]map[string]any, error) {
 	defer rows.Close()
 	keys := map[string][]byte{"v10": cookieKey("peanuts")}
 	var cookies []map[string]any
+	// unread is why the last cookie that had to be skipped could not be read.
+	var unread error
+	asked := false
 	for rows.Next() {
 		var host, name, value, path string
 		var sealed []byte
@@ -130,18 +136,21 @@ func braveCookies(ctx context.Context, site string) ([]map[string]any, error) {
 		}
 		if len(sealed) > 3 {
 			version := string(sealed[:3])
-			if version == "v11" && keys[version] == nil {
-				password, err := keyringPassword()
-				if err != nil {
-					return nil, err
+			if version == "v11" && !asked {
+				asked = true
+				if password, err := keyringPassword(ctx); err != nil {
+					unread = err
+				} else {
+					keys[version] = cookieKey(password)
 				}
-				keys[version] = cookieKey(password)
 			}
 			if keys[version] == nil {
-				return nil, errors.New("Brave protects this cookie in a way June cannot read")
+				unread = cmp.Or(unread, errors.New("Brave protects this cookie in a way June cannot read"))
+				continue
 			}
 			if value, err = decrypt(sealed[3:], keys[version], host, schema >= 24); err != nil {
-				return nil, err
+				unread = err
+				continue
 			}
 		}
 		c := map[string]any{"name": name, "value": value, "path": path, "secure": secure, "httpOnly": httpOnly}
@@ -161,6 +170,9 @@ func braveCookies(ctx context.Context, site string) ([]map[string]any, error) {
 			c["expires"] = float64(expires)/1e6 - 11644473600
 		}
 		cookies = append(cookies, c)
+	}
+	if len(cookies) == 0 && unread != nil {
+		return nil, unread
 	}
 	return cookies, rows.Err()
 }

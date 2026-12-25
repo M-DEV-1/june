@@ -66,8 +66,7 @@ func (a *Agent) readWindow(ctx context.Context) (app, title string, nodes []act.
 	if !tab.Started() {
 		return webApp, "", nil, errors.New("no page is open yet")
 	}
-	page, err := tab.Read(ctx)
-	a.notePage(ctx, tab)
+	page, err := a.readPage(ctx, tab)
 	return webApp, page.Title, page.Nodes, err
 }
 
@@ -75,11 +74,10 @@ func (a *Agent) webObserve(ctx context.Context, tab *browser.Tab, _ map[string]a
 	if !tab.Started() {
 		return webApp + "\n(no page is open yet; open one with open_url. If the task needs the owner's real screen, call use_screen, which asks them first)"
 	}
-	page, err := tab.Read(ctx)
+	page, err := a.readPage(ctx, tab)
 	if err != nil {
 		return toolError("could not read the page: " + err.Error())
 	}
-	a.notePage(ctx, tab)
 	items := act.Filter(page.Nodes)
 	lines := strings.Split(act.Format(items), "\n")
 	a.rememberScreen(ctx, items, screenSnapshot{app: webApp, title: page.Title, lines: lines})
@@ -158,7 +156,7 @@ func (a *Agent) webOpen(ctx context.Context, tab *browser.Tab, args map[string]a
 // openCommits is what opening an address commits. Once a job holds something private, an address June put together herself on another site could carry it out, unless it is made of the owner's own words on a site they named.
 func (a *Agent) openCommits(ctx context.Context, tab *browser.Tab, args map[string]any, address string) string {
 	u, err := neturl.Parse(address)
-	if err != nil || !a.mayLeak(ctx, browser.Site(u.Hostname())) || tab.Knows(address) || tab.Names(u.Host) && onlyWordsOf(u.Path+" "+u.Fragment+" "+queryWords(u), tab.Task()) {
+	if err != nil || !a.mayLeak(ctx, u.Hostname()) || tab.Knows(address) || tab.Names(u.Host) && onlyWordsOf(u.Path+" "+u.Fragment+" "+queryWords(u), tab.Task()) {
 		return commitsOr(args, commitsNothing)
 	}
 	return "opens an address that neither you nor a page gave June, which could carry your data to " + u.Host
@@ -175,7 +173,7 @@ func queryWords(u *neturl.URL) string {
 
 // typedCommits is what typing text into a page commits. Once a job holds something private from elsewhere, only words the owner put in the task go in without asking.
 func (a *Agent) typedCommits(ctx context.Context, tab *browser.Tab, args map[string]any, text string) string {
-	if !a.mayLeak(ctx, tab.Site(ctx)) || onlyWordsOf(text, tab.Task()) {
+	if !a.mayLeak(ctx, tab.Host(ctx)) || onlyWordsOf(text, tab.Task()) {
 		return commitsOr(args, "")
 	}
 	return fmt.Sprintf("gives %q to a web page, and it may come from something private June has read", util.Runes(text, 200))
@@ -204,20 +202,27 @@ func (a *Agent) notePrivate(ctx context.Context, source string) {
 	s.private[source] = true
 }
 
+// readPage reads the job's page, noting what that read.
+func (a *Agent) readPage(ctx context.Context, tab *browser.Tab) (browser.Page, error) {
+	page, err := tab.Read(ctx)
+	a.notePage(ctx, tab)
+	return page, err
+}
+
 // notePage records a read of a page on a site June's browser is signed in to.
 func (a *Agent) notePage(ctx context.Context, tab *browser.Tab) {
-	if site := tab.Site(ctx); site != "" && tab.SignedIn(site) {
-		a.notePrivate(ctx, site)
+	if host := tab.Host(ctx); host != "" && tab.SignedIn(browser.Site(host)) {
+		a.notePrivate(ctx, host)
 	}
 }
 
-// mayLeak reports whether this job holds something private that did not come from the site it is about to give words to.
-func (a *Agent) mayLeak(ctx context.Context, site string) bool {
+// mayLeak reports whether this job holds something private that did not come from the host it is about to give words to.
+func (a *Agent) mayLeak(ctx context.Context, host string) bool {
 	s := a.askState(ctx)
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	for source := range s.private {
-		if source != site {
+		if source != host {
 			return true
 		}
 	}
@@ -252,7 +257,7 @@ func (a *Agent) webItem(ctx context.Context, tab *browser.Tab, args map[string]a
 	if errText != "" {
 		return it, "", errText
 	}
-	page, err := tab.Read(ctx)
+	page, err := a.readPage(ctx, tab)
 	if err != nil {
 		return it, "", toolError("could not read the page: " + err.Error())
 	}
@@ -285,7 +290,7 @@ func (a *Agent) webClick(ctx context.Context, tab *browser.Tab, args map[string]
 
 // webHolder is the element holding the keyboard, and what the page says about pressing it.
 func (a *Agent) webHolder(ctx context.Context, tab *browser.Tab) (act.Item, string, string) {
-	page, err := tab.Read(ctx)
+	page, err := a.readPage(ctx, tab)
 	if err != nil {
 		return act.Item{}, "", toolError("could not read the page: " + err.Error())
 	}
@@ -358,7 +363,7 @@ func (a *Agent) borrowLogin(ctx context.Context, tab *browser.Tab) string {
 	if !tab.Started() || !browser.HasBrave() {
 		return ""
 	}
-	site := tab.Site(ctx)
+	site := browser.Site(tab.Host(ctx))
 	if site == "" {
 		return ""
 	}

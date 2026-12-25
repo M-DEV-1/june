@@ -6,7 +6,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
-	"net/url"
+	"log/slog"
 	"os"
 	"os/exec"
 	"sync"
@@ -58,6 +58,10 @@ func New(profile string) *Browser {
 // command builds the command line shared by the working browser and the sign-in window.
 func (b *Browser) command(args ...string) (*exec.Cmd, error) {
 	if err := util.MkdirPrivate(b.profile); err != nil {
+		return nil, err
+	}
+	// The folder holds sign-ins, so one made earlier with looser permissions is closed to others.
+	if err := os.Chmod(b.profile, 0o700); err != nil {
 		return nil, err
 	}
 	for _, name := range installed {
@@ -194,11 +198,7 @@ func (t *Tab) SignIn(address string) error {
 		return err
 	}
 	b.closeLocked()
-	if u, err := url.Parse(address); err == nil && !t.Agreed(Site(u.Hostname())) {
-		if err := SetLogin(b.profile, Site(u.Hostname()), Window); err != nil {
-			return err
-		}
-	}
+	opened := time.Now()
 	if err := cmd.Start(); err != nil {
 		return err
 	}
@@ -206,6 +206,9 @@ func (t *Tab) SignIn(address string) error {
 	go func() {
 		_ = cmd.Wait()
 		b.mu.Lock()
+		if err := b.recordSignIns(opened); err != nil {
+			slog.Warn("browser: could not record which sites were signed in to", "error", err)
+		}
 		b.signIn = false
 		b.mu.Unlock()
 	}()

@@ -2,16 +2,16 @@ package agent
 
 import "testing"
 
-// An answer that refuses or puts the step off is never a go-ahead, even when it contains the words of one.
-func TestRefusalIsNotConsent(t *testing.T) {
-	for _, yes := range []string{"yes", "Yes, send it", "go ahead", "yes, cancel it", "do it now"} {
-		if !blindConsent(yes) {
-			t.Errorf("%q was not taken as a yes", yes)
-		}
-	}
-	for _, no := range []string{"don't do it", "Don’t send it, yes?", "do not go ahead", "no, do it later", "wait, yes but later", "never do it"} {
-		if blindConsent(no) || consented(no+" send it", "send") {
-			t.Errorf("%q was taken as a yes", no)
+// A go-ahead is an answer made only of yes words, fillers and the step's own action.
+func TestGoAhead(t *testing.T) {
+	for answer, want := range map[string]bool{
+		"yes": true, "Yes, send it": true, "go ahead": true, "do it now": true, "sure": true, "ok": true, "Okay.": true, "fine": true, "yup, please do": true, "confirmed": true,
+		"confirm with me first": false, "you shouldn't do it": false, "do it tomorrow": false, "stop. do it after I check": false, "yes, but change the title": false,
+		"don't do it": false, "Don’t send it, yes?": false, "do not go ahead": false, "no, do it later": false, "wait, yes but later": false, "never do it": false,
+		"send it": false, "yes, delete it": false, "": false,
+	} {
+		if got := goAhead(answer, "send"); got != want {
+			t.Errorf("%q: go-ahead %v, want %v", answer, got, want)
 		}
 	}
 }
