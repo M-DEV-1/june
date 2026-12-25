@@ -93,33 +93,44 @@ func (t *Tab) UseBraveLogin(ctx context.Context, site string) error {
 
 // recordSignIns marks every site that got a cookie in June's profile since the sign-in window opened.
 func (b *Browser) recordSignIns(since time.Time) error {
+	sites := Logins(b.profile)
 	found, _ := filepath.Glob(filepath.Join(b.profile, "Default", "Cookies"))
 	network, _ := filepath.Glob(filepath.Join(b.profile, "Default", "Network", "Cookies"))
+	var failed error
 	for _, path := range append(found, network...) {
-		db, err := sql.Open("sqlite", (&url.URL{Scheme: "file", Path: filepath.ToSlash(path), RawQuery: "mode=ro"}).String())
-		if err != nil {
-			return err
-		}
-		defer db.Close()
-		// The browser counts microseconds from 1601.
-		rows, err := db.Query(`SELECT DISTINCT host_key FROM cookies WHERE creation_utc >= ?`, since.UnixMicro()+11644473600e6)
-		if err != nil {
-			return err
-		}
-		defer rows.Close()
-		sites := Logins(b.profile)
-		for rows.Next() {
-			var host string
-			if err := rows.Scan(&host); err != nil {
-				return err
-			}
+		hosts, err := newCookieHosts(path, since)
+		failed = errors.Join(failed, err)
+		for _, host := range hosts {
 			if site := Site(strings.TrimPrefix(host, ".")); site != "" && sites[site] != Brave {
 				sites[site] = Window
 			}
 		}
-		return errors.Join(rows.Err(), saveLogins(b.profile, sites))
 	}
-	return nil
+	return errors.Join(failed, saveLogins(b.profile, sites))
+}
+
+// newCookieHosts lists the hosts that got a cookie in a browser's cookie file since a moment, waiting briefly for a browser that is still writing it.
+func newCookieHosts(path string, since time.Time) ([]string, error) {
+	db, err := sql.Open("sqlite", (&url.URL{Scheme: "file", Path: filepath.ToSlash(path), RawQuery: "mode=ro&_pragma=busy_timeout(5000)"}).String())
+	if err != nil {
+		return nil, err
+	}
+	defer db.Close()
+	// The browser counts microseconds from 1601.
+	rows, err := db.Query(`SELECT DISTINCT host_key FROM cookies WHERE creation_utc >= ?`, since.UnixMicro()+11644473600e6)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var hosts []string
+	for rows.Next() {
+		var host string
+		if err := rows.Scan(&host); err != nil {
+			return hosts, err
+		}
+		hosts = append(hosts, host)
+	}
+	return hosts, rows.Err()
 }
 
 // dropWithdrawn removes the cookies of forgotten sites from June's browser, then forgets those sites.

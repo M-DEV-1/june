@@ -37,7 +37,7 @@ func secretField(item act.Item, window string) bool {
 }
 
 // yesWords are the words that say yes, and fillerWords what may stand beside them in an answer.
-var yesWords, fillerWords = strings.Fields("yes yeah yep yup sure ok okay fine go do confirm confirmed"), strings.Fields("ahead it that this the now please")
+var yesWords, fillerWords = strings.Fields("yes yeah yea yep yup y k sure ok okay fine alright good go do confirm confirmed"), strings.Fields("ahead for it that this the now please thanks use sounds")
 
 // goAhead reports whether an answer is a go-ahead: every word of it is a yes word, a filler or the action word of the step asked about, and at least one says yes.
 func goAhead(answer, verb string) bool {
