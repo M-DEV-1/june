@@ -25,6 +25,8 @@ type World struct {
 	Claims   []Claim
 	// OwnerQ, PhoneQ and ClaimQ pick which project, which owner and which claim the three memory questions ask about.
 	OwnerQ, PhoneQ, ClaimQ int
+	// Extra, when set, writes one task's own rows after the shared ones.
+	Extra func(context.Context, *db.Store) error
 }
 
 var (
@@ -73,6 +75,9 @@ func (w World) Write(ctx context.Context, store *db.Store) error {
 		if _, err := store.LogEpisode(ctx, "Team Chat", "Planning channel", fmt.Sprintf("%s: the %s is moved to %s.", c.Speaker, c.Topic, c.Date)); err != nil {
 			return err
 		}
+	}
+	if w.Extra != nil {
+		return w.Extra(ctx, store)
 	}
 	return nil
 }
