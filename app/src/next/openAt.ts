@@ -6,7 +6,7 @@ import { OPEN_AT_KEY } from "../app/state";
 import { ui, useAppDispatch, type Place } from "./store";
 
 /** Every place a notice may name here, kept local rather than shared with the old window's own list (src/app/state.ts's PLACES), which has no "routines" — the two windows' Place types have diverged and each reads its own notices against its own screens. */
-const places: Place[] = ["chats", "tasks", "days", "meetings", "settings", "routines"];
+const places: Place[] = ["work", "chats", "tasks", "days", "meetings", "settings", "routines"];
 
 /** Reads a notice target out of what the hover wrote. Input: the text stored under OPEN_AT_KEY, or null when nothing is stored. Output: the target, or undefined when nothing was stored, the text is not JSON, or its place names no screen this window has. An empty id means the notice pointed at a screen but no row on it. */
 export function parseOpenAt(text: string | null): { place: Place; id?: string } | undefined {

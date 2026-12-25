@@ -1,6 +1,7 @@
 /** @vitest-environment jsdom */
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import type { LogicalSize, PhysicalPosition, PhysicalSize } from "@tauri-apps/api/dpi";
+import type { DaemonEvent } from "./shared/wire";
 import type { Desktop, MonitorLike, WinLike } from "./winplace";
 
 // jsdom does not implement matchMedia at all; main.ts reads prefers-reduced-motion at module load.
@@ -28,6 +29,8 @@ vi.mock("./daemon", () => ({
   matters: vi.fn().mockResolvedValue(null),
   meetingLive: vi.fn().mockResolvedValue(null),
   meetingStop: vi.fn(),
+  workList: vi.fn().mockResolvedValue(null),
+  codeAnswer: vi.fn(),
   ask: vi.fn().mockReturnValue(new Promise(() => {})),
   // The real post, minus the base URL and the token, so a test sees each call on the stubbed fetch.
   post: vi.fn(async (path: string, body?: unknown) => {
@@ -205,6 +208,38 @@ describe("the window the hotkey shows", () => {
     await vi.waitFor(() => expect(calls[calls.length - 1]).toBe("show"));
     expect(calls).toContain("setSize(480x340)");
     expect(rects[rects.length - 1]).not.toBeNull();
+  });
+
+  it("shows a job's question, answers it from the keyboard and keeps it closed", async () => {
+    document.body.innerHTML = `<div id="bar"><canvas></canvas><div class="say"></div><div class="N" id="n" hidden></div></div><div class="W" id="w"></div>`;
+    localStorage.clear();
+    const { codeAnswer } = await import("./daemon");
+    vi.mocked(codeAnswer).mockResolvedValue(true);
+    const { wireWindow } = await import("./main");
+    const { shell } = fakeShell();
+    let emit: (ev: DaemonEvent) => void = () => {};
+    wireWindow({ ...shell, onDaemonEvent: (run) => (emit = run), bar: { monitor: async () => null, clickable: async () => true } });
+    const bar = document.getElementById("bar") as HTMLElement;
+    const ask = { id: "job:a", title: "Fix login", question: "Ship <it>?", dir: "/x/june" };
+    const work = () => emit({ id: "work", type: "work", detail: JSON.stringify({ needs_you: 1, ask, ping: false }) } as DaemonEvent);
+    await vi.waitFor(() => {
+      work();
+      expect(bar.dataset.state).toBe("ask");
+    });
+    expect(bar.querySelector(".ask b")?.textContent).toBe("Ship <it>?");
+
+    (bar.querySelector("input") as HTMLInputElement).value = "yes";
+    bar.querySelector("form")?.dispatchEvent(new Event("submit", { bubbles: true, cancelable: true }));
+    await vi.waitFor(() => expect(bar.dataset.state).toBe("rest"));
+    expect(codeAnswer).toHaveBeenCalledWith("a", "yes");
+    work();
+    expect(bar.dataset.state).toBe("rest");
+
+    ask.question = "Push it?";
+    work();
+    expect(bar.dataset.state).toBe("ask");
+    bar.querySelector("input")?.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true }));
+    expect(bar.dataset.state).toBe("rest");
   });
 });
 

@@ -190,14 +190,22 @@ body.open .open-june, body.open .say { display: none; }
 /* The resting pill is thinner than a comfortable target, so its button reaches past it. */
 #bar[data-state="rest"] { padding: 0; overflow: visible; }
 #bar[data-state="rest"] .open-june::after { content: ""; position: absolute; inset: -8px 0; }
-#bar:not([data-state="record"], [data-state="speak"]) .say { display: none; }
+#bar:is([data-state="rest"], [data-state="listen"], [data-state="done"], [data-state="notice"]) .say { display: none; }
+.say .quiet { display: block; color: #a9a3b3; font-size: 13px; }
+.say .ask { width: 310px; white-space: normal; }
+.say .ask b { display: -webkit-box; max-width: none; font-size: 16px; -webkit-line-clamp: 4; -webkit-box-orient: vertical; }
+.say form { display: flex; gap: 6px; margin-top: 8px; }
+.say input { flex: 1; min-width: 0; min-height: 32px; padding: 0 12px; border: 1px solid #ffffff24; border-radius: 16px; background: none; color: inherit; font: 13px var(--body); }
+.say .go { min-height: 32px; padding: 0 14px; border: 0; border-radius: 16px; background: #f5f2f7; color: #0d0c10; font: 500 13px var(--body); cursor: pointer; }
+.say .work { margin-top: 8px; }
+.say .shut { align-self: flex-start; width: 32px; height: 32px; padding: 0; border: 0; background: none; color: #a9a3b3; font: 20px/1 var(--body); cursor: pointer; }
 .say .words { width: 290px; white-space: normal; display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; }
 #bar[data-state="rest"] .open-june { width: 100%; height: 100%; }
 .say { display: flex; align-items: center; gap: 12px; white-space: nowrap; min-width: 0; }
 .say:empty { display: none; }
 .say b { font-weight: 600; max-width: 170px; overflow: hidden; text-overflow: ellipsis; }
 .say .stop { min-height: 32px; padding: 0 14px; border: 0; border-radius: 16px; background: #ffffff1f; color: #ff8a80; font: 500 13px var(--body); cursor: pointer; }
-#bar button:focus-visible { outline: 2px solid var(--accent); outline-offset: -2px; }
+#bar input:focus-visible, #bar button:focus-visible { outline: 2px solid var(--accent); outline-offset: -2px; }
 
 /* The notice: one of June's own moments with its answers on it, dark like the bar it sits in. */
 .N {

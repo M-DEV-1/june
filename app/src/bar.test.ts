@@ -8,10 +8,20 @@ describe("the bar", () => {
   it("shows the most important thing that is true", () => {
     expect(barState(idle).id).toBe("rest");
     expect(barState({ ...idle, call }).id).toBe("record");
-    expect(barState({ ...idle, call, done: true }).id).toBe("done");
+    expect(barState({ ...idle, call, done: true }).id).toBe("record");
+    expect(barState({ ...idle, done: true }).id).toBe("done");
     expect(barState({ ...idle, call, done: true, voice: "thinking" }).id).toBe("listen");
     expect(barState({ ...idle, voice: "speaking" }).id).toBe("speak");
     expect(barState({ call, done: true, voice: "speaking", notice: true }).id).toBe("notice");
+  });
+
+  it("never lets a job or a question hide a call or a voice session", () => {
+    const jobs = [{ id: "a", state: "running" as const, moves: 1 }];
+    const ask = { id: "job:a", title: "", question: "?", dir: "" };
+    expect(barState({ ...idle, jobs }).id).toBe("jobs");
+    expect(barState({ ...idle, jobs, ask }).id).toBe("ask");
+    for (const done of [false, true]) expect(barState({ ...idle, jobs, ask, done, call }).id).toBe("record");
+    expect(barState({ ...idle, jobs, ask, voice: "listening" }).id).toBe("listen");
   });
 
   it("lights more dots the louder it gets, and only a dim thread in silence", () => {

@@ -2,6 +2,7 @@
 
 import { TOKEN_HEADER, devToken } from "./shared/token";
 import { openStream, type DaemonEvent } from "./shared/wire";
+import type { Ask, WorkRow } from "./barwork";
 import { DAEMON_HOST_PORT } from "./next/daemon-url";
 
 export { devToken };
@@ -172,6 +173,16 @@ export async function context(): Promise<ContextInfo | null> {
 export async function matters(): Promise<MatterRow[] | null> {
   const body = await readJson<{ matters: MatterRow[] }>("/matters");
   return body ? body.matters : null;
+}
+
+/** The work list, or null on any failure. */
+export async function workList(): Promise<{ headline: { needs_you: number; ask: Ask | null }; items: WorkRow[] } | null> {
+  return readJson("/work");
+}
+
+/** Answers a coding job's question. Returns whether the daemon took it. */
+export async function codeAnswer(id: string, text: string): Promise<boolean> {
+  return (await post(`/code/${encodeURIComponent(id)}/answer`, { text }))?.ok === true;
 }
 
 /** The meeting recording running now, or null when none is. */
