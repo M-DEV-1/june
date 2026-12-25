@@ -811,7 +811,20 @@ func startDaemonServices(ctx context.Context, listener net.Listener) (stop func(
 		return agent.WithTurnID(agent.WithToolRecorder(ctx, ipc.JobToolRecorder(store)), id)
 	})
 	actJobs := ipc.NewActJobs(actRunner)
-	codeJobs, err := codejob.New(store, filepath.Join(config.DataDir(), "jobs"), ipc.CodeEmitter(ipcServer))
+	// The work list reads the Claude CLI's session files; its first scan runs in the background.
+	claudeDir := os.Getenv("CLAUDE_CONFIG_DIR")
+	if home, err := os.UserHomeDir(); err == nil && claudeDir == "" {
+		claudeDir = filepath.Join(home, ".claude")
+	}
+	workList := work.New(store, filepath.Join(claudeDir, "projects"), config.DataDir())
+	workList.Changed = ipcServer.WorkChanged
+	workList.Listening = func() bool { return ipcServer.Subscribed(0) }
+	go workList.Run(ctx)
+	emitCode := ipc.CodeEmitter(ipcServer)
+	codeJobs, err := codejob.New(store, filepath.Join(config.DataDir(), "jobs"), func(j codejob.CodeJob) {
+		emitCode(j)
+		go workList.Refresh(ctx)
+	})
 	if err != nil {
 		slog.Error("code jobs are off: could not load them", "error", err)
 	} else {
@@ -854,16 +867,6 @@ func startDaemonServices(ctx context.Context, listener net.Listener) (stop func(
 			ipcServer.Publish(ipc.Event{ID: id, Type: typ, Text: text, Detail: detail, Failed: failed})
 		},
 	})
-
-	// The work list reads the Claude CLI's session files; its first scan runs in the background.
-	claudeDir := os.Getenv("CLAUDE_CONFIG_DIR")
-	if home, err := os.UserHomeDir(); err == nil && claudeDir == "" {
-		claudeDir = filepath.Join(home, ".claude")
-	}
-	workList := work.New(store, filepath.Join(claudeDir, "projects"), config.DataDir())
-	workList.Changed = ipcServer.WorkChanged
-	workList.Listening = func() bool { return ipcServer.Subscribed(0) }
-	go workList.Run(ctx)
 
 	registerDaemonRoutes(mux, routeDependencies{
 		work:            workList,

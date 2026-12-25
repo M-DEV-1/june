@@ -691,7 +691,7 @@ export function streamMiddleware(open: typeof events = events) {
             else if (ev.text === "installing") api.dispatch(setupSlice.actions.restartBegan("update"));
             return;
           }
-          if (ev.type === "work") {
+          if (ev.type === "work" || ev.type === "code") {
             api.dispatch(juneApi.util.invalidateTags(["Work"]));
             return;
           }
