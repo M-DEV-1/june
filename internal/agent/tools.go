@@ -214,6 +214,9 @@ func (a *Agent) executeTool(ctx context.Context, name string, args map[string]an
 	if !inJob(ctx) {
 		a.stopWalk()
 	}
+	if tab := a.webTab(ctx); tab != nil && name == "open_app" && ownerNamed(tab, args) {
+		a.leaveWeb(ctx, tab)
+	}
 	var result string
 	if busy := a.screenBusy(ctx, name); busy != "" {
 		result = toolError(busy)
