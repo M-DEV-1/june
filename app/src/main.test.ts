@@ -26,6 +26,8 @@ vi.mock("./daemon", () => ({
   events: vi.fn(() => () => {}),
   context: vi.fn().mockResolvedValue(null),
   matters: vi.fn().mockResolvedValue(null),
+  meetingLive: vi.fn().mockResolvedValue(null),
+  meetingStop: vi.fn(),
   ask: vi.fn().mockReturnValue(new Promise(() => {})),
   // The real post, minus the base URL and the token, so a test sees each call on the stubbed fetch.
   post: vi.fn(async (path: string, body?: unknown) => {
@@ -66,7 +68,7 @@ describe("a notice card carries its own buttons", () => {
     try {
       const { dispatch } = await import("./main");
       await new Promise((r) => setTimeout(r, 0));
-      dispatch({ kind: "notice", notice: { title: "Morning brief", body: "Nothing urgent.", place: "", id: "", kind: "brief", actions: TASK_ACTIONS }, hoverOpen: true });
+      dispatch({ kind: "notice", notice: { title: "Morning brief", body: "Nothing urgent.", place: "", id: "", kind: "brief", actions: TASK_ACTIONS } });
       document.querySelector<HTMLButtonElement>('#n button.na[data-act="done"]')!.click();
       expect(fetchMock.mock.calls.some(([url]) => String(url).endsWith("/notices/brief/-/action"))).toBe(true);
     } finally {
@@ -76,7 +78,7 @@ describe("a notice card carries its own buttons", () => {
 
 });
 
-/** A WinLike and a Desktop that record what they were asked to do, so the whole Tauri path — the show, the notice-only window, the sizing and the thread cap — can be driven headless. Under jsdom getCurrentWindow() throws, so none of it used to be reachable from a test at all. Input: the window's own scale factor and the monitor's. Output: the shell to hand wireWindow, the call log, and a way to fire the toggle hotkey. */
+/** A WinLike and a Desktop that record what they were asked to do, so the whole Tauri path — the show, the sizing and the thread cap — can be driven headless. Under jsdom getCurrentWindow() throws, so none of it used to be reachable from a test at all. Input: the window's own scale factor and the monitor's. Output: the shell to hand wireWindow, the call log, and a way to fire the toggle hotkey. */
 function fakeShell(winScale = 1, monitorScale = 1) {
   const calls: string[] = [];
   let visible = false;
@@ -176,6 +178,34 @@ describe("the window the hotkey shows", () => {
     await vi.waitFor(() => expect(document.querySelector(".in")?.textContent).toContain("Not connected"));
   });
 
+  it("leaves the bar on screen when the card closes, and takes the card's clickable area back when it opens", async () => {
+    document.body.innerHTML = `<div id="bar"><canvas></canvas><div class="say"></div><div class="N" id="n" hidden></div></div><div class="W" id="w"></div>`;
+    const { wireWindow } = await import("./main");
+    const { shell, calls, pressHotkey } = fakeShell();
+    const rects: unknown[] = [];
+    wireWindow({
+      ...shell,
+      bar: {
+        monitor: async () => (await shell.desktop.monitors())[0],
+        clickable: async (rect) => {
+          rects.push(rect);
+          return true;
+        },
+      },
+    });
+    // The bar's window is centred on the 1920 wide screen, right under its 32px top bar.
+    await vi.waitFor(() => expect(calls).toEqual(["hide", "setSize(480x340)", "setPosition(720,32)", "show"]));
+
+    pressHotkey();
+    await vi.waitFor(() => expect(calls).toContain("raise"));
+    expect(rects[rects.length - 1]).toBeNull();
+
+    calls.length = 0;
+    pressHotkey();
+    await vi.waitFor(() => expect(calls[calls.length - 1]).toBe("show"));
+    expect(calls).toContain("setSize(480x340)");
+    expect(rects[rects.length - 1]).not.toBeNull();
+  });
 });
 
 // The context read is what a question about what is on screen is answered from, and it is fired off behind the show rather than before it, so a question sent in the first seconds after the hotkey used to go with nothing.

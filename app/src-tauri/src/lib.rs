@@ -485,6 +485,8 @@ fn arm_hover(app: &AppHandle) {
     if let Ok(gtk_win) = w.gtk_window() {
         use gtk::prelude::GtkWindowExt;
         gtk_win.set_type_hint(gtk::gdk::WindowTypeHint::Dock);
+        // The bar is shown while the user works elsewhere, so mapping the window must not take the keyboard; `raise` asks for it.
+        gtk_win.set_focus_on_map(false);
     }
     // A question asked, then a switch to another window to check on something, then a switch back: the hover is on whichever workspace the user is on rather than the one it opened on.
     let _ = w.set_visible_on_all_workspaces(true);
@@ -590,6 +592,20 @@ fn drop_pointer_input(window: &tauri::Window) {
     drop_attention_demand(&gtk_win);
 }
 
+/// Tauri command: lets only one rectangle of the hover window take clicks, or the whole window when none is given. Input: x, y, width and height in the page's pixels. Output: false where the system cannot do this, so the page shows no bar.
+#[tauri::command]
+fn input_region(app: AppHandle, rect: Option<[i32; 4]>) -> bool {
+    #[cfg(target_os = "linux")]
+    if let Some(gdk_win) = app.get_webview_window("main").and_then(|w| w.gtk_window().ok()).and_then(|w| gtk::prelude::WidgetExt::window(&w)) {
+        let [x, y, width, height] = rect.unwrap_or([0, 0, i16::MAX.into(), i16::MAX.into()]);
+        let region = gtk::cairo::Region::create_rectangle(&gtk::cairo::RectangleInt::new(x, y, width, height));
+        gdk_win.input_shape_combine_region(&region, 0, 0);
+        return true;
+    }
+    let _ = (app, rect);
+    false
+}
+
 /// Keeps the overlay from telling the desktop it wants the user's attention. Input: the app handle. Output: nothing; a missing window only means the app is shutting down.
 /// The state is dropped when the window manager reports the window mapped, which is just after the window manager set it, and again a second later because those two are a race with no signal to wait on.
 #[cfg(target_os = "linux")]
@@ -660,6 +676,7 @@ pub fn run() {
             system_theme,
             raise,
             dock_anchor,
+            input_region,
             overlay_layout,
             hotkey_status
         ])

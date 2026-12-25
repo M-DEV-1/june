@@ -85,12 +85,10 @@ export type View = {
   voice?: string;
   /** What that session is doing; "idle" whenever `voice` is empty. */
   voiceState?: VoiceState;
-  /** The daemon's last "level" reading for this session, {mic, speaker} each 0-1 (see renderLevelEvent in waveform.ts), undefined whenever `voice` is empty. main.ts owns the Waveform instances that smooth these into the braille bar; this is just the latest raw reading, kept here only so it is visible to the reducer's own tests. */
+  /** The daemon's last "level" reading for this session, {mic, speaker} each 0-1 (see renderLevelEvent in waveform.ts), undefined whenever `voice` is empty. The dot wave reads it on its own clock. */
   voiceLevel?: LevelDetail;
   /** The notice card showing right now, undefined when none is. It is nothing to do with the ask on the rest of the card: a notice arriving mid-question leaves that question exactly as it was. */
   notice?: Notice;
-  /** Whether the notice is the only thing on screen. True when the hover was not open when the notice arrived, so the card underneath has nothing on it worth showing; false when the user already had the hover open and the notice stacks above what is there. */
-  noticeAlone?: boolean;
   /** Whether the pointer is over the notice, which pauses its six-second timer: a card being read must not be taken away mid-sentence. */
   noticeHeld?: boolean;
   /** Whether the one-time "Live voice started" hint has already been shown this window session. Space alone starts dictation and Shift+Space starts a live voice session, so a slipped modifier can open one without meaning to; the hint only fires the first time, so it teaches the state without repeating on every toggle. */
@@ -127,8 +125,7 @@ export type Event =
   | { kind: "voiceOn"; id: string }
   | { kind: "voiceOff" }
   | { kind: "voiceEvent"; ev: DaemonEvent }
-  /** hoverOpen says whether the window was already on screen when the notice arrived, which is the one thing about the notice the reducer cannot work out for itself; main.ts reads it off the OS window. */
-  | { kind: "notice"; notice: Notice; hoverOpen: boolean }
+  | { kind: "notice"; notice: Notice }
   /** One of the card's own buttons pressed: "done", "hour", "evening", "tomorrow" or "open". */
   | { kind: "noticeAct"; act: string }
   | { kind: "noticeHold" }
@@ -919,12 +916,11 @@ export function step(
     case "notice":
       // A follow-up whose action has no line of its own is an answer to a button the notice named for itself ("dropped", "record"): it only says the card is dealt with, so the card goes.
       if (event.notice.action && noticeActionLine(event.notice, new Date()) === undefined)
-        return { view: { ...view, notice: undefined, noticeAlone: false, noticeHeld: false } };
+        return { view: { ...view, notice: undefined, noticeHeld: false } };
       return {
         view: {
           ...view,
           notice: event.notice,
-          noticeAlone: !event.hoverOpen,
           noticeHeld: false,
         },
       };
@@ -943,7 +939,6 @@ export function step(
         view: {
           ...view,
           notice: undefined,
-          noticeAlone: false,
           noticeHeld: false,
         },
       };
@@ -955,7 +950,6 @@ export function step(
         view: {
           ...view,
           notice: undefined,
-          noticeAlone: false,
           noticeHeld: false,
         },
         effect: { kind: "openNotice", place: notice.place, id: notice.id },
@@ -968,7 +962,7 @@ export function step(
       // Open is the click the card has always answered, and it takes the card down because it leaves for the app window. "default" is the same button under the name the desktop gives a press on the notification body, which is the key the daemon's own Open carries (actionOpen in internal/proactive/notify.go); posting it back would be refused, since opening a window is not something the daemon can do for the card.
       if (event.act === "open" || event.act === "default")
         return {
-          view: { ...view, notice: undefined, noticeAlone: false, noticeHeld: false },
+          view: { ...view, notice: undefined, noticeHeld: false },
           effect: { kind: "openNotice", place: notice.place, id: notice.id },
         };
       // Done and the snoozes go to the daemon and leave the card standing, because the daemon can refuse them (a store it cannot write answers 500) and a card dropped at the press would show a refusal as done. The daemon's follow-up event, the same notice with its action filled in, is what replaces it with the one-line confirmation, and the six-second timer takes it away if nothing comes back.
@@ -985,7 +979,7 @@ export function step(
         };
       }
 
-      // Ticks in every 50ms while a session runs; main.ts reads this straight back out to smooth into the braille bar (see its Waveform instances) without going through a full re-render.
+      // Ticks in every 50ms while a session runs; the dot wave reads it without a full re-render.
       if (ev.type === "level")
         return { view: { ...view, voiceLevel: renderLevelEvent(ev.detail ?? "") } };
 

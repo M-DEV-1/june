@@ -342,6 +342,16 @@ func (r *Recorder) Active() bool {
 	return r.live != nil
 }
 
+// Levels is how loud the user's side and the call's side are right now, 0 to 1. ok is false when nothing is recording.
+func (r *Recorder) Levels() (mic, call float64, ok bool) {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	if r.live == nil {
+		return 0, 0, false
+	}
+	return r.live.micWatch.loudness(), r.live.sysWatch.loudness(), true
+}
+
 // LiveSegment is one line of transcript already known while a meeting is still being recorded. Nothing in this package produces one today — see the doc comment on LiveSnapshot.
 type LiveSegment struct {
 	At      time.Time
@@ -495,6 +505,8 @@ func (r *Recorder) open() (err error) {
 		cap:       cap,
 		mic:       mic,
 		sys:       sys,
+		micWatch:  micWatch,
+		sysWatch:  sysWatch,
 		micOffset: micStart.Sub(zero),
 		sysOffset: sysStart.Sub(zero),
 		done:      make(chan struct{}),

@@ -214,6 +214,12 @@ func (s *Server) CloseStreams() {
 	s.hub.closeAll()
 }
 
+// level broadcasts how loud the user's side and the other side are, under the id of whatever is measuring them.
+func (h *hub) level(id string, mic, speaker float64) {
+	detail, _ := json.Marshal(map[string]float64{"mic": mic, "speaker": speaker})
+	h.broadcast(Event{ID: id, Type: levelEventType, Detail: string(detail), Evidence: []EvidenceItem{}, Actions: []ActionItem{}})
+}
+
 // broadcast sends ev to every subscribed client. A client whose buffer is full is dropped (removed and closed) instead of blocking this call, so one slow client cannot stall the rest. A "level" event is the exception: it is skipped for a client that already has levelSkipQueueDepth of them waiting, and never drops anyone. A voice session emits twenty a second for its whole length, so without that a client that stalled its read for a few hundred milliseconds would be dropped mid-conversation over amplitudes it no longer needs, ending its /events stream and making it reconnect and refetch.
 func (h *hub) broadcast(ev Event) {
 	h.mu.Lock()

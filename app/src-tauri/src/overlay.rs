@@ -14,11 +14,8 @@ use tauri::{AppHandle, Emitter};
 const DAEMON_HOST: &str = "127.0.0.1";
 const DAEMON_PORT: u16 = 6942;
 
-/// The Tauri event the overlay page listens for. Its payload is the text of one event off the daemon's stream, exactly as the daemon wrote it.
+/// The Tauri event the overlay page and the hover listen for. Its payload is the text of one event off the daemon's stream, exactly as the daemon wrote it.
 pub const PAGE_EVENT: &str = "june://daemon-event";
-
-/// The window the events are handed to.
-const OVERLAY_LABEL: &str = "overlay";
 
 /// How long a dropped or refused connection waits before being dialled again.
 const RECONNECT: Duration = Duration::from_secs(2);
@@ -71,7 +68,7 @@ fn hand_over(app: AppHandle) -> mpsc::SyncSender<String> {
     std::thread::spawn(move || {
         for payload in rx {
             crate::window_command(&app, &payload);
-            if let Err(e) = app.emit_to(OVERLAY_LABEL, PAGE_EVENT, payload) {
+            if let Err(e) = app.emit(PAGE_EVENT, payload) {
                 eprintln!("june: overlay could not hand an event to the page: {e}");
             }
         }
@@ -140,7 +137,7 @@ fn read_token() -> Option<String> {
     }
 }
 
-/// Opens the daemon's /events stream and reads it until it ends, handing every event to the overlay window. Input: the app handle and the IPC token. Output: Ok when the stream closed cleanly, an error when it could not be opened or the connection broke; either way the caller dials again.
+/// Opens the daemon's /events stream and reads it until it ends, handing every event to the pages. Input: the app handle and the IPC token. Output: Ok when the stream closed cleanly, an error when it could not be opened or the connection broke; either way the caller dials again.
 fn read_stream(app: &AppHandle, token: &str) -> std::io::Result<()> {
     let address = format!("{DAEMON_HOST}:{DAEMON_PORT}");
     let target = address

@@ -5,7 +5,7 @@ import {
   edgeInset,
   fitWindow,
   hoverPlacement,
-  noticePlacement,
+  barPlacement,
   monitorForPoint,
   placementFor,
   resolveContext,
@@ -64,7 +64,6 @@ function monitor(x: number, y: number, width: number, height: number, panel = 32
 const laptop = monitor(0, 0, 1920, 1080);
 const laptopWork = { x: 0, y: 32, width: 1920, height: 1048 };
 const bottomDock = { edge: "bottom" as const, clearance: 64 };
-const noDock = { edge: "bottom" as const, clearance: 0 };
 
 describe("hoverPlacement", () => {
   const win = { width: 720, height: 520 };
@@ -229,18 +228,13 @@ describe("fitWindow", () => {
   });
 });
 
-describe("noticePlacement", () => {
-  /** A placement context on one monitor, for the notice placement to read. Input: the work area, the scale and the dock. Output: the context. */
-  const ctx = (work: typeof laptopWork, scale: number, dock: { edge: "bottom" | "left" | "right" | "top"; clearance: number }): PlaceContext =>
-    ({ work, scale, dock, position: "bottom" });
-
-  it("puts a notice-only window under the top bar at the right of the usable area, beside the tray", () => {
-    // 1920 wide minus the 456 window is 1464; the bar ends at y=32 and the window starts 8 physical pixels under it.
-    expect(noticePlacement(ctx(laptopWork, 1, noDock), { width: 456, height: 160 })).toEqual({ x: 1464, y: 40 });
-  });
-
-  it("starts a window too big for the screen on the screen rather than off its left or bottom edge", () => {
-    // 720 logical at scale 2 is 1440 physical, wider than this 1280-wide area, and 900 physical is taller than it.
-    expect(noticePlacement(ctx({ x: 100, y: 32, width: 1280, height: 700 }, 2, noDock), { width: 720, height: 450 })).toEqual({ x: 100, y: 32 });
+describe("barPlacement", () => {
+  it("centres the bar at the top of the work area, on whichever monitor and scale it is given", () => {
+    for (const scale of [1, 2]) {
+      const monitor = { position: { x: 1920, y: 0 }, size: { width: 2560, height: 1440 }, workArea: { position: { x: 1920, y: 32 }, size: { width: 2560, height: 1408 } }, scaleFactor: scale };
+      const at = barPlacement(monitor, { width: 480, height: 340 });
+      expect(at.y).toBe(32);
+      expect(at.x + 240 * scale).toBe(1920 + 1280);
+    }
   });
 });

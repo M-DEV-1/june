@@ -165,18 +165,14 @@ export async function resolveContext(desk: Desktop, position: HoverPosition): Pr
   return { work: usableArea(monitor), scale: monitor.scaleFactor || 1, dock, position };
 }
 
-/** How far under the top bar a notice-only window starts, in logical pixels. */
-const NOTICE_GAP = 8;
+/** The gap between the top bar and the bar window, in logical pixels. */
+const BAR_GAP = 0;
 
-/** Where a window showing nothing but a notice goes: flush with the right edge of the usable area and just under the top bar, beside the tray where June's own indicator sits, which is where the user asked for it. The dock is taken off the same way the hover's placement takes it off, so an auto-hiding dock on the right edge does not end up with the card under it, and everything the window cannot fit inside resolves to the top-left of that area. Input: the placement context captured when the window was shown, and the window's logical size. Output: the window's top-left corner in physical desktop coordinates. */
-export function noticePlacement(ctx: PlaceContext, logical: { width: number; height: number }): { x: number; y: number } {
-  const scale = scaleOf(ctx);
-  const win = { width: logical.width * scale, height: logical.height * scale };
-  const area = dockedArea(ctx.work, { edge: ctx.dock.edge, clearance: ctx.dock.clearance * scale });
-  return {
-    x: clamp(area.x + area.width - win.width, area.x, area.x + area.width - win.width, true),
-    y: clamp(area.y + NOTICE_GAP * scale, area.y, area.y + area.height - win.height, true),
-  };
+/** Where the bar's window goes: centred just under the top bar of the given monitor. Input: that monitor and the window's logical size. Output: the window's top-left corner in physical desktop coordinates. */
+export function barPlacement(monitor: MonitorLike, logical: { width: number; height: number }): { x: number; y: number } {
+  const area = usableArea(monitor);
+  const scale = monitor.scaleFactor || 1;
+  return { x: Math.round(area.x + (area.width - logical.width * scale) / 2), y: Math.round(area.y + BAR_GAP * scale) };
 }
 
 /** How much of the work area the card's thread may take. */
@@ -192,13 +188,13 @@ export function threadMaxHeight(work: Rect, scale: number): number {
  * Resizes the window to fit new content height, and while it is visible moves it so it stays where it opened: a bottom-positioned hover that grows has to move up by the amount it grew, or it would push its own bottom edge through the dock, and a centred one has to move up by half.
  * While hidden this only records the new size, because `toggleWindow` places the window in full the next time it is shown and moving a hidden window would be wasted work.
  * The size is set in physical pixels, converted with the same monitor scale factor the position is worked out with: a LogicalSize is converted by Tauri using the *window's* current scale factor, so on a 1x + 2x desk the window would be sized against one monitor and placed against another and land half off the screen or half the size.
- * Input: the window, the target logical size, whether the size actually changed since last time, the context captured when the window was shown (null if placement was skipped), and whether to move the window as well as resize it (false for a notice-only window, which its caller places itself).
+ * Input: the window, the target logical size, whether the size actually changed since last time, the context captured when the window was shown (null if placement was skipped).
  * Output: nothing.
  */
-export async function fitWindow(win: WinLike, size: { width: number; height: number }, changed: boolean, ctx: PlaceContext | null, move = true): Promise<void> {
+export async function fitWindow(win: WinLike, size: { width: number; height: number }, changed: boolean, ctx: PlaceContext | null): Promise<void> {
   if (!changed) return;
   await win.setSize(ctx ? physicalSizeFor(ctx, size) : new LogicalSize(size.width, size.height));
-  if (!ctx || !move) return;
+  if (!ctx) return;
   if (!(await win.isVisible())) return;
   const at = placementFor(ctx, size);
   await win.setPosition(new PhysicalPosition(at.x, at.y));

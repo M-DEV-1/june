@@ -678,6 +678,9 @@ func startDaemonServices(ctx context.Context, listener net.Listener) (stop func(
 	// The faces both windows show for what the daemon is doing on its own: a meeting being captured, and the nightly run.
 	meetingRecorder.AddStateObserver(func() {
 		ipcServer.Announce("recording", onOff(meetingRecorder.Active()))
+		if meetingRecorder.Active() {
+			go ipcServer.StreamMeetingLevels(meetingRecorder)
+		}
 	})
 	dreamer.OnNight = func(running bool) { ipcServer.Announce("dreaming", onOff(running)) }
 

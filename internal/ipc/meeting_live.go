@@ -65,3 +65,46 @@ func MeetingLive(rec LiveRecorder) http.HandlerFunc {
 		util.WriteJSON(w, view)
 	}
 }
+
+// StoppableRecorder is the part of the recorder the bar's Stop button needs.
+type StoppableRecorder interface {
+	StopAndProcess(ctx context.Context) (string, error)
+}
+
+// MeetingStop handles POST /meetings/live/stop: it ends the recording running now and leaves the write-up to run in the background.
+func MeetingStop(rec StoppableRecorder) http.HandlerFunc {
+	return func(w http.ResponseWriter, r *http.Request) {
+		if r.Method != http.MethodPost {
+			http.Error(w, "POST only", http.StatusMethodNotAllowed)
+			return
+		}
+		if _, err := rec.StopAndProcess(context.WithoutCancel(r.Context())); err != nil {
+			http.Error(w, err.Error(), http.StatusConflict)
+			return
+		}
+		w.WriteHeader(http.StatusNoContent)
+	}
+}
+
+// meetingLevelID is the id on the level events of a call recording.
+const meetingLevelID = "meeting"
+
+// levelSource is the part of the recorder that says how loud both sides of a call are.
+type levelSource interface {
+	Levels() (mic, call float64, ok bool)
+}
+
+// StreamMeetingLevels sends the recording's two levels ten times a second, while June's desktop window is listening, until the recording ends.
+func (s *Server) StreamMeetingLevels(rec levelSource) {
+	tick := time.NewTicker(100 * time.Millisecond)
+	defer tick.Stop()
+	for range tick.C {
+		mic, call, ok := rec.Levels()
+		if !ok {
+			return
+		}
+		if _, listening := s.hub.clientCounts(overlayRole); listening > 0 {
+			s.hub.level(meetingLevelID, mic, call)
+		}
+	}
+}
