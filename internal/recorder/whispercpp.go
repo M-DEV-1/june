@@ -219,11 +219,9 @@ func isASCII(s string) bool {
 	return true
 }
 
-// runWhisperIn runs whisper-cli through runChild, started in dir. An empty dir, which is every run but the one whisperArgv describes, keeps the daemon's own working directory.
+// runWhisperIn runs whisper-cli in dir, or in the daemon's own directory when dir is empty, with the program's own folder on the library path because that is where its libraries are installed.
 func runWhisperIn(ctx context.Context, dir, bin string, args []string) (stdout, stderr string, err error) {
-	cmd := exec.CommandContext(ctx, bin, args...)
-	cmd.Dir = dir
-	return runChild(cmd)
+	return runWithLibPath(ctx, dir, bin, args, filepath.Dir(bin))
 }
 
 // releaseTheCard asks the GPU's other tenant to yield before a whisper run, and reports whether it went. It asks once and does not poll, because this runs on the dictation path too and somebody is waiting on that: a tenant that will not move immediately costs the run a CPU retry, which is slow, rather than an unbounded wait, which looks like a hang. waitForGPU is the polling version, for a meeting transcription nobody is watching.
