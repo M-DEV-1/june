@@ -633,7 +633,7 @@ const RESTART_UNSEEN_MS = 180_000;
 /** What a "notice" event does outside the progress slice. One arriving fresh, with no action yet, becomes the sidebar's liveNotice — the rail line's own Done/1h/Evening/Tomorrow buttons, wired through useActOnNoticeMutation in sidebar.tsx. Once its action is set — the daemon's answer to one of those buttons, or to the desktop notification's own — it says so on the rail line instead (the one surface every notice already reaches, alongside the routine run result "Could not add that routine" and the rest of ui.notice's callers), clears liveNotice so the buttons are gone, and, for a task notice pressed Done, tells the Tasks screen's cache to read the list again, since the daemon closed that task through its own task-done path (see internal/proactive/notify.go's markDone) without this window's POST /tasks/{id}/done ever running to invalidate it. */
 function reactToNotice(n: Notice, api: { dispatch: AppDispatch }): void {
   // A meeting's moments ("Recording saved", "Transcribing meeting", "Meeting summary ready") are the only word this window gets that minutes were filed and their action items lifted, and the meetings list is subscribed for the life of the window, so nothing else would read it again until the window lost and regained focus.
-  if (n.kind === "meeting") api.dispatch(juneApi.util.invalidateTags(["Meeting", "Task", "Day"]));
+  if (n.kind === "meeting" || n.kind === "card") api.dispatch(juneApi.util.invalidateTags(["Meeting", "Task", "Day"]));
   if (!n.action) {
     api.dispatch(uiSlice.actions.liveNoticeSet({ kind: n.kind, id: n.id, title: n.title, body: n.body, actions: n.actions, expires: n.expires, at: Date.now() }));
     return;

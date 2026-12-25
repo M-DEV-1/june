@@ -56,6 +56,11 @@ type Store interface {
 	// ActionItemsByOwner is what maybeTaskNotices (see notify.go) reads to find the user's own action items, oldest first and note id included, so it can tell a meeting's newly-lifted items from ones already announced.
 	ActionItemsByOwner(ctx context.Context, owner string) ([]memory.ActionItem, error)
 
+	// What the after-call card is built from and its buttons change, see card.go.
+	MeetingActionItems(ctx context.Context, noteID int64) ([]memory.ActionItem, error)
+	Identity(ctx context.Context) string
+	SetOwnerClass(ctx context.Context, noteID int64, class string) error
+
 	// The day's material the close writes from, plus the store's own notion of "now".
 	SummaryTimeline(ctx context.Context, since, until time.Time) ([]db.WindowSummary, error)
 	NotesOfKindSince(ctx context.Context, kind string, since time.Time) ([]db.Note, error)

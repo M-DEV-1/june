@@ -1,6 +1,6 @@
 /** Seed data for the window: the venue matter's script, the CI-red matter already answered, and the lease stub. Also owns the ?mock=1&voice=1 switch, which fakes a live-voice session (see startMockVoice) so the voice-mode surface can be exercised and screenshotted with no daemon and no microphone. */
 import type { Matter, View } from "./state";
-import type { Evidence, Notice } from "./shared/wire";
+import type { Evidence } from "./shared/wire";
 
 /** The one email both venue turns read from. Turn one leaves it collapsed; turn two is the same source, expanded. */
 const venueEvidence: Evidence = {
