@@ -293,7 +293,7 @@ func (v *VoiceSession) dial(ctx context.Context, id string, run voiceRunner, mic
 			return
 		}
 		if err == nil {
-			v.giveUp(id, "June ended the conversation")
+			v.finish(id, "June ended the conversation")
 			return
 		}
 		// A run that ended on the server's GoAway closed itself so it could be resumed before the server's deadline: it is redialed at once and counts for nothing, since a conversation that has merely lasted long is not failing.
@@ -308,7 +308,7 @@ func (v *VoiceSession) dial(ctx context.Context, id string, run voiceRunner, mic
 		failures++
 		if failures >= voiceMaxConsecutiveFailures {
 			slog.Error("daemon voice session failed too many times in a row, giving up — check that the Gemini API key (GEMINI_API_KEY) is set and valid", "id", id, "error", err, "attempts", failures)
-			v.giveUp(id, fmt.Sprintf("gave up after %d failed attempts: %v", failures, err))
+			v.finish(id, fmt.Sprintf("gave up after %d failed attempts: %v", failures, err))
 			return
 		}
 		if delay == 0 {
@@ -325,8 +325,8 @@ func (v *VoiceSession) dial(ctx context.Context, id string, run voiceRunner, mic
 	}
 }
 
-// giveUp tears a session down from inside dial itself, once June has ended the conversation or retrying it has stopped being worth it: it releases the microphone and the speaker and broadcasts idle with the reason in Detail, the same as Stop otherwise, but does not wait on done — dial is the very goroutine that closes done, on its way out right after this returns, so waiting on it here would deadlock. It does still call cancel, same as Stop/end: without it the session's ctx is never cancelled, and watch's goroutine — parked on ctx.Done() and the agent's channels — leaks forever instead of returning once dial gives up. Input: the id of the session dial was running and why it is giving up. Output: nothing. A stop landing at the same moment is safe either way: whichever of the two clears v.id first does the teardown, and the other finds nothing left of this session to do.
-func (v *VoiceSession) giveUp(id, reason string) {
+// finish tears a session down from inside dial itself, when June has ended the conversation or when redialing keeps failing: it releases the microphone and the speaker and broadcasts idle with the reason in Detail, the same as Stop otherwise, but does not wait on done — dial is the very goroutine that closes done, on its way out right after this returns, so waiting on it here would deadlock. It does still call cancel, same as Stop/end: without it the session's ctx is never cancelled, and watch's goroutine — parked on ctx.Done() and the agent's channels — leaks forever instead of returning once dial does. Input: the id of the session dial was running and why it is over. Output: nothing. A stop landing at the same moment is safe either way: whichever of the two clears v.id first does the teardown, and the other finds nothing left of this session to do.
+func (v *VoiceSession) finish(id, reason string) {
 	v.mu.Lock()
 	if v.id != id {
 		v.mu.Unlock()

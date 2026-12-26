@@ -411,25 +411,12 @@ func (a *Agent) Connect(ctx context.Context, micChan <-chan []byte) error {
 	// Only greet on a genuinely first-time connect (no stored resumption handle) — a resumed session is already mid-conversation from the server's point of view, and repeating the "just came online" greeting would talk over what the user already heard.
 	lost, _ := a.unanswered.Load().(string)
 	if priorHandle == "" && lost == "" {
-		a.writeMu.Lock()
-		err = session.SendClientContent(genai.LiveSendClientContentParameters{
-			Turns: []*genai.Content{
-				{
-					Role: "user",
-					Parts: []*genai.Part{
-						{Text: "(You've just come online and the user is here.) Lead with the greeting itself, spoken aloud — warm and brief, the way a friend who's been around all day would say hi. No preamble, no 'acknowledged', no narrating what you'll do — just the hello. Mention something real from their day only if it lands naturally."},
-						// experiment prompt
-					},
-				},
-			},
-		})
-		a.writeMu.Unlock()
-		if err != nil {
+		if err := a.sendUserText(session, "(You've just come online and the user is here.) Lead with the greeting itself, spoken aloud — warm and brief, the way a friend who's been around all day would say hi. No preamble, no 'acknowledged', no narrating what you'll do — just the hello. Mention something real from their day only if it lands naturally."); err != nil {
 			span.RecordError(err)
 			slog.Error("failed to send initial client turn", "error", err)
 		}
 	} else {
-		slog.Info("resuming live session, skipping opening greeting", "resumption_handle_present", priorHandle != "")
+		slog.Info("live session reconnected, skipping the opening greeting", "resumed", priorHandle != "")
 		// Anything a branch answered in the dead session's last seconds is not in the resumed context, so the model is told again rather than left saying the search is still running.
 		a.redeliverBranchNotes(session)
 		a.redeliverQuestion(session, lost)
@@ -586,15 +573,19 @@ func branchNoteText(n branchNote) string {
 	return fmt.Sprintf("The background search for %s came back: %s", n.task, n.result)
 }
 
+// sendUserText sends one text turn to the model in the user's role. Input: the session and the text. Output: the send's error.
+func (a *Agent) sendUserText(session liveSession, text string) error {
+	a.writeMu.Lock()
+	defer a.writeMu.Unlock()
+	return session.SendClientContent(genai.LiveSendClientContentParameters{
+		Turns: []*genai.Content{{Role: "user", Parts: []*genai.Part{{Text: text}}}},
+	})
+}
+
 // redeliverBranchNotes tells a resumed session about the branch results the previous connection was carrying when it died. Input: the new session. Output: none. Sent as client content text because a function response belongs to a call this new session never made.
 func (a *Agent) redeliverBranchNotes(session liveSession) {
 	for _, n := range a.takeBranchNotes(time.Now()) {
-		a.writeMu.Lock()
-		err := session.SendClientContent(genai.LiveSendClientContentParameters{
-			Turns: []*genai.Content{{Role: "user", Parts: []*genai.Part{{Text: branchNoteText(n)}}}},
-		})
-		a.writeMu.Unlock()
-		if err != nil {
+		if err := a.sendUserText(session, branchNoteText(n)); err != nil {
 			slog.Error("failed to re-deliver a branch result to the resumed session", "task", n.task, "error", err)
 		}
 	}
@@ -606,11 +597,7 @@ func (a *Agent) redeliverQuestion(session liveSession, lost string) {
 		return
 	}
 	text := fmt.Sprintf("(The connection dropped before you finished answering. The last thing the user said, as far as it was heard: %q. If you have not answered it, answer it now. If it sounds cut off, say you missed the end and ask them to say it again.)", lost)
-	a.writeMu.Lock()
-	defer a.writeMu.Unlock()
-	if err := session.SendClientContent(genai.LiveSendClientContentParameters{
-		Turns: []*genai.Content{{Role: "user", Parts: []*genai.Part{{Text: text}}}},
-	}); err != nil {
+	if err := a.sendUserText(session, text); err != nil {
 		slog.Error("failed to re-deliver the user's question to the new session", "error", err)
 	}
 }
