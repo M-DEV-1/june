@@ -81,6 +81,8 @@ func place(it Item, now time.Time) Part {
 		set(Next, whyWaits, "Waits for your answer")
 	case it.State == InProgress:
 		p.Why[1] = "Paused"
+	case it.State == Done:
+		p.Why[1] = "Finished"
 	case it.State == SetAside:
 		p.Why[1] = "Set aside"
 	case it.dated() && !at.IsZero():

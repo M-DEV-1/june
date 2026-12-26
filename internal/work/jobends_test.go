@@ -67,7 +67,7 @@ func TestAFinishedJobShowsWhatItDid(t *testing.T) {
 	old.ID, old.ended = "job:code-6", now.Add(-reportFor-time.Hour)
 	items := []Item{done, silent, old}
 	page := arrange(nil, nil, items, now)
-	if len(page.Parts) != 1 || page.Parts[0].Item != "job:code-4" || len(page.Needs) != 0 {
+	if len(page.Parts) != 1 || page.Parts[0].Item != "job:code-4" || page.Parts[0].Why[1] != "Finished" || len(page.Needs) != 0 {
 		t.Fatalf("parts %+v, needs %v", page.Parts, page.Needs)
 	}
 	s.mu.Lock()
@@ -135,6 +135,16 @@ func TestStoredJobsAreRetriedOnceAndPutAway(t *testing.T) {
 	}
 	if needs, parts = shown(); slices.Contains(needs, failed) {
 		t.Fatalf("the failed job still needs the owner: %v", needs)
+	}
+	// A step the page wrote for a failed job stands for it in the same way, and its job hears of the earlier branch too.
+	save("g", "failed", `{"repo":"/w/ledger","branch":"june/code-g","err":"no disk","arrived":true,"commits":1}`)
+	written := "job:" + db.CodeJobPrefix + "g"
+	s.cache.Page = &Page{Parts: []Part{{Item: written, Offer: &Offer{Kind: StepJob, Label: "Finish the export", Goal: "Finish the export", Dir: "/w/ledger"}}}}
+	if err := s.Take(ctx, written, "Finish the export", nil); err != nil || started != 2 || !strings.Contains(goal, "june/code-g") {
+		t.Fatalf("a written step: %v, %d starts, goal %q", err, started, goal)
+	}
+	if needs, _ = shown(); slices.Contains(needs, written) {
+		t.Fatalf("the failed job still needs the owner after its written step: %v", needs)
 	}
 	if err := s.Mark(ctx, d1, MarkDone); err != nil {
 		t.Fatal(err)

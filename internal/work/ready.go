@@ -73,11 +73,15 @@ func fitSentences(text string, most int) string {
 
 // retry is the step that tries a failed job again: the same goal in the same project, going on from the branch of the failed attempt when that left commits there.
 func retry(it Item) *Offer {
-	goal := it.Title
-	if it.Branch != "" && it.left {
-		goal += "\nAn earlier attempt at this stopped and left its commits on the branch " + it.Branch + ", which your copy has. Go on from there."
+	return &Offer{Kind: StepJob, Label: "Try again", Goal: it.Title + earlier(it), Dir: it.Dir}
+}
+
+// earlier tells a new job where a failed one left its commits, "" when it left none.
+func earlier(it Item) string {
+	if it.Branch == "" || !it.left {
+		return ""
 	}
-	return &Offer{Kind: StepJob, Label: "Try again", Goal: goal, Dir: it.Dir}
+	return "\nAn earlier attempt at this stopped and left its commits on the branch " + it.Branch + ", which your copy has. Go on from there."
 }
 
 // stepOf returns the step the page names for an item, or an error: ErrNoStep when it names none, ErrStepTaken when it is running or has a result. The caller holds the lock.
@@ -120,11 +124,11 @@ func (s *Service) Known(item string) bool {
 
 // Take takes the step the page names for an item, whatever its kind and whoever pressed it, on the page, in the box or on a notice: a text June writes is made in the background, a coding job is started in the item's project, and a session is opened. Input: the item's id, the label the owner saw, "" when the caller does not know it, and done, which is called once with how a text ended, or nil. Output: nil once it is started; ErrNoStep; ErrStepTaken when it runs, is done, or is no longer the step the owner read; or why it could not start. The step is marked as running under the first lock for every kind, so two presses start one.
 func (s *Service) Take(ctx context.Context, item, label string, done func(Ready, error)) error {
-	var failed *Offer
+	var failed *Item
 	if strings.HasPrefix(item, "job:") {
 		if list, err := s.build(ctx, DefaultDays); err == nil {
 			if n := slices.IndexFunc(list.Items, func(it Item) bool { return it.ID == item && it.failed && it.State == NeedsYou }); n >= 0 {
-				failed = retry(list.Items[n])
+				failed = &list.Items[n]
 			}
 		}
 	}
@@ -147,7 +151,7 @@ func (s *Service) Take(ctx context.Context, item, label string, done func(Ready,
 	// A failed job the page names no step for is tried again.
 	if err == ErrNoStep && failed != nil && !s.stepping[item] {
 		if _, done := s.cache.Ready[item]; !done {
-			o, err = failed, nil
+			o, err = retry(*failed), nil
 		}
 	}
 	if err == nil && label != "" && label != o.Label {
@@ -181,11 +185,15 @@ func (s *Service) Take(ctx context.Context, item, label string, done func(Ready,
 		s.mu.Unlock()
 		return nil
 	case StepJob:
-		if err := s.StartJob(ctx, o.Goal, o.Dir); err != nil {
+		goal := o.Goal
+		if failed != nil && !strings.Contains(goal, failed.Branch) {
+			goal += earlier(*failed)
+		}
+		if err := s.StartJob(ctx, goal, o.Dir); err != nil {
 			return fail(err)
 		}
 		// A new attempt stands for the failed job, which is dealt with from the moment the new one has started.
-		if o == failed {
+		if failed != nil {
 			if err := s.store.SetWorkMark(ctx, item, MarkDone); err != nil {
 				slog.Warn("a retried job could not be marked as dealt with", "item", item, "error", err)
 			}
