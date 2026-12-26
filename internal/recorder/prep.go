@@ -436,8 +436,8 @@ var chromeWords = map[string]bool{
 	"video": true, "view": true, "waiting": true, "whiteboard": true, "wiki": true, "you": true,
 }
 
-// personNamesFromContext turns the store's person subjects into the names June knows. Input: the personal-context entries. Output: one display name per person subject, hyphens to spaces and each word capitalised, in store order; the identity entry and preference entries are skipped.
-func personNamesFromContext(entries []db.PersonalEntry) []string {
+// PersonNames turns the store's person subjects into the names June knows. Input: the personal-context entries. Output: one display name per person subject, hyphens to spaces and each word capitalised, in store order; the identity entry and preference entries are skipped.
+func PersonNames(entries []db.PersonalEntry) []string {
 	var names []string
 	for _, e := range entries {
 		if !db.IsPersonSubject(e.Subject) {

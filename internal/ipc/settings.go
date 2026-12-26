@@ -9,12 +9,15 @@ import (
 	"os/exec"
 	"path/filepath"
 	"runtime"
+	"slices"
 	"strings"
 	"sync"
 	"time"
 
 	"june/internal/agent"
+	"june/internal/codejob"
 	"june/internal/config"
+	"june/internal/hide"
 	"june/internal/util"
 )
 
@@ -52,8 +55,14 @@ type SettingsView struct {
 	UpdateCheck bool `json:"update_check"`
 	// AllowFallback mirrors config.BrainConfig.FallbackAllowed: whether background work may go to another signed-in brain when the one it was meant for fails.
 	AllowFallback bool `json:"allow_fallback"`
+	// HidePrivate mirrors config.BrainConfig.HidesPrivate. It covers background text only: asks, their tool results, voice and screen pictures still leave as they are. HidesNames is false while the local model that finds names is not installed, and names then leave with background text.
+	HidePrivate bool `json:"hide_private"`
+	HidesNames  bool `json:"hides_names"`
 	// MeetingsOffer is "ask" when June offers to record a call it notices and "off" when it says nothing (config.MeetingsConfig.Offer). The meeting watcher reads the file again each time something takes the microphone, so "off" holds at once, and so does "ask" while meetings_enabled is true. meetings_enabled false means no watcher was started with this daemon, so "ask" then holds from the next start.
 	MeetingsOffer string `json:"meetings_offer"`
+	// CodeTool mirrors config.JuneConfig.CodeTool, and CodeTools are the installed ones to choose from.
+	CodeTool  string   `json:"code_tool"`
+	CodeTools []string `json:"code_tools"`
 }
 
 // The two words meetings_offer takes.
@@ -138,6 +147,7 @@ func Settings(dataDir string, cfg *LiveConfig, meetingsEnabled bool, capturePaus
 				UpdateCheck          *bool   `json:"update_check"`
 				AllowFallback        *bool   `json:"allow_fallback"`
 				MeetingsOffer        *string `json:"meetings_offer"`
+				CodeTool             *string `json:"code_tool"`
 			}
 			if !DecodeJSON(w, r, &req) {
 				return
@@ -155,7 +165,11 @@ func Settings(dataDir string, cfg *LiveConfig, meetingsEnabled bool, capturePaus
 					return
 				}
 			}
-			if req.ClaudeUsageFromLogin != nil || req.UpdateCheck != nil || req.AllowFallback != nil || offer != nil {
+			if req.CodeTool != nil && *req.CodeTool != "" && !slices.Contains(codejob.Names(), *req.CodeTool) {
+				http.Error(w, "code_tool must be empty or one of "+strings.Join(codejob.Names(), ", "), http.StatusBadRequest)
+				return
+			}
+			if req.ClaudeUsageFromLogin != nil || req.UpdateCheck != nil || req.AllowFallback != nil || offer != nil || req.CodeTool != nil {
 				// One Update for all of them, so a form sent back whole is one save rather than one per field. The pointers are the request's own and never written again, so the file's copy and the daemon's sharing them is safe.
 				err := cfg.Update(func(c *config.JuneConfig) {
 					if req.ClaudeUsageFromLogin != nil {
@@ -166,6 +180,9 @@ func Settings(dataDir string, cfg *LiveConfig, meetingsEnabled bool, capturePaus
 					}
 					if req.AllowFallback != nil {
 						c.Brain.AllowFallback = req.AllowFallback
+					}
+					if req.CodeTool != nil {
+						c.CodeTool = *req.CodeTool
 					}
 					if offer != nil {
 						c.Meetings.Offer = offer
@@ -217,7 +234,11 @@ func writeSettings(ctx context.Context, w http.ResponseWriter, dataDir string, c
 		ClaudeUsageFromLogin: cfg.ClaudeUsageFromLoginEnabled(),
 		UpdateCheck:          cfg.UpdateCheckEnabled(),
 		AllowFallback:        cfg.Brain.FallbackAllowed(),
+		HidePrivate:          cfg.Brain.HidesPrivate(),
+		HidesNames:           cfg.Brain.HidesPrivate() && hide.Ready(cfg),
 		MeetingsOffer:        meetingsOffer(cfg.Meetings),
+		CodeTool:             cfg.CodeTool,
+		CodeTools:            codejob.Installed(),
 	})
 }
 

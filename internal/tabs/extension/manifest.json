@@ -1,0 +1,11 @@
+{
+  "manifest_version": 3,
+  "name": "June tab reader",
+  "version": "1",
+  "description": "Hands the text of the sites you allow to June on this computer. It only reads.",
+  "permissions": ["activeTab", "scripting"],
+  "host_permissions": ["http://127.0.0.1:6942/*"],
+  "optional_host_permissions": ["https://*/*"],
+  "background": { "service_worker": "worker.js" },
+  "action": { "default_title": "Let June read this site, or stop it" }
+}

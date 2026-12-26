@@ -15,15 +15,12 @@ import (
 	"june/internal/util"
 )
 
-// minVersion is the oldest release of each CLI that the read limits were tested on.
-var minVersion = map[string]string{"claude": "2.1.358", "codex": "0.166.0"}
-
 var (
 	versionNumber = regexp.MustCompile(`(\d+)\.(\d+)\.(\d+)`)
 	sandboxMode   = regexp.MustCompile(`(?m)^\s*sandbox_mode\s*=`)
 )
 
-// checkLimits fails when the CLI is missing, does not answer or is too old for the read limits, or when the administrator's codex settings switch them off.
+// checkLimits fails when the tool is missing, does not answer, is too old for its limits or fails its own check.
 func checkLimits(ctx context.Context, cli string) error {
 	ctx, cancel := context.WithTimeout(ctx, 10*time.Second)
 	defer cancel()
@@ -44,14 +41,19 @@ func checkLimits(ctx context.Context, cli string) error {
 		}
 		return n
 	}
-	if slices.Compare(parts(string(out)), parts(minVersion[cli])) < 0 {
-		return fmt.Errorf("this %s is too old to keep a job inside its own copy; update it to %s or later", cli, minVersion[cli])
+	if slices.Compare(parts(string(out)), parts(tools[cli].min)) < 0 {
+		return fmt.Errorf("this %s is too old to keep a job inside its own copy; update it to %s or later", cli, tools[cli].min)
 	}
-	if cli == "codex" {
-		// The administrator's settings win over the arguments a job is started with.
-		if b, _ := os.ReadFile("/etc/codex/managed_config.toml"); sandboxMode.Match(b) {
-			return errors.New("/etc/codex/managed_config.toml sets sandbox_mode, which switches off the limit on what a job can read")
-		}
+	if check := tools[cli].check; check != nil {
+		return check()
+	}
+	return nil
+}
+
+// codexCheck refuses administrator settings that switch the read limits off, since those win over the arguments a job is started with.
+func codexCheck() error {
+	if b, _ := os.ReadFile("/etc/codex/managed_config.toml"); sandboxMode.Match(b) {
+		return errors.New("/etc/codex/managed_config.toml sets sandbox_mode, which switches off the limit on what a job can read")
 	}
 	return nil
 }

@@ -39,6 +39,8 @@ type serverProcess struct {
 	start   *startState
 	lastUse time.Time
 	closed  bool
+	// stopping is the exit channel of the last server told to stop, nil when there has been none.
+	stopping chan struct{}
 
 	// inflight is the number of requests between begin and end. The server is not stopped to retry its device while it is above zero.
 	inflight int
@@ -105,7 +107,18 @@ func (p *serverProcess) end() {
 	p.inflight--
 }
 
+// ensureUp starts the server unless it is up. It first waits for a server that is still stopping, since that one holds the port and answers health checks until it is gone.
 func (p *serverProcess) ensureUp(ctx context.Context) error {
+	p.mu.Lock()
+	stopping := p.stopping
+	p.mu.Unlock()
+	if stopping != nil {
+		select {
+		case <-stopping:
+		case <-ctx.Done():
+			return fmt.Errorf("%s: waiting for the last server to stop: %w", p.name, ctx.Err())
+		}
+	}
 	start, err := p.beginStart()
 	if err != nil {
 		return err
@@ -241,7 +254,7 @@ func (p *serverProcess) reap(exited chan struct{}) {
 		}
 		if p.inflight == 0 && !p.fallbackSince.IsZero() && time.Since(p.fallbackSince) >= p.fallbackRetry {
 			slog.Info(p.logTag+" has run without its GPU device for a while, stopping it so the next start tries the device again", "for", time.Since(p.fallbackSince).Round(time.Second))
-		} else if (p.shouldKeepAlive != nil && p.shouldKeepAlive()) || time.Since(p.lastUse) < p.idle {
+		} else if p.inflight > 0 || (p.shouldKeepAlive != nil && p.shouldKeepAlive()) || time.Since(p.lastUse) < p.idle {
 			p.mu.Unlock()
 			continue
 		} else {
@@ -260,7 +273,7 @@ func (p *serverProcess) detachLocked() (*exec.Cmd, chan struct{}) {
 		return nil, nil
 	}
 	cmd, exited := p.cmd, p.exited
-	p.cmd = nil
+	p.cmd, p.stopping = nil, exited
 	return cmd, exited
 }
 

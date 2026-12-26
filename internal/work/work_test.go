@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -52,7 +53,7 @@ func parse(t *testing.T, body string, old session) session {
 	if err := os.WriteFile(p, []byte(body), 0o600); err != nil {
 		t.Fatal(err)
 	}
-	s, err := read(p, int64(len(body)), old)
+	s, err := read(p, int64(len(body)), old, addClaude)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -86,6 +87,50 @@ func TestStates(t *testing.T) {
 				}
 			}
 		}
+	}
+}
+
+// The records are those of a Codex 0.166 session.
+func TestCodexSessions(t *testing.T) {
+	for source, state := range map[string]State{"cli": NeedsYou, "exec": "", "{}": ""} {
+		home, id := t.TempDir(), "01a2afac-16a6-70d2-b7af-2422b9d339ad"
+		dir := filepath.Join(home, "sessions", "2026", "12", "26")
+		os.MkdirAll(dir, 0o700)
+		at := time.Now().UTC().Format(time.RFC3339Nano)
+		body := fmt.Sprintf(`{"type":"session_meta","payload":{"cwd":"/a","source":%s}}
+{"type":"event_msg","payload":{"type":"item_completed","item":{"type":"UserMessage","content":[{"text":"Paint it"}]}}}
+{"timestamp":%q,"type":"event_msg","payload":{"type":"task_complete","last_agent_message":"Blue?"}}
+`, map[bool]string{true: source, false: `"` + source + `"`}[source == "{}"], at)
+		os.WriteFile(filepath.Join(dir, "rollout-2026-12-26T05-37-02-"+id+".jsonl"), []byte(body), 0o600)
+		s := New(dbtest.Open(t), t.TempDir(), t.TempDir())
+		s.ReadCodex(home)
+		s.Scan(t.Context())
+		l, _ := s.build(t.Context(), DefaultDays)
+		if state == "" && len(l.Items) != 0 || state != "" && (len(l.Items) != 1 || l.Items[0].State != state || l.Items[0].Title != "Paint it" || l.Items[0].Resume != "cd -- '/a' && codex resume "+id || s.Tools(t.Context())[0] != "codex") {
+			t.Errorf("%s: %+v", source, l.Items)
+		}
+	}
+}
+
+// A resume command holds nothing but a real session id and a quoted folder, and a job June ran does not change which tool the owner used last.
+func TestResumeAndTools(t *testing.T) {
+	dir, id := t.TempDir(), "01a2afac-16a6-70d2-b7af-2422b9d339ad"
+	os.Mkdir(filepath.Join(dir, "p"), 0o700)
+	body := invented("cli", "finished", "Go?", time.Now().Add(-time.Hour)) + line(map[string]any{"type": "user", "cwd": "-/it's"})
+	for _, name := range []string{id, "$(touch pwned);echo aaaaaaaaaaaaaaaaaaaa"} {
+		os.WriteFile(filepath.Join(dir, "p", name+".jsonl"), []byte(body), 0o600)
+	}
+	s := New(dbtest.Open(t), dir, t.TempDir())
+	s.Scan(t.Context())
+	s.store.SaveActJob(t.Context(), db.ActJobRow{ID: db.CodeJobPrefix + "x", Goal: "g", Brain: "codex", State: "done"})
+	l, _ := s.build(t.Context(), DefaultDays)
+	for _, it := range l.Items {
+		if want := map[string]string{"session:" + id: `cd -- '-/it'\''s' && claude --resume ` + id}[it.ID]; it.Resume != want {
+			t.Errorf("%s: resume %q, want %q", it.ID, it.Resume, want)
+		}
+	}
+	if tools := s.Tools(t.Context()); len(l.Items) != 3 || !slices.Equal(tools, []string{"claude", "claude"}) {
+		t.Errorf("%d items, tools %q", len(l.Items), tools)
 	}
 }
 

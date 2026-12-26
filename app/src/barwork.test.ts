@@ -18,7 +18,7 @@ describe("the bar's jobs", () => {
   });
 
   it("names a job the same way from the work list and from its events", () => {
-    const [listed] = jobsOn([{ id: "job:a", state: "in_progress", source: "job" }, { id: "session:x", state: "in_progress", source: "claude" }]);
+    const [listed] = jobsOn([{ id: "job:a", state: "in_progress", source: "job" }, { id: "session:x", state: "in_progress", source: "session" }]);
     expect(jobMoved([listed], { id: "a", state: "running" })).toHaveLength(1);
   });
 });

@@ -24,6 +24,7 @@ import (
 	"june/internal/db"
 	"june/internal/dream"
 	"june/internal/embed"
+	"june/internal/hide"
 	"june/internal/ipc"
 	"june/internal/ipctoken"
 	"june/internal/memory"
@@ -32,6 +33,7 @@ import (
 	"june/internal/study"
 	"june/internal/tally"
 	"june/internal/tracker"
+	"june/internal/util"
 	"june/internal/window"
 	"june/internal/work"
 )
@@ -281,6 +283,11 @@ func startDaemonServices(ctx context.Context, listener net.Listener) (stop func(
 
 	// The embedding engine is the local llama-server child process, and only that: there is no API-backed embedder any more. It stays nil when no local embedder is configured, which is what the shutdown path and the /embed IPC handler key off, and means no semantic half at all — HybridSearch already falls back to lexical-only when Store has no embedder/vector index set.
 	embedEngine := embed.NewEngine(appConfig.Embed)
+	nameServer := embed.NewNameServer()
+	hide.Use(hide.Local{Begin: nameServer.Begin, People: func(ctx context.Context) []string {
+		entries, _ := store.PersonalContext(ctx)
+		return recorder.PersonNames(entries)
+	}})
 	if embedEngine == nil {
 		slog.Warn("no local embedder configured (embed.llama_server / embed.model_path), hybrid search degrades to lexical-only")
 	}
@@ -794,12 +801,13 @@ func startDaemonServices(ctx context.Context, listener net.Listener) (stop func(
 	}
 	// askAgent is the job runner's executor, and it also carries the past-run reference block a job plans against: the runner picks that up by asserting actjob.Referencer off the executor it was given, so nothing here passes it explicitly. Asserted at compile time because a silent failure of that assertion looks exactly like a job with no history to plan against, which is what it did before 2026-09-12.
 	var _ actjob.Referencer = askAgent
-	// The work list reads the Claude CLI's session files; its first scan runs in the background.
+	// The work list reads the session files of Claude Code and Codex; its first scan runs in the background.
 	claudeDir := os.Getenv("CLAUDE_CONFIG_DIR")
 	if home, err := os.UserHomeDir(); err == nil && claudeDir == "" {
 		claudeDir = filepath.Join(home, ".claude")
 	}
 	workList := work.New(store, filepath.Join(claudeDir, "projects"), config.DataDir())
+	workList.ReadCodex(util.CodexHome())
 	jobEvents := busy.trackJobs(ipc.ActEmitter(ipcServer))
 	actRunner := actjob.New(store, askAgent, actModels, "default", func(ev actjob.Event) {
 		jobEvents(ev)
@@ -830,6 +838,7 @@ func startDaemonServices(ctx context.Context, listener net.Listener) (stop func(
 	if err != nil {
 		slog.Error("code jobs are off: could not load them", "error", err)
 	} else {
+		codeJobs.Usual = func() []string { return append([]string{liveConfig.Get().CodeTool}, workList.Tools(ctx)...) }
 		askAgent.CodeJobs, ipcServer.CodeJobs = codeJobs, codeJobs
 	}
 	// A job the last daemon left in flight is never picked up by itself: resuming one moves things on the user's screen, so it waits to be asked for by name.
@@ -960,6 +969,7 @@ func startDaemonServices(ctx context.Context, listener net.Listener) (stop func(
 		// Ten seconds: Close interrupts the child and waits up to five for it to exit before sending SIGKILL, then waits for the reap. That is its own five plus room for the kill, so this bound only fires if the child is unkillable.
 		within("stopping the embedding server", 10*time.Second, func() {
 			textEngine.Close()
+			nameServer.Close()
 			if embedEngine != nil {
 				embedEngine.Close()
 			}

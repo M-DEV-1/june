@@ -110,6 +110,13 @@
         "format": "file", "dest": "models", "main": "embeddinggemma-300M-Q8_0.gguf"
       }
     },
+    "smart-pii-redactor": {
+      "any": {
+        "url": "https://june.invalid/smart-pii-redactor-v1-q8_0.gguf",
+        "size": 21047552, "sha256": "091184b87bd7618b339c0e45356c53a664a36b1ec10568b0bbbd142015ece6ec",
+        "format": "file", "dest": "models", "main": "smart-pii-redactor-v1-q8_0.gguf"
+      }
+    },
     "gemma-e2b": {
       "any": {
         "url": "https://huggingface.co/ggml-org/gemma-4-E2B-it-GGUF/resolve/b4243c156154b6dca9324415f8c7ccc098b4aed1/gemma-4-E2B-it-Q4_0.gguf",
@@ -150,6 +157,14 @@
         {"name": "cpu", "os": "windows", "components": ["llama-server@win", "gemma-e2b"]},
         {"name": "vulkan", "os": "linux", "needs": "vulkan", "components": ["llama-server@linux-vulkan", "gemma-e2b"]},
         {"name": "cpu", "os": "linux", "components": ["llama-server@linux-cpu", "gemma-e2b"]}
+      ]
+    },
+    {
+      "id": "private", "title": "Hide names in background work (not in questions, voice or pictures)", "requires": [], "needs_restart": false,
+      "variants": [
+        {"name": "cpu", "os": "windows", "components": ["llama-server@win", "smart-pii-redactor"]},
+        {"name": "vulkan", "os": "linux", "needs": "vulkan", "components": ["llama-server@linux-vulkan", "smart-pii-redactor"]},
+        {"name": "cpu", "os": "linux", "components": ["llama-server@linux-cpu", "smart-pii-redactor"]}
       ]
     }
   ]

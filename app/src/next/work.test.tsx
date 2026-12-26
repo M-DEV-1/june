@@ -4,7 +4,6 @@ import userEvent from "@testing-library/user-event";
 import { afterEach, expect, test, vi } from "vitest";
 
 import type { WorkItem, WorkPage } from "./api";
-import { resumeCommand } from "./format";
 import { renderApp } from "./testing";
 import { compose, standings } from "./work-page";
 
@@ -14,7 +13,7 @@ afterEach(() => {
 });
 
 const at = new Date(Date.now() - 60_000).toISOString();
-const item = (id: string, over: Partial<WorkItem> = {}): WorkItem => ({ id, state: "in_progress", source: "claude", title: id, last_at: new Date(Date.now() - 3600_000).toISOString(), ...over });
+const item = (id: string, over: Partial<WorkItem> = {}): WorkItem => ({ id, state: "in_progress", source: "session", title: id, last_at: new Date(Date.now() - 3600_000).toISOString(), ...over });
 const ask = item("job:j1", { state: "needs_you", source: "job", title: "Export", question: "Tabs?", asks: true });
 const live = item("session:run", { running: true });
 const STATES: Partial<WorkItem>[] = [{ state: "needs_you", question: "Merge?" }, { running: true }, {}, { state: "done" }, { state: "not_started" }, { state: "set_aside" }];
@@ -40,10 +39,6 @@ test("an answered question goes quiet, and the next sentence takes the lead with
 test("a question that came after the page was written still shows", () => {
   const { lead, lines } = compose([{ ...ask, last_at: new Date().toISOString() }, live], { at, lead: "All quiet", parts: [{ text: "One runs", items: [live.id] }] }, standings([live]));
   expect([lead, ...lines.map((l) => l.text)]).toEqual(["", "One runs", "Tabs?"]);
-});
-
-test("the resume command quotes the folder", () => {
-  expect(resumeCommand(item("session:abc", { dir: "/a/it's" }))).toBe("cd '/a/it'\\''s' && claude --resume abc");
 });
 
 test("a suggested answer and a typed one both go to the job", async () => {

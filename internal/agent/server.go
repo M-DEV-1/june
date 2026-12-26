@@ -56,6 +56,12 @@ func nearHost(host string) bool {
 	return !strings.Contains(host, ".")
 }
 
+// Near reports whether the server is on this computer or the owner's own network, so text sent to it needs no hiding.
+func (s ModelServer) Near() bool {
+	u, err := url.Parse(s.Address)
+	return err == nil && nearHost(u.Hostname())
+}
+
 // ServerAddress completes what the owner typed: "localhost:11434" becomes "http://localhost:11434/v1" and "openrouter.ai/api/v1" gets https. Input: the address and the key it would be sent. Output: the address, "" for an empty one, or an error when it is not a web address or the key would travel unencrypted beyond the owner's network.
 func ServerAddress(typed, key string) (string, error) {
 	typed = strings.TrimRight(strings.TrimSpace(typed), "/")
