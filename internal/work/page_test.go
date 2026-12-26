@@ -360,7 +360,7 @@ func TestAReadyDraftGivesItsWholeReply(t *testing.T) {
 // A suggested reply that asks something is dropped, and an item marked unclear leaves "now" and comes after the clear ones of its tier, ahead of every later tier.
 func TestCheckDropsQuestionRepliesAndKeepsUnclearWithinItsTier(t *testing.T) {
 	list := List{Items: []Item{{ID: "session:a", Title: "One", State: NeedsYou}, {ID: "job:b", Title: "Two", State: NeedsYou, Asks: true, Question: "Drop it?"}, {ID: "session:c", Title: "Three", State: NeedsYou}, {ID: "task:4", Title: "Four", State: NotStarted}}}
-	page, err := check(`{"lead":"Two waits.","parts":[{"item":1,"tier":"now","text":"One waits for an answer.","unclear":true},{"item":4,"tier":"later","text":"Four can wait."},{"item":3,"tier":"next","text":"Three asks to go on."},{"item":2,"tier":"now","text":"Two asks about dropping.","replies":["Drop it","Why drop it?"]}]}`, list, time.Now())
+	page, err := check(`{"lead":"Two waits.","parts":[{"item":1,"tier":"now","text":"One waits for an answer.","unclear":true},{"item":4,"tier":"soon","text":"Four can wait."},{"item":3,"tier":"next","text":"Three asks to go on."},{"item":2,"tier":"now","text":"Two asks about dropping.","replies":["Drop it","Why drop it?"]}]}`, list, time.Now())
 	if err != nil {
 		t.Fatal(err)
 	}
