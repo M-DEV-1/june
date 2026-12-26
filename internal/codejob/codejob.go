@@ -276,12 +276,11 @@ func (r *Runner) start(ctx context.Context, goal, dir, cli string, ask Ask, refs
 		steps = [][]string{{"-c", "filter.lfs.smudge=", "-c", "filter.lfs.process=", "-c", "filter.lfs.required=false", "clone", "--dissociate", "--quiet", repo, j.Copy},
 			{"-C", j.Copy, "fetch", "--quiet", "--no-tags", "--update-shallow", "origin", ref + ":refs/heads/pr"}}
 	}
-	steps = append(steps, []string{"-C", j.Copy, "switch", "--quiet", "-c", j.Branch})
 	if !j.Review {
-		// The branches of earlier jobs come along, so a job that tries again can go on from one after origin is gone.
-		steps = append(steps, []string{"-C", j.Copy, "fetch", "--quiet", "--no-tags", "origin", "refs/heads/" + branches + "*:refs/heads/" + branches + "*", "^refs/heads/" + j.Branch})
+		// The branches of earlier jobs come along, so a job that tries again can go on from one after origin is gone. The owner may have one of them checked out, which the copy then has checked out too.
+		steps = append(steps, []string{"-C", j.Copy, "fetch", "--quiet", "--no-tags", "--update-head-ok", "origin", "refs/heads/" + branches + "*:refs/heads/" + branches + "*"})
 	}
-	for _, args := range append(steps, []string{"-C", j.Copy, "remote", "remove", "origin"}) {
+	for _, args := range append(steps, []string{"-C", j.Copy, "remote", "remove", "origin"}, []string{"-C", j.Copy, "switch", "--quiet", "-C", j.Branch}) {
 		if _, err := git(ctx, repo, args...); err != nil {
 			return CodeJob{}, err
 		}

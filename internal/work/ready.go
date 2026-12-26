@@ -81,7 +81,7 @@ func earlier(it Item) string {
 	if it.Branch == "" || !it.left {
 		return ""
 	}
-	return "\nAn earlier attempt at this stopped and left its commits on the branch " + it.Branch + ", which your copy has. Go on from there."
+	return "\nAn earlier attempt at this stopped and left its commits on the branch " + it.Branch + ". Go on from there if your copy has it, and start afresh if not."
 }
 
 // stepOf returns the step the page names for an item, or an error: ErrNoStep when it names none, ErrStepTaken when it is running or has a result. The caller holds the lock.
