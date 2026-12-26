@@ -27,6 +27,8 @@ type harness struct {
 
 func start(t *testing.T, ctx context.Context, store *db.Store, hold bool) *harness {
 	h := &harness{t: t, hold: hold}
+	// One connection, since SQLite waits out a second writer with a sleep that stops the fake clock while the others wait on a mutex, and the test hangs.
+	store.DB().SetMaxOpenConns(1)
 	h.Service = &Service{Store: store, Changed: func() {}}
 	h.Brain = func(_ context.Context, prompt string) (string, error) {
 		if strings.Contains(prompt, "account of") || strings.Contains(prompt, "no review.") {
