@@ -130,12 +130,13 @@ export async function voiceStatus(): Promise<{
   );
 }
 
-/** Posts a question to the daemon. Input: the question text, the current context chip text, and the conversation to append the question to, or undefined to have the daemon open one, and what the box said when the owner wrote, "" when it held their conversation. Output: the daemon's id for the resulting turn, and the conversation the question was stored in — the one that was named, or the one the daemon opened for a question that named none. Naming a conversation is what puts the turns already in it in front of the model, which is how a follow-up like "again" has anything to refer to. Throws on anything but a 2xx, same as a daemon that could not be reached — the caller's own catch already has to handle that case, so a 4xx/5xx body (which is not this shape) lands there too instead of being parsed as if it were. */
+/** Posts a question to the daemon. Input: the question text, the current context chip text, and the conversation to append the question to, or undefined to have the daemon open one, what the box said when the owner wrote, "" when it held their conversation, and the id of the work item its question belongs to. Output: the daemon's id for the resulting turn, and the conversation the question was stored in — the one that was named, or the one the daemon opened for a question that named none. Naming a conversation is what puts the turns already in it in front of the model, which is how a follow-up like "again" has anything to refer to. Throws on anything but a 2xx, same as a daemon that could not be reached — the caller's own catch already has to handle that case, so a 4xx/5xx body (which is not this shape) lands there too instead of being parsed as if it were. */
 export async function ask(
   question: string,
   context: string,
   conversation?: string,
   shown = "",
+  item = "",
 ): Promise<{ id: string; conversationId: string }> {
   const res = await fetch(`${base}/ask`, {
     method: "POST",
@@ -145,6 +146,7 @@ export async function ask(
       context,
       conversation_id: conversation ?? "",
       shown,
+      item,
     }),
   });
   if (!res.ok) throw new Error(`ask failed: ${res.status}`);

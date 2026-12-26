@@ -72,7 +72,7 @@ export interface Box {
   offer?: { label: string; goal: string; dir: string };
   quiet: string;
   recording?: boolean;
-  /** The field answers the question when it has no replies to press. */
+  /** The question has no replies to press, so the field asks for an answer. */
   answers: boolean;
   /** The owner's own question takes the box, and what needs them waits behind one line. */
   talk?: Talk;

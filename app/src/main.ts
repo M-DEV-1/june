@@ -658,8 +658,8 @@ export function dispatch(event: Parameters<typeof step>[1]): void {
   if (before.state !== "answered" && view.state === "answered") askNextDevQuestion();
 }
 
-/** What the box said when the owner typed the question about to be sent. */
-let boxSaid = "";
+/** What the box said when the owner typed the question about to be sent, and the work item its question belongs to. */
+let boxSaid = { text: "", item: "" };
 
 /** Sends the question that has just been put on the pending turn: to the daemon when it answered the last probe, to the mock script under ?mock=1, and otherwise straight to the offline sentence in the answer slot. Input: the question, and the conversation to append it to, or undefined to have the daemon open one (see askConversation). Output: nothing; the answer arrives later as daemon events. */
 function startAsk(q: string, conversation: string | undefined): void {
@@ -670,12 +670,12 @@ function startAsk(q: string, conversation: string | undefined): void {
     askPending = true;
     early = [];
     const said = boxSaid;
-    boxSaid = "";
+    boxSaid = { text: "", item: "" };
     // Only the newest ask may name itself, so a late reply to an older one changes nothing.
     const sent = ++asksSent;
     // The screen context is read behind the show rather than before it (see hydrate), and a question about what is on screen is worth nothing without it, so the ask waits for that read. The wait is bounded by the read's own deadline: readJson gives up after READ_TIMEOUT_MS (3s, see daemon.ts) and answers null, which leaves contextText as it was and sends the question with whatever the matter already carried.
     void Promise.resolve(contextRead)
-      .then(() => ask(q, view.contextText || m.context, conversation, said))
+      .then(() => ask(q, view.contextText || m.context, conversation, said.text, said.item))
       .then((res) => {
         if (sent !== asksSent) return;
         askId = res.id;
@@ -1138,7 +1138,8 @@ export function wireWindow(shell: Shell): void {
     if (down()) return void connect();
     const input = boxEl.querySelector("input");
     if (input) input.value = "";
-    boxSaid = boxText(shownBox ?? boxNow());
+    const box = shownBox ?? boxNow();
+    boxSaid = { text: boxText(box), item: box.question?.need?.id ?? "" };
     talking = true;
     seen = false;
     refused = "";
@@ -1149,17 +1150,11 @@ export function wireWindow(shell: Shell): void {
     e.preventDefault();
     const input = boxEl.querySelector("input") as HTMLInputElement;
     const text = input.value.trim();
-    if (!text || (down() && !(shownBox ?? boxNow()).answers && (void connect(), true))) return;
+    if (!text || (down() && (void connect(), true))) return;
     input.value = "";
     // The keyboard is in use, so there is no pointer to keep the box under.
     boxEl.style.minHeight = "";
-    const { answers, question } = shownBox ?? boxNow();
-    if (answers)
-      return void answerAsk(question?.need, text).then((sent) => {
-        if (sent) return;
-        input.value = text;
-        boxEl.insertAdjacentHTML("beforeend", `<p class="quiet nf">Could not send. Try again.</p>`);
-      });
+    // What is typed goes to June, who passes on only a real answer to a waiting question; the buttons answer it directly.
     ask(text, false);
   });
   leaveScreen = hide = closeBox;

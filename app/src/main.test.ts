@@ -215,7 +215,7 @@ describe("the window the hotkey shows", () => {
     expect(calls.filter((c) => c !== "raise")).toEqual(once);
   });
 
-  it("shows a job's question, answers it from the keyboard and keeps it closed", async () => {
+  it("shows a job's question, sends typed words to June with it, and keeps a closed one closed", async () => {
     document.body.innerHTML = `<div id="bar"><canvas></canvas><div class="say"></div></div><div id="box"></div>`;
     localStorage.clear();
     const { jobAnswer } = await import("./daemon");
@@ -238,10 +238,10 @@ describe("the window the hotkey shows", () => {
     expect(box.querySelector(".need p")?.textContent).toBe("Ship <it>?");
     (box.querySelector("input") as HTMLInputElement).value = "yes";
     box.querySelector("form")?.dispatchEvent(new Event("submit", { bubbles: true, cancelable: true }));
-    await vi.waitFor(() => expect(bar.dataset.state).toBe("rest"));
-    expect(jobAnswer).toHaveBeenCalledWith("a", "yes", "Ship <it>?");
-    work();
-    expect(box.querySelector(".need")).toBeNull();
+    // Typed words go to June with what the box said and its item, and never straight to the job.
+    await vi.waitFor(() => expect(box.querySelector("h2")?.textContent).toBe("yes"));
+    expect(jobAnswer).not.toHaveBeenCalled();
+    box.querySelector<HTMLButtonElement>("[data-back]")!.click();
 
     ask.question = "Push it?";
     work();
@@ -433,6 +433,24 @@ describe("the window the hotkey shows", () => {
     await vi.waitFor(() => expect(isOpen()).toBe(true));
     return { box, isOpen, send, ask, pressHotkey, dispatch: main.dispatch };
   }
+
+  it("sends what the box said with the first message, and nothing of it with a follow-up", async () => {
+    const daemon = await import("./daemon");
+    vi.mocked(daemon.context).mockResolvedValue(null);
+    vi.mocked(daemon.ask).mockClear();
+    vi.mocked(daemon.ask).mockResolvedValue({ id: "s1", conversationId: "" });
+    const { box, send, ask } = await boxPage();
+    const lead = box.querySelector("h1")!.textContent!;
+    await ask("what do you mean?");
+    await vi.waitFor(() => expect(daemon.ask).toHaveBeenCalled());
+    expect(vi.mocked(daemon.ask).mock.calls[0][3]).toContain(lead);
+    send({ id: "s1", type: "answer", text: "This." });
+    send({ id: "s1", type: "done" });
+    await ask("ok");
+    await vi.waitFor(() => expect(daemon.ask).toHaveBeenCalledTimes(2));
+    expect(vi.mocked(daemon.ask).mock.calls[1][3]).toBe("");
+    vi.unstubAllGlobals();
+  });
 
   it("ends a conversation whose answer was on screen when the box closes", async () => {
     const { box, isOpen, send, ask, pressHotkey } = await boxPage();

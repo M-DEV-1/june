@@ -90,7 +90,7 @@ function ThreadSkeleton() {
 
 /** The one line a screen reader hears about a conversation without being read every token as it streams in: the last thing actually said in it, once it has landed — a finished reply, or that the ask failed. It is silent about the run in flight, which is `run.answer` growing piece by piece, because announcing each piece would drown out everything else on the page; the region only moves once the streamed answer has settled into the conversation's own turns. Input: the turns loaded so far. Output: the sentence to announce, or "" when nothing has been said yet. */
 function lastReplyAnnouncement(turns: Turn[]): string {
-  const last = [...turns].reverse().find((t) => t.role !== "you");
+  const last = [...turns].reverse().find((t) => t.role !== "you" && t.kind !== "shown");
   if (!last) return "";
   return last.kind === "error" ? "Could not answer that." : turnText(last);
 }
@@ -120,6 +120,8 @@ function brainTrouble(text: string): boolean {
 function ThreadTurn({ turn, folded }: { turn: Turn; folded: boolean }) {
   const openSettingsAt = useOpenSettingsAt();
   if (turn.role === "you") return <Said text={turn.text} />;
+  // What the box showed is the setting of the next message, drawn small and grey.
+  if (turn.kind === "shown") return <p className="text-meta whitespace-pre-wrap text-muted-foreground">{turn.text}</p>;
   return (
     <div id={`turn-${turn.id}`} className={turn.kind === "error" ? "border-l-2 border-destructive/40 pl-4" : ""}>
       {/* Only a reply that went wrong opens with a face. An ordinary answer does not need one announcing it — the words are the reply, and a face on every turn is decoration. */}
