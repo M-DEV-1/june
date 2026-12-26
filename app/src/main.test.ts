@@ -568,6 +568,27 @@ describe("the window the hotkey shows", () => {
     vi.unstubAllGlobals();
   });
 
+  it("answers a question typed while a card is up in the card's place, and the mouse never gives a button the keyboard", async () => {
+    const daemon = await import("./daemon");
+    vi.mocked(daemon.ask).mockResolvedValue({ id: "q", conversationId: "1" });
+    const { box, send, ask, pressHotkey } = await boxPage();
+    send({ id: "notice", type: "notice", notice: { title: "Water the plants", body: "", place: "", id: "", kind: "brief" } } as unknown as DaemonEvent);
+    await vi.waitFor(() => expect(box.textContent).toContain("Water the plants"));
+    const press = new MouseEvent("mousedown", { bubbles: true, cancelable: true });
+    box.querySelector("button")!.dispatchEvent(press);
+    expect(press.defaultPrevented).toBe(true);
+    await ask("rename the banner");
+    send({ id: "q", type: "answer", text: "Renamed." });
+    send({ id: "q", type: "done" });
+    await vi.waitFor(() => expect(box.querySelector(".ans")?.textContent).toContain("Renamed."));
+    expect(box.textContent).not.toContain("Water the plants");
+    // Done brings the card back.
+    [...box.querySelectorAll("button")].find((b) => b.textContent?.startsWith("Done"))!.click();
+    await vi.waitFor(() => expect(box.textContent).toContain("Water the plants"));
+    pressHotkey();
+    vi.unstubAllGlobals();
+  });
+
   it("holds a notice behind a conversation, counts it on Done and shows it when Done is pressed", async () => {
     const { box, send, ask } = await boxPage();
     await ask("what is on my screen");
