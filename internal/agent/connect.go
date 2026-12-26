@@ -454,8 +454,8 @@ func (a *Agent) Connect(ctx context.Context, micChan <-chan []byte, opened func(
 
 // sessionOver decides what a finished session means. Input: the conversation's context and what the session ended with. Output: nil when the conversation is over, which includes a session lost while June was saying goodbye, otherwise that error.
 func (a *Agent) sessionOver(ctx context.Context, err error) error {
-	// What was said is kept for a redial only, so it goes when the conversation does, even one stopped between two sessions.
-	context.AfterFunc(ctx, func() {
+	// What was said is kept for a redial only, so it goes when the conversation does, even one stopped between two sessions. Registered last, so nothing is kept after it ran.
+	defer context.AfterFunc(ctx, func() {
 		a.unheard.forget()
 		a.unanswered.Store(spokenWords{})
 	})
