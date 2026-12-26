@@ -246,6 +246,7 @@ func toolDefinitions() []*genai.Tool {
 					"Use app to restrict to one application (Slack, Firefox, Code). " +
 					"Whenever the question is anchored to a time, a day, a part of a day, a range, pass since/until: " +
 					"the search then runs and ranks entirely inside that window, whereas without it the best matches can all come from the wrong day, and one busy stretch can drown out the rest of its own day. " +
+					"since/until are when a thing was recorded, never the date it is about: for something still to come, leave them out and search by topic. " +
 					"A part of a day gets timestamp bounds, not the whole day: morning is roughly 06:00-12:00, afternoon 12:00-18:00, evening and night after that. " +
 					"For pure day/timeline questions, or 'what was I just doing', use recall. " +
 					"For what a meeting was about, what it decided, or who was in it, pass kind='meeting': that lists the minutes themselves for the window, newest first, instead of ranking, a ranked search finds screens of the user reading minutes before it finds the minutes.",
