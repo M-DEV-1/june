@@ -364,13 +364,13 @@ func (a *Agent) askAgy(ctx context.Context, newProc func() agySessionRunner, mod
 	tr := TurnTrace{
 		Channel:   ChannelText,
 		Model:     modelLabel,
-		Question:  question,
+		Question:  ownWords(ctx),
 		Handshake: handshake,
 		Injected:  injected,
 		Usage:     TokenUsage{Provider: ProviderAgy},
 	}
 
-	reference, shownLessons := a.actReference(ctx, question, start)
+	reference, shownLessons := a.actReference(ctx, questionFrom(ctx), start)
 	tr.LessonsShown = shownLessons
 	runCtx, runSpan := obs.StartSpan(ctx, "Ask.Run", attribute.String("ask.brain", ProviderAgy))
 	res, hops, capped, err := a.runAgyTurn(runCtx, newProc, model, instruction, history, start, injected, reference, question)

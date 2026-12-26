@@ -569,7 +569,7 @@ func (a *Agent) askClaude(ctx context.Context, run claudeRunner, model string, h
 	tr := TurnTrace{
 		Channel:   ChannelText,
 		Model:     "claude/" + model,
-		Question:  question,
+		Question:  ownWords(ctx),
 		Handshake: handshake,
 		Injected:  injected,
 		Usage:     TokenUsage{Provider: ProviderClaude},
@@ -591,7 +591,7 @@ func (a *Agent) askClaude(ctx context.Context, run claudeRunner, model string, h
 		prompt.WriteString(thread + "\n")
 	}
 	prompt.WriteString(turnContext(start, injected) + "\n\n")
-	reference, shownLessons := a.actReference(ctx, question, start)
+	reference, shownLessons := a.actReference(ctx, questionFrom(ctx), start)
 	tr.LessonsShown = shownLessons
 	if reference != "" {
 		prompt.WriteString(reference + "\n\n")

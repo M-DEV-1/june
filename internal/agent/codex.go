@@ -331,7 +331,7 @@ func (a *Agent) askWithTools(ctx context.Context, c toolModel, history History, 
 	historyItems := codexHistoryItems(history)
 	// The thread goes in ahead of this turn, oldest first, so the question the user is asking now is the last thing the model reads. The reference to a close past run sits between the two, with the turn rather than in the instruction: it is built from this question and the store, so it differs on every ask, and anything after it in the prompt could not be cached.
 	turnParts := []map[string]any{{"type": "input_text", "text": turnContext(start, injected)}}
-	reference, shownLessons := a.actReference(ctx, question, start)
+	reference, shownLessons := a.actReference(ctx, questionFrom(ctx), start)
 	if reference != "" {
 		turnParts = append(turnParts, map[string]any{"type": "input_text", "text": reference})
 	}
@@ -344,7 +344,7 @@ func (a *Agent) askWithTools(ctx context.Context, c toolModel, history History, 
 	tr := TurnTrace{
 		Channel:   ChannelText,
 		Model:     c.provider + "/" + c.model,
-		Question:  question,
+		Question:  ownWords(ctx),
 		Handshake: handshake,
 		Injected:  injected,
 		Usage:     TokenUsage{Provider: c.provider},

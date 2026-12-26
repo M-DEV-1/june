@@ -186,6 +186,9 @@ func WithOwnWords(ctx context.Context, words string) context.Context {
 	return context.WithValue(ctx, ownWordsKey{}, words)
 }
 
+// ownWords is the question on ctx as a hosted model may read it, for the record of the ask (see TurnTrace).
+func ownWords(ctx context.Context) string { return hidingFrom(ctx).hide(questionFrom(ctx)) }
+
 // recalled looks up the memory lines closest to the question on ctx (see withAsk), to send along with it. Without a store that answers in time there are none.
 func (a *Agent) recalled(ctx context.Context) []string {
 	h := hidingFrom(ctx)
@@ -679,7 +682,7 @@ func (a *Agent) askText(ctx context.Context, model string, history []*genai.Cont
 	tr := TurnTrace{
 		Channel:   ChannelText,
 		Model:     model,
-		Question:  question,
+		Question:  ownWords(ctx),
 		Handshake: handshake,
 		Injected:  injected,
 		Usage:     TokenUsage{Provider: ProviderGemini},
@@ -695,10 +698,10 @@ func (a *Agent) askText(ctx context.Context, model string, history []*genai.Cont
 	}
 
 	// The turn is assembled in three pieces rather than one growing slice, because two of them shrink once the turn turns into a screen task: the thread is cut to its last turns and the instruction is swapped for the screen one. The reference to a close past run goes in here, with the turn, since it is built from this question and the store and so differs on every ask — putting it in the instruction would be a different prompt prefix every time and nothing after it could be cached.
-	turn, shownLessons := a.WithActReference(ctx, now, question, buildTurnContent(now, injected, question))
+	turn, shownLessons := a.WithActReference(ctx, now, questionFrom(ctx), buildTurnContent(now, injected, question))
 	tr.LessonsShown = shownLessons
 	// A bare "it", "that" or "again" names nothing of its own — see the night of 2026-09-05, when "draw a circle around it" resolved against a fresh screen listing instead of the button turn 1 had just ringed. When this ask remembers a screen target and the question is one of those bare references, one sentence naming it goes in ahead of the question, the same way the act-reference block above does.
-	if remembered, ok := a.screenTarget(); ok && isBareReference(question) && hintApplies(remembered, a.frontWindowNow(ctx)) {
+	if remembered, ok := a.screenTarget(); ok && isBareReference(questionFrom(ctx)) && hintApplies(remembered, a.frontWindowNow(ctx)) {
 		remembered.Label, remembered.Window = hidingFrom(ctx).hide(remembered.Label), hidingFrom(ctx).hide(remembered.Window)
 		turn = WithLastTargetHint(remembered, turn)
 	}
@@ -955,7 +958,7 @@ func (a *Agent) askVoice(ctx context.Context, model string, history []*genai.Con
 	tr := TurnTrace{
 		Channel:   ChannelVoice,
 		Model:     model,
-		Question:  question,
+		Question:  ownWords(ctx),
 		Handshake: handshake,
 		Usage:     TokenUsage{Provider: ProviderGemini},
 	}
