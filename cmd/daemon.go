@@ -348,6 +348,7 @@ func startDaemonServices(ctx context.Context, listener net.Listener) (stop func(
 		go tracker.WarmUpScreenshotPermission(ctx)
 	}
 
+	daemon.SetSeenAgain(compiler.SeenAgain)
 	// tracker loop entry point
 	go daemon.Start(ctx)
 

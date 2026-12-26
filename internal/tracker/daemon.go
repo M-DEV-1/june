@@ -86,6 +86,8 @@ type Daemon struct {
 	// windowUnread is true while the reader of the window in front fails.
 	windowUnread atomic.Bool
 
+	// seenAgain is told of a window that was read again and had not changed.
+	seenAgain func(app, title string)
 	// behindJune is the package's windowBehindJune.
 	behindJune func() (*Activity, error)
 }
@@ -158,6 +160,9 @@ func (d *Daemon) IsPaused() bool { return d.paused.Load() }
 func (d *Daemon) SetVisionFn(fn func(ctx context.Context, png []byte) Sight) {
 	d.visionFn = fn
 }
+
+// SetSeenAgain wires what is told when a window was read again and had not changed, since such a read stores nothing. Input: a function taking the window's app and title.
+func (d *Daemon) SetSeenAgain(fn func(app, title string)) { d.seenAgain = fn }
 
 // MatchesBlocklist reports whether app should be blocked from tracking. Normalizes both sides (lowercase, trim, strip trailing ".exe") and matches by substring, so one blocklist entry works across platforms — Windows names carry ".exe", Linux names (AT-SPI/X11/Wayland) never do and often show up reverse-DNS or lowercase ("org.keepassxc.KeePassXC", "1password").
 func MatchesBlocklist(app string, blocklist []string) bool {
@@ -350,10 +355,14 @@ func (d *Daemon) captureAndEmit(ctx context.Context, ev Activity, capture func(A
 		defer d.capturing.Store(false)
 		out := capture(ev)
 		// The capture reads whatever has focus while it runs, which is up to three seconds after the tick loop decided which window this episode is for and ran skipReason against it. So the window is read again here, and text that came out of a different application is dropped rather than filed under this one: dwell in Brave, Alt-Tab to KeePassXC, and the vault's contents were written as app=Brave with the blocklist never consulted.
-		if d.movedOn(ev) {
+		moved := d.movedOn(ev)
+		if moved {
 			out = captureOut{}
 		}
 		if dropIfUnchanged && out.text == "" {
+			if !moved && d.seenAgain != nil {
+				d.seenAgain(ev.App, ev.Title)
+			}
 			return
 		}
 		applyCapture(&ev, out)
