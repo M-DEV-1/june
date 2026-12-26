@@ -460,7 +460,7 @@ func sessionItem(f session, pr pull, now time.Time) (Item, bool) {
 	return settle(it, now), true
 }
 
-// settle sets aside a question or unfinished work that has had no activity for activeFor. A June job waiting for an answer keeps its place, because it cannot go on without one.
+// settle sets aside a question or unfinished work of any kind that has had no activity for activeFor. A June job waiting for an answer keeps its place, because it cannot go on without one.
 func settle(it Item, now time.Time) Item {
 	if (it.State == NeedsYou || it.State == InProgress) && !it.Asks && !it.Running && now.Sub(it.LastAt) >= activeFor {
 		it.State = SetAside
@@ -561,7 +561,7 @@ func (s *Service) build(ctx context.Context, days int) (List, error) {
 		default:
 			continue
 		}
-		items = append(items, it)
+		items = append(items, settle(it, now))
 	}
 
 	tasks, err := s.store.UserTasks(ctx)

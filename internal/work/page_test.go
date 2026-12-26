@@ -356,3 +356,42 @@ func TestAReadyDraftGivesItsWholeReply(t *testing.T) {
 		t.Errorf("list %+v, error %v", list, err)
 	}
 }
+
+// What needs the owner is exactly what June has a line for and can settle herself, "Not now" takes it off for a service started later too, and an old question goes by itself.
+func TestNeedsIsOneList(t *testing.T) {
+	store := dbtest.Open(t)
+	dir := t.TempDir()
+	for i, chat := range []string{"Tomas Berg", "Ines Roca"} {
+		if err := store.AddDraft(t.Context(), db.Draft{Chat: chat, Want: chat + " wants the report", State: db.DraftQueued}); err != nil {
+			t.Fatal(err)
+		}
+		if err := store.MoveDraft(t.Context(), db.Draft{ID: int64(i + 1), Reply: "Here it is", State: db.DraftReady}, db.DraftQueued); err != nil {
+			t.Fatal(err)
+		}
+	}
+	needs := func() []string {
+		t.Helper()
+		s := New(store, t.TempDir(), dir)
+		l, err := s.build(t.Context(), DefaultDays)
+		if err != nil {
+			t.Fatal(err)
+		}
+		// June has written about the first reply and a session, and not yet about the second reply.
+		items := append(l.Items, Item{ID: "session:a", State: NeedsYou, Title: "Rename", Question: "Go on?", LastAt: time.Now()})
+		words := &Page{Parts: []Part{{Item: "session:a", Text: "The rename waits"}, {Item: "draft:1", Text: "Tomas gets the report"}}}
+		return arrange(words, factsOf(items), items, time.Now()).Needs
+	}
+	if got := needs(); !slices.Equal(got, []string{"draft:1"}) {
+		t.Fatalf("needs %v, want only the reply June wrote about", got)
+	}
+	if err := New(store, t.TempDir(), dir).Mark(t.Context(), "draft:1", MarkHidden); err != nil {
+		t.Fatal(err)
+	}
+	if got := needs(); len(got) != 0 {
+		t.Errorf("after Not now a new service still names %v", got)
+	}
+	old := time.Now().Add(-activeFor)
+	if reply, job := settle(Item{State: NeedsYou, Draft: "x", LastAt: old}, time.Now()), settle(Item{State: NeedsYou, Asks: true, LastAt: old}, time.Now()); reply.needs() || !job.needs() {
+		t.Errorf("after %v a reply needs the owner: %v, and a job of June's: %v", activeFor, reply.needs(), job.needs())
+	}
+}

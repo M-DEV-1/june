@@ -23,11 +23,12 @@ const (
 	dueSoon, dueNear, dueWithin                           = 3 * time.Hour, 24 * time.Hour, 60 * 24 * time.Hour
 )
 
-// Page is what June says about the list, with one part for every item that is not done, in the order they matter.
+// Page is what June says about the list, with one part for every item that is not done, in the order they matter. Needs names, in that order, the items the owner can settle from June's own line about them, and every count and list of what needs the owner is this one.
 type Page struct {
 	At    time.Time `json:"at"`
 	Lead  string    `json:"lead"`
 	Parts []Part    `json:"parts"`
+	Needs []string  `json:"needs"`
 	Bar   string    `json:"bar"`
 
 	// dues holds when each item is due, as far as June has read it.

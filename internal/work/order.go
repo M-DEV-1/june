@@ -41,6 +41,9 @@ func (it Item) acts() bool {
 	return it.State == NeedsYou || it.dated()
 }
 
+// needs reports whether the item waits for the owner and can be settled where June shows it: a job of hers that an answer restarts, or a reply she has ready to send.
+func (it Item) needs() bool { return it.State == NeedsYou && (it.Asks || it.Draft != "") }
+
 // place says where one item belongs from what is known about it, without a model, and gives it its own words.
 func place(it Item, now time.Time) Part {
 	title, question := plain(it.Title, textRunes), plain(strings.TrimPrefix(it.Question, jobFailed), askTailRunes)
@@ -101,7 +104,7 @@ func place(it Item, now time.Time) Part {
 // arrange makes the page the owner reads: June's words where an item is still as it was when she wrote them, and what is known about the item everywhere else.
 // Input: the last page she wrote or nil, the facts behind it, and the items now. Output: every item that is not done, once, with at most nowMost of them now and nextMost next.
 func arrange(words *Page, written map[string]fact, items []Item, now time.Time) *Page {
-	page := &Page{At: now, Parts: []Part{}}
+	page := &Page{At: now, Parts: []Part{}, Needs: []string{}}
 	if words != nil {
 		page.At, page.Bar = words.At, words.Bar
 	} else {
@@ -114,6 +117,7 @@ func arrange(words *Page, written map[string]fact, items []Item, now time.Time) 
 		off   time.Duration
 		since time.Time
 		known bool
+		needs bool
 	}
 	var rows []row
 	holds, unsaid := 0, len(words.Parts)
@@ -130,7 +134,7 @@ func arrange(words *Page, written map[string]fact, items []Item, now time.Time) 
 			w := words.Parts[n]
 			holds++
 			if r.order, r.Replies, r.Offer = n, w.Replies, w.Offer; w.Text != "" {
-				r.Text, r.More = w.Text, plain(strings.TrimPrefix(it.Question, jobFailed), askTailRunes)
+				r.Text, r.More, r.needs = w.Text, plain(strings.TrimPrefix(it.Question, jobFailed), askTailRunes), it.needs()
 			}
 			// June can move up what the owner can act on, behind what the facts put there, and can move nothing down.
 			if it.acts() && (w.Tier == Now || w.Tier == Next && r.Tier == Later) {
@@ -173,6 +177,9 @@ func arrange(words *Page, written map[string]fact, items []Item, now time.Time) 
 	}
 	for _, r := range rows {
 		page.Parts = append(page.Parts, r.Part)
+		if r.needs {
+			page.Needs = append(page.Needs, r.Item)
+		}
 	}
 	if says {
 		page.Lead = words.Lead
