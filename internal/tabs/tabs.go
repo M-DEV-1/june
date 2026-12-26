@@ -129,14 +129,17 @@ func Handler(excluded func(site string) bool, found func(News)) http.HandlerFunc
 // counts matches the words of a line that change by themselves, such as the 5 in "5 minutes ago" and a time of day. Longer numbers stay, since they tell two pull requests or codes apart.
 var counts = regexp.MustCompile(`(^|\s)\(?(\d{1,2}|\d{1,2}:\d\d)\)?(\s|$)`)
 
+// Mark is the invisible character reader.js puts before an address it adds, and nothing else on a page can hold it.
+const Mark = "\u2063"
+
 // added matches a link's address that reader.js put after the link's words, marked by an invisible separator so that an address somebody typed never matches. A line that was cut may end inside it.
-var added = regexp.MustCompile(` ?\x{2063}<https?://[^\s<>]*>?`)
+var added = regexp.MustCompile(` ?` + Mark + `<https?://[^\s<>]*>?`)
 
 // Words is a line as the screen shows it, without the addresses added to it.
 func Words(line string) string { return added.ReplaceAllString(line, "") }
 
 // signed matches what follows the path in an added address, which can change each time a page is loaded.
-var signed = regexp.MustCompile(`(\x{2063}<https?://[^\s<>?#]+)[?#][^\s<>]*>`)
+var signed = regexp.MustCompile(`(` + Mark + `<https?://[^\s<>?#]+)[?#][^\s<>]*>`)
 
 // steady is a line without its counts and the changing ends of its links, by which it is known again.
 func steady(line string) string {
@@ -149,7 +152,7 @@ func clean(s string) string {
 		if unicode.IsSpace(r) {
 			return ' '
 		}
-		if unicode.IsControl(r) || unicode.Is(unicode.Cf, r) && r != '\u200c' && r != '\u200d' && r != '\u2063' {
+		if unicode.IsControl(r) || unicode.Is(unicode.Cf, r) && r != '\u200c' && r != '\u200d' && string(r) != Mark {
 			return -1
 		}
 		return r
