@@ -30,7 +30,7 @@ export interface BarInput {
   back?: boolean;
   /** The newest question the owner has not closed. */
   ask?: Ask;
-  /** Something is there to read: a text June made, or a reply she prepared. */
+  /** Something new is there to read: a text June made, a reply she prepared or a review she finished, since the owner last had the page in front of them. */
   ready?: boolean;
 }
 
@@ -182,6 +182,8 @@ export function createBar(el: HTMLElement, levels: () => LevelDetail | undefined
       if (to !== state) {
         state = to;
         since = performance.now();
+        // A pause begun before the pill left its rest is not taken up again, so a pass never follows close on the one that opens the rest.
+        due = 0;
       }
       el.dataset.state = to.id;
       input = next;

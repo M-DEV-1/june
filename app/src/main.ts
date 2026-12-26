@@ -51,6 +51,7 @@ import {
 import { dictationKey } from "./dictate";
 import { renderLevelEvent, type LevelDetail } from "./waveform";
 import { animateDots, createBar, leavesPicture, type Bar, type BarInput } from "./bar";
+import { markPageSeen, pageSeen, SEEN_KEY } from "./shared/seen";
 import { boxStep } from "./box-step";
 import { type Box, boxModel, boxSaid, DEAF_MS, type Page, type Said, type Talk, type Voice } from "./box";
 import { boxHtml, endOfField, fitDraft } from "./box-view";
@@ -141,8 +142,9 @@ function showBar(): void {
   const answer = talking && !seen && !boxed && !thinking && !!turn?.a;
   // A live voice session's own words stay on the pill, ahead of a notice.
   const words = (voice ? said : view.notice?.title) ?? (sending ? sending.need.line : thinking || voice === "thinking" ? turn?.q : ask ? needsNow()[0]?.line : answer || acting ? turn?.q : jobs.find((j) => j.state === "running")?.title);
-  const size = bar.show({ notice: view.notice !== undefined, voice, call, done, failed, words, jobs, ask, thinking, acting, answer, sending: sending !== undefined, back: backTimer !== undefined, ready: barwork.toRead(items, page) })
-  // Words or a box that appear while June takes her picture leave at once.
+  const size = bar.show({ notice: view.notice !== undefined, voice, call, done, failed, words, jobs, ask, thinking, acting, answer, sending: sending !== undefined, back: backTimer !== undefined, ready: barwork.toRead(items, page, pageSeen()) })
+  // The open box shows the page, so what was new on it has been seen. Words or a box that appear while June takes her picture leave at once.
+  if (boxed) markPageSeen();
   leaveIfRead();;
   if (boxed && boxEl) return boxSized();
   if (barEl && barEl.dataset.state !== shown) {
@@ -1485,6 +1487,8 @@ try {
 void applyTheme(devTheme ? themeChoice(devTheme) : readTheme());
 
 // The hover is shown and hidden rather than reloaded, so the choice read above would otherwise be the only one this page ever saw, and a theme picked in the app window afterwards would never reach it. The storage event fires here whenever the app window writes the key, which is what makes that change land while the hover is still up. A page opened with ?theme= is being held at one theme on purpose, so it does not follow.
+// The main window showing the page puts the pill's lit dot out here too.
+window.addEventListener("storage", (e) => e.key === SEEN_KEY && showBar());
 if (!devTheme) {
   window.addEventListener("storage", (e) => {
     const choice = themeFromStorage(e);

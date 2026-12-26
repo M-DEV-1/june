@@ -32,11 +32,18 @@ describe("what needs the owner", () => {
   });
 });
 
-it("something is there to read when June made a text or a prepared reply still waits", () => {
-  const row = (over: object) => ({ id: "draft:1", state: "needs_you", source: "draft", ...over });
-  expect(toRead([], null)).toBe(false);
-  expect(toRead([row({})], { parts: [{ ready: null }] })).toBe(false);
-  expect(toRead([row({ draft: "Hello" })], null)).toBe(true);
-  expect(toRead([row({ draft: "Hello", state: "done" })], { parts: null })).toBe(false);
-  expect(toRead([], { parts: [{}, { ready: { text: "A review" } }] })).toBe(true);
+it("something is there to read only while it is newer than the last time the page was shown", () => {
+  const [before, seen, after] = ["2026-12-26T10:00:00Z", Date.parse("2026-12-26T11:00:00Z"), "2026-12-26T12:00:00Z"];
+  const row = (over: object) => ({ id: "draft:1", state: "needs_you", source: "draft", last_at: after, ...over });
+  expect(toRead([], null, 0)).toBe(false);
+  expect(toRead([row({})], { parts: [{ ready: null }] }, seen)).toBe(false);
+  // A prepared reply, a finished review and a text June made each light it, and only while they still wait.
+  expect(toRead([row({ draft: "Hello" })], null, seen)).toBe(true);
+  expect(toRead([row({ source: "review" })], null, seen)).toBe(true);
+  expect(toRead([row({ draft: "Hello", state: "done" })], { parts: null }, seen)).toBe(false);
+  expect(toRead([], { parts: [{}, { ready: { at: after } }] }, seen)).toBe(true);
+  // Once the page has been shown after them the light is out, and something without a time never lit it.
+  expect(toRead([row({ draft: "Hello", last_at: before }), row({ source: "review", last_at: before })], { parts: [{ ready: { at: before } }] }, seen)).toBe(false);
+  expect(toRead([row({ draft: "Hello" })], { parts: [{ ready: { at: after } }] }, Date.parse(after))).toBe(false);
+  expect(toRead([row({ draft: "Hello", last_at: undefined })], { parts: [{ ready: {} }] }, 0)).toBe(false);
 });

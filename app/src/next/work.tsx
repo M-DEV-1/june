@@ -10,6 +10,7 @@ import { Blank, Scroller, MEASURE, useOpenLink } from "./parts";
 import { needs as needing } from "../barwork";
 import { askedParts, boxModel, boxSaid, DEAF_MS, needsYou, pullNumber, type Said } from "../box";
 import { DayField } from "./day-field";
+import { markPageSeen } from "../shared/seen";
 import { Step } from "./step";
 import { stageLacks, stepStage, stepTell, TELL } from "../step";
 import { Face, useJuneState } from "./face";
@@ -201,6 +202,10 @@ export function WorkScreen() {
   const [markWork] = useMarkWorkMutation();
   const [cleared, setCleared] = useState<Cleared[]>([]);
   const [drafts, setDrafts] = useState<Hands["drafts"]>({});
+  // The page in front of the owner has been seen, which puts out the pill's lit dot for what was new on it.
+  useEffect(() => {
+    if (shown && !document.hidden && document.hasFocus()) markPageSeen();
+  }, [shown]);
   const [goal, setGoal] = useState<string>();
   const [all, setAll] = useState(false);
   const june = useJuneState(!down);
