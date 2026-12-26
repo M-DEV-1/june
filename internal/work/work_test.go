@@ -9,6 +9,7 @@ import (
 	"path/filepath"
 	"runtime"
 	"slices"
+	"strconv"
 	"strings"
 	"testing"
 	"time"
@@ -306,49 +307,93 @@ func TestSettle(t *testing.T) {
 	}
 }
 
-// Opening a session hands the terminal the tool, its resume word and the session id as separate arguments, in the session's folder, puts the question off, and starts nothing when the tool already runs there or the id is not a session's.
-func TestOpenStartsTheSessionOnce(t *testing.T) {
+// Opening a session that is closed hands the terminal the tool, its resume word and the session id as separate arguments, in the session's folder. One that is open in a terminal has that terminal's window raised and nothing started. Either way the question is put off, and it stays when the terminal dies at once or the id is no session's.
+func TestOpenBringsTheSessionForwardOnce(t *testing.T) {
 	if runtime.GOOS == "windows" {
 		t.Skip("the stand-in terminal is a shell script")
 	}
-	bin, folder, projects := t.TempDir(), t.TempDir(), t.TempDir()
-	const uuid = "0a1b2c3d-0000-4000-8000-00000000000a"
+	root, bin, folder := t.TempDir(), t.TempDir(), t.TempDir()
+	const uuid, other = "0a1b2c3d-0000-4000-8000-00000000000a", "0a1b2c3d-0000-4000-8000-00000000000b"
 	said := filepath.Join(bin, "said")
-	for name, body := range map[string]string{"term": "#!/bin/sh\npwd > " + said + ".tmp\nprintf '%s\\n' \"$@\" >> " + said + ".tmp\nmv " + said + ".tmp " + said + "\n", "claude": "#!/bin/sh\n"} {
-		if err := os.WriteFile(filepath.Join(bin, name), []byte(body), 0o700); err != nil {
+	file := func(path, body string) {
+		t.Helper()
+		if err := os.MkdirAll(filepath.Dir(path), 0o700); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(path, []byte(body), 0o700); err != nil {
 			t.Fatal(err)
 		}
 	}
+	file(filepath.Join(bin, "term"), "#!/bin/sh\npwd > "+said+".tmp\nprintf '%s\\n' \"$@\" >> "+said+".tmp\nmv "+said+".tmp "+said+"\n")
+	file(filepath.Join(bin, "broken"), "#!/bin/sh\nexit 3\n")
+	file(filepath.Join(bin, "claude"), "#!/bin/sh\n")
 	t.Setenv("PATH", bin+string(os.PathListSeparator)+os.Getenv("PATH"))
-	open := false
-	oldTerminal, oldInUse := terminal, inUse
-	terminal = func(context.Context) ([]string, error) { return []string{filepath.Join(bin, "term"), "-e"}, nil }
-	inUse = func(string, string) bool { return open }
-	t.Cleanup(func() { terminal, inUse = oldTerminal, oldInUse })
-	s := New(dbtest.Open(t), projects, t.TempDir())
-	s.cache.Files = map[string]session{filepath.Join(projects, "p", uuid+".jsonl"): {Human: true, Question: "Go on; rm -rf?", Dir: folder, Last: time.Now()}}
-	if err := s.Open(t.Context(), "session:"+uuid+"; touch x"); !errors.Is(err, ErrNoSession) {
-		t.Fatalf("an id that is no session's: %v", err)
+	oldTerminal, oldProc := terminal, procRoot
+	term := "term"
+	terminal = func(context.Context) ([]string, error) { return []string{filepath.Join(bin, term), "-e"}, nil }
+	procRoot = filepath.Join(root, "proc")
+	t.Cleanup(func() { terminal, procRoot = oldTerminal, oldProc })
+	// Process 4242 is the session's tool, started at tick 777 by a shell that a terminal, 4100, started.
+	proc := func(pid, parent int, start string) {
+		file(filepath.Join(procRoot, strconv.Itoa(pid), "stat"), fmt.Sprintf("%d (cl aude) S %d %s%s", pid, parent, strings.Repeat("0 ", 17), start))
 	}
-	open = true
-	if err := s.Open(t.Context(), "session:"+uuid); !errors.Is(err, ErrOpen) {
-		t.Fatalf("a session whose tool runs in its folder: %v", err)
+	proc(4242, 4200, "777")
+	proc(4200, 4100, "5")
+	proc(4100, 1, "4")
+	live := func(id, start string) {
+		file(filepath.Join(root, "sessions", "4242.json"), fmt.Sprintf(`{"pid":4242,"sessionId":%q,"cwd":%q,"procStart":%q,"status":"idle"}`, id, folder, start))
 	}
-	open = false
-	if err := s.Open(t.Context(), "session:"+uuid); err != nil {
-		t.Fatal(err)
+	s := New(dbtest.Open(t), filepath.Join(root, "projects"), t.TempDir())
+	s.cache.Files = map[string]session{filepath.Join(root, "projects", "p", uuid+".jsonl"): {Human: true, Question: "Go on; rm -rf?", Dir: folder, Last: time.Now()}, filepath.Join(root, "projects", "p", other+".jsonl"): {Human: true, Question: "No folder?", Last: time.Now()}}
+	var asked []uint32
+	window := uint32(4100)
+	s.Raise = func(_ context.Context, pid uint32) (bool, error) {
+		asked = append(asked, pid)
+		return pid == window, nil
 	}
-	var got []byte
-	for range 200 {
-		if got, _ = os.ReadFile(said); got != nil {
-			break
+	state := func() State {
+		t.Helper()
+		l, err := s.List(t.Context(), DefaultDays)
+		if err != nil {
+			t.Fatal(err)
 		}
-		time.Sleep(10 * time.Millisecond)
+		i := slices.IndexFunc(l.Items, func(it Item) bool { return it.ID == "session:"+uuid })
+		if err := s.Mark(t.Context(), "session:"+uuid, ""); err != nil {
+			t.Fatal(err)
+		}
+		return l.Items[i].State
 	}
-	if want := strings.Join([]string{folder, "-e", filepath.Join(bin, "claude"), "--resume", uuid, ""}, "\n"); string(got) != want {
-		t.Errorf("the terminal got %q, want %q", got, want)
+	for _, id := range []string{"session:" + uuid + "; touch x", "session:" + other} {
+		if err := s.Open(t.Context(), id); !errors.Is(err, ErrNoSession) {
+			t.Fatalf("%s is no session with a folder: %v", id, err)
+		}
 	}
-	if l, err := s.List(t.Context(), DefaultDays); err != nil || len(l.Items) != 1 || l.Items[0].State != SetAside {
-		t.Errorf("after opening: %+v, error %v", l.Items, err)
+	live(uuid, "777")
+	if err := s.Open(t.Context(), "session:"+uuid); err != nil || !slices.Equal(asked, []uint32{4242, 4200, 4100}) || state() != SetAside {
+		t.Fatalf("an open session: error %v, windows asked for %v", err, asked)
+	}
+	window = 0
+	if err := s.Open(t.Context(), "session:"+uuid); !errors.Is(err, ErrOpen) || !strings.Contains(err.Error(), folder) || state() != SetAside {
+		t.Fatalf("an open session without a window: %v", err)
+	}
+	if _, err := os.Stat(said); err == nil {
+		t.Fatal("a second copy of an open session was started")
+	}
+	// The file of another session in the same folder, or of a process that has since ended and given its number away, is not this session.
+	for _, stale := range [][2]string{{other, "777"}, {uuid, "776"}} {
+		live(stale[0], stale[1])
+		term = "broken"
+		if err := s.Open(t.Context(), "session:"+uuid); err == nil || state() != NeedsYou {
+			t.Fatalf("a terminal that dies at once: %v", err)
+		}
+		term = "term"
+		os.Remove(said)
+		if err := s.Open(t.Context(), "session:"+uuid); err != nil || state() != SetAside {
+			t.Fatal(err)
+		}
+		got, _ := os.ReadFile(said)
+		if want := strings.Join([]string{folder, "-e", filepath.Join(bin, "claude"), "--resume", uuid, ""}, "\n"); string(got) != want {
+			t.Errorf("the terminal got %q, want %q", got, want)
+		}
 	}
 }

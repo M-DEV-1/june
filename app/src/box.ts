@@ -89,10 +89,9 @@ export interface Box {
 
 const COUNTED = ["Nothing needs you", "One needs you", "Two need you", "Three need you"];
 
-/** How much needs the owner, in the same words in the bar and the app: the length of the page's needs, and the notices held back. */
-export function needsYou(page: { needs?: string[] | null } | null | undefined, held = 0): string {
-  const n = held + (page?.needs?.length ?? 0);
-  return COUNTED[n] ?? `${n} need you`;
+/** How many need the owner, in the same words in the bar and the app. Input: the length of the list barwork.needs gives, and the notices held back. */
+export function needsYou(waiting: number, held = 0): string {
+  return COUNTED[waiting + held] ?? `${waiting + held} need you`;
 }
 
 export function boxModel({ notice, pressed, needs, page, running, recording, talk, voice, hint = "", canTalk = false, down = false, refused = "", held = 0 }: Facts): Box {
@@ -101,11 +100,11 @@ export function boxModel({ notice, pressed, needs, page, running, recording, tal
   // June's sentence is about the first thing on her page, so it stands only while that is shown; otherwise the count stands.
   const fromPage = need && page?.parts?.[0]?.item === need.id ? page?.lead : undefined;
   // The page's sentence already speaks of the running jobs.
-  const box: Box = { lead: notice || pressed ? "" : refused ? refused : down ? "June is not running. Start June, then ask again." : fromPage || `${needsYou(page)}.`, quiet: running && !fromPage ? `${running} ${running === 1 ? "job is" : "jobs are"} running.` : "", answers: false, recording, waiting: "", hint, canTalk };
+  const box: Box = { lead: notice || pressed ? "" : refused ? refused : down ? "June is not running. Start June, then ask again." : fromPage || `${needsYou(needs.length)}.`, quiet: running && !fromPage ? `${running} ${running === 1 ? "job is" : "jobs are"} running.` : "", answers: false, recording, waiting: "", hint, canTalk };
   if (voice) return { ...box, lead: "", quiet: "", voice };
   // A notice still to be answered comes first; anything else waits behind the conversation.
   // A refusal is said under the answer, and the Done line counts the notices that wait with what needs the owner.
-  if (talk && (pressed || !notice)) return { ...box, lead: "", quiet: refused, talk, waiting: held || need ? needsYou(page, held) : "" };
+  if (talk && (pressed || !notice)) return { ...box, lead: "", quiet: refused, talk, waiting: held || need ? needsYou(needs.length, held) : "" };
   const later: Reply = { key: "", label: "Not now", look: "later" };
   if (pressed) box.question = { text: pressed, where: "", replies: [] };
   else if (notice) {

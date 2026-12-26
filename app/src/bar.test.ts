@@ -95,8 +95,10 @@ describe("a question asked in the box", () => {
   const talk = { q: "What is on my screen?", doing: "Reading the screen", a: "", failed: false, detail: "", sources: [], spend: "" };
   const facts = { needs: [], running: 0 };
   it("counts a notice that waits on top of what June's page says needs the owner", () => {
-    const page = { lead: "", bar: "", needs: ["job:0", "job:1"], parts: [] };
-    expect(boxModel({ ...facts, page, talk, held: 1 }).waiting).toBe("Three need you");
+    const rows = ["job:0", "job:1", "job:2"].map((id) => ({ id, state: "needs_you", source: "job", asks: true }));
+    // The third has no line of June's, so it is neither listed nor counted.
+    const page = { lead: "", bar: "", needs: rows.map((r) => r.id), parts: rows.slice(0, 2).map((r) => ({ item: r.id, tier: "now", text: "A line", replies: null, offer: null })) };
+    expect(boxModel({ ...facts, needs: needs(rows, page), page, talk, held: 1 }).waiting).toBe("Three need you");
   });
   it("is answered in the box, with no mark for a step that failed on the way", async () => {
     const { boxHtml } = await import("./box-view");

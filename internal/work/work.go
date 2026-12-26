@@ -144,6 +144,9 @@ type Service struct {
 	// Listening reports whether a window is reading events.
 	Listening func() bool
 
+	// Raise brings the window of process pid to the front and reports whether it had one. Open uses it for a session that is open in a terminal.
+	Raise func(ctx context.Context, pid uint32) (bool, error)
+
 	// Paused reports whether June may start nothing of her own, and so writes no page.
 	Paused func() bool
 
@@ -181,7 +184,7 @@ type Service struct {
 
 // New builds a service over Claude Code's session folder projects, keeping its offsets and facts in a private file in dataDir.
 func New(store *db.Store, projects, dataDir string) *Service {
-	s := &Service{store: store, readers: []reader{{"claude", filepath.Join(projects, "*", "*.jsonl"), "--resume", addClaude}}, path: filepath.Join(dataDir, cacheFileName), gh: "gh"}
+	s := &Service{store: store, readers: []reader{{"claude", filepath.Join(projects, "*", "*.jsonl"), "--resume", addClaude, filepath.Join(filepath.Dir(projects), "sessions")}}, path: filepath.Join(dataDir, cacheFileName), gh: "gh"}
 	if b, err := os.ReadFile(s.path); err == nil {
 		_ = json.Unmarshal(b, &s.cache)
 	}
@@ -193,7 +196,7 @@ func New(store *db.Store, projects, dataDir string) *Service {
 
 // ReadCodex adds the sessions of a Codex home folder to the list. Call it before Run.
 func (s *Service) ReadCodex(home string) {
-	s.readers = append(s.readers, reader{"codex", filepath.Join(home, "sessions", "*", "*", "*", "*.jsonl"), "resume", addCodex})
+	s.readers = append(s.readers, reader{"codex", filepath.Join(home, "sessions", "*", "*", "*", "*.jsonl"), "resume", addCodex, ""})
 }
 
 // Tools names the coding tool of each session the owner had in the last year, newest first. June's own jobs are not their choice, so they do not count.
