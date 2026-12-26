@@ -4,14 +4,13 @@ import (
 	"bytes"
 	"context"
 	"errors"
-	"strings"
 	"testing"
 	"time"
 
 	"google.golang.org/genai"
 )
 
-// TestSessionOver_SpeechNobodyTranscribed verifies June is told to say she missed the user only when the microphone heard speech, not her own voice, a quiet room or a noisy one, shortly before the drop, and the server had shown no sign of hearing it.
+// TestSessionOver_SpeechNobodyTranscribed verifies the next session is sent the sound of a question again, and sent it once more if that session drops too, only when the microphone heard speech, not her own voice, a quiet room or a noisy one, shortly before the drop, and the server had shown no sign of hearing it.
 func TestSessionOver_SpeechNobodyTranscribed(t *testing.T) {
 	const chunk = 50 * time.Millisecond
 	loud, quiet := bytes.Repeat([]byte{0, 8}, 1200), bytes.Repeat([]byte{30, 0}, 1200)
@@ -58,15 +57,41 @@ func TestSessionOver_SpeechNobodyTranscribed(t *testing.T) {
 				t.Fatal("the lost session was not handed back to be redialed")
 			}
 
-			a.redeliverQuestion(fs, a.lostQuestion(time.Now()))
-			if told := len(fs.sentContent) == 1; told != tc.missed {
-				t.Fatalf("the next session was told = %v, want %v", told, tc.missed)
-			}
-			if tc.missed {
-				if text := (<-fs.sentContent).Turns[0].Parts[0].Text; !strings.Contains(text, "missed") {
-					t.Errorf("the next session was told %q, want that June missed it", text)
+			for range 2 {
+				if lost := a.lostQuestion(time.Now()); lost.missed != tc.missed {
+					t.Fatalf("missed = %v, want %v", lost.missed, tc.missed)
 				}
+				question := a.unheard.question()
+				if got, want := len(question)*int(chunk), int(tc.spoken); tc.missed && got != want || !tc.missed && got != 0 {
+					t.Fatalf("%v of sound is sent again, want %v only if missed", time.Duration(got), tc.spoken)
+				}
+				mic := make(chan []byte)
+				close(mic)
+				a.audioSendLoop(context.Background(), fs, question, mic, errChan)
+				a.sessionOver(context.Background(), <-errChan)
 			}
 		})
+	}
+}
+
+// TestSessionOver_StoppingForgetsWhatWasSaid verifies a question a drop cut off is not kept once the conversation is stopped.
+func TestSessionOver_StoppingForgetsWhatWasSaid(t *testing.T) {
+	a := NewAgent(nil, nil, nil, nil, "")
+	ctx, stop := context.WithCancel(context.Background())
+	for range 20 {
+		a.unheard.add(bytes.Repeat([]byte{0, 8}, 1200), false, time.Now())
+	}
+	a.sessionOver(ctx, errors.New("close 1006"))
+	if !a.lostQuestion(time.Now()).missed {
+		t.Fatal("the question was not kept for the redial")
+	}
+	stop()
+	for deadline := time.Now().Add(2 * time.Second); a.lostQuestion(time.Now()).missed; time.Sleep(time.Millisecond) {
+		if time.Now().After(deadline) {
+			t.Fatal("the question outlived the conversation")
+		}
+	}
+	if q := a.unheard.question(); q != nil {
+		t.Fatalf("%d chunks of sound outlived the conversation", len(q))
 	}
 }

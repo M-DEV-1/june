@@ -30,14 +30,31 @@ const (
 	unheardWindow = 4 * time.Second
 )
 
-// unheardSpeech measures the latest stretch of sound the microphone has sent, to tell whether a drop cut off a question the server never got to. It keeps times and lengths only, never audio. audioSendLoop adds to it, and receiveLoop marks it heard when a transcript or a reply arrives.
+// unheardSpeech measures the latest stretch of sound the microphone has sent, to tell whether a drop cut off a question the server never got to. It holds the sound of that stretch in memory only, so it can be sent again. audioSendLoop adds to it, and receiveLoop marks it heard when a transcript or a reply arrives.
 type unheardSpeech struct {
 	mu          sync.Mutex
 	first, last time.Time
 	loud        time.Duration
 	heard       bool
 	juneHeard   time.Time
+	// recent is the latest sound sent, no more than maxQuestion of it, and bytes its length.
+	recent [][]byte
+	bytes  int
+	// cutOff is the question the last drop cut off, for the next session.
+	cutOff [][]byte
 }
+
+// keep adds a chunk to recent and drops the oldest past maxQuestion.
+func (u *unheardSpeech) keep(pcm []byte) {
+	u.recent, u.bytes = append(u.recent, pcm), u.bytes+len(pcm)
+	for u.bytes > pcmBytes(maxQuestion) {
+		u.bytes -= len(u.recent[0])
+		u.recent = u.recent[1:]
+	}
+}
+
+// pcmBytes is how many bytes of 24 kHz 16-bit audio last d.
+func pcmBytes(d time.Duration) int { return int(d * 24000 / time.Second * 2) }
 
 // add counts one chunk of 24 kHz 16-bit microphone audio. Input: the chunk, whether June is audible right now, and now.
 func (u *unheardSpeech) add(pcm []byte, juneAudible bool, now time.Time) {
@@ -46,12 +63,22 @@ func (u *unheardSpeech) add(pcm []byte, juneAudible bool, now time.Time) {
 	if juneAudible {
 		u.juneHeard = now
 	}
-	if now.Sub(u.juneHeard) < echoTail || audio.PCMLevel(pcm) < speechLevel {
+	if now.Sub(u.juneHeard) < echoTail {
+		u.recent, u.bytes = nil, 0
+		return
+	}
+	u.keep(pcm)
+	if audio.PCMLevel(pcm) < speechLevel {
 		return
 	}
 	length := time.Duration(len(pcm)/2) * time.Second / 24000
 	if now.Sub(u.last) > speechGap+length {
 		u.first, u.loud, u.heard = now.Add(-length), 0, false
+		// What came before is not part of the question, except the moment its first sound may have begun in.
+		for u.bytes > len(pcm)+pcmBytes(prefixPaddingMs*time.Millisecond) {
+			u.bytes -= len(u.recent[0])
+			u.recent = u.recent[1:]
+		}
 	}
 	u.loud += length
 	u.last = now
@@ -64,13 +91,35 @@ func (u *unheardSpeech) markHeard() {
 	u.heard = true
 }
 
-// take returns when the question a drop cut off ended, and marks it heard. Input: the time of the drop. Output: false when the latest stretch was heard, is too short, too long or too broken up to be one, or ended too long before.
+// take returns when the question a drop cut off ended, and moves its sound to cutOff. Input: the time of the drop. Output: false when the latest stretch was heard, is too short, too long or too broken up to be one, or ended too long before.
 func (u *unheardSpeech) take(dropped time.Time) (time.Time, bool) {
 	u.mu.Lock()
 	defer u.mu.Unlock()
 	length := u.last.Sub(u.first)
 	missed := !u.heard && u.loud >= minUnheardSpeech && length <= maxQuestion &&
 		u.loud.Seconds() >= minLoudShare*length.Seconds() && dropped.Sub(u.last) <= unheardWindow
-	u.heard = true
-	return u.last, missed
+	ended := u.last
+	u.cutOff = nil
+	if missed {
+		u.cutOff = u.recent
+	}
+	// The next session starts a stretch of its own.
+	u.recent, u.bytes, u.last, u.heard = nil, 0, time.Time{}, true
+	return ended, missed
+}
+
+// forget drops all the sound held.
+func (u *unheardSpeech) forget() {
+	u.mu.Lock()
+	defer u.mu.Unlock()
+	u.recent, u.bytes, u.cutOff = nil, 0, nil
+}
+
+// question returns the sound of the question the last drop cut off, once.
+func (u *unheardSpeech) question() [][]byte {
+	u.mu.Lock()
+	defer u.mu.Unlock()
+	q := u.cutOff
+	u.cutOff = nil
+	return q
 }

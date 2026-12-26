@@ -437,18 +437,27 @@ func (a *Agent) Connect(ctx context.Context, micChan <-chan []byte) error {
 	errChan := make(chan error, 3)
 
 	go a.receiveLoop(sessCtx, session, a.GetModel(), errChan)
-	go a.audioSendLoop(sessCtx, session, micChan, errChan)
+	var question [][]byte
+	if lost.missed {
+		question = a.unheard.question()
+	}
+	go a.audioSendLoop(sessCtx, session, question, micChan, errChan)
 
 	select {
 	case err := <-errChan:
 		return a.sessionOver(ctx, err)
 	case <-sessCtx.Done():
-		return sessCtx.Err()
+		return a.sessionOver(ctx, sessCtx.Err())
 	}
 }
 
 // sessionOver decides what a finished session means. Input: the conversation's context and what the session ended with. Output: nil when the conversation is over, which includes a session lost while June was saying goodbye, otherwise that error.
 func (a *Agent) sessionOver(ctx context.Context, err error) error {
+	// What was said is kept for a redial only, so it goes when the conversation does, even one stopped between two sessions.
+	context.AfterFunc(ctx, func() {
+		a.unheard.forget()
+		a.unanswered.Store(spokenWords{})
+	})
 	if err == nil {
 		return nil
 	}
@@ -630,7 +639,7 @@ func (a *Agent) redeliverBranchNotes(session liveSession) {
 	}
 }
 
-// spokenWords is something the user said and when they said the last of it. missed marks speech that was lost before any of it was transcribed, so text is empty. begun marks words June has started to answer, and reply is what she has said so far.
+// spokenWords is something the user said and when they said the last of it. missed marks speech that was lost before any of it was transcribed, so text is empty and audioSendLoop sends the sound again. begun marks words June has started to answer, and reply is what she has said so far.
 type spokenWords struct {
 	text   string
 	at     time.Time
@@ -657,17 +666,14 @@ func (a *Agent) lostQuestion(now time.Time) spokenWords {
 	return words
 }
 
-// redeliverQuestion tells a new session the words lostQuestion returned, so June answers them or asks for them again. Input: the new session and those words, the zero value for none.
+// redeliverQuestion tells a new session the words lostQuestion returned, so June answers them or asks for the end of them. Input: the new session and those words. Nothing is told for the zero value, or for missed speech, whose sound is sent again instead.
 func (a *Agent) redeliverQuestion(session liveSession, lost spokenWords) {
-	if lost == (spokenWords{}) {
+	if lost.text == "" {
 		return
 	}
-	text := "(The connection dropped while the user was speaking, and none of it reached you. Tell them in a few words that you missed it and ask them to say it again.)"
-	if !lost.missed {
-		text = fmt.Sprintf("(The connection dropped before you had answered. The user had just said, as far as it was heard: %q. Answer it now. If it sounds cut off, say you missed the end and ask them to say it again.)", lost.text)
-		if lost.reply != "" {
-			text += fmt.Sprintf(" (They heard you begin with %q before it cut out.)", lost.reply)
-		}
+	text := fmt.Sprintf("(The connection dropped before you had answered. The user had just said, as far as it was heard: %q. Answer it now. If it sounds cut off, say you missed the end and ask them to say it again.)", lost.text)
+	if lost.reply != "" {
+		text += fmt.Sprintf(" (They heard you begin with %q before it cut out.)", lost.reply)
 	}
 	if err := a.sendUserText(session, text); err != nil {
 		slog.Error("failed to re-deliver the user's question to the new session", "error", err)
@@ -1359,10 +1365,28 @@ func micInput(pcm []byte) genai.LiveRealtimeInput {
 	return genai.LiveRealtimeInput{Audio: &genai.Blob{Data: pcm, MIMEType: "audio/pcm;rate=24000"}}
 }
 
-func (a *Agent) audioSendLoop(ctx context.Context, session *genai.Session, micChan <-chan []byte, errChan chan error) {
+// audioSendLoop sends the microphone to the live session until ctx ends. Input: the session, the sound of a question the last drop cut off, which goes first, and the microphone. Output: why it stopped, on errChan.
+func (a *Agent) audioSendLoop(ctx context.Context, session liveSession, question [][]byte, micChan <-chan []byte, errChan chan error) {
 	otelTracer := obs.GetTracer(ctx, "june.agent")
 	sendCtx, sendSpan := otelTracer.Start(ctx, "Agent.SendLoop")
 	defer sendSpan.End()
+	send := func(pcm []byte) bool {
+		a.unheard.add(pcm, a.isSpeaking(), time.Now())
+		a.writeMu.Lock()
+		err := session.SendRealtimeInput(micInput(pcm))
+		a.writeMu.Unlock()
+		if err != nil {
+			sendSpan.RecordError(err)
+			sendSpan.SetStatus(codes.Error, "send failed")
+			errChan <- fmt.Errorf("failed to send audio: %w", err)
+		}
+		return err == nil
+	}
+	for _, pcm := range question {
+		if !send(pcm) {
+			return
+		}
+	}
 	for {
 		select {
 		case pcm, ok := <-micChan:
@@ -1371,17 +1395,7 @@ func (a *Agent) audioSendLoop(ctx context.Context, session *genai.Session, micCh
 				errChan <- errors.New("the microphone stopped")
 				return
 			}
-			a.unheard.add(pcm, a.isSpeaking(), time.Now())
-			input := micInput(pcm)
-
-			a.writeMu.Lock()
-			err := session.SendRealtimeInput(input)
-			a.writeMu.Unlock()
-
-			if err != nil {
-				sendSpan.RecordError(err)
-				sendSpan.SetStatus(codes.Error, "send failed")
-				errChan <- fmt.Errorf("failed to send audio: %w", err)
+			if !send(pcm) {
 				return
 			}
 		case <-sendCtx.Done():
