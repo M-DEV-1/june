@@ -242,6 +242,8 @@ function voiceNow(): Voice | undefined {
 }
 /** Whether the pointer is on the pill or the box. */
 let over = false;
+/** Whether the main mouse button is down on the window. */
+let pressing = false;
 /** The markup of the box as it is on screen, and what it was made from, which is what a press is about. */
 let drawn = "";
 let shownBox: Box | undefined;
@@ -318,9 +320,11 @@ async function sendHeld(): Promise<void> {
   showBar();
   // An approval is seen by others at once, so it waits and goes the same way as a reply.
   const review = held.need.review;
-  const says = review ? await approve(review, posted).then((r) => (r.done ? (saySent(r.says), "") : r.says)) : (await draftPress(held.need.id, "send", held.text)) !== undefined ? "" : "Could not do that. It may have changed.";
+  const says = review ? await approve(review, posted).then((r) => {
+    if (r.refused) refusals.set(held.need.id, headOf(held.need));
+    return r.done ? (saySent(r.says), "") : r.says;
+  }) : (await draftPress(held.need.id, "send", held.text)) !== undefined ? "" : "Could not do that. It may have changed.";
   if (!says) return closeAsk(held.need);
-  if (review) refusals.set(held.need.id, headOf(held.need));
   showBox();
   await tryAgain(says);
 }
@@ -389,12 +393,14 @@ function drawBox(answer = false): void {
   const moved = !!shownBox?.step && shownBox.step.item === now.step?.item && shownBox.step.stage.at !== now.step.stage.at;
   // A box with nothing in front, no words in its field and no conversation holds nothing the owner could press or type under, so news shows in it at once, wherever the pointer is.
   const idle = !!shownBox && !shownBox.question && !shownBox.step && !shownBox.talk && !shownBox.voice && !fields().some((f) => f.value.trim());
-  const kept = !!boxEl && html !== drawn && !(answer || moved || idle || !busy());
+  // Nothing changes between a button going down and coming up, or the press would have nothing to land on.
+  const kept = !!boxEl && html !== drawn && !answer && (pressing || !(moved || idle || !busy()));
   // What is kept still never says what is no longer true.
-  if (kept && shownBox) refreshLines(shownBox, now);
+  if (kept && shownBox && !pressing) refreshLines(shownBox, now);
   if (boxEl && html !== drawn && !kept) {
     // What has just come under the pointer is not what a press there was meant for.
-    if (idle && busy() && (now.question || now.step)) deafUntil = Date.now() + DEAF_MS;
+    const pressable = (b: Box) => [b.question?.need?.id ?? b.question?.text, b.step?.item, ...(b.jobs ?? []).map((j) => j.id)].join();
+    if (boxed && over && shownBox && pressable(now) !== pressable(shownBox)) deafUntil = Date.now() + DEAF_MS;
     // Voice has no fields, so the last ones are kept for their words until there are fields again.
     const old = fields().length ? fields() : lastFields;
     lastFields = old;
@@ -1250,7 +1256,6 @@ export function wireWindow(shell: Shell): void {
     if (!boxed && WAITS.includes(barEl?.dataset.state ?? "")) opening = setTimeout(() => openBox(false), HOVER_OPEN_MS);
   });
   // The main mouse button held, as when text is selected by dragging out of the box, keeps the box; the leaving counts at the release if the pointer is outside then.
-  let pressing = false;
   let leftPressing = false;
   // Dragging a selection becomes the system's own drag, which cancels the press as it starts and tells of nothing until it ends.
   let dragging = false;
@@ -1263,6 +1268,8 @@ export function wireWindow(shell: Shell): void {
     const at = typeof e?.clientX === "number" && typeof e.clientY === "number" ? { clientX: e.clientX, clientY: e.clientY } : seenAt;
     if (!pressing || dragging) return;
     pressing = false;
+    // News that came during the press shows once its click has been handled.
+    setTimeout(drawBox);
     if (!leftPressing) return;
     leftPressing = false;
     const r = surfaceEl?.getBoundingClientRect();
@@ -1337,7 +1344,7 @@ export function wireWindow(shell: Shell): void {
     const button = t.closest("button");
     const { question, step } = shownBox ?? boxNow();
     // A press on a question that has only just taken another's place is not meant for it, and neither is the second press of a double click when the first one changed what is under the pointer.
-    if ((t.closest(".need") && Date.now() < deafUntil) || (e.detail > 1 && draws !== drawsAtPress)) return;
+    if ((t.closest(".need, .job") && Date.now() < deafUntil) || (e.detail > 1 && draws !== drawsAtPress)) return;
     drawsAtPress = draws;
     // What could not be done was said about the last press.
     if (button) refused = sent = "";
@@ -1479,8 +1486,9 @@ export function wireWindow(shell: Shell): void {
   /** Puts words that were not taken back in the field, in front of anything typed since, so neither is lost. */
   const giveBack = (words: string, under?: string): void => {
     const field = boxEl?.querySelector("input");
-    // Words for an item that is no longer the one in front are not put under another.
-    if (!field || (under !== undefined && under !== shownNeed)) return;
+    if (!field) return;
+    // Words for an item that is no longer the one in front are not put under another, but said once more so they are not lost.
+    if (under !== undefined && under !== shownNeed) return void tryAgain(`Could not send: ${words}`);
     field.value = field.value.trim() ? `${words} ${field.value}` : words;
     given = { need: shownNeed, words: field.value };
   };

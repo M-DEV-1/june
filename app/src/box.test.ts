@@ -96,6 +96,8 @@ describe("a question as the box shows it", () => {
     // The question itself is at the end, so the end shows whole from a sentence's start, and what led up to it is folded.
     expect(shown.length).toBeLessThanOrEqual(240);
     expect([shown.startsWith("Sentence"), shown.endsWith("Shall I?")]).toEqual([true, true]);
+    // One without a space or a full stop is cut by its length alone.
+    expect(askedParts("問".repeat(300))).toEqual(["問".repeat(240), "問".repeat(60)]);
     expect(`${rest} ${shown}`).toBe(`${sentences.join(" ")} Shall I?`);
     expect([whereOf("/code/harbor", "https://github.com/x/harbor/pull/1731"), whereOf("/code/harbor"), whereOf()]).toEqual(["harbor · pull request 1731", "harbor", ""]);
   });

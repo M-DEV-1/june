@@ -555,6 +555,44 @@ describe("the window the hotkey shows", () => {
     vi.unstubAllGlobals();
   });
 
+  it("never lets a press on one job's Stop land on another that moved under the pointer", async () => {
+    document.body.innerHTML = `<div id="surface"><div id="bar"><canvas></canvas><div class="say"></div></div><div id="box"></div></div>`;
+    localStorage.clear();
+    vi.stubGlobal("ResizeObserver", class { observe() {} });
+    const { jobStop, workList } = await import("./daemon");
+    vi.mocked(jobStop).mockClear();
+    const running = (...ids: string[]) => vi.mocked(workList).mockResolvedValue({ ...paged([]), items: ids.map((id) => ({ id: `job:${id}`, state: "in_progress", source: "job", title: `Job ${id}` })) });
+    running("a", "b");
+    const { wireWindow } = await import("./main");
+    const { shell } = fakeShell();
+    let emit: (ev: DaemonEvent) => void = () => {};
+    wireWindow({ ...shell, onDaemonEvent: (run) => (emit = run), bar: { monitor: async () => null, clickable: async () => true } });
+    await new Promise((r) => setTimeout(r, 0));
+    const box = document.getElementById("box") as HTMLElement;
+    const code = (id: string, state: string) => emit({ id: "", type: "code", detail: JSON.stringify({ id, state, goal: `Job ${id}` }) } as DaemonEvent);
+    const names = () => [...box.querySelectorAll(".job p")].map((p) => p.textContent);
+    code("a", "running");
+    code("b", "running");
+    document.getElementById("bar")!.click();
+    document.getElementById("surface")!.dispatchEvent(new Event("pointerenter"));
+    await vi.waitFor(() => expect(names()).toEqual(["Job a", "Job b"]));
+    // While the button is down nothing moves, and the list is brought up to date once it is up.
+    window.dispatchEvent(new MouseEvent("pointerdown", { button: 0 }));
+    running("b");
+    code("a", "done");
+    expect(names()).toEqual(["Job a", "Job b"]);
+    window.dispatchEvent(new MouseEvent("pointerup", { button: 0 }));
+    await vi.waitFor(() => expect(names()).toEqual(["Job b"]));
+    // A click meant for the first job is not taken by the one that has just come to its place, and a later one is.
+    box.querySelector<HTMLButtonElement>(".job button")!.click();
+    expect(jobStop).not.toHaveBeenCalled();
+    await new Promise((r) => setTimeout(r, 450));
+    box.querySelector<HTMLButtonElement>(".job button")!.click();
+    expect(vi.mocked(jobStop).mock.calls).toEqual([["b"]]);
+    vi.mocked(workList).mockResolvedValue(null);
+    vi.unstubAllGlobals();
+  });
+
   it("keeps what it shows while the owner is at it, and takes the keys typed into its fields", async () => {
     document.body.innerHTML = `<div id="surface"><div id="bar"><canvas></canvas><div class="say"></div></div><div id="box"></div></div>`;
     localStorage.clear();

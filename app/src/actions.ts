@@ -53,13 +53,13 @@ export function verdictOf(review: Review): { says: string; points: string[]; res
   return { says: [VERDICTS[verdict] ?? "The review did not finish", why].filter(Boolean).join(": "), points: fixes.slice(0, 3).map((f) => f.breaks), rest: more.filter(Boolean).join("\n") };
 }
 
-/** Approves a review's pull request. Output: whether it was approved, and the sentence to say either way. */
-export async function approve(review: Review, post: Post): Promise<{ done: boolean; says: string }> {
+/** Approves a review's pull request. Output: whether it was approved, the sentence to say either way, and whether the daemon refused it as it stands, so pressing again would not help. */
+export async function approve(review: Review, post: Post): Promise<{ done: boolean; says: string; refused?: boolean }> {
   const { status, text } = await post(`/reviews/${review.id}/approve`).catch(() => ({ status: 0, text: "" }));
   if (status === 204) return { done: true, says: `Approved #${review.number}` };
   // No answer, or a failure on the way, leaves it open whether GitHub took the approval.
   if (status === 0 || status === 500) return { done: false, says: "June cannot tell whether it was approved. Look at the pull request." };
-  return { done: false, says: status === 409 && text.trim() ? text.trim() : status === 404 ? "That review is no longer there." : "It did not work, so nothing was approved." };
+  return { done: false, refused: status === 409, says: status === 409 && text.trim() ? text.trim() : status === 404 ? "That review is no longer there." : "It did not work, so nothing was approved." };
 }
 
 /** Sends an answer into a session, with the question the owner saw. Output: whether it was sent, the sentence to say, and whether the words go back to the field. After a failure that leaves it unknown whether they arrived, they do not, so nothing is sent twice. */

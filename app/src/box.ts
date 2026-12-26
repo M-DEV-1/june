@@ -114,7 +114,8 @@ export function askedParts(question: string, subject = ""): [shown: string, rest
   // The question itself stands at the end, so the last sentences show and what led up to them is folded.
   const from = question.length - ASKED_MOST;
   const start = question.slice(from).search(/[.!?…]\s/);
-  const cut = start >= 0 ? from + start + 1 : question.indexOf(" ", from);
+  const space = question.indexOf(" ", from);
+  const cut = start >= 0 ? from + start + 1 : space >= 0 ? space : from;
   return [question.slice(cut).trim(), question.slice(0, cut).trim()];
 }
 

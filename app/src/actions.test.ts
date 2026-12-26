@@ -48,11 +48,11 @@ test("an approval goes to the review's route, and says what happened when it did
   const ok = posting({ status: 204, text: "" });
   expect(await approve(review("ready"), ok.post)).toEqual({ done: true, says: "Approved #7" });
   expect(ok.sent).toEqual([["/reviews/4/approve", undefined]]);
-  expect(await approve(review("ready"), posting({ status: 409, text: "The pull request has new commits since the review.\n" }).post)).toEqual({ done: false, says: "The pull request has new commits since the review." });
-  expect(await approve(review("ready"), posting({ status: 404, text: "" }).post)).toEqual({ done: false, says: "That review is no longer there." });
+  expect(await approve(review("ready"), posting({ status: 409, text: "The pull request has new commits since the review.\n" }).post)).toEqual({ done: false, refused: true, says: "The pull request has new commits since the review." });
+  expect(await approve(review("ready"), posting({ status: 404, text: "" }).post)).toEqual({ done: false, refused: false, says: "That review is no longer there." });
   // No answer or a failure on the way leaves it open whether it went through, and the owner is told to look.
   for (const status of [0, 500]) expect(await approve(review("ready"), posting({ status, text: "boom" }).post)).toEqual({ done: false, says: "June cannot tell whether it was approved. Look at the pull request." });
-  expect(await approve(review("ready"), posting({ status: 400, text: "" }).post)).toEqual({ done: false, says: "It did not work, so nothing was approved." });
+  expect(await approve(review("ready"), posting({ status: 400, text: "" }).post)).toEqual({ done: false, refused: false, says: "It did not work, so nothing was approved." });
 });
 
 test("an answer goes into the session with the question shown, comes back when nothing was sent, and is not offered again when that is unknown", async () => {
