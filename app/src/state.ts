@@ -888,9 +888,13 @@ export function step(
     case "voiceOn": {
       // The hint only fires the first time a live session starts in this window: a slipped Shift+Space needs to be caught once, not announced every single time voice turns on.
       const hint = view.voiceHintShown ? "" : "Live voice started";
+      // A blank turn, so the session does not open on the last one's words. A typed question still waiting has to stay last, since its answer goes to the last turn.
+      const turns = currentMatter(view)?.turns ?? [];
+      const clean = view.state === "asking" ? turns : [...turns, { q: "", a: "" }];
       return {
         view: {
           ...view,
+          matters: patchCurrent(view, { turns: clean }),
           voice: event.id,
           voiceState: "listening",
           voiceLevel: undefined,
@@ -901,17 +905,22 @@ export function step(
       };
     }
 
-    case "voiceOff":
+    case "voiceOff": {
+      const turns = currentMatter(view)?.turns ?? [];
+      const last = turns[turns.length - 1];
+      const blank = last && !last.q && !last.a && !last.tools;
       // Clears the "Live voice started" hint too, if it is still up: the resting look shows no hint, only ever the standing placeholder.
       return {
         view: {
           ...view,
+          matters: blank ? patchCurrent(view, { turns: turns.slice(0, -1) }) : view.matters,
           voice: "",
           voiceState: "idle",
           voiceLevel: undefined,
           hint: "",
         },
       };
+    }
 
     // A notice is June speaking first, so every case below touches the notice fields and nothing else: a brief landing while a question is being answered must leave that question, its steps and the input exactly as they were.
     case "notice":
@@ -1004,9 +1013,9 @@ export function step(
           break;
 
         case "said":
-          // June's reply arrives word by word and joins onto whatever turn is on screen, without a space: the words already carry their own.
+          // June's reply arrives word by word and joins onto whatever turn is on screen, without a space: the words already carry their own, and so does a reply that follows another.
           if (last)
-            turns[turns.length - 1] = { ...last, a: `${last.a}${text}` };
+            turns[turns.length - 1] = { ...last, a: `${last.a}${text}`.trimStart() };
           else turns.push({ q: "", a: text });
           break;
 

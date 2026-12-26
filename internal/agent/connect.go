@@ -821,6 +821,11 @@ func (a *Agent) receiveLoop(ctx context.Context, session liveSession, model stri
 		if err != nil {
 			// Words still arriving when the session was lost are kept for the next one (see lostQuestion).
 			flushInputTranscript()
+			flushJuneSpeech()
+			select {
+			case a.TextResponseChan <- ResponseChunk{Text: "[connection lost]", Sender: SenderSystem}:
+			default:
+			}
 			recvSpan.RecordError(err)
 			recvSpan.SetStatus(codes.Error, "receive failed")
 			// A resumed session that dies before the server has said anything is most likely one whose handle the server will not resume from, which would fail every redial the same way, so the next dial starts a fresh session. A session cut off after it has been talking keeps its handle, and so does one that is being shut down on purpose.

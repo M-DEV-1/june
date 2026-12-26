@@ -295,6 +295,34 @@ func TestVoiceEvents_HeardSaidAndStateReachASubscriber(t *testing.T) {
 	}
 }
 
+// TestVoiceSaid_SpacesOneReplyFromTheNext verifies the first piece of a reply that follows another carries the space between them, after a finished turn or a cut one, while pieces of one reply are passed on as they come.
+func TestVoiceSaid_SpacesOneReplyFromTheNext(t *testing.T) {
+	srv, _, _, _, run := newVoiceServer(t)
+	events, closeSSE := readSSE(t, srv)
+	defer closeSSE()
+	voicePost(t, srv, "/voice/start").Body.Close()
+	<-run.running
+
+	run.text <- agent.ResponseChunk{Text: "Good"}
+	run.text <- agent.ResponseChunk{Text: "bye then."}
+	run.text <- agent.ResponseChunk{TurnBoundary: true}
+	run.text <- agent.ResponseChunk{Text: "Right, you"}
+	run.text <- agent.ResponseChunk{Text: "[connection lost]", Sender: agent.SenderSystem}
+	run.text <- agent.ResponseChunk{Text: "Hello there."}
+
+	want := "Goodbye then. Right, you Hello there."
+	said := ""
+	for len(said) < len(want)-2 {
+		if ev := mustEvent(t, events); ev.Type == "said" {
+			said += ev.Text
+		}
+	}
+	if said != want {
+		t.Errorf("said = %q, want %q", said, want)
+	}
+	voicePost(t, srv, "/voice/stop").Body.Close()
+}
+
 // TestVoiceSession_FilesWhatWasSaidAsVoiceTurns verifies a session's speech lands in one conversation as voice turns: each side's pieces joined into one turn, a turn filed when the other side starts or the turn ends, and whatever is still held filed when the session stops.
 func TestVoiceSession_FilesWhatWasSaidAsVoiceTurns(t *testing.T) {
 	store := dbtest.Open(t)

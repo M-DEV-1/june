@@ -419,6 +419,8 @@ func (v *VoiceSession) watch(ctx context.Context, id string, run voiceRunner, pl
 	defer transcript.flush()
 	// June's words are generated seconds before they have all been played, so the speaker says whether she is still speaking. thinking is what she is doing once it is silent.
 	thinking, lastAudible := false, time.Now()
+	// replyOver is whether the last thing June said is finished or cut off, so what she says next needs a space before it.
+	replyOver := false
 	settle := func() {
 		if time.Since(lastAudible) < voiceQuietAfter {
 			return
@@ -444,6 +446,7 @@ func (v *VoiceSession) watch(ctx context.Context, id string, run voiceRunner, pl
 			switch {
 			case chunk.TurnBoundary:
 				transcript.flush()
+				replyOver = true
 				thinking, lastAudible = false, time.Now()
 				// The end-of-turn marker is the one thing the live session sends per turn, so it is where the turn's token count is read and filed.
 				v.recordTurnUsage(run.Usage())
@@ -455,7 +458,8 @@ func (v *VoiceSession) watch(ctx context.Context, id string, run voiceRunner, pl
 					go v.end()
 				}
 			case chunk.Sender == agent.SenderSystem:
-				// Connection notices and "[june stopped]" are the terminal transcript's business, not the window's.
+				// Connection notices and "[june stopped]" are the terminal transcript's business, not the window's. Both cut off what June was saying.
+				replyOver = true
 			case chunk.IsThought:
 				thinking = true
 				settle()
@@ -463,8 +467,13 @@ func (v *VoiceSession) watch(ctx context.Context, id string, run voiceRunner, pl
 				thinking, lastAudible = false, time.Now()
 				// The first transcribed word of a reply is the closest thing to the first sound the agent reports outside its logs, so it is what marks the session as speaking.
 				v.setState(id, "speaking")
-				transcript.said(chunk.Text)
-				v.emit(id, "said", chunk.Text)
+				said := chunk.Text
+				if replyOver && !strings.HasPrefix(said, " ") {
+					said = " " + said
+				}
+				replyOver = false
+				transcript.said(said)
+				v.emit(id, "said", said)
 			}
 		case tool := <-run.Tools():
 			if tool.Phase == agent.ToolStarted {

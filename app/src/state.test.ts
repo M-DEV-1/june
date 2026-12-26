@@ -482,6 +482,22 @@ describe("voice", () => {
     expect(v.matters[0].turns).toEqual([{ q: "is the venue sorted?", a: "" }]);
   });
 
+  it("a session starts clean, and leaves nothing behind when nothing was said", () => {
+    let v = say(say(live(), "heard", "bye june"), "said", "Goodbye then.");
+    const spoken = v.matters[0].turns;
+    v = step(step(v, { kind: "voiceOff" }).view, { kind: "voiceOn", id: "voice-2" }).view;
+    expect(v.matters[0].turns).toEqual([...spoken, { q: "", a: "" }]);
+    expect(step(v, { kind: "voiceOff" }).view.matters[0].turns).toEqual(spoken);
+    v = say(v, "said", " Hello there.");
+    expect(v.matters[0].turns).toEqual([...spoken, { q: "", a: "Hello there." }]);
+  });
+
+  it("a session started while a typed question waits leaves that question last", () => {
+    const asked = step({ ...view(), input: "who owns it" }, { kind: "submit" }).view;
+    const v = step(asked, { kind: "voiceOn", id: "voice-1" }).view;
+    expect(v.matters[0].turns).toEqual(asked.matters[0].turns);
+  });
+
   it("the next heard after an answer starts a new turn", () => {
     let v = say(live(), "heard", "first");
     v = say(v, "said", "ok");
