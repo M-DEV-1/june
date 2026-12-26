@@ -38,14 +38,14 @@ func TestAFailedJobNeedsTheOwnerAndCanBeTriedAgain(t *testing.T) {
 	s.mu.Lock()
 	o := s.dress(page, items).Parts[0].Offer
 	s.mu.Unlock()
-	if o == nil || o.Kind != StepJob || o.Label != "Try again" || o.Dir != "/w/ledger" || !strings.HasPrefix(o.Goal, "Fix the export") || !strings.Contains(o.Goal, "june/code-9") {
+	if o == nil || o.Kind != StepJob || o.Label != "Try again" || o.Dir != "/w/ledger" || o.Goal != "Fix the export" {
 		t.Fatalf("offer %+v", o)
 	}
 	// An attempt that left nothing is tried again with no word of a branch.
 	bare := it
 	bare.left = false
-	if strings.Contains(retry(bare).Goal, "branch") {
-		t.Fatalf("goal %q", retry(bare).Goal)
+	if earlier(bare) != "" || !strings.Contains(earlier(it), "june/code-9") {
+		t.Fatalf("told %q and %q", earlier(bare), earlier(it))
 	}
 	// A step the page wrote for it stands in place of the plain one.
 	page.Parts[0].Offer = &Offer{Kind: StepAsk, Label: "Look into why", Goal: "Why did it fail?"}
