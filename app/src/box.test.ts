@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { askedParts, boxModel, boxText, shownQuestion, whereOf } from "./box";
+import { askedParts, boxModel, boxSaid, boxText, shownQuestion, whereOf } from "./box";
 import { boxHtml } from "./box-view";
 import { esc } from "./markdown";
 
@@ -96,6 +96,9 @@ describe("a step June offers, in the box", () => {
     const ready = boxOf({ offer: null, ready: { label: "", text: "Hello <Olu>", note: "Not sent.", at: "" } });
     for (const piece of [esc("Hello <Olu>"), "Not sent.", 'data-step="copy"', 'data-step="done"']) expect(ready).toContain(piece);
     expect(boxOf({ offer: null, ready: { label: "", text: "", note: "The job was started.", at: "" } })).not.toContain('data-step="copy"');
+    // An answer to what June could not find goes with her words about it.
+    const missing = { item: "owed:1", tier: "next", text: "Price", replies: [], offer: null, ready: { label: "Write to Olu", text: "", note: "Give me the price.", at: "" } };
+    expect(boxSaid(boxModel({ needs: [], running: 0, page: { lead: "", parts: [missing] } }))).toMatchObject({ item: "owed:1", text: expect.stringContaining("June said: Give me the price.") });
     expect(boxOf({ offer: null })).not.toContain("data-step");
   });
 });

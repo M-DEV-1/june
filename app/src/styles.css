@@ -113,3 +113,5 @@ body.away #surface { visibility: hidden; }
 #box .voice .acts { margin-top: 6px; }
 /* With June not running the dots go grey and faint. */
 body.down #bar canvas, body.down #box .head canvas { filter: grayscale(1); opacity: 0.35; }
+/* What June made for the owner keeps its lines. */
+#box .made { white-space: pre-wrap; max-height: 260px; overflow-y: auto; }

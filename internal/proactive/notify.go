@@ -684,7 +684,8 @@ func (s *Scheduler) takeStep(n Notice, label string) error {
 	item := taskItem(n.ID)
 	return s.take(item, label, func(text, note string, err error) {
 		if err != nil {
-			s.say(Notice{Title: "Could not do that", Body: n.Body + "\n" + err.Error(), Place: "work", ID: item, Kind: "note", Actions: openOnlyActions})
+			slog.Warn("a step from a notice failed", "item", item, "error", err)
+			s.say(Notice{Title: "Could not do that just now", Body: n.Body, Place: "work", ID: item, Kind: "note", Actions: openOnlyActions})
 			return
 		}
 		if text == "" {

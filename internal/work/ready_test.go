@@ -80,7 +80,7 @@ func TestRunStepOncePerPress(t *testing.T) {
 	if o := <-first; o.err == nil || news.Load() != 2 {
 		t.Fatal("a failed ask gave a result")
 	}
-	if state, note := stateOf(s); state != StepFailed || !strings.Contains(note, "no model") {
+	if state, note := stateOf(s); state != StepFailed || note != stepFailedNote {
 		t.Fatalf("state %q, note %q", state, note)
 	}
 	take()

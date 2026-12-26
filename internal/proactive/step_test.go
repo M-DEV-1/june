@@ -83,7 +83,7 @@ func TestTaskNoticeLeadsWithItsStepAndSaysHowItEnded(t *testing.T) {
 	fail = true
 	_ = press(key)
 	wait(2)
-	if len(said) != 2 || !strings.Contains(said[1].Title, "Could not") || !strings.Contains(said[1].Body, "no model") {
+	if len(said) != 2 || !strings.Contains(said[1].Title, "Could not") || said[1].Body != "Send Mira the numbers" {
 		t.Fatalf("said %+v", said)
 	}
 	// Without the facts there is nothing to read yet, and the notice says what is missing.

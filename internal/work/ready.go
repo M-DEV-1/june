@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"june/internal/hide"
+	"log/slog"
 	"slices"
 	"strings"
 	"time"
@@ -122,7 +123,8 @@ func (s *Service) Take(ctx context.Context, item, label string, done func(Ready,
 	s.mu.Unlock()
 	fail := func(err error) error {
 		s.mu.Lock()
-		s.mark(item, false, "June could not do that: "+util.OneLine(err.Error())+".")
+		slog.Warn("a step failed", "item", item, "error", err)
+		s.mark(item, false, stepFailedNote)
 		s.mu.Unlock()
 		s.Refresh(context.WithoutCancel(ctx))
 		return err
@@ -158,6 +160,9 @@ func (s *Service) Take(ctx context.Context, item, label string, done func(Ready,
 	}()
 	return nil
 }
+
+// stepFailedNote is what the owner reads when a step failed. The reason is in the log.
+const stepFailedNote = "June could not do that just now."
 
 // stepTimeout bounds one step, the same twelve minutes an ask gets.
 const stepTimeout = 12 * time.Minute
@@ -203,7 +208,8 @@ func (s *Service) finish(ctx context.Context, item string, o *Offer) (Ready, err
 	}
 	s.mu.Lock()
 	if err != nil {
-		s.mark(item, false, "June could not do that: "+util.OneLine(err.Error())+".")
+		slog.Warn("a step failed", "item", item, "error", err)
+		s.mark(item, false, stepFailedNote)
 	} else {
 		s.mark(item, false, "")
 	}

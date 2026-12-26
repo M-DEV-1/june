@@ -241,7 +241,7 @@ export function WorkScreen() {
   const part = shown?.page.parts.find((p) => p.item === need?.id);
   const front = part && items.get(part.item);
   // What is in front, as the box would say it, goes with what is typed.
-  const box = front && need && boxModel({ needs: [need], page: shown?.page, running: 0 });
+  const box = shown && boxModel({ needs: front && need ? [need] : [], page: shown.page, running: 0 });
   if (!under) begun.current = { picked, id: front?.id, said: box && boxSaid(box) };
   // Another thing that takes the front's place is not pressed by a click meant for the one before.
   const place = useRef<{ id?: string; at: number }>({ at: 0 });
