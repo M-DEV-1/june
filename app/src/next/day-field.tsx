@@ -29,8 +29,14 @@ export function DayField({ day, goals, waits, more = 0, front, open, low = false
   const lamps = useRef<(HTMLButtonElement | null)[]>([]);
   const live = useRef({ goals, open, low, front, onPick });
   live.current = { goals, open, low, front, onPick };
-  const repaint = useRef<() => void>(undefined);
-  useEffect(() => repaint.current?.(), [open, low, front]);
+  const repaint = useRef<(lampsOnly: boolean) => void>(undefined);
+  // Another thing in front changes only how bright the lamps are, so the land is left as it is.
+  const land = useRef({ open, low });
+  useEffect(() => {
+    const same = land.current.open === open && land.current.low === low;
+    land.current = { open, low };
+    repaint.current?.(same);
+  }, [open, low, front]);
   const key = JSON.stringify([day, waits, more, goals.map((g) => g.id)]);
   /** Says a waiting thing's subject beside its lamp. */
   const peek = (n: number, on: boolean) => {
@@ -229,8 +235,14 @@ export function DayField({ day, goals, waits, more = 0, front, open, low = false
     const press = (e: MouseEvent) => {
       if (hover >= 0 && free(e) && live.current.goals[hover]) live.current.onPick(live.current.goals[hover].id);
     };
-    repaint.current = () => (place(), paint(), paintSun());
-    draw();
+    repaint.current = (lampsOnly) => {
+      if (lampsOnly) return beacons.forEach((b) => paint(b - 1, rows - lampAt(b) - 1, b + 1, rows - lampAt(b) + 1));
+      place();
+      paint();
+      paintSun();
+    };
+    // The words come first: the picture is drawn once they are on the screen.
+    let drawing = requestAnimationFrame(() => (drawing = requestAnimationFrame(draw)));
     const timer = setInterval(draw, SUN_MS);
     document.addEventListener("visibilitychange", draw);
     document.addEventListener("pointermove", move);
@@ -245,6 +257,7 @@ export function DayField({ day, goals, waits, more = 0, front, open, low = false
     themed.observe(document.documentElement, { attributeFilter: ["data-theme"] });
     return () => {
       clearInterval(timer);
+      cancelAnimationFrame(drawing);
       clearTimeout(settling);
       sized?.disconnect();
       themed.disconnect();
