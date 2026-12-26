@@ -419,7 +419,7 @@ func (d *Daemon) noteWindow(a Activity) {
 	d.lastSeen.Store(&a)
 	if strings.HasSuffix(a.Title, cannotTell) {
 		d.untold.Store(&a.App)
-	} else if app := d.untold.Load(); app != nil && *app == a.App {
+	} else if app := d.untold.Load(); app != nil && *app == a.App && !strings.HasSuffix(a.Title, notYet) {
 		d.untold.Store(nil)
 	}
 	if passedOver(a) {

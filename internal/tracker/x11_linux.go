@@ -235,15 +235,21 @@ func xShowing(conn *xgb.Conn) ([]deskWindow, error) {
 
 // readXWindow reads one window, leaving empty what the window does not answer.
 func readXWindow(conn *xgb.Conn, root, win xproto.Window) deskWindow {
-	w := deskWindow{id: uintptr(win), name: x11StringProp(conn, win, "_NET_WM_NAME", "UTF8_STRING")}
-	if w.name == "" {
-		w.name = x11StringProp(conn, win, "WM_NAME", "STRING")
+	readName := func() string {
+		if name := x11StringProp(conn, win, "_NET_WM_NAME", "UTF8_STRING"); name != "" {
+			return name
+		}
+		return x11StringProp(conn, win, "WM_NAME", "STRING")
 	}
+	w := deskWindow{id: uintptr(win), name: readName()}
 	// WM_CLASS is two null-terminated strings: instance\0class\0
 	if parts := splitNull(x11RawProp(conn, win, "WM_CLASS", "STRING")); len(parts) > 0 {
 		w.app = parts[min(1, len(parts)-1)]
 	}
-	w.name = accessibleTitle(w.app, w.name)
+	if chromiumApp.MatchString(w.app) {
+		pid, _ := xNumbers(conn, win, "_NET_WM_PID")
+		w.name = privateLooks.title(w.app, windowID{append(pid, 0)[0], win}, w.name, readName)
+	}
 	// Only a dialog names a parent. The root window stands for "every window of the program", which is no parent to picture.
 	if parent, _ := xNumbers(conn, win, "WM_TRANSIENT_FOR"); len(parent) > 0 && parent[0] != uint32(root) && parent[0] != uint32(win) {
 		w.parent = uintptr(parent[0])

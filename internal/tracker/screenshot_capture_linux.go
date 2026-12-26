@@ -54,7 +54,8 @@ var frontOnScreen = func(ctx context.Context) (string, image.Rectangle, error) {
 			if rect.Dx() < minLookSide || rect.Dy() < minLookSide {
 				rect = image.Rectangle{}
 			}
-			return app, rect, blockedErr(app, accessibleTitle(app, getName(ctx, w.conn, ref)))
+			app, title := unframed(app, getName(ctx, w.conn, ref))
+			return app, rect, blockedErr(app, title)
 		}
 	}
 	if other != nil && other.App != "Unknown" && !IsJuneWindow(other.App, other.Title) {

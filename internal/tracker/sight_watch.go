@@ -62,7 +62,7 @@ func (d *Daemon) watchSight(ctx context.Context, interval time.Duration, toldFil
 			last, times = now, 0
 		}
 		times++
-		if now == "" && told != "" {
+		if now == "" && told != "" && times >= sightChecksBeforeTelling {
 			told = ""
 			_ = os.Remove(toldFile)
 		}

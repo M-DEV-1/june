@@ -204,6 +204,8 @@ func (s *focusSupervisor) supervise(ctx context.Context, dial func() (*focusWatc
 			slog.Warn("cannot watch window focus, the accessibility bus did not answer", "error", err, "retry_in", backoff)
 		} else {
 			backoff = focusRetryMin
+			// The numbers a restarted bus gives out begin again, so what was known of them is about other programs.
+			pidCache.Clear()
 			s.cur.Store(w)
 			slog.Info("watching window focus over the accessibility bus")
 			w.run(sigs) // returns when the bus closes the signal channel under it
@@ -229,6 +231,8 @@ func dialFocusWatcher() (*focusWatcher, chan *dbus.Signal, error) {
 	if err != nil {
 		return nil, nil, err
 	}
+	// A bus that was restarted has forgotten that accessibility is on, and a browser opened while it is off does not connect.
+	enableATSPI()
 	// The registry only routes an event class to listeners that have registered for it; without this the match below receives nothing.
 	reg := conn.Object("org.a11y.atspi.Registry", dbus.ObjectPath("/org/a11y/atspi/registry"))
 	for _, ev := range []string{"window:activate", "window:deactivate"} {

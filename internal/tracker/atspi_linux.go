@@ -3,7 +3,6 @@
 package tracker
 
 import (
-	"cmp"
 	"context"
 	"log/slog"
 	"strings"
@@ -145,73 +144,6 @@ func trimText(s string) string {
 func getName(ctx context.Context, conn *dbus.Conn, ref aref) string {
 	name, _ := readName(ctx, conn, ref)
 	return name
-}
-
-// accessibleTitleWait bounds the look for a Chromium window on the accessibility bus, which every poll of one waits for, and accessibleAppWait each application's part of it, so that one that hangs does not hide the others.
-const (
-	accessibleTitleWait = 500 * time.Millisecond
-	accessibleAppWait   = 150 * time.Millisecond
-)
-
-// accessibleTitle finds out whether a Chromium window is private when its title came from X or the compositor, which are given it without the mark. Input: the application and that title. Output: the title of a private window on the accessibility bus that shows the same page; the title as it was when only ordinary windows show it; and the title with cannotTell after it when none does, as when the bus restarted after the browser, which does not connect again until it is restarted.
-// An ordinary window on the same page as a private one is taken for private, because nothing here tells them apart.
-func accessibleTitle(app, title string) string {
-	if app != x11Frames && !chromiumApp.MatchString(app) || IsPrivateWindow(app, title) {
-		return title
-	}
-	ctx, cancel := context.WithTimeout(context.Background(), accessibleTitleWait)
-	defer cancel()
-	found := withBudget(ctx, func() string {
-		w := focus()
-		if w == nil {
-			return ""
-		}
-		plain := ""
-		apps, _ := getChildren(ctx, w.conn, registryRoot)
-		for _, a := range apps {
-			t := pageWindow(ctx, w.conn, a, title)
-			if t != "" && t != title {
-				return t
-			}
-			plain = cmp.Or(plain, t)
-		}
-		return plain
-	})
-	// A frame does not say whether its window is a browser's at all.
-	if found == "" && app != x11Frames {
-		return title + cannotTell
-	}
-	return cmp.Or(found, title)
-}
-
-// pageWindow looks for a window showing the page of title in one application on the bus. Output: its accessible title when it is private, title itself when it is not, and "" when there is none or the application is no Chromium browser.
-func pageWindow(ctx context.Context, conn *dbus.Conn, app aref, title string) string {
-	ctx, cancel := context.WithTimeout(ctx, accessibleAppWait)
-	defer cancel()
-	name := getName(ctx, conn, app)
-	if !chromiumApp.MatchString(name) {
-		return ""
-	}
-	found := ""
-	windows, _ := getChildren(ctx, conn, app)
-	for _, win := range windows {
-		if t := getName(ctx, conn, win); samePage(title, t) {
-			if IsPrivateWindow(name, t) {
-				return t
-			}
-			found = title
-		}
-	}
-	return found
-}
-
-// samePage reports whether two titles of a Chromium window name the same page: what is before the browser's name in the first starts the second.
-func samePage(title, accessible string) bool {
-	if i := strings.LastIndexAny(title, "-–—:"); i >= 0 {
-		title = title[:i]
-	}
-	const wrapping = "\u200e\u200f\u202a\u202b„“\""
-	return strings.HasPrefix(strings.TrimLeft(accessible, wrapping), strings.TrimLeft(title, wrapping))
 }
 
 // readName is getName with the error kept, for callers that need to tell "this window is called nothing" apart from "this window is gone".

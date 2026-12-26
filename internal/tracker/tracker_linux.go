@@ -96,19 +96,37 @@ func (t *linuxTracker) atspiWindow() (*Activity, error) {
 	if app == "" && title == "" && !accessibilityUp() {
 		return nil, errors.New("the accessibility bus is not reachable")
 	}
-	return Normalize(app, accessibleTitle(app, title)), nil
+	return Normalize(unframed(app, title)), nil
 }
 
 func (t *linuxTracker) GetActiveWindow() (*Activity, error) {
 	return t.getActive()
 }
 
-// swayWindow sends GET_TREE over the sway IPC socket and finds the focused node.
+// swayWindow names the window sway has in focus.
 func (t *linuxTracker) swayWindow() (*Activity, error) {
+	node, err := swayFront()
+	if node == nil || err != nil {
+		return Normalize("Unknown", "Unknown"), nil
+	}
+	app := node.AppID
+	if app == "" {
+		app = node.WindowProperties.Class
+	}
+	return Normalize(app, privateLooks.title(app, windowID{node.Pid, node.ID}, node.Name, func() string {
+		if now, _ := swayFront(); now != nil && now.ID == node.ID {
+			return now.Name
+		}
+		return ""
+	})), nil
+}
+
+// swayFront reads the node sway has in focus, nil when there is none.
+func swayFront() (*swayNode, error) {
 	sock := os.Getenv("SWAYSOCK")
 	conn, err := net.Dial("unix", sock)
 	if err != nil {
-		return Normalize("Unknown", "Unknown"), nil
+		return nil, err
 	}
 	defer conn.Close()
 
@@ -121,31 +139,25 @@ func (t *linuxTracker) swayWindow() (*Activity, error) {
 	binary.LittleEndian.PutUint32(msg[10:], msgGetTree)
 
 	if _, err := conn.Write(msg); err != nil {
-		return Normalize("Unknown", "Unknown"), nil
+		return nil, err
 	}
 
 	header := make([]byte, 14)
 	if _, err := io.ReadFull(conn, header); err != nil {
-		return Normalize("Unknown", "Unknown"), nil
+		return nil, err
 	}
 	bodyLen := binary.LittleEndian.Uint32(header[6:10])
 	body := make([]byte, bodyLen)
 	if _, err := io.ReadFull(conn, body); err != nil {
-		return Normalize("Unknown", "Unknown"), nil
+		return nil, err
 	}
 
-	node := findFocusedSwayNode(body)
-	if node == nil {
-		return Normalize("Unknown", "Unknown"), nil
-	}
-	app := node.AppID
-	if app == "" {
-		app = node.WindowProperties.Class
-	}
-	return Normalize(app, accessibleTitle(app, node.Name)), nil
+	return findFocusedSwayNode(body), nil
 }
 
 type swayNode struct {
+	ID               int64  `json:"id"`
+	Pid              uint32 `json:"pid"`
 	Focused          bool   `json:"focused"`
 	Name             string `json:"name"`
 	AppID            string `json:"app_id"`
@@ -184,8 +196,29 @@ func walkSwayNodes(n *swayNode) *swayNode {
 // hyprSocketTimeout bounds the dial and the whole exchange with Hyprland's IPC socket, which answers in well under a millisecond when it answers at all.
 const hyprSocketTimeout = time.Second
 
-// hyprWindow queries the active window via Hyprland's IPC socket.
+// hyprWindow names the window Hyprland has in focus.
 func (t *linuxTracker) hyprWindow() (*Activity, error) {
+	win, err := hyprFront()
+	if err != nil {
+		return Normalize("Unknown", "Unknown"), nil
+	}
+	return Normalize(win.Class, privateLooks.title(win.Class, windowID{win.Pid, win.Address}, win.Title, func() string {
+		if now, _ := hyprFront(); now.Address == win.Address {
+			return now.Title
+		}
+		return ""
+	})), nil
+}
+
+type hyprClient struct {
+	Address string `json:"address"`
+	Pid     uint32 `json:"pid"`
+	Class   string `json:"class"`
+	Title   string `json:"title"`
+}
+
+// hyprFront queries the active window via Hyprland's IPC socket.
+func hyprFront() (win hyprClient, err error) {
 	sig := os.Getenv("HYPRLAND_INSTANCE_SIGNATURE")
 	sockPath := fmt.Sprintf("/tmp/hypr/%s/.socket.sock", sig)
 	if _, err := os.Stat(sockPath); err != nil {
@@ -196,27 +229,20 @@ func (t *linuxTracker) hyprWindow() (*Activity, error) {
 
 	conn, err := net.DialTimeout("unix", sockPath, hyprSocketTimeout)
 	if err != nil {
-		return Normalize("Unknown", "Unknown"), nil
+		return win, err
 	}
 	defer conn.Close()
 	// The tracker samples on a fixed interval, so a compositor that stops answering must cost one missed sample, not a hung loop.
 	_ = conn.SetDeadline(time.Now().Add(hyprSocketTimeout))
 
 	if _, err := conn.Write([]byte("j/activewindow")); err != nil {
-		return Normalize("Unknown", "Unknown"), nil
+		return win, err
 	}
 
 	data, err := io.ReadAll(conn)
 	if err != nil {
-		return Normalize("Unknown", "Unknown"), nil
+		return win, err
 	}
 
-	var win struct {
-		Class string `json:"class"`
-		Title string `json:"title"`
-	}
-	if err := json.Unmarshal(data, &win); err != nil {
-		return Normalize("Unknown", "Unknown"), nil
-	}
-	return Normalize(win.Class, accessibleTitle(win.Class, win.Title)), nil
+	return win, json.Unmarshal(data, &win)
 }

@@ -61,7 +61,7 @@ func Observe(ctx context.Context) (app, title string, nodes []act.Node, err erro
 		w.state.clear(ref)
 		return "", "", nil, fmt.Errorf("the focused window is gone: %w", err)
 	}
-	if err := blockedErr(app, title); err != nil {
+	if err := blockedErr(unframed(app, title)); err != nil {
 		return "", "", nil, err
 	}
 	visited := 0
