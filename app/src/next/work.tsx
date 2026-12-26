@@ -27,6 +27,8 @@ const MONTH = 30;
 
 /** How long a line that says what just happened stays on the page, in milliseconds. */
 export const STATUS_MS = 6000;
+/** How long it stays when it can be undone, in milliseconds. */
+const UNDO_MS = 20000;
 
 /** How long after the pointer last moved over something that can be pressed the page may change again, in milliseconds. */
 const HAND_RESTS_MS = 3000;
@@ -261,7 +263,7 @@ export function WorkScreen() {
       dispatch(ui.noticed(undefined));
       setTold("");
       setCleared([]);
-    }, STATUS_MS);
+    }, said?.undo && !notice && !told ? UNDO_MS : STATUS_MS);
     return () => clearTimeout(gone);
   }, [notice, told, said, dispatch]);
   const hands: Hands = {
