@@ -93,6 +93,8 @@ type Scheduler struct {
 	Paused func() bool
 	// InCall reports whether a call is on, when no habit is offered or run; nil means never.
 	InCall func() bool
+	// Waits reports whether something needs the owner, which an offer never goes before; nil means nothing does.
+	Waits func(ctx context.Context) bool
 	// Press is told what the owner did with a notice, and Less reports whether June should show no more of its kind; nil records nothing and leaves nothing out.
 	Press  func(kind, key, press string)
 	Less   func(kind, key string) bool

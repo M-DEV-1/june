@@ -175,7 +175,7 @@ func TestSchedulerSkipsNothingAnswerAndDisabledRoutine(t *testing.T) {
 	}
 }
 
-// TestAHabitIsToldOnceAndRunsAfterYes checks the offer's one notice, that a muted kind does not hold it back, that one nobody could be shown is not marked told, and that nothing runs before Yes or during a call.
+// TestAHabitIsToldOnceAndRunsAfterYes checks the offer's one notice, that a muted kind does not hold it back and something that waits for the owner does, that one nobody could be shown is not marked told, and that nothing runs before Yes or during a call.
 func TestAHabitIsToldOnceAndRunsAfterYes(t *testing.T) {
 	ctx, store := t.Context(), dbtest.Open(t)
 	now := time.Now()
@@ -186,7 +186,7 @@ func TestAHabitIsToldOnceAndRunsAfterYes(t *testing.T) {
 		t.Fatal(err)
 	}
 	var told []Notice
-	inCall, window := true, false
+	inCall, window, waits := true, false, true
 	SetNoticeSender(func(n Notice) bool {
 		if window && n.Action == "" {
 			told = append(told, n)
@@ -197,6 +197,7 @@ func TestAHabitIsToldOnceAndRunsAfterYes(t *testing.T) {
 	s := New(store, nil, func(string, string) {}, config.ProactiveConfig{})
 	s.now = func() time.Time { return now }
 	s.InCall = func() bool { return inCall }
+	s.Waits = func(context.Context) bool { return waits }
 	s.Less = func(kind, _ string) bool { return kind == habitKind }
 	s.SetRoutineAsk(func(_ context.Context, r db.Routine) (string, error) { return "Did: " + r.Text, nil })
 	check := func(want int) {
@@ -216,9 +217,11 @@ func TestAHabitIsToldOnceAndRunsAfterYes(t *testing.T) {
 	window, inCall = true, true
 	check(0)
 	inCall = false
+	check(0)
+	waits = false
 	check(1)
 	check(1)
-	if n := told[0]; n.Title != "You use orders.example/today often. I could do this for you:" || n.Body != "List the new orders.\nShall I do it every day at 0:00?" {
+	if n := told[0]; n.Title != "I could do this for you" || n.Body != "List the new orders.\nYou use orders.example/today often. Shall I do it every day at 0:00?" {
 		t.Errorf("the offer reads %q, %q", n.Title, n.Body)
 	}
 	press := func(action string) error { return s.Act(ctx, told[0].Kind, told[0].ID, "", "", action) }

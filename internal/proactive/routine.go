@@ -152,7 +152,7 @@ const (
 	habitRetry = 4 * time.Hour
 )
 
-// maybeOffer tells the owner once of a habit June found overnight, when they are at the computer and not in a call.
+// maybeOffer tells the owner once of a habit June found overnight, when they are at the computer, not in a call, and nothing else needs them.
 func (s *Scheduler) maybeOffer(ctx context.Context) {
 	if s.inCall() {
 		return
@@ -165,13 +165,13 @@ func (s *Scheduler) maybeOffer(ctx context.Context) {
 	if err != nil {
 		slog.Warn("habits: reading the offer failed", "error", err)
 	}
-	if !ok {
+	if !ok || s.Waits != nil && s.Waits(ctx) {
 		return
 	}
 	if h.ID != s.offerShown {
 		n := Notice{
-			Title:   fmt.Sprintf("You use %s often. I could do this for you:", h.Where()),
-			Body:    fmt.Sprintf("%s\nShall I do it %s?", h.Says, h.Schedule),
+			Title:   "I could do this for you",
+			Body:    fmt.Sprintf("%s\nYou use %s often. Shall I do it %s?", h.Says, h.Where(), h.Schedule),
 			ID:      strconv.FormatInt(h.ID, 10),
 			Kind:    habitKind,
 			Actions: []Action{{actionYes, "Yes"}, {actionNo, "No"}},

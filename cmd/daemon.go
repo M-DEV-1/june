@@ -826,6 +826,10 @@ func startDaemonServices(ctx context.Context, listener net.Listener) (stop func(
 		claudeDir = filepath.Join(home, ".claude")
 	}
 	workList := work.New(store, filepath.Join(claudeDir, "projects"), config.DataDir())
+	scheduler.Waits = func(ctx context.Context) bool {
+		list, err := workList.List(ctx, work.DefaultDays)
+		return err != nil || list.Headline.NeedsYou > 0
+	}
 	askAgent.SessionEnd = workList.Said
 	// A step pressed on a notice, the page or the box is asked as a question that carries other people's words: June reads her memory and changes nothing.
 	workList.Why = ipc.StepSentence
