@@ -368,6 +368,26 @@ func TestVoiceHeard_StopEndsTheSession(t *testing.T) {
 	}
 }
 
+// TestVoiceDial_JuneEndingTheConversationEndsTheSession verifies a run that returns nil is not redialed: the microphone and the speaker are released and the session goes idle.
+func TestVoiceDial_JuneEndingTheConversationEndsTheSession(t *testing.T) {
+	srv, v, mic, spk, _ := newVoiceServer(t)
+	run := &voiceFailingRunner{}
+	v.open = func() (audio.Microphone, audio.Speaker, voiceRunner, error) { return mic, spk, run, nil }
+
+	events, closeSSE := readSSE(t, srv)
+	defer closeSSE()
+	voicePost(t, srv, "/voice/start").Body.Close()
+	for ev := mustEvent(t, events); ev.Type != "state" || ev.Text != "idle"; ev = mustEvent(t, events) {
+	}
+
+	if active, _, _ := voiceStatus(t, srv); active || !mic.closed.Load() || !spk.closed.Load() {
+		t.Errorf("active = %v, mic closed = %v, speaker closed = %v, want false/true/true", active, mic.closed.Load(), spk.closed.Load())
+	}
+	if n := run.calls.Load(); n != 1 {
+		t.Errorf("Run was called %d times, want once", n)
+	}
+}
+
 // TestVoiceDial_GivesUpAfterConsecutiveFailures covers the other half of the same defect: a run that fails every single time, such as a missing or expired API key, must not be redialed forever. Once it has failed voiceMaxConsecutiveFailures times in a row, dial must stop retrying and tear the session down itself — releasing the microphone and the speaker and going idle — since nobody is going to call stop on a session they don't know is stuck.
 func TestVoiceDial_GivesUpAfterConsecutiveFailures(t *testing.T) {
 	origDelay, origMax, origAttempts := voiceReconnectDelay, voiceMaxReconnectDelay, voiceMaxConsecutiveFailures

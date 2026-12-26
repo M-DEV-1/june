@@ -6,6 +6,7 @@ import (
 	"encoding/hex"
 	"errors"
 	"fmt"
+	"june/internal/audio"
 	"june/internal/config"
 	"june/internal/obs"
 	"june/internal/tracker"
@@ -274,6 +275,7 @@ func matchesRecentJuneSpeech(recent []juneUtterance, candidate string, arrived t
 	return false
 }
 
+// Connect holds one live session open. Output: nil when June ended the conversation herself, otherwise why the session was lost.
 func (a *Agent) Connect(ctx context.Context, micChan <-chan []byte) error {
 	// Every tool call this session makes shares one screen state, the way every tool call of a typed ask shares the ask's. Without it each call got a throwaway: look recorded its picture into something discarded the moment it returned, and the draw that followed answered "I need to look at the screen first", so the model looked again and the two went round forever (a real session did exactly that on 2026-09-07).
 	ctx = a.voiceScreenScope(ctx)
@@ -434,8 +436,8 @@ func (a *Agent) Connect(ctx context.Context, micChan <-chan []byte) error {
 	// handshake complete, end span
 	span.End()
 
-	// Buffer 2: receiveLoop and audioSendLoop both write here — without room for both, the second writer blocks forever if Connect already returned on the first error.
-	errChan := make(chan error, 2)
+	// Buffer 3: receiveLoop, audioSendLoop and closeAfterGoodbye each write here once — without room for all, a later writer blocks forever if Connect already returned on the first.
+	errChan := make(chan error, 3)
 
 	go a.receiveLoop(sessCtx, session, a.GetModel(), errChan)
 	go a.audioSendLoop(sessCtx, session, micChan, errChan)
@@ -510,6 +512,23 @@ func (a *Agent) waitForSpeakerQuiet(limit time.Duration) {
 			return
 		}
 		time.Sleep(goAwayDrainPoll)
+	}
+}
+
+// goodbyeLimit bounds how long closeAfterGoodbye waits for the speaker, so one that never empties cannot hold the microphone open.
+const goodbyeLimit = 20 * time.Second
+
+// closeAfterGoodbye waits until everything June has said has been heard, then sends nil on errChan, which ends the conversation. Input: a context that is cancelled when the user speaks over the goodbye or the session goes, in which case nothing is sent.
+func (a *Agent) closeAfterGoodbye(ctx context.Context, errChan chan<- error) {
+	if d, ok := a.speaker.(audio.Drainer); ok {
+		drainCtx, cancel := context.WithTimeout(ctx, goodbyeLimit)
+		defer cancel()
+		if err := d.Drain(drainCtx); err != nil {
+			slog.Warn("the goodbye did not finish playing", "error", err)
+		}
+	}
+	if ctx.Err() == nil {
+		errChan <- nil
 	}
 }
 
@@ -642,6 +661,13 @@ func (a *Agent) receiveLoop(ctx context.Context, session liveSession, model stri
 	// lastUserSaid is the latest finished thing the user said, which each tool call carries as its question (see WithQuestion): the stop line before an irreversible click or key press reads the user's go-ahead from it, as it does from a typed question. It is cleared when the model's turn completes, so a go-ahead only counts in the turn it was given in. Session-scoped in the same way as the buffers above.
 	var lastUserSaid string
 
+	// ending is true from June's end_conversation call until her turn ends, when closeAfterGoodbye takes over. keepOpen undoes both, for a user who speaks over the goodbye.
+	ending, stopClosing := false, func() {}
+	keepOpen := func() {
+		ending = false
+		stopClosing()
+	}
+
 	// turnUsage accumulates the Live API's own token counts for the turn currently in progress, the same way askVoice's eval loop does with TurnTrace.Usage — most server messages of a turn carry no UsageMetadata and addLive is then a no-op, so this only grows on the messages that do. Session-scoped in the same way as the buffers above.
 	turnUsage := TokenUsage{Provider: ProviderGemini}
 
@@ -739,6 +765,7 @@ func (a *Agent) receiveLoop(ctx context.Context, session liveSession, model stri
 					pendingBargeIn = time.Time{}
 					slog.Info("barge-in confirmed by a late transcript", "waited", waited)
 					flushJuneSpeech()
+					keepOpen()
 					a.speaker.Flush()
 					select {
 					case a.TextResponseChan <- ResponseChunk{Text: "[june stopped]", Sender: SenderSystem}:
@@ -794,6 +821,7 @@ func (a *Agent) receiveLoop(ctx context.Context, session liveSession, model stri
 			if !userSpoke {
 				continue
 			}
+			keepOpen()
 			a.speaker.Flush()
 			// The generation is already cancelled server-side and cannot be resumed, so the answer just stops mid-sentence. Whatever streamed stays in the transcript; this line says why it ends where it does.
 			select {
@@ -870,6 +898,12 @@ func (a *Agent) receiveLoop(ctx context.Context, session liveSession, model stri
 			case a.TextResponseChan <- ResponseChunk{TurnBoundary: true}:
 			default:
 			}
+			if ending {
+				ending = false
+				closeCtx, cancel := context.WithCancel(recvCtx)
+				stopClosing = cancel
+				go a.closeAfterGoodbye(closeCtx, errChan)
+			}
 		}
 
 		// tool calling - check if model wants to use a tool.
@@ -881,6 +915,7 @@ func (a *Agent) receiveLoop(ctx context.Context, session liveSession, model stri
 			calls := msg.ToolCall.FunctionCalls
 			for _, fc := range calls {
 				slog.Info("tool call received", "tool", fc.Name, "args", fc.Args)
+				ending = ending || fc.Name == endConversationTool
 			}
 			toolCtx := WithQuestion(WithTurnID(recvCtx, a.currentTurnID()), lastUserSaid)
 			go func() {
@@ -904,8 +939,12 @@ var quietTools = map[string]bool{
 // scheduleFor picks when a NON_BLOCKING tool's result is folded back into the conversation.
 // A quiet or unrecognized tool always waits for an idle moment: quietTools produce their real effect outside the conversation, and an unrecognized name is by definition not one the model was told to announce.
 // Every other tool answers a question the user just asked out loud, so it wants INTERRUPT — but only when June has gone quiet. Sending INTERRUPT while she is still speaking would ask the Live server to cancel her current generation to fold the result in, which cuts her own sentence off mid-word; WHEN_IDLE there lets the sentence finish and folds the result in right after.
+// Ending the conversation is silent, since a result folded in aloud would have June say goodbye twice.
 // Input: the tool's name and whether June is audibly speaking right now. Output: the scheduling to send with that tool's FunctionResponse.
 func scheduleFor(name string, speaking bool) genai.FunctionResponseScheduling {
+	if name == endConversationTool {
+		return genai.FunctionResponseSchedulingSilent
+	}
 	if _, known := knownToolNames[name]; !known {
 		return genai.FunctionResponseSchedulingWhenIdle
 	}

@@ -47,6 +47,9 @@ func drawParameters() *genai.Schema {
 	}
 }
 
+// endConversationTool is the tool the live model ends a spoken conversation with. No ask is offered it (see askAllowedTools); receiveLoop does the ending.
+const endConversationTool = "end_conversation"
+
 // toolDefinitions returns June's own function declarations for the Live API.
 // Every declaration is NON_BLOCKING. An unset Behavior means BLOCKING, which tells the Live API to freeze the conversation for the whole duration of a tool call — the model stops speaking and stops listening until the result lands, so a two-second memory lookup becomes two seconds of dead air on a voice call. NON_BLOCKING keeps the model talking and listening while the call runs; the result is folded back in later, at the moment picked by scheduleFor in connect.go. June's own tool execution was already off the receive loop (see runToolCall), so this changes nothing about the transport — only the model-level contract.
 func toolDefinitions() []*genai.Tool {
@@ -416,6 +419,14 @@ func toolDefinitions() []*genai.Tool {
 					"is the task itself and shares no words with the question, so searching for it finds meetings " +
 					"about meetings instead. This reads the list directly. Each result carries its id, so revise " +
 					"can close one straight afterwards.",
+				Parameters: &genai.Schema{Type: genai.TypeObject, Properties: map[string]*genai.Schema{}},
+			},
+			{
+				Behavior: genai.BehaviorNonBlocking,
+				Name:     endConversationTool,
+				Description: "End this spoken conversation and turn the microphone off. Call it when the user is clearly finished with you: they say goodbye, or that this is all, in any language. " +
+					"Say your goodbye first, then call this last; it closes once your goodbye has been heard. " +
+					"A pause, a thank you or a finished task is not a goodbye: stay open for those.",
 				Parameters: &genai.Schema{Type: genai.TypeObject, Properties: map[string]*genai.Schema{}},
 			},
 			// The code_job tool is declared in codejob_tool.go beside its handler; screen rounds trim to screenRoundTools, so it costs them nothing.
