@@ -103,12 +103,22 @@ func place(it Item, now time.Time) Part {
 	return p
 }
 
+// factOf returns the fact of the item with this id, or the zero fact when it is gone.
+func factOf(items []Item, id string) fact {
+	for _, it := range items {
+		if it.ID == id {
+			return it.fact()
+		}
+	}
+	return fact{}
+}
+
 // arrange makes the page the owner reads: June's words where an item is still as it was when she wrote them, and what is known about the item everywhere else.
 // Input: the last page she wrote or nil, the facts behind it, and the items now. Output: every item that is not done, once, with at most nowMost of them now and nextMost next.
 func arrange(words *Page, written map[string]fact, items []Item, now time.Time) *Page {
 	page := &Page{At: now, Parts: []Part{}, Needs: []string{}}
 	if words != nil {
-		page.At, page.Bar = words.At, words.Bar
+		page.At = words.At
 	} else {
 		words = &Page{}
 	}
@@ -154,7 +164,7 @@ func arrange(words *Page, written map[string]fact, items []Item, now time.Time) 
 			if a.Tier == Later {
 				waited = -waited
 			}
-			return cmp.Or(rank(a.Tier)-rank(b.Tier), cmp.Compare(rank(a.fact), rank(a.Tier))-cmp.Compare(rank(b.fact), rank(b.Tier)), a.order-b.order, slices.Index(whys, a.Why[0])-slices.Index(whys, b.Why[0]), cmp.Compare(a.off, b.off), waited)
+			return cmp.Or(rank(a.Tier)-rank(b.Tier), cmp.Compare(rank(a.fact), rank(a.Tier))-cmp.Compare(rank(b.fact), rank(b.Tier)), a.order-b.order, slices.Index(whys, a.Why[0])-slices.Index(whys, b.Why[0]), cmp.Compare(a.off, b.off), waited, cmp.Compare(a.Item, b.Item))
 		})
 	}
 	// What a tier has no room for goes to the one below it, where what the facts put higher comes first and what June moved up last.
@@ -187,6 +197,10 @@ func arrange(words *Page, written map[string]fact, items []Item, now time.Time) 
 	}
 	if says {
 		page.Lead = words.Lead
+	}
+	// The pill's line is about one item, so it stands only while that item is the first that needs the owner and is as it was when she wrote it.
+	if len(page.Needs) > 0 && page.Needs[0] == words.BarItem && written[words.BarItem] == factOf(items, words.BarItem) {
+		page.Bar = words.Bar
 	}
 	return page
 }

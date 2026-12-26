@@ -36,7 +36,7 @@ func TestPageKeepsOnlyWhatIsTrue(t *testing.T) {
 		{"It wants a yes", 3, false, "", 0, ""},
 		{"It wants a yes", 0, false, "", 0, ""},
 	} {
-		answer := fmt.Sprintf("Here it is:\n```json\n{\"lead\":\"Hello\",\"bar\":%q,\"parts\":[{\"text\":%q,\"item\":%d,\"replies\":[\"a\",\"b\",\"c\",\"d\"],\"offer\":{\"label\":\"Do it\",\"goal\":\"All of it\"}}]}\n```", strings.Repeat("x", barRunes+1), c.text, c.item)
+		answer := fmt.Sprintf("Here it is:\n```json\n{\"lead\":\"Hello\",\"bar_item\":1,\"bar\":%q,\"parts\":[{\"text\":%q,\"item\":%d,\"replies\":[\"a\",\"b\",\"c\",\"d\"],\"offer\":{\"label\":\"Do it\",\"goal\":\"All of it\"}}]}\n```", strings.Repeat("x", barRunes+1), c.text, c.item)
 		page, err := check(answer, list, now)
 		if err != nil || page.Lead != "Hello" || len([]rune(page.Bar)) != barRunes+1 || (len(page.Parts) == 1) != c.kept {
 			t.Fatalf("%q %d: %+v, error %v", c.text, c.item, page, err)
@@ -427,5 +427,33 @@ func TestPromptGivesTheEndOfAWaitingSessionOnly(t *testing.T) {
 	p := prompt(list, nil, "", now)
 	if !strings.Contains(p, "the end of one") || strings.Contains(p, "the end of two") {
 		t.Fatal(p)
+	}
+}
+
+// The pill's line stands only while its item is the first that needs the owner and is unchanged, and the order of what needs them is the same on every read.
+func TestArrangeKeepsThePillLineWithItsItemAndAStableOrder(t *testing.T) {
+	now := time.Now()
+	a := Item{ID: "job:a", State: NeedsYou, Asks: true, Title: "A", Question: "Drop it?", LastAt: now}
+	b := Item{ID: "job:b", State: NeedsYou, Asks: true, Title: "B", Question: "Ship it?", LastAt: now}
+	items := []Item{a, b}
+	first := arrange(nil, nil, items, now).Needs
+	if len(first) != 2 {
+		t.Fatalf("needs = %v", first)
+	}
+	if again := arrange(nil, nil, []Item{b, a}, now).Needs; !slices.Equal(first, again) {
+		t.Fatalf("the order changed with nothing changed: %v then %v", first, again)
+	}
+	words := &Page{Bar: "A asks about dropping.", BarItem: first[0]}
+	if got := arrange(words, factsOf(items), items, now).Bar; got != words.Bar {
+		t.Fatalf("bar = %q", got)
+	}
+	words.BarItem = first[1]
+	if got := arrange(words, factsOf(items), items, now).Bar; got != "" {
+		t.Fatalf("a line about the second item was shown for the first: %q", got)
+	}
+	words.BarItem = first[0]
+	rest := slices.DeleteFunc(slices.Clone(items), func(it Item) bool { return it.ID == first[0] })
+	if got := arrange(words, factsOf(items), rest, now).Bar; got != "" {
+		t.Fatalf("a line about an item that no longer waits was shown: %q", got)
 	}
 }
