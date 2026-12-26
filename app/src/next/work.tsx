@@ -6,9 +6,9 @@ import { Button } from "@/components/ui/button";
 import { useSidebar } from "@/components/ui/sidebar";
 import { useMarkWorkMutation, useWorkQuery, type PagePart, type Work, type WorkItem } from "./api";
 import { Composer } from "./chat-composer";
-import { Blank, Scroller, MEASURE } from "./parts";
+import { Blank, Scroller, MEASURE, useOpenLink } from "./parts";
 import { needs as needing } from "../barwork";
-import { needsYou } from "../box";
+import { askedParts, needsYou, pullNumber } from "../box";
 import { D, paint } from "../pixels";
 import { isJobLive } from "../shared/job";
 import { SidebarNotice } from "./sidebar";
@@ -128,17 +128,30 @@ function Field({ needs }: { needs: string[] }) {
   );
 }
 
-/** One thing that needs the owner: where it is, June's line, the item's own words behind a fold, and the answer given right here. */
+/** One thing that needs the owner: its project and pull request, its subject, what it is about, its question in its own words with a fold only for what is too long, and the answer given right here. */
 function Front({ part, item, hands }: { part: PagePart; item: WorkItem; hands: Hands }) {
+  const openLink = useOpenLink();
+  const pull = pullNumber(item.pr);
+  const [asked, rest] = askedParts(item.question ?? "");
   return (
     <article className="w-full animate-in duration-300 fade-in slide-in-from-right-8">
-      <p className="text-base font-medium">{folder(item.dir) || item.title}</p>
+      <p className="flex gap-2 text-base text-muted-foreground">
+        <span className="font-medium text-foreground">{folder(item.dir) || item.title}</span>
+        {pull && item.pr ? (
+          <button type="button" className="rounded-sm underline underline-offset-2 outline-none focus-visible:ring-2 focus-visible:ring-ring" onClick={() => openLink(item.pr!)}>
+            pull request {pull}
+          </button>
+        ) : null}
+      </p>
       <h1 className="my-2 text-title text-pretty wrap-anywhere">{part.text}</h1>
-      <details className="mb-3 text-base text-muted-foreground">
-        <summary className="w-fit cursor-pointer rounded-sm">What it asked</summary>
-        <p className="pt-2 text-pretty wrap-anywhere text-foreground">{item.question}</p>
-        <p className="pt-1 wrap-anywhere">{item.title}</p>
-      </details>
+      {part.about ? <p className="text-lead text-pretty wrap-anywhere">{part.about}</p> : null}
+      {asked ? <blockquote className="my-3 border-l-2 border-hairline-strong pl-3 text-base text-pretty wrap-anywhere text-muted-foreground">{asked}</blockquote> : null}
+      {rest ? (
+        <details className="mb-3 text-base text-muted-foreground">
+          <summary className="w-fit cursor-pointer rounded-sm">The rest of what it asked</summary>
+          <p className="pt-2 text-pretty wrap-anywhere">{rest}</p>
+        </details>
+      ) : null}
       <Act item={item} replies={part.replies} hands={hands} />
     </article>
   );

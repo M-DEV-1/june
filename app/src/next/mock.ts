@@ -311,7 +311,7 @@ export function daemonFetch(canned: Canned = {}, calls: Call[] = [], emit?: (ev:
     const part = (i: WorkItem): PagePart => {
       const waits = i.source === "draft" ? "Waits for your reply" : i.source === "chat" ? "Needs your yes or no" : "Waits for your answer";
       const [tier, ...why]: [PagePart["tier"], ...PagePart["why"]] = i.running ? ["mine", "june", "June is on it"] : i.state !== "needs_you" ? ["later", "later", "Yours to start"] : i.asks ? ["now", "blocks", "Stopped until you answer"] : [i.source === "draft" ? "now" : "next", "waits", waits];
-      return { text: (i.source !== "draft" && i.question) || i.title, more: i.source === "draft" ? i.question : i.question && i.title, item: i.id, tier, why };
+      return { text: i.title, more: i.question, item: i.id, tier, why };
     };
     const written = (canned.page?.parts ?? []).filter((p) => !touched.has(p.item));
     const others = items.filter((i) => i.state !== "done" && !written.some((p) => p.item === i.id)).map(part);

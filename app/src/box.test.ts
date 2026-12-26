@@ -1,7 +1,8 @@
 import { describe, expect, it } from "vitest";
-import { boxModel, boxText } from "./box";
+import { askedParts, boxModel, boxText, whereOf } from "./box";
+import { esc } from "./markdown";
 
-const need = { id: "job:k4", title: "Tidy the invoice export", line: "The invoice export in ledger can drop its old column.", question: "Shall I drop the old column?", dir: "/w/ledger", asks: true };
+const need = { id: "job:k4", title: "Tidy the invoice export", line: "Drop the invoice export's old column", about: "The old column in ledger's invoice export is no longer read. A yes removes it.", question: "Shall I drop the old column?", dir: "/w/ledger", asks: true };
 const page = { lead: "The invoice export waits on one choice.", bar: "", parts: [{ item: "job:k4", tier: "now", text: "", replies: ["Drop it", "Keep it"], offer: null }] };
 
 describe("what the box says, as sent with the owner's words", () => {
@@ -23,5 +24,27 @@ describe("a failed question that was typed as an answer", () => {
     const talk = { q: "Receipts", doing: "", a: "no model", failed: true, detail: "", sources: [], spend: "" };
     expect(boxHtml(boxModel({ needs: [], running: 0, talk: { ...talk, direct: true } }))).toContain("data-direct");
     expect(boxHtml(boxModel({ needs: [], running: 0, talk }))).not.toContain("data-direct");
+  });
+});
+
+describe("a question as the box shows it", () => {
+  it("is whole when it is short, cut at a sentence when it is long, and names its project and pull request", () => {
+    const short = "Do you want me to merge #412 now?";
+    expect(askedParts(short)).toEqual([short, ""]);
+    const sentences = Array.from({ length: 9 }, (_, i) => `Sentence ${i} names table ${i * 7} and asks nothing.`);
+    const [shown, rest] = askedParts(`${sentences.join(" ")} Shall I?`);
+    expect(shown.length).toBeLessThanOrEqual(240);
+    expect(shown.endsWith(".")).toBe(true);
+    expect(`${shown} ${rest}`).toBe(`${sentences.join(" ")} Shall I?`);
+    expect([whereOf("/code/harbor", "https://github.com/x/harbor/pull/1731"), whereOf("/code/harbor"), whereOf()]).toEqual(["harbor · pull request 1731", "harbor", ""]);
+  });
+
+  it("has the subject, what it is about and the question itself, with no line over a single one", async () => {
+    const { boxHtml } = await import("./box-view");
+    const box = boxModel({ needs: [need], page, running: 0 });
+    expect(box.lead).toBe("");
+    const html = boxHtml(box);
+    for (const words of [need.line, need.about, need.question, "ledger"]) expect(html).toContain(esc(words));
+    expect(html).not.toContain("<details");
   });
 });
