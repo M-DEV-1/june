@@ -201,7 +201,7 @@ func (s *Service) sayable(ctx context.Context, items []Item) {
 		if _, read := live[r.live]; !read {
 			live[r.live] = running(r.live)
 		}
-		pid := holder(live[r.live], r.tool, uuid, dir)
+		pid := s.openAs(live[r.live], r, uuid, dir)
 		if pid == 0 {
 			it.Say = r.canGoOn(dir)
 		} else if p, ok := claimed(pid); ok && p.say != nil {
@@ -232,7 +232,7 @@ func (s *Service) atPrompt(ctx context.Context, p pane) []string {
 	return was.sessions
 }
 
-// Say gives the owner's own words to the session that waits for them, and puts the item off as Open does. They are typed into its terminal and submitted, or, when its process has ended, the session is continued with them (see goOn). Input: the item's id, the words, and the question the owner saw. It is only for words the owner typed or pressed. Output: nil once they are sent; ErrSay with the reason when nothing was submitted, which is so unless the item still waits with that question, its file has been read to the end, and its tool is at an empty prompt or has ended; any other error when June cannot tell whether they arrived. The pane is shown to the owner when something in it stands in the way.
+// Say gives the owner's own words to the session that waits for them, by typing them into its terminal, after which the item is put off as Open does, or, when its process has ended, by continuing it with them (see goOn). Input: the item's id, the words, and the question the owner saw. It is only for words the owner typed or pressed. Output: nil once they are sent; ErrSay with the reason when nothing was submitted, which is so unless the item still waits with that question, its file has been read to the end, and its tool is at an empty prompt or has ended; any other error when June cannot tell whether they arrived. The pane is shown to the owner when something in it stands in the way.
 func (s *Service) Say(ctx context.Context, id, text, question string) error {
 	if text = typed(text); !sendable(text) {
 		return refused{why: "An answer cannot be empty, begin with /, ! or #, or hold an @, so June sent nothing."}
@@ -249,9 +249,15 @@ func (s *Service) Say(ctx context.Context, id, text, question string) error {
 	}
 	path, uuid, dir := s.find(id)
 	r := s.readerOf(path)
-	pid := holder(running(r.live), r.tool, uuid, dir)
+	pid := s.openAs(running(r.live), r, uuid, dir)
 	if pid == 0 {
-		err = s.goOn(r, path, uuid, dir, text)
+		if err := s.goOn(r, path, uuid, dir, text); err != nil {
+			return err
+		}
+		// The turn itself takes the question off the list, and how it ends must show, so nothing is put off.
+		s.Scan(ctx)
+		s.record(s.item(ctx, id), "took")
+		return s.SetMark(ctx, id, "")
 	} else if p, ok := paneOf(ctx, pid); !ok || p.say == nil {
 		return refused{why: "June cannot type into the terminal that session is open in."}
 	} else if len([]rune(text)) > sayRunes {

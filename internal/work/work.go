@@ -235,6 +235,8 @@ type Service struct {
 	cache cache
 	// prompts holds what each multiplexer server last said about its sessions, by its socket.
 	prompts map[string]prompts
+	// going holds the ids of the sessions June is continuing now.
+	going map[string]bool
 	// savedAt is when the cache was last written.
 	savedAt time.Time
 
@@ -253,7 +255,12 @@ type Service struct {
 
 // New builds a service over Claude Code's session folder projects, keeping its offsets and facts in a private file in dataDir.
 func New(store *db.Store, projects, dataDir string) *Service {
-	s := &Service{store: store, readers: []reader{{"claude", filepath.Join(projects, "*", "*.jsonl"), "--resume", addClaude, filepath.Join(filepath.Dir(projects), "sessions"), claudeGoOn}}, path: filepath.Join(dataDir, cacheFileName), gh: "gh"}
+	claudeDir := filepath.Dir(projects)
+	config := claudeDir + ".json"
+	if os.Getenv("CLAUDE_CONFIG_DIR") != "" {
+		config = filepath.Join(claudeDir, ".claude.json")
+	}
+	s := &Service{store: store, readers: []reader{{"claude", filepath.Join(projects, "*", "*.jsonl"), "--resume", addClaude, filepath.Join(claudeDir, "sessions"), claudeGoOn, claudeTrusts(config)}}, path: filepath.Join(dataDir, cacheFileName), gh: "gh"}
 	if b, err := os.ReadFile(s.path); err == nil {
 		_ = json.Unmarshal(b, &s.cache)
 	}
@@ -265,7 +272,7 @@ func New(store *db.Store, projects, dataDir string) *Service {
 
 // ReadCodex adds the sessions of a Codex home folder to the list. Call it before Run.
 func (s *Service) ReadCodex(home string) {
-	s.readers = append(s.readers, reader{"codex", filepath.Join(home, "sessions", "*", "*", "*", "*.jsonl"), "resume", addCodex, "", nil})
+	s.readers = append(s.readers, reader{"codex", filepath.Join(home, "sessions", "*", "*", "*", "*.jsonl"), "resume", addCodex, "", nil, nil})
 }
 
 // Tools names the coding tool of each session the owner had in the last year, newest first. June's own jobs are not their choice, so they do not count.
@@ -652,8 +659,10 @@ func (s *Service) Said(item string) string {
 	for p, f := range s.cache.Files {
 		if name := strings.TrimSuffix(filepath.Base(p), ".jsonl"); name == id || sessionID.FindString(name) == id {
 			// Only a session that waits for the owner is read out, as the work list shows it.
-			if found, ok := sessionItem(f, s.cache.PRs[f.PR], time.Now()); ok && found.State == NeedsYou {
-				path, it = p, found
+			if found, ok := sessionItem(f, s.cache.PRs[f.PR], time.Now()); ok {
+				if it = s.continued(found, f, s.readerOf(p), id, time.Now()); it.State == NeedsYou {
+					path = p
+				}
 			}
 			break
 		}
@@ -691,6 +700,7 @@ func (s *Service) build(ctx context.Context, days int) (List, error) {
 					it.Resume = "cd -- '" + strings.ReplaceAll(f.Dir, "'", `'\''`) + "' && " + it.Resume
 				}
 			}
+			it = s.continued(it, f, r, id, now)
 			it.ID, it.Tool = "session:"+id, r.tool
 			items = append(items, it)
 		}

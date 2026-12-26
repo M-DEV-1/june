@@ -1,89 +1,296 @@
 package work
 
 import (
-	"bytes"
+	"cmp"
+	"encoding/json"
 	"errors"
+	"fmt"
 	"log/slog"
 	"os"
 	"os/exec"
+	"path/filepath"
+	"runtime"
+	"slices"
 	"strings"
 	"time"
 
 	"june/internal/util"
 )
 
-// claudeGoOn continues a Claude Code session without a terminal. The session gets the owner's own settings, except that skipping every permission check is off, and what would need their yes is refused.
-var claudeGoOn = []string{"-p", "--settings", `{"permissions":{"disableBypassPermissionsMode":"disable"}}`, "--resume"}
+// claudeGoOn continues a Claude Code session without a terminal. The session gets the owner's own settings, except that skipping every permission check is off, and what would need their yes is refused and listed in the result it prints.
+var claudeGoOn = []string{"-p", "--output-format", "json", "--settings", `{"permissions":{"disableBypassPermissionsMode":"disable"}}`, "--resume"}
 
 // goOnWait is how long a continued session has to write the owner's words into its file. It is a variable so a test need not wait that long.
 var goOnWait = 30 * time.Second
 
-// canGoOn reports whether June can continue an ended session of this tool that worked in dir.
+// ownTurn is the process openAs names for a turn June continued, which has no window to show.
+const ownTurn = -1
+
+// claudeTrusts returns whether the owner has accepted a folder in Claude Code, which keeps that in config by folder. As there, a folder counts with the ones above it up to its repository's top, and a worktree with its repository.
+func claudeTrusts(config string) func(dir string) bool {
+	return func(dir string) bool {
+		var kept struct {
+			Projects map[string]struct {
+				Accepted bool `json:"hasTrustDialogAccepted"`
+			}
+		}
+		b, _ := os.ReadFile(config)
+		_ = json.Unmarshal(b, &kept)
+		dir, err := filepath.EvalSymlinks(dir)
+		for err == nil && !kept.Projects[dir].Accepted {
+			if info, statErr := os.Stat(filepath.Join(dir, ".git")); statErr == nil {
+				repo := worktreeOf(dir)
+				return !info.IsDir() && repo != "" && kept.Projects[repo].Accepted
+			}
+			if dir == filepath.Dir(dir) {
+				return false
+			}
+			dir = filepath.Dir(dir)
+		}
+		return err == nil
+	}
+}
+
+// worktreeOf returns the repository dir is a git worktree of, or "" unless that repository names dir as its worktree too.
+func worktreeOf(dir string) string {
+	own, _ := os.ReadFile(filepath.Join(dir, ".git"))
+	at := strings.TrimSpace(strings.TrimPrefix(string(own), "gitdir: "))
+	back, _ := os.ReadFile(filepath.Join(at, "gitdir"))
+	repo, inRepo := strings.CutSuffix(filepath.Dir(at), filepath.Join("/", ".git", "worktrees"))
+	if !inRepo || strings.TrimSpace(string(back)) != filepath.Join(dir, ".git") {
+		return ""
+	}
+	return repo
+}
+
+// canGoOn reports whether June can continue an ended session of this tool that worked in dir. Which sessions have ended is known on Linux only.
 func (r reader) canGoOn(dir string) bool {
 	info, err := os.Stat(dir)
-	if r.goOn == nil || err != nil || !info.IsDir() {
+	if runtime.GOOS != "linux" || r.goOn == nil || err != nil || !info.IsDir() || !r.trusts(dir) {
 		return false
 	}
 	_, err = exec.LookPath(r.tool)
 	return err == nil
 }
 
-// goOn continues an ended session with the owner's words, by its tool's own command in the session's folder, and leaves it running. Input: the session's reader, file, id and folder, and the words. Output: nil once the session's file holds a turn that came after the start, and otherwise an ErrSay, with the tool stopped.
-func (s *Service) goOn(r reader, path, uuid, dir, text string) error {
+// ownersEnv is the environment June was started with, without a pane's names and without what would make Claude Code use another account or endpoint, or take itself for a part of another session. The folder of its settings stays, since June reads the sessions there.
+func ownersEnv() []string {
+	return slices.DeleteFunc(noPane(util.StartupEnviron()), func(v string) bool {
+		return strings.HasPrefix(v, "ANTHROPIC_") || strings.HasPrefix(v, "CLAUDE") && !strings.HasPrefix(v, "CLAUDE_CONFIG_DIR=")
+	})
+}
+
+// turn is what the file of a turn June continued says. June writes the process, when it started, and Given once the session held the owner's words, and the tool prints its result at the end. The file outlives June, so she knows of the turn after a restart.
+type turn struct {
+	Pid   int    `json:"pid"`
+	Start string `json:"start"`
+	Given bool   `json:"given"`
+
+	Type   string `json:"type"`
+	Failed bool   `json:"is_error"`
+	Result string `json:"result"`
+	Denied []struct {
+		Tool  string `json:"tool_name"`
+		Input struct {
+			Description string `json:"description"`
+			Command     string `json:"command"`
+			File        string `json:"file_path"`
+		} `json:"tool_input"`
+	} `json:"permission_denials"`
+	// wrote is when the file was last written.
+	wrote time.Time
+}
+
+func (s *Service) turnFile(uuid string) string {
+	return filepath.Join(filepath.Dir(s.path), "turns", uuid+".json")
+}
+
+// lastTurn returns the last turn June continued in the session, and false when there is none. Without a result, Result is whatever else the tool printed.
+func (s *Service) lastTurn(uuid string) (t turn, ok bool) {
+	info, err := os.Stat(s.turnFile(uuid))
+	if err != nil {
+		return t, false
+	}
+	b, _ := os.ReadFile(s.turnFile(uuid))
+	var rest []string
+	for line := range strings.Lines(string(b)) {
+		if !json.Valid([]byte(line)) {
+			rest = append(rest, line)
+			continue
+		}
+		// A field of an unexpected shape is skipped and the rest is still used.
+		_ = json.Unmarshal([]byte(line), &t)
+	}
+	t.Result, t.wrote = cmp.Or(t.Result, strings.TrimSpace(strings.Join(rest, ""))), info.ModTime()
+	return t, true
+}
+
+// running reports whether the turn's process is still there.
+func (t turn) running() bool {
+	_, start, ok := stat(t.Pid)
+	return ok && start == t.Start
+}
+
+// openAs returns the process that has the session open now, as holder does, or ownTurn from the moment June continues it until that has ended.
+func (s *Service) openAs(live map[string]int, r reader, uuid, dir string) int {
+	s.mu.Lock()
+	going := s.going[uuid]
+	s.mu.Unlock()
+	if t, _ := s.lastTurn(uuid); going || t.running() {
+		return ownTurn
+	}
+	return holder(live, r.tool, uuid, dir)
+}
+
+// wanted names what the tool wanted a yes for and was refused, each once.
+func (t turn) wanted() string {
+	var all []string
+	for _, d := range t.Denied {
+		what := util.OneLine(cmp.Or(d.Input.Description, d.Input.Command, d.Input.File))
+		if what = strings.TrimSuffix(d.Tool+": "+util.Runes(what, labelRunes), ": "); !slices.Contains(all, what) {
+			all = append(all, what)
+		}
+	}
+	return util.Runes(strings.Join(all, "; "), askTailRunes)
+}
+
+// continued returns a session's item as the last turn June continued left it: at work while that turn runs, and waiting for the owner when it stopped or was refused a yes, until the session goes on without June. The caller holds the lock.
+func (s *Service) continued(it Item, f session, r reader, uuid string, now time.Time) Item {
+	t, ok := s.lastTurn(uuid)
+	if !ok || it.State == Done {
+		return it
+	}
+	if s.going[uuid] || t.running() {
+		it.State, it.Question, it.Running = InProgress, "", true
+		return it
+	}
+	finished := t.Type == "result"
+	if (finished || !f.Open) && f.Last.After(t.wrote.Add(time.Second)) || running(r.live)[uuid] > 0 {
+		return it
+	}
+	var says []string
+	switch {
+	case !finished || t.Failed:
+		says = append(says, "It stopped before it was finished.")
+		if s.Why != nil && t.Result != "" {
+			says = append(says, s.Why(errors.New(t.Result)))
+		}
+	case len(t.Denied) > 0:
+		says = append(says, "It needs your yes for this and did not do it: "+t.wanted()+".")
+	default:
+		return it
+	}
+	if t.Given {
+		says = append(says, "It did get your answer.")
+	} else {
+		says = append(says, "June cannot tell whether it got your answer.")
+	}
+	// After a turn that was cut off, the question June has read is the one already answered.
+	if finished && !t.Failed || !t.Given && !f.Open {
+		says = append(says, f.Question)
+	}
+	it.State, it.Running, it.said = NeedsYou, false, f.Reply
+	it.Question = strings.Join(slices.DeleteFunc(says, func(say string) bool { return say == "" }), " ")
+	return settle(it, now)
+}
+
+// took reports whether the session file at path holds the owner's words as a turn added after June last read it.
+func took(path string, was session, words string) (found bool) {
+	info, err := os.Stat(path)
+	if err != nil || info.Size() < was.Offset {
+		return false
+	}
+	_, _ = read(path, info.Size(), was, func(_ *session, line []byte) {
+		var r record
+		_ = json.Unmarshal(line, &r)
+		found = found || r.Type == "user" && !r.IsMeta && !r.Sidechain && strings.TrimSpace(text(r.Message.Content)) == words
+	})
+	return found
+}
+
+// goOn continues an ended session with the owner's words, by its tool's own command in the session's folder, and leaves it running, outside June's own systemd unit where it can. Input: the session's reader, file, id and folder, and the words. Output: nil once the session's file holds the words; ErrSay when the tool ended without them; any other error when June had to stop it and cannot tell.
+func (s *Service) goOn(r reader, path, uuid, dir, words string) error {
 	if !r.canGoOn(dir) {
-		return refused{why: "That session has ended and June cannot continue it: its tool or its folder is not there."}
+		return refused{why: "June cannot continue that session: its tool or folder is gone, or you have not trusted the folder in that tool."}
 	}
 	s.mu.Lock()
 	was := s.cache.Files[path]
-	s.mu.Unlock()
-	cmd := exec.Command(r.tool, append(append([]string{}, r.goOn...), uuid)...)
-	var out bytes.Buffer
-	cmd.Dir, cmd.Env, cmd.Stdin, cmd.Stdout, cmd.Stderr = dir, noPane(util.StartupEnviron()), strings.NewReader(text), &out, &out
-	// A program the session leaves running must not keep its end from being seen.
-	cmd.WaitDelay = time.Second
-	util.Detach(cmd)
-	if err := cmd.Start(); err != nil {
-		slog.Warn("a session could not be continued", "error", err)
-		return refused{why: "June could not start that session's tool, so she sent nothing."}
+	if s.going == nil {
+		s.going = map[string]bool{}
 	}
-	ended := make(chan error, 1)
+	s.going[uuid] = true
+	s.mu.Unlock()
+	over := func() {
+		s.mu.Lock()
+		delete(s.going, uuid)
+		s.mu.Unlock()
+	}
+	file := s.turnFile(uuid)
+	_ = os.MkdirAll(filepath.Dir(file), 0o700)
+	out, err := os.OpenFile(file, os.O_CREATE|os.O_TRUNC|os.O_APPEND|os.O_WRONLY, 0o600)
+	if err != nil {
+		over()
+		slog.Warn("a session could not be continued", "error", err)
+		return refused{why: "June could not keep track of that session, so she sent nothing."}
+	}
+	defer out.Close()
+	note := func(what map[string]any) {
+		b, _ := json.Marshal(what)
+		_, _ = fmt.Fprintf(out, "\n%s\n", b)
+	}
+	command := func() *exec.Cmd {
+		cmd := exec.Command(r.tool, append(slices.Clone(r.goOn), uuid)...)
+		cmd.Dir, cmd.Env, cmd.Stdin, cmd.Stdout, cmd.Stderr = dir, ownersEnv(), strings.NewReader(words), out, out
+		return cmd
+	}
+	scope := fmt.Sprintf("june-turn-%s-%d", uuid, time.Now().UnixNano())
+	cmd := command()
+	if err := util.StartInScope(cmd, scope); err != nil {
+		slog.Warn("a session is continued inside June's own unit, where it may end with her", "error", err)
+		scope, cmd = "", command()
+		util.Detach(cmd)
+		if err := cmd.Start(); err != nil {
+			os.Remove(file)
+			over()
+			slog.Warn("a session could not be continued", "error", err)
+			return refused{why: "June could not start that session's tool, so she sent nothing."}
+		}
+	}
+	_, start, _ := stat(cmd.Process.Pid)
+	note(map[string]any{"pid": cmd.Process.Pid, "start": start})
+	ended := make(chan struct{})
 	go func() {
-		err := cmd.Wait()
-		if err != nil {
+		if err := cmd.Wait(); err != nil {
 			slog.Warn("a session June continued ended with an error", "error", err)
 		}
-		ended <- err
+		over()
+		close(ended)
 	}()
-	// taken reports whether the file holds a turn newer than the ones June had read.
-	taken := func() bool {
-		info, err := os.Stat(path)
-		if err != nil {
-			return false
-		}
-		now, err := read(path, info.Size(), was, r.add)
-		return err == nil && now.Last.After(was.Last)
-	}
-	for end := time.Now().Add(goOnWait); time.Now().Before(end); time.Sleep(boxEvery) {
-		if taken() {
-			return nil
-		}
+	gone := false
+	for end := time.Now().Add(goOnWait); !gone && time.Now().Before(end); time.Sleep(boxEvery) {
 		select {
 		case <-ended:
-			if taken() {
-				return nil
-			}
-			why := "That session's tool stopped before it took your words."
-			if s.Why != nil {
-				why = strings.TrimSpace(why + " " + s.Why(errors.New(out.String())))
-			}
-			return refused{why: why}
+			gone = true
 		default:
 		}
+		if took(path, was, words) {
+			note(map[string]any{"given": true})
+			return nil
+		}
 	}
-	_ = util.KillProcessGroup(cmd)
-	<-ended
-	if taken() {
-		return nil
+	if scope != "" {
+		_ = util.KillScope(scope)
 	}
-	return refused{why: "That session did not start in time, so June stopped it and sent nothing."}
+	if !gone {
+		_ = util.KillProcessGroup(cmd)
+		<-ended
+		note(map[string]any{"given": took(path, was, words)})
+		return errors.New("June stopped that session because it did not start in time, and cannot tell whether your words arrived")
+	}
+	why := "That session's tool stopped before it took your words."
+	if t, _ := s.lastTurn(uuid); s.Why != nil && t.Result != "" {
+		why = strings.TrimSpace(why + " " + s.Why(errors.New(t.Result)))
+	}
+	os.Remove(file)
+	return refused{why: why}
 }

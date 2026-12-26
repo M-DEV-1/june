@@ -16,8 +16,8 @@ import (
 )
 
 var (
-	// ErrOpen means the session is open in a terminal whose window June could not bring forward, so no second copy was started.
-	ErrOpen = errors.New("that session is already open in a terminal")
+	// ErrOpen means the session is open where June could not bring a window forward, in a terminal or in a turn of her own, so no second copy was started.
+	ErrOpen = errors.New("that session is already open")
 	// ErrNoSession means the id names no session June has read from disk.
 	ErrNoSession = errors.New("no such session")
 )
@@ -132,7 +132,7 @@ func (s *Service) Open(ctx context.Context, id string) error {
 	}
 	r := s.readerOf(path)
 	args := []string{r.tool, r.resume, uuid}
-	if pid := holder(running(r.live), r.tool, uuid, dir); pid > 0 {
+	if pid := s.openAs(running(r.live), r, uuid, dir); pid != 0 {
 		if s.show(ctx, pid) {
 			return s.SetMark(ctx, id, MarkHidden)
 		}

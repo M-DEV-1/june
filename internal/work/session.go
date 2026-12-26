@@ -72,6 +72,8 @@ type reader struct {
 	live string
 	// goOn is the arguments that continue a session, whose id follows them, without a terminal and with the words read from stdin, or nil when June does not continue this tool's sessions.
 	goOn []string
+	// trusts reports whether the owner has accepted a folder in the tool, for a tool with goOn.
+	trusts func(dir string) bool
 }
 
 func (s *session) title() string {

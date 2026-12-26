@@ -1,43 +1,60 @@
 package work
 
 import (
+	"context"
 	"errors"
 	"fmt"
+	"maps"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"strings"
 	"testing"
 	"time"
 )
 
-// ended is a session whose process is gone, with a stand-in for its tool that runs body after it noted how it was called. $file is the session's file and $turn a record of the owner's words.
+// ended is a session whose process is gone, with a stand-in for its tool that runs body after it noted how it was called. $file is the session's file and turn adds the words it is given to it as the owner's. The processes are the real ones.
 func ended(t *testing.T, body string) *panes {
 	t.Helper()
+	t.Setenv("CLAUDE_CONFIG_DIR", "")
 	p := paned(t, inHerdr...)
+	procRoot = "/proc"
 	old := goOnWait
 	goOnWait = 2 * time.Second
 	t.Cleanup(func() { goOnWait = old })
 	path, uuid, dir := p.find("session:" + paneSession)
-	p.put(t, filepath.Join(filepath.Dir(filepath.Dir(filepath.Dir(path))), "sessions", "4242.json"), fmt.Sprintf(`{"pid":4242,"sessionId":%q,"procStart":"776"}`, uuid))
-	turn := fmt.Sprintf(`{"type":"user","timestamp":%q,"cwd":%q,"message":{"content":"yes"}}`, time.Now().Add(time.Minute).Format(time.RFC3339), dir)
-	p.put(t, filepath.Join(p.bin, "claude"), "#!/bin/sh\nfile='"+path+"'\nturn='"+turn+"'\necho \"claude $* in $(pwd) pane $HERDR_PANE_ID reads $(cat)\" >> "+p.said+"\n"+body+"\n")
+	p.put(t, filepath.Join(dir, "sessions", "4242.json"), fmt.Sprintf(`{"pid":4242,"sessionId":%q,"procStart":"776"}`, uuid))
+	p.put(t, dir+".json", fmt.Sprintf(`{"projects":{%q:{"hasTrustDialogAccepted":true}}}`, dir))
+	turn := fmt.Sprintf(`{"type":"user","timestamp":%q,"cwd":%q,"message":{"content":"'"$1"'"}}`, time.Now().Add(10*time.Millisecond).Format(time.RFC3339Nano), dir)
+	p.put(t, filepath.Join(p.bin, "claude"), "#!/bin/sh\nfile='"+path+"'\nturn() { echo '"+turn+"' >> \"$file\"; }\nwords=$(cat)\necho \"claude $* in $(pwd) pane $HERDR_PANE_ID reads $words\" >> "+p.said+"\n"+body+"\n")
+	p.put(t, filepath.Join(p.bin, "systemd-run"), "#!/bin/sh\nwhile [ \"$1\" != -- ]; do shift; done\nshift\nexec \"$@\"\n")
+	p.put(t, filepath.Join(p.bin, "systemctl"), "#!/bin/sh\necho \"systemctl $*\" >> "+p.said+"\n")
 	return p
 }
 
-// The owner's words reach a session that has ended through its own tool, once, on stdin and with permission checks that cannot be skipped. They count as given only when the session's file shows a new turn, even if the tool ends badly after that.
+// shown is the session as the list has it.
+func (p *panes) shown(t *testing.T) Item {
+	t.Helper()
+	p.Scan(t.Context())
+	list, err := p.List(t.Context(), DefaultDays)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return list.Items[0]
+}
+
+// The owner's words reach a session that has ended through its own tool, once, on stdin and with permission checks that cannot be skipped. They count as given only when the session's file holds those words, and as refused only when the tool ended by itself without them.
 func TestSayGoesOnWithAnEndedSession(t *testing.T) {
-	t.Setenv("HERDR_PANE_ID", "w1:p9")
-	id := "session:" + paneSession
-	for name, c := range map[string]struct {
-		body string
-		sent bool
-	}{
-		"takes them":          {`echo "$turn" >> "$file"`, true},
-		"works on":            {`echo "$turn" >> "$file"; exec sleep 3`, true},
-		"fails later":         {`echo "$turn" >> "$file"; exit 1`, true},
-		"fails first":         {`echo "no login"; exit 1`, false},
-		"ends without a turn": {`echo '{"type":"mode"}' >> "$file"`, false},
-		"never takes them":    {`exec sleep 20`, false},
+	const refusal, unsure = "refusal", "unsure"
+	id, words := "session:"+paneSession, "--yes "+strings.Repeat("y", sayRunes)
+	for name, c := range map[string]struct{ body, want string }{
+		"takes them":          {`turn "$words"`, ""},
+		"fails later":         {`turn "$words"; exit 1`, ""},
+		"fails first":         {`echo "no login"; exit 1`, refusal},
+		"ends without a turn": {`echo '{"type":"mode"}' >> "$file"`, refusal},
+		"another turn":        {`turn "something else"`, refusal},
+		"never takes them":    {`exec sleep 20`, unsure},
+		"takes other words":   {`turn "something else"; exec sleep 20`, unsure},
 	} {
 		p := ended(t, c.body)
 		p.Why = func(err error) string {
@@ -46,24 +63,148 @@ func TestSayGoesOnWithAnEndedSession(t *testing.T) {
 			}
 			return ""
 		}
-		if list, err := p.List(t.Context(), DefaultDays); err != nil || !list.Items[0].Say {
-			t.Fatalf("%s: not offered (%v)", name, err)
+		if !p.shown(t).Say {
+			t.Fatalf("%s: not offered", name)
 		}
-		err := p.Say(t.Context(), id, "--yes\n"+strings.Repeat("y", sayRunes), "Merge it?")
-		if c.sent != (err == nil) || !c.sent && !errors.Is(err, ErrSay) {
-			t.Errorf("%s: %v, want sent %v", name, err, c.sent)
+		err := p.Say(t.Context(), id, strings.Replace(words, " ", "\n", 1), "Merge it?")
+		if (err == nil) != (c.want == "") || errors.Is(err, ErrSay) != (c.want == refusal) {
+			t.Errorf("%s: %v, want %q", name, err, c.want)
 		}
 		if name == "fails first" && err.Error() != "That session's tool stopped before it took your words. It is signed out." {
 			t.Errorf("told %q", err)
 		}
 		_, _, dir := p.find(id)
-		want := "claude " + strings.Join(claudeGoOn, " ") + " " + paneSession + " in " + dir + " pane  reads --yes " + strings.Repeat("y", sayRunes) + "\n"
-		if got := p.calls(); got != want {
+		want := "claude " + strings.Join(claudeGoOn, " ") + " " + paneSession + " in " + dir + " pane  reads " + words + "\n"
+		if got := p.calls(); !strings.HasPrefix(got, want) || strings.Count(got, "claude ") != 1 {
 			t.Errorf("%s: ran %q, want %q", name, got, want)
 		}
-		if again := p.Say(t.Context(), id, "yes", "Merge it?"); c.sent && (!errors.Is(again, ErrSay) || strings.Count(p.calls(), "claude") != 1) {
-			t.Errorf("%s: a second press started a second copy: %v", name, again)
+		if killed := strings.Contains(p.calls(), "systemctl --user kill --signal=KILL june-turn-"+paneSession); killed != (c.want != "") {
+			t.Errorf("%s: everything it started was killed: %v", name, killed)
 		}
+	}
+}
+
+// From the moment June starts the tool until it has ended the session counts as open, also for a June started since, whatever the tool's own files say.
+func TestAContinuedTurnIsNeverStartedTwice(t *testing.T) {
+	p := ended(t, `sleep 0.5; turn "$words"; exec sleep 3`)
+	id, said := "session:"+paneSession, make(chan error)
+	go func() { said <- p.Say(context.Background(), id, "yes", "Merge it?") }()
+	time.Sleep(250 * time.Millisecond)
+	if err := p.Open(t.Context(), id); !errors.Is(err, ErrOpen) {
+		t.Errorf("opened a second copy before the words arrived: %v", err)
+	}
+	if err := <-said; err != nil {
+		t.Fatal(err)
+	}
+	later := &panes{Service: New(p.store, filepath.Join(filepath.Dir(filepath.Dir(p.path)), "none"), filepath.Dir(p.path))}
+	later.readers = p.readers
+	p.mu.Lock()
+	later.cache.Files = maps.Clone(p.cache.Files)
+	p.mu.Unlock()
+	for name, s := range map[string]*panes{"the same June": p, "one started since": later} {
+		it := s.shown(t)
+		if it.State != InProgress || !it.Running || it.Say {
+			t.Errorf("%s shows %+v", name, it)
+		}
+		if err := s.Open(t.Context(), id); !errors.Is(err, ErrOpen) {
+			t.Errorf("%s opened a second copy: %v", name, err)
+		}
+		if err := s.Say(t.Context(), id, "yes", "Merge it?"); !errors.Is(err, ErrSay) {
+			t.Errorf("%s sent it again: %v", name, err)
+		}
+	}
+	if strings.Count(p.calls(), "claude ") != 1 {
+		t.Errorf("ran %q", p.calls())
+	}
+}
+
+// A turn that stops, or is refused a yes, after it took the words brings the session back with what happened, and one that ends well or is followed by another turn says nothing of it.
+func TestAContinuedTurnTellsHowItEnded(t *testing.T) {
+	const denied = `{"type":"result","is_error":false,"result":"x","permission_denials":[{"tool_name":"Bash","tool_input":{"command":"git push","description":"Push the branch"}},{"tool_name":"Bash","tool_input":{"command":"git push","description":"Push the branch"}},{"tool_name":"Write","tool_input":{"file_path":"/a/b"}},{"tool_name":"Odd","tool_input":{"command":["x"]}}]}`
+	for name, c := range map[string]struct{ body, question string }{
+		"cut off": {"", "It stopped before it was finished. It did get your answer."},
+		"failed":  {`echo '{"type":"result","is_error":true,"result":"no room"}'`, "It stopped before it was finished. It is full. It did get your answer."},
+		"refused": {`echo '` + denied + `'`, "It needs your yes for this and did not do it: Bash: Push the branch; Write: /a/b; Odd. It did get your answer."},
+		"fine":    {`echo '{"type":"result","is_error":false,"result":"Done."}'`, ""},
+	} {
+		p := ended(t, `turn "$words"; sleep 0.2; `+c.body)
+		p.Why = func(err error) string {
+			if err.Error() == "no room" {
+				return "It is full."
+			}
+			return ""
+		}
+		id := "session:" + paneSession
+		if err := p.Say(t.Context(), id, "yes", "Merge it?"); err != nil {
+			t.Fatalf("%s: %v", name, err)
+		}
+		it := p.shown(t)
+		for end := time.Now().Add(5 * time.Second); it.Running && time.Now().Before(end); it = p.shown(t) {
+			time.Sleep(boxEvery)
+		}
+		if name == "fine" {
+			// The stand-in writes no reply, so the turn is still open in the file.
+			if it.State == NeedsYou {
+				t.Errorf("%s: shown as %+v", name, it)
+			}
+			continue
+		}
+		if it.State != NeedsYou || !it.Say || strings.TrimSpace(strings.TrimSuffix(it.Question, "Merge it?")) != c.question {
+			t.Errorf("%s: %s, takes words %v, says %q", name, it.State, it.Say, it.Question)
+		}
+		path, _, _ := p.find(id)
+		f, _ := os.OpenFile(path, os.O_APPEND|os.O_WRONLY, 0)
+		fmt.Fprintf(f, `{"type":"assistant","timestamp":%q,"message":{"stop_reason":"end_turn","content":"All good. Ship it?"}}`+"\n", time.Now().Add(time.Minute).Format(time.RFC3339))
+		f.Close()
+		if it = p.shown(t); it.Question != "Ship it?" {
+			t.Errorf("%s: after another turn it says %q", name, it.Question)
+		}
+	}
+}
+
+// A folder is continued in only when the owner has accepted it, or one above it in the same repository, or the repository it is a worktree of. A folder that only claims to be a worktree is not.
+func TestOnlyATrustedFolderIsContinued(t *testing.T) {
+	p, root := &panes{}, t.TempDir()
+	at := func(name string) string { return filepath.Join(root, name) }
+	config := at("config.json")
+	p.put(t, config, fmt.Sprintf(`{"projects":{%q:{"hasTrustDialogAccepted":true},%q:{"hasTrustDialogAccepted":false}}}`, at("repo"), at("no")))
+	p.put(t, at("repo/.git/worktrees/tree/gitdir"), at("tree/.git")+"\n")
+	p.put(t, at("tree/.git"), "gitdir: "+at("repo/.git/worktrees/tree")+"\n")
+	p.put(t, at("fake/.git"), "gitdir: "+at("repo/.git/worktrees/tree")+"\n")
+	for _, dir := range []string{"repo/sub", "repo/nested/.git", "tree/sub", "fake", "no", "other"} {
+		if err := os.MkdirAll(at(dir), 0o700); err != nil {
+			t.Fatal(err)
+		}
+	}
+	for dir, want := range map[string]bool{"repo": true, "repo/sub": true, "repo/nested": false, "tree": true, "tree/sub": true, "fake": false, "no": false, "other": false, "gone": false} {
+		if got := claudeTrusts(config)(at(dir)); got != want {
+			t.Errorf("%s: %v", dir, got)
+		}
+	}
+	if claudeTrusts(at("none"))(at("repo")) {
+		t.Error("trusted without a config")
+	}
+}
+
+// The tool runs as the owner's terminal would run it, so what June's own process was started with does not choose its account, endpoint or parent session. The environment is read once at start, so the test starts itself with one.
+func TestOwnersEnv(t *testing.T) {
+	if os.Getenv("OWNERS_ENV") == "1" {
+		fmt.Println(strings.Join(ownersEnv(), "\n"))
+		return
+	}
+	cmd := exec.Command(os.Args[0], "-test.run=^TestOwnersEnv$")
+	cmd.Env = append(os.Environ(), "OWNERS_ENV=1", "ANTHROPIC_API_KEY=x", "ANTHROPIC_BASE_URL=x", "CLAUDECODE=1", "CLAUDE_CODE_SESSION_ID=x", "HERDR_PANE_ID=x", "CLAUDE_CONFIG_DIR=/kept")
+	out, err := cmd.Output()
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, gone := range []string{"ANTHROPIC_", "CLAUDECODE", "CLAUDE_CODE_", "HERDR_"} {
+		if strings.Contains(string(out), "\n"+gone) {
+			t.Errorf("%s was passed on", gone)
+		}
+	}
+	if !strings.Contains(string(out), "CLAUDE_CONFIG_DIR=/kept") {
+		t.Error("the folder of its settings was not")
 	}
 }
 
@@ -82,8 +223,9 @@ func TestOnlyAnEndedSessionIsContinued(t *testing.T) {
 				t.Fatal(err)
 			}
 		},
-		"no way to continue": func(p *panes, _ string) { p.readers[0].goOn = nil },
-		"no tool":            func(p *panes, _ string) { t.Setenv("PATH", t.TempDir()) },
+		"a folder the owner did not accept": func(p *panes, dir string) { p.put(t, dir+".json", "{}") },
+		"no way to continue":                func(p *panes, _ string) { p.readers[0].goOn = nil },
+		"no tool":                           func(p *panes, _ string) { t.Setenv("PATH", t.TempDir()) },
 		"no folder": func(p *panes, dir string) {
 			for path, f := range p.cache.Files {
 				f.Dir = filepath.Join(dir, "gone")
@@ -91,8 +233,9 @@ func TestOnlyAnEndedSessionIsContinued(t *testing.T) {
 			}
 		},
 	} {
-		p := ended(t, `echo "$turn" >> "$file"`)
+		p := ended(t, `turn "$words"`)
 		_, _, dir := p.find("session:" + paneSession)
+		procRoot = filepath.Join(dir, "proc")
 		change(p, dir)
 		list, err := p.List(t.Context(), DefaultDays)
 		if err != nil || list.Items[0].Say {
