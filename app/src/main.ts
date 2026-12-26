@@ -1135,7 +1135,7 @@ export function wireWindow(shell: Shell): void {
   const closeBox = (handing = false): void => {
     if (!boxed) return;
     // A window that is hidden or shrinks away from the pointer hears of no leaving.
-    boxed = held = summoned = over = false;
+    boxed = held = summoned = over = pressing = leftPressing = false;
     // A conversation that was read is over; one June still owes an answer to stays.
     if (seen) talking = seen = false;
     refused = "";
@@ -1157,7 +1157,28 @@ export function wireWindow(shell: Shell): void {
     // A pointer that stays opens the pill only when something on it waits for the owner; otherwise it takes a press or the hotkey.
     if (!boxed && WAITS.includes(barEl?.dataset.state ?? "")) opening = setTimeout(() => openBox(false), HOVER_OPEN_MS);
   });
+  // The main mouse button held, as when text is selected by dragging out of the box, keeps the box; the leaving counts at the release if the pointer is outside then.
+  let pressing = false;
+  let leftPressing = false;
+  window.addEventListener("pointerdown", (e) => void (e.button === 0 && (pressing = true)), true);
+  /** Ends the press. Input: where the pointer is, when that is known. A leaving that came during the press counts now unless the pointer is over the box. */
+  const released = (at?: { clientX: number; clientY: number }) => {
+    if (!pressing) return;
+    pressing = false;
+    if (!leftPressing) return;
+    leftPressing = false;
+    const r = surfaceEl?.getBoundingClientRect();
+    if (!at || !r || at.clientX < r.left || at.clientX > r.right || at.clientY < r.top || at.clientY > r.bottom) left();
+  };
+  // A press can end without its release being told here, so everything that shows it is over ends it, and the box never stays stuck open.
+  window.addEventListener("pointerup", (e) => void (e.button === 0 && released(e)), true);
+  window.addEventListener("pointermove", (e) => void (e.buttons === 0 && released(e)), true);
+  window.addEventListener("pointercancel", () => released(), true);
+  window.addEventListener("contextmenu", () => released(), true);
+  window.addEventListener("dragend", () => released(), true);
+  window.addEventListener("blur", () => released());
   const left = () => {
+    if (pressing) return void (leftPressing = true);
     dispatch({ kind: "noticeRelease" });
     // The page and the shell may both tell of the same leaving.
     if (!over) return;

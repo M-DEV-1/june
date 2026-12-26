@@ -886,6 +886,59 @@ describe("the window the hotkey shows", () => {
     vi.unstubAllGlobals();
   });
 
+  it("does not fold while a mouse button is held, and folds at the release outside it", async () => {
+    document.body.innerHTML = `<div id="surface"><div id="bar"><canvas></canvas><div class="say"></div></div><div id="box"></div></div>`;
+    vi.stubGlobal("ResizeObserver", class { observe() {} });
+    const { wireWindow } = await import("./main");
+    const { shell } = fakeShell();
+    let shellLeft = () => {};
+    let emit: (ev: DaemonEvent) => void = () => {};
+    wireWindow({ ...shell, onLeft: (run) => (shellLeft = run), onDaemonEvent: (run) => (emit = run), bar: { monitor: async () => null, clickable: async () => true } });
+    await new Promise((r) => setTimeout(r, 0));
+    const surface = document.getElementById("surface") as HTMLElement;
+    const isOpen = () => document.body.classList.contains("boxed");
+    vi.useFakeTimers();
+    try {
+      // The box is open by a pointer that stayed on a question, so only the pointer keeps it.
+      emit({ id: "work", type: "work", detail: JSON.stringify({ needs_you: 1, ask: { id: "job:a", title: "Fix login", question: "Ship it?", dir: "" }, ping: false }) } as DaemonEvent);
+      await vi.advanceTimersByTimeAsync(0);
+      surface.dispatchEvent(new Event("pointerenter"));
+      await vi.advanceTimersByTimeAsync(400);
+      expect(isOpen()).toBe(true);
+      // The owner drags a selection out of the box: the page and the shell both tell of the leaving, and the box stays.
+      document.getElementById("box")!.dispatchEvent(new MouseEvent("pointerdown", { bubbles: true }));
+      surface.dispatchEvent(new Event("pointerleave"));
+      shellLeft();
+      await vi.advanceTimersByTimeAsync(2000);
+      expect(isOpen()).toBe(true);
+      // The button is let go outside the box, and the box folds as after any leaving.
+      window.dispatchEvent(new MouseEvent("pointerup", { clientX: 5000, clientY: 5000 }));
+      await vi.advanceTimersByTimeAsync(2000);
+      expect(isOpen()).toBe(false);
+      // A press that ends without its release being told here does not leave the box stuck open, and another button never holds it.
+      const ends: [string, () => void][] = [
+        ["a menu", () => window.dispatchEvent(new Event("contextmenu"))],
+        ["a drag", () => window.dispatchEvent(new Event("dragend"))],
+        ["another window", () => window.dispatchEvent(new Event("blur"))],
+        ["a move with no button down", () => window.dispatchEvent(new MouseEvent("pointermove", { buttons: 0, clientX: 5000, clientY: 5000 }))],
+        ["the right button", () => {}],
+      ];
+      for (const [how, end] of ends) {
+        surface.dispatchEvent(new Event("pointerenter"));
+        await vi.advanceTimersByTimeAsync(400);
+        expect(isOpen(), how).toBe(true);
+        document.getElementById("box")!.dispatchEvent(new MouseEvent("pointerdown", { bubbles: true, button: how === "the right button" ? 2 : 0 }));
+        surface.dispatchEvent(new Event("pointerleave"));
+        end();
+        await vi.advanceTimersByTimeAsync(2000);
+        expect(isOpen(), how).toBe(false);
+      }
+    } finally {
+      vi.useRealTimers();
+      vi.unstubAllGlobals();
+    }
+  });
+
   it("opens on a pointer that stays only when something is on the pill, and closes only when it leaves and nothing is being typed", async () => {
     document.body.innerHTML = `<div id="surface"><div id="bar"><canvas></canvas><div class="say"></div></div><div id="box"></div></div>`;
     vi.stubGlobal("ResizeObserver", class { observe() {} });
