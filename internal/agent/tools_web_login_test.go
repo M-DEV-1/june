@@ -120,10 +120,12 @@ func TestBraveLoginIsTakenOnlyForTheAgreedSite(t *testing.T) {
 			}
 		}
 		record, _ := json.Marshal(job)
-		seen.Write(record)
+		// Through the logger, whose lock the job's own late lines also take.
+		log.Print(string(record))
 		shows(agreed, task.then)
 		shows(other, "Please sign in")
 	}
+	log.SetOutput(os.Stderr)
 	if strings.Contains(seen.String(), madeUpSecret) || !strings.Contains(seen.String(), "copied the owner") {
 		t.Fatalf("the cookie is in the record or log, or nothing was copied: %s", seen.String())
 	}
