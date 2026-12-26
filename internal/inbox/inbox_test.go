@@ -359,3 +359,26 @@ func TestOnePressSendsWhatWasRead(t *testing.T) {
 		}
 	})
 }
+
+// The screen shows a link's words only, so an added address is left out of what is looked for there and of what a line is compared by.
+func TestAnAddedAddressIsNotLookedForOnTheScreen(t *testing.T) {
+	const linked = "review this \u2063<https://code.example/acme/api>"
+	d := db.Draft{Message: "hello\n" + linked}
+	if got := Shown(d); got != "review this" || strings.Contains(SendGoal(d), "code.example") {
+		t.Errorf("shown %q in %s", got, SendGoal(d))
+	}
+	typed := db.Draft{Message: "see <https://code.example/acme/api>"}
+	if got := Shown(typed); got != typed.Message {
+		t.Errorf("typed words were taken off: %q", got)
+	}
+	store := dbtest.Open(t)
+	synctest.Test(t, func(t *testing.T) {
+		h := start(t, t.Context(), store, false)
+		h.allow("Arjun")
+		h.says("Arjun", linked)
+		h.says("Arjun", "review this")
+		if h.count() != 1 {
+			t.Error("a line of an open request came back as new")
+		}
+	})
+}
