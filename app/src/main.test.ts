@@ -157,9 +157,13 @@ describe("the window the hotkey shows", () => {
     const { shell, calls, pressHotkey } = fakeShell();
     wireWindow(shell);
 
+    // The daemon does not answer, and the window is still raised for the first keys.
+    const { probe } = await import("./daemon");
+    vi.mocked(probe).mockReturnValue(new Promise(() => {}));
     pressHotkey();
-    await vi.waitFor(() => expect(calls).toContain("show"));
+    await vi.waitFor(() => expect(calls).toContain("raise"));
     expect(calls.indexOf("show")).toBeLessThan(calls.indexOf("raise"));
+    vi.mocked(probe).mockResolvedValue(true);
   });
 
   // The probe gives the daemon 500ms; a daemon mid-decode can miss that and still be there, and the card turning to "Not connected" sends the next question to the offline sentence instead of to the daemon.
@@ -554,6 +558,23 @@ describe("the window the hotkey shows", () => {
     vi.unstubAllGlobals();
   });
 
+  it("keeps a voice session on the pill, where it can be stopped", async () => {
+    document.body.innerHTML = `<div id="surface"><div id="bar"><canvas></canvas><div class="say"></div></div><div id="box"></div></div>`;
+    vi.stubGlobal("ResizeObserver", class { observe() {} });
+    const { voiceStop } = await import("./daemon");
+    vi.mocked(voiceStop).mockClear().mockResolvedValue(undefined);
+    const { wireWindow, dispatch } = await import("./main");
+    const { shell } = fakeShell();
+    wireWindow({ ...shell, bar: { monitor: async () => null, clickable: async () => true } });
+    await new Promise((r) => setTimeout(r, 0));
+    dispatch({ kind: "voiceOn", id: "v1" });
+    expect(document.body.classList.contains("boxed")).toBe(false);
+    document.querySelector<HTMLButtonElement>("#bar .stop")!.click();
+    await vi.waitFor(() => expect(voiceStop).toHaveBeenCalled());
+    expect(document.body.classList.contains("boxed")).toBe(false);
+    vi.unstubAllGlobals();
+  });
+
   it("takes the voice view away when the session ends, with the pointer still on the box", async () => {
     const { workList } = await import("./daemon");
     vi.mocked(workList).mockResolvedValue({ headline: { ask: null }, items: [] });
@@ -665,12 +686,13 @@ describe("the window the hotkey shows", () => {
     vi.unstubAllGlobals();
   });
 
-  it("opens on a resting pointer, and closes only when it leaves and nothing is being typed", async () => {
+  it("opens on a pointer that stays only when something is on the pill, and closes only when it leaves and nothing is being typed", async () => {
     document.body.innerHTML = `<div id="surface"><div id="bar"><canvas></canvas><div class="say"></div></div><div id="box"></div></div>`;
     vi.stubGlobal("ResizeObserver", class { observe() {} });
     const { wireWindow } = await import("./main");
     const { shell, calls } = fakeShell();
-    wireWindow({ ...shell, bar: { monitor: async () => null, clickable: async () => true } });
+    let emit: (ev: DaemonEvent) => void = () => {};
+    wireWindow({ ...shell, onDaemonEvent: (run) => (emit = run), bar: { monitor: async () => null, clickable: async () => true } });
     await new Promise((r) => setTimeout(r, 0));
     const surface = document.getElementById("surface") as HTMLElement;
     const isOpen = () => document.body.classList.contains("boxed");
@@ -680,22 +702,32 @@ describe("the window the hotkey shows", () => {
         surface.dispatchEvent(new Event(type));
         await vi.advanceTimersByTimeAsync(ms);
       };
-      await pointer("pointerenter", 100);
+      // At rest a pointer that stays opens nothing.
+      await pointer("pointerenter", 400);
       expect(isOpen()).toBe(false);
-      await vi.advanceTimersByTimeAsync(20);
+      await pointer("pointerleave", 400);
+      // With a question on the pill, it opens after a deliberate moment.
+      emit({ id: "work", type: "work", detail: JSON.stringify({ needs_you: 1, ask: { id: "job:a", title: "Fix login", question: "Ship it?", dir: "" }, ping: false }) } as DaemonEvent);
+      await pointer("pointerenter", 280);
+      expect(isOpen()).toBe(false);
+      await vi.advanceTimersByTimeAsync(40);
       expect(isOpen()).toBe(true);
       expect(calls).not.toContain("raise");
       await pointer("pointerleave", 300);
       expect(isOpen()).toBe(true);
       await vi.advanceTimersByTimeAsync(30);
       expect(isOpen()).toBe(false);
-      await pointer("pointerenter", 120);
+      await pointer("pointerenter", 320);
       // A press keeps the box as tall as the pointer is low, for a moment or until the pointer leaves.
       const box = document.getElementById("box") as HTMLElement;
       const tall = () => box.style.minHeight !== "";
       surface.dispatchEvent(new MouseEvent("pointermove", { clientY: 300 }));
       box.click();
       expect(tall()).toBe(true);
+      // The pointer moving up does not change the height that is held.
+      const held = box.style.minHeight;
+      surface.dispatchEvent(new MouseEvent("pointermove", { clientY: 120 }));
+      expect(box.style.minHeight).toBe(held);
       await vi.advanceTimersByTimeAsync(1300);
       expect(tall()).toBe(false);
       box.click();

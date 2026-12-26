@@ -17,7 +17,10 @@ describe("the bar", () => {
     expect(barState({ ...idle, thinking: true }).id).toBe("think");
     expect(barState({ ...idle, call, done: true, voice: "thinking" }).id).toBe("think");
     expect(barState({ ...idle, voice: "speaking" }).id).toBe("speak");
-    expect(barState({ call, done: true, voice: "speaking", notice: true }).id).toBe("notice");
+    // A live voice session comes before a notice, and a notice before a call.
+    expect(barState({ call, done: true, voice: "speaking", notice: true }).id).toBe("speak");
+    expect(barState({ call, done: true, voice: "listening", notice: true }).id).toBe("listen");
+    expect(barState({ call, done: true, voice: "", notice: true }).id).toBe("notice");
   });
 
   it("never lets a job or a question hide a call or a voice session", () => {
@@ -62,6 +65,16 @@ describe("the bar", () => {
       ["Nothing needs you.", undefined, undefined, undefined],
     ]);
     expect([boxes[1].answers, boxes[2].answers, boxes[3].offer]).toEqual([true, false, offer]);
+  });
+
+  it("can be stopped on the pill while a voice session is live", () => {
+    const el = document.createElement("div");
+    el.innerHTML = `<canvas></canvas><div class="say"></div>`;
+    const bar = createBar(el, () => undefined, true);
+    bar.show({ ...idle, voice: "listening", notice: true });
+    expect([el.dataset.state, el.querySelector(".stop")?.getAttribute("aria-label")]).toEqual(["listen", "Stop voice"]);
+    bar.show({ ...idle, thinking: true });
+    expect(el.querySelector(".stop")).toBeNull();
   });
 
   it("books no frame for a failed job alone", () => {

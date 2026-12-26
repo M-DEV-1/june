@@ -50,12 +50,12 @@ export interface BarState {
 
 const said = (i: BarInput) => i.words ?? "";
 
-/** Every state of the bar, most important first: the bar shows the first one whose `when` holds. */
+/** Every state of the bar, most important first: the bar shows the first one whose `when` holds. A live voice session comes before a notice. */
 export const STATES: BarState[] = [
-  { id: "notice", when: (i) => i.notice, px: "wait", fps: 20, moves: 8000, words: said },
   { id: "speak", when: (i) => i.voice === "speaking", px: "speak", fps: 24, words: (i) => latestWords(said(i)) },
   { id: "think", when: (i) => i.thinking === true || i.voice === "thinking", px: "think", fps: 24, words: said },
   { id: "listen", when: (i) => i.voice !== "", px: "listen", fps: 24, words: (i) => latestWords(said(i)) },
+  { id: "notice", when: (i) => i.notice, px: "wait", fps: 20, moves: 8000, words: said },
   { id: "record", when: (i) => i.call !== undefined, px: "rec", fps: 20, words: ({ call }) => call?.name ?? "" },
   { id: "fail", when: (i) => i.failed === true, px: "fail", fps: 20 },
   { id: "done", when: (i) => i.done, px: "done", fps: 20 },
@@ -157,7 +157,9 @@ export function createBar(el: HTMLElement, levels: () => LevelDetail | undefined
       el.dataset.state = to.id;
       input = next;
       const words = to.words?.(next) ?? "";
-      const extra = to.id === "record" ? `<span class="clock"></span><button class="stop" type="button" aria-label="Stop recording">Stop</button>` : "";
+      // A recording and a live voice session or dictation can be stopped on the pill itself.
+      const stop = (label: string) => `<button class="stop" type="button" aria-label="${label}">Stop</button>`;
+      const extra = to.id === "record" ? `<span class="clock"></span>${stop("Stop recording")}` : next.voice ? stop("Stop voice") : "";
       const html = (words ? `<span class="words" dir="auto">${esc(words)}</span>` : "") + extra;
       if (say.dataset.html !== html) say.innerHTML = say.dataset.html = html;
       const rows = D[to.px][1];
