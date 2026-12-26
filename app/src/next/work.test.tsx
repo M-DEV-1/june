@@ -165,6 +165,9 @@ test("words begun under one thing answer nothing once another has taken its plac
   expect(await screen.findByText(/no longer in front, so nothing was sent/)).toBeTruthy();
   expect(calls.some((c) => c.method === "POST" && (c.path.startsWith("/jobs/") || c.path === "/ask"))).toBe(false);
   expect((field as HTMLTextAreaElement).value).toBe("Tabs");
+  // From the refusal on the words are for what is in front now, so the next Enter answers that.
+  await userEvent.type(field, "{Enter}");
+  await waitFor(() => expect(calls).toContainEqual({ method: "POST", path: "/jobs/j2/answer", body: { text: "Tabs", question: "Merge?" } }));
 });
 
 test("a refused answer says nothing was sent, beside the question the job asks now", async () => {

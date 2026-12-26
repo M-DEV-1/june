@@ -41,11 +41,13 @@ export const TELL = "Tell June what is missing";
 /** Whether a step came back with a note and nothing to read or send, so the field is where the owner says what is missing. */
 export const stageLacks = (stage?: Stage): stage is Extract<Stage, { at: "ready" }> => stage?.at === "ready" && !stage.ready.text && !!stage.ready.note;
 
-/** Runs a step again with what the owner says was missing. Input: the item, the label of what the step made, the owner's words, and the surface's way to POST a path with a body, which gives the status and the answer's text, or status 0 when nothing answered. Output: "" when the step runs or already has its text, and otherwise the sentence to say as the words go back to the field. */
+/** Runs a step again with what the owner says was missing. Input: the item, the label of what the step made, the owner's words, and the surface's way to POST a path with a body, which gives the status and the answer's text, or status 0 when nothing answered. Output: "" when the step runs again, and otherwise the sentence to say as the words go back to the field. */
 export async function stepTell(item: string, label: string, told: string, post: (path: string, body: { label: string; told: string }) => Promise<{ status: number; text: string }>): Promise<string> {
   const { status, text } = await post(`/work/${encodeURIComponent(item)}/step`, { label, told }).catch(() => ({ status: 0, text: "" }));
   if (status === 202) pressed.set(item, { label, until: Date.now() + SETTLES_MS, again: true });
-  if (status === 202 || status === 409) return "";
+  if (status === 202) return "";
+  // The step runs or has its text by now, so the words were not added to it.
+  if (status === 409) return "June is already on it, so that was not added.";
   // The daemon says itself why words that look like a secret are not taken.
   return status === 422 && text.trim() ? text.trim() : status === 404 ? "June could not take that." : "June could not do that.";
 }

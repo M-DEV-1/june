@@ -274,7 +274,8 @@ export function WorkScreen() {
   const resting = !front && shown ? shown.page.parts.find((p) => stepStage(p)) : undefined;
   const stage = resting && stepStage(resting);
   // A job's question with no replies to press is answered by the words themselves. What the words are for is settled when they are begun.
-  if (!under) begun.current = { picked, id: front?.id, said: box && boxSaid(box), answers: box?.answers ? front : undefined, lacks: resting && stageLacks(stage) ? { item: resting.item, label: stage.ready.label } : undefined };
+  const bind = () => (begun.current = { picked, id: front?.id, said: box && boxSaid(box), answers: box?.answers ? front : undefined, lacks: resting && stageLacks(stage) ? { item: resting.item, label: stage.ready.label } : undefined });
+  if (!under) bind();
   const [answer] = useAnswer(hands);
   const { answers: asked, lacks } = begun.current;
   // The words are an answer only to the question they were begun under, and only while that one is still in front.
@@ -282,6 +283,8 @@ export function WorkScreen() {
     if (asked && front?.id === asked.id && asked.source === "session") return say(asked, words, (path, body) => postStep({ path, body }).unwrap().then(() => ({ status: 204, text: "" }), (e) => ({ status: errorStatus(e) ?? 0, text: typeof e?.data === "string" ? e.data : "" }))).then((r) => (r.done ? hands.answered(asked, r.says) : dispatch(ui.noticed({ text: r.says, kind: "error" })), r.done || !r.back));
     if (asked && front?.id === asked.id) return answer(asked, words);
     dispatch(ui.noticed({ text: "The question those words were for is no longer in front, so nothing was sent", kind: "error" }));
+    // The words are still in the field, and from here they are for what is in front now, as the field's own label says.
+    bind();
     return false;
   };
   const [postStep] = useStepWorkMutation();

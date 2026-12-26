@@ -321,6 +321,8 @@ function undoSend(): void {
 let typedBeforeVoice = false;
 /** Opens the box with the keyboard in its field. Set by the shell wiring. */
 let resumeTyping: () => void = () => {};
+/** The box as it stood when the words in the field were begun, which says what they are for: a step's missing fact, an answer, or June. */
+let begun: Box | undefined;
 /** Whether the box has the keyboard, by a press or the hotkey. */
 let hasKeys = false;
 /** The need drawn now, and until when clicks are ignored because another has just taken its place. */
@@ -1168,6 +1170,7 @@ export function wireWindow(shell: Shell): void {
     if (!boxed) return;
     // A window that is hidden or shrinks away from the pointer hears of no leaving.
     boxed = held = summoned = over = pressing = leftPressing = false;
+    begun = undefined;
     // A conversation that was read is over; one June still owes an answer to stays.
     if (seen) talking = seen = false;
     refused = sent = "";
@@ -1194,7 +1197,10 @@ export function wireWindow(shell: Shell): void {
   let leftPressing = false;
   window.addEventListener("pointerdown", (e) => void (e.button === 0 && (pressing = true)), true);
   /** Ends the press. Input: where the pointer is, when that is known. A leaving that came during the press counts now unless the pointer is over the box. */
-  const released = (at?: { clientX: number; clientY: number }) => {
+  let seenAt: { clientX: number; clientY: number } | undefined;
+  const released = (e?: Partial<{ clientX: number; clientY: number }>) => {
+    // An ending that carries no position, as of a native drag, goes by where the pointer was last seen, so a box it has come back to does not fold under it.
+    const at = typeof e?.clientX === "number" && typeof e.clientY === "number" ? { clientX: e.clientX, clientY: e.clientY } : seenAt;
     if (!pressing) return;
     pressing = false;
     if (!leftPressing) return;
@@ -1204,13 +1210,15 @@ export function wireWindow(shell: Shell): void {
   };
   // A press can end without its release being told here, so everything that shows it is over ends it, and the box never stays stuck open.
   window.addEventListener("pointerup", (e) => void (e.button === 0 && released(e)), true);
-  window.addEventListener("pointermove", (e) => void (e.buttons === 0 && released(e)), true);
-  window.addEventListener("pointercancel", () => released(), true);
-  window.addEventListener("contextmenu", () => released(), true);
-  window.addEventListener("dragend", () => released(), true);
+  window.addEventListener("pointermove", (e) => void ((seenAt = e), e.buttons === 0 && released(e)), true);
+  window.addEventListener("pointercancel", (e) => released(e), true);
+  window.addEventListener("contextmenu", (e) => released(e), true);
+  window.addEventListener("dragend", (e) => released(e), true);
+  // The pointer coming back over the box during the press takes the leaving back.
+  surfaceEl?.addEventListener("pointerenter", () => void (leftPressing = false));
   window.addEventListener("blur", () => released());
   const left = () => {
-    if (pressing) return void (leftPressing = true);
+    if (pressing) return void ((leftPressing = true), (seenAt = undefined));
     dispatch({ kind: "noticeRelease" });
     // The page and the shell may both tell of the same leaving.
     if (!over) return;
@@ -1238,7 +1246,10 @@ export function wireWindow(shell: Shell): void {
     // The second press of a double click selects no word in what has just come up either.
     if ((e.target as HTMLElement).closest("button, summary") || (e.detail > 1 && draws !== drawsAtPress)) e.preventDefault();
   });
-  boxEl?.addEventListener("input", () => {
+  boxEl?.addEventListener("input", (e) => {
+    // What the words are for is settled at the first key: the box as it stood then.
+    const field = e.target as HTMLInputElement;
+    if (field.matches("input")) begun = field.value ? (begun ?? shownBox ?? boxNow()) : undefined;
     held = true;
     endOfField(boxEl);
     fitDraft(boxEl);
@@ -1411,7 +1422,8 @@ export function wireWindow(shell: Shell): void {
     // The keyboard is in use, so there is no pointer to keep the box under.
     boxEl.style.minHeight = "";
     // Under a job's question with no replies to press the field is the answer, so the words go straight to the job with the question that was shown, and come back when it does not take them.
-    const { talk, answers, question, step } = shownBox ?? boxNow();
+    const { talk, answers, question, step } = begun ?? shownBox ?? boxNow();
+    begun = undefined;
     // Under a step that lacks something the words are what was missing: the step runs again with them, in the same place.
     if (!talk && step && stageLacks(step.stage)) {
       return void stepTell(step.item, step.stage.ready.label, text, posted).then(async (says) => {

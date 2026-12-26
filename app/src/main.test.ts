@@ -235,6 +235,37 @@ describe("the window the hotkey shows", () => {
     expect(calls.filter((c) => c !== "raise")).toEqual(once);
   });
 
+  it("settles at the first key what the words in the box are for", async () => {
+    document.body.innerHTML = `<div id="bar"><canvas></canvas><div class="say"></div></div><div id="box"></div>`;
+    localStorage.clear();
+    const { jobAnswer, ask: daemonAsk, workList } = await import("./daemon");
+    vi.mocked(daemonAsk).mockClear();
+    vi.mocked(jobAnswer).mockClear().mockResolvedValue(true);
+    const { wireWindow } = await import("./main");
+    const { shell } = fakeShell();
+    let emit: (ev: DaemonEvent) => void = () => {};
+    wireWindow({ ...shell, onDaemonEvent: (run) => (emit = run), bar: { monitor: async () => null, clickable: async () => true } });
+    const bar = document.getElementById("bar") as HTMLElement;
+    const ask = { id: "job:a", title: "Fix login", question: "Ship <it>?", dir: "/x/june" };
+    vi.mocked(workList).mockResolvedValue(paged([{ ...ask, state: "needs_you", source: "job", asks: true }]));
+    await vi.waitFor(() => {
+      emit({ id: "work", type: "work", detail: JSON.stringify({ needs_you: 1, ask, ping: false }) } as DaemonEvent);
+      expect(bar.dataset.state).toBe("ask");
+    });
+    bar.click();
+    const box = document.getElementById("box") as HTMLElement;
+    await vi.waitFor(() => expect(box.querySelector("input")?.placeholder).toBe("Your answer"));
+    // The first key is typed under the job's question; then a card takes the box, and the words still answer the job.
+    box.querySelector("input")!.value = "y";
+    box.querySelector("input")!.dispatchEvent(new Event("input", { bubbles: true }));
+    emit({ id: "notice", type: "notice", notice: { title: "The brief is ready", body: "", place: "", id: "", kind: "brief" } } as unknown as DaemonEvent);
+    box.querySelector("input")!.value = "yes";
+    box.querySelector("form")!.dispatchEvent(new Event("submit", { bubbles: true, cancelable: true }));
+    await vi.waitFor(() => expect(vi.mocked(jobAnswer).mock.calls).toEqual([["a", "yes", "Ship <it>?"]]));
+    expect(daemonAsk).not.toHaveBeenCalled();
+    vi.mocked(workList).mockResolvedValue(null);
+  });
+
   it("sends words typed under a question without replies straight to the job, and gives them back when it does not take them", async () => {
     document.body.innerHTML = `<div id="bar"><canvas></canvas><div class="say"></div></div><div id="box"></div>`;
     localStorage.clear();
@@ -965,6 +996,18 @@ describe("the window the hotkey shows", () => {
       expect(isOpen()).toBe(true);
       // The button is let go outside the box, and the box folds as after any leaving.
       window.dispatchEvent(new MouseEvent("pointerup", { clientX: 5000, clientY: 5000 }));
+      await vi.advanceTimersByTimeAsync(2000);
+      expect(isOpen()).toBe(false);
+      // A drag that ends with the pointer back over the box, and no position told, leaves it open.
+      surface.dispatchEvent(new Event("pointerenter"));
+      await vi.advanceTimersByTimeAsync(400);
+      document.getElementById("box")!.dispatchEvent(new MouseEvent("pointerdown", { bubbles: true }));
+      surface.dispatchEvent(new Event("pointerleave"));
+      surface.dispatchEvent(new Event("pointerenter"));
+      window.dispatchEvent(new Event("dragend"));
+      await vi.advanceTimersByTimeAsync(2000);
+      expect(isOpen()).toBe(true);
+      surface.dispatchEvent(new Event("pointerleave"));
       await vi.advanceTimersByTimeAsync(2000);
       expect(isOpen()).toBe(false);
       // A press that ends without its release being told here does not leave the box stuck open, and another button never holds it.
