@@ -49,12 +49,16 @@ const DefaultDays = 7
 const (
 	runningFor = 10 * time.Minute
 	// askedFor is how long a question in the owner's own session counts as needing them.
-	askedFor      = 8 * time.Hour
-	activeFor     = 2 * 24 * time.Hour
-	prRecheck     = 10 * time.Minute
-	prTimeout     = 20 * time.Second
-	watchEvery    = 30 * time.Second
+	askedFor  = 8 * time.Hour
+	activeFor = 2 * 24 * time.Hour
+	prRecheck = 10 * time.Minute
+	prTimeout = 20 * time.Second
+	// watchEvery is how often the session files are looked at. The list is announced when one has changed, and every announceEvery looks for what changes with time.
+	watchEvery    = 10 * time.Second
+	announceEvery = 3
 	saveEvery     = 200
+	// savedFor is how long the cache file is left alone after a write. What was read since is read again after a restart.
+	savedFor      = time.Minute
 	cacheFileName = "work-sessions.json"
 	chatsAsked    = 3
 	// chatSource marks a question about a chat that may be private, which is never shown to the brain.
@@ -172,6 +176,8 @@ type Service struct {
 
 	mu    sync.Mutex
 	cache cache
+	// savedAt is when the cache was last written.
+	savedAt time.Time
 
 	// seen holds the facts behind the last page the owner was given, and failed those that gave none when tried. drafting is set while the brain writes. All are written under mu, and tried only by the holder of writing.
 	seen, failed map[string]fact
@@ -244,13 +250,12 @@ func (s *Service) Run(ctx context.Context) {
 	}
 	tick := time.NewTicker(watchEvery)
 	defer tick.Stop()
-	for {
+	for looks := 1; ; looks++ {
 		select {
 		case <-ctx.Done():
 			return
 		case <-tick.C:
-			if s.Listening != nil && s.Listening() {
-				s.Scan(ctx)
+			if s.Listening != nil && s.Listening() && (s.Scan(ctx) || looks%announceEvery == 0) {
 				s.publish(ctx)
 			}
 		}
@@ -329,8 +334,9 @@ func (s *Service) Scan(ctx context.Context) bool {
 			changed++
 		}
 	}
+	due := time.Since(s.savedAt) > savedFor
 	s.mu.Unlock()
-	if changed > 0 {
+	if changed > 0 && due {
 		s.save()
 	}
 	return changed > 0
@@ -339,6 +345,7 @@ func (s *Service) Scan(ctx context.Context) bool {
 func (s *Service) save() {
 	s.mu.Lock()
 	defer s.mu.Unlock()
+	s.savedAt = time.Now()
 	b, err := json.Marshal(s.cache)
 	if err != nil {
 		return
