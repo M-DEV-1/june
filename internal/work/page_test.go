@@ -110,7 +110,7 @@ func TestPageOlderThanItsItems(t *testing.T) {
 		{items[1:2], 4 * time.Hour, "|now Send the quote by Tuesday noon Was due 12:00"},
 		{items[1:2], 200 * time.Hour, "|next Send the quote by Tuesday noon Was due 15 December 12:00"},
 		{[]Item{changed}, 0, "|now Spaces? Stopped until you answer"},
-		{nil, 0, "Nothing needs you"},
+		{nil, 0, ""},
 	} {
 		page := arrange(words, factsOf(items), c.items, now.Add(c.after))
 		got := page.Lead
@@ -202,7 +202,7 @@ func TestPageIsWrittenOncePerChange(t *testing.T) {
 			}
 			synctest.Wait()
 		}
-		look("Nothing needs you")
+		look("")
 		look("a")
 		for i := range 5 {
 			if _, err := s.store.AddUserTask(t.Context(), fmt.Sprint("Water plant ", i), 0); err != nil {
@@ -285,7 +285,7 @@ func TestThePageOutlivesARestart(t *testing.T) {
 			}
 		}
 		s := begin()
-		look(s, 0, "Nothing needs you")
+		look(s, 0, "")
 		paused.Store(false)
 		look(s, 1, "Send it")
 		s.mu.Lock()
@@ -354,6 +354,50 @@ func TestAReadyDraftGivesItsWholeReply(t *testing.T) {
 	list, err := s.build(t.Context(), DefaultDays)
 	if err != nil || len(list.Items) != 1 || list.Items[0].Draft != reply || list.Items[0].Question != "a review Look first." {
 		t.Errorf("list %+v, error %v", list, err)
+	}
+}
+
+// What needs the owner is exactly what June has a line for and can settle herself, "Not now" takes it off for a service started later too, and an old question goes by itself.
+func TestNeedsIsOneList(t *testing.T) {
+	store := dbtest.Open(t)
+	dir := t.TempDir()
+	for i, chat := range []string{"Tomas Berg", "Ines Roca"} {
+		if err := store.AddDraft(t.Context(), db.Draft{Chat: chat, Want: chat + " wants the report", State: db.DraftQueued}); err != nil {
+			t.Fatal(err)
+		}
+		if err := store.MoveDraft(t.Context(), db.Draft{ID: int64(i + 1), Reply: "Here it is", State: db.DraftReady}, db.DraftQueued); err != nil {
+			t.Fatal(err)
+		}
+	}
+	needs := func() []string {
+		t.Helper()
+		s := New(store, t.TempDir(), dir)
+		l, err := s.build(t.Context(), DefaultDays)
+		if err != nil {
+			t.Fatal(err)
+		}
+		// June has written about the first reply and four sessions, and not yet about the second reply or the job, whose own question stands.
+		asked := func(id, resume string, ago time.Duration) Item {
+			return Item{ID: id, State: NeedsYou, Title: id, Question: "Go on?", Resume: resume, LastAt: time.Now().Add(-ago)}
+		}
+		items := append(l.Items, asked("session:a", "claude --resume a", 0), asked("session:old", "claude --resume old", askedFor), asked("session:shut", "", 0), asked("session:vague", "claude --resume vague", 0), Item{ID: "job:j", State: NeedsYou, Asks: true, Question: "Tabs?", LastAt: time.Now()})
+		words := &Page{Parts: []Part{{Item: "session:a", Text: "The rename waits"}, {Item: "draft:1", Text: "Tomas gets the report"}, {Item: "session:old", Text: "Old"}, {Item: "session:shut", Text: "Cannot be opened"}, {Item: "session:vague", Text: "Something waits", Unclear: true}}}
+		got := arrange(words, factsOf(items), items, time.Now()).Needs
+		slices.Sort(got)
+		return slices.DeleteFunc(got, func(id string) bool { return id == "job:j" || id == "session:a" })
+	}
+	if got := needs(); !slices.Equal(got, []string{"draft:1"}) {
+		t.Fatalf("besides the job and the fresh session, needs %v, want only the reply June wrote about", got)
+	}
+	if err := New(store, t.TempDir(), dir).Mark(t.Context(), "draft:1", MarkHidden); err != nil {
+		t.Fatal(err)
+	}
+	if got := needs(); len(got) != 0 {
+		t.Errorf("after Not now a new service still names %v", got)
+	}
+	old := time.Now().Add(-activeFor)
+	if reply, job := settle(Item{State: NeedsYou, Draft: "x", LastAt: old}, time.Now()), settle(Item{State: NeedsYou, Asks: true, LastAt: old}, time.Now()); reply.needs(time.Now()) || !job.needs(time.Now()) {
+		t.Errorf("after %v a reply needs the owner: %v, and a job of June's: %v", activeFor, reply.needs(time.Now()), job.needs(time.Now()))
 	}
 }
 

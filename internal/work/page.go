@@ -23,11 +23,12 @@ const (
 	dueSoon, dueNear, dueWithin                           = 3 * time.Hour, 24 * time.Hour, 60 * 24 * time.Hour
 )
 
-// Page is what June says about the list, with one part for every item that is not done, in the order they matter.
+// Page is what June says about the list, with one part for every item that is not done, in the order they matter. Needs names, in that order, the items the owner can settle from June's own line about them, and every count and list of what needs the owner is this one.
 type Page struct {
 	At    time.Time `json:"at"`
 	Lead  string    `json:"lead"`
 	Parts []Part    `json:"parts"`
+	Needs []string  `json:"needs"`
 	Bar   string    `json:"bar"`
 
 	// dues holds when each item is due, as far as June has read it.
@@ -387,7 +388,7 @@ How you talk:
 
 Answer with this JSON and nothing else:
 {"lead": "", "parts": [{"item": 0, "tier": "now", "text": "", "replies": [], "offer": null, "unclear": false}], "due": [{"item": 0, "when": "", "said": ""}], "bar": ""}
-- lead: one sentence of at most 18 words about the one thing that matters most. Only when nothing needs them may a second one follow.
+- lead: one sentence of at most 18 words about the one thing that matters most.
 - parts: 0 to 6, most important first, each about one item, named by its "n". An item has one part only.
 - text: one sentence of at most 20 words that says what they have to decide or do. The first adds what the lead leaves out, such as the choice they have.
 - replies: only for an item with takes_reply. Up to 3 real answers to its question, each different, a few words, as they would type them. Each is sent as the answer when pressed, so none is a question. Otherwise leave it out.

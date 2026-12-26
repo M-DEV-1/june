@@ -56,7 +56,12 @@ let inks: { theme?: string; col: Partial<Record<Ink, string>> } = { col: {} };
 
 export function dots(cv: HTMLCanvasElement, id: PixelId, t: number, jobs = "", mic = 0, speaker = 0): void {
   const [, m, f] = D[id] as [number, number, Px];
-  const n = columns(id, jobs), p = 5, k = devicePixelRatio || 1, w = n * p, h = m * p;
+  paint(cv, columns(id, jobs), m, (c, r) => f(c, r, t, jobs, mic, speaker));
+}
+
+/** Draws a field of n by m dots, p pixels apart, each as bright and in the colour that lit gives for its column and row. */
+export function paint(cv: HTMLCanvasElement, n: number, m: number, lit: (c: number, r: number) => [number, Ink], p = 5): void {
+  const k = devicePixelRatio || 1, w = n * p, h = m * p;
   if (cv.width !== w * k || cv.height !== h * k) {
     cv.width = w * k;
     cv.height = h * k;
@@ -72,11 +77,11 @@ export function dots(cv: HTMLCanvasElement, id: PixelId, t: number, jobs = "", m
   const { col } = inks;
   for (let c = 0; c < n; c++)
     for (let r = 0; r < m; r++) {
-      const [a, q] = f(c, r, t, jobs, mic, speaker);
+      const [a, q] = lit(c, r);
       if (a <= 0) continue;
       g.fillStyle = `rgba(${(col[q] ||= getComputedStyle(document.documentElement).getPropertyValue(`--px-${q}`))},${a})`;
       g.beginPath();
-      g.arc(c * p + 2.5, r * p + 2.5, 1.7, 0, 7);
+      g.arc((c + 0.5) * p, (r + 0.5) * p, p * 0.34, 0, 7);
       g.fill();
     }
 }

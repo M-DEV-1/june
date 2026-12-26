@@ -3,9 +3,11 @@ package work
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"os"
 	"path/filepath"
+	"runtime"
 	"slices"
 	"strings"
 	"testing"
@@ -178,7 +180,6 @@ func TestMarkOverridesAndClears(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		l.Headline.Ask = nil
 		if l.Headline != c.want {
 			t.Fatalf("mark %q: %+v, want %+v", c.mark, l.Headline, c.want)
 		}
@@ -261,7 +262,7 @@ func TestJobsKeepTheirPlace(t *testing.T) {
 			t.Errorf("a %s job is listed as %+v", it.Title, it)
 		}
 	}
-	if l.Headline.Ask == nil || l.Headline.Ask.Title != "stuck" {
+	if l.front(arrange(nil, nil, l.Items, time.Now())); l.Headline.Ask == nil || l.Headline.Ask.Title != "stuck" {
 		t.Errorf("the headline asks %+v", l.Headline.Ask)
 	}
 }
@@ -302,5 +303,52 @@ func TestSettle(t *testing.T) {
 				t.Errorf("%+v after %v is %s, want %s", c.it, age, got, want)
 			}
 		}
+	}
+}
+
+// Opening a session hands the terminal the tool, its resume word and the session id as separate arguments, in the session's folder, puts the question off, and starts nothing when the tool already runs there or the id is not a session's.
+func TestOpenStartsTheSessionOnce(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("the stand-in terminal is a shell script")
+	}
+	bin, folder, projects := t.TempDir(), t.TempDir(), t.TempDir()
+	const uuid = "0a1b2c3d-0000-4000-8000-00000000000a"
+	said := filepath.Join(bin, "said")
+	for name, body := range map[string]string{"term": "#!/bin/sh\npwd > " + said + ".tmp\nprintf '%s\\n' \"$@\" >> " + said + ".tmp\nmv " + said + ".tmp " + said + "\n", "claude": "#!/bin/sh\n"} {
+		if err := os.WriteFile(filepath.Join(bin, name), []byte(body), 0o700); err != nil {
+			t.Fatal(err)
+		}
+	}
+	t.Setenv("PATH", bin+string(os.PathListSeparator)+os.Getenv("PATH"))
+	open := false
+	oldTerminal, oldInUse := terminal, inUse
+	terminal = func(context.Context) ([]string, error) { return []string{filepath.Join(bin, "term"), "-e"}, nil }
+	inUse = func(string, string) bool { return open }
+	t.Cleanup(func() { terminal, inUse = oldTerminal, oldInUse })
+	s := New(dbtest.Open(t), projects, t.TempDir())
+	s.cache.Files = map[string]session{filepath.Join(projects, "p", uuid+".jsonl"): {Human: true, Question: "Go on; rm -rf?", Dir: folder, Last: time.Now()}}
+	if err := s.Open(t.Context(), "session:"+uuid+"; touch x"); !errors.Is(err, ErrNoSession) {
+		t.Fatalf("an id that is no session's: %v", err)
+	}
+	open = true
+	if err := s.Open(t.Context(), "session:"+uuid); !errors.Is(err, ErrOpen) {
+		t.Fatalf("a session whose tool runs in its folder: %v", err)
+	}
+	open = false
+	if err := s.Open(t.Context(), "session:"+uuid); err != nil {
+		t.Fatal(err)
+	}
+	var got []byte
+	for range 200 {
+		if got, _ = os.ReadFile(said); got != nil {
+			break
+		}
+		time.Sleep(10 * time.Millisecond)
+	}
+	if want := strings.Join([]string{folder, "-e", filepath.Join(bin, "claude"), "--resume", uuid, ""}, "\n"); string(got) != want {
+		t.Errorf("the terminal got %q, want %q", got, want)
+	}
+	if l, err := s.List(t.Context(), DefaultDays); err != nil || len(l.Items) != 1 || l.Items[0].State != SetAside {
+		t.Errorf("after opening: %+v, error %v", l.Items, err)
 	}
 }

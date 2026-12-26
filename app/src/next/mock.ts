@@ -320,8 +320,9 @@ export function daemonFetch(canned: Canned = {}, calls: Call[] = [], emit?: (ev:
     const now = of("now").slice(0, 3);
     const next = [...of("now").slice(3), ...of("next")].map((p) => ({ ...p, tier: "next" as const }));
     const parts = [...now, ...next.slice(0, 3), ...of("mine"), ...next.slice(3).map((p) => ({ ...p, tier: "later" as const })), ...of("later")];
-    const lead = canned.page && touched.size === 0 ? canned.page.lead : now.length + next.length === 0 ? "Nothing needs you" : "";
-    return { at: canned.page?.at ?? new Date().toISOString(), lead, parts };
+    const lead = canned.page && touched.size === 0 ? canned.page.lead : "";
+    const settles = (id: string) => items.some((i) => i.id === id && i.state === "needs_you" && (i.asks || i.draft || i.resume));
+    return { at: canned.page?.at ?? new Date().toISOString(), lead, parts, needs: canned.page?.needs?.filter((id) => !touched.has(id) && settles(id)) ?? parts.filter((p) => settles(p.item)).map((p) => p.item) };
   };
   /** Moves a job's row on, as the daemon does when a job changes. */
   const moveJob = (id: string, state: WorkItem["state"], running: boolean) => {
@@ -342,7 +343,7 @@ export function daemonFetch(canned: Canned = {}, calls: Call[] = [], emit?: (ev:
     const jobID = /^\/act\/([^/]+)$/.exec(path);
     const jobPause = /^\/act\/([^/]+)\/pause$/.exec(path);
     const jobResume = /^\/act\/([^/]+)\/resume$/.exec(path);
-    const mark = /^\/work\/([^/]+)\/mark$/.exec(path);
+    const mark = /^\/work\/([^/]+)\/(?:mark|open)$/.exec(path);
     const control = /^\/jobs\/([^/]+)\/(answer|stop)$/.exec(path);
     if (method === "GET" && path === "/work") {
       const items = work.map((i) => (marks.get(i.id) === "hidden" ? { ...i, state: "set_aside" } : marks.get(i.id) === "done" ? { ...i, state: "done", running: false, asks: false, question: undefined } : i));
@@ -350,7 +351,7 @@ export function daemonFetch(canned: Canned = {}, calls: Call[] = [], emit?: (ev:
     }
     if (method === "POST" && mark) {
       touched.add(decodeURIComponent(mark[1]));
-      marks.set(decodeURIComponent(mark[1]), (body as { mark: string }).mark);
+      marks.set(decodeURIComponent(mark[1]), (body as { mark: string } | undefined)?.mark ?? "hidden");
       return { status: 204, body: null };
     }
     if (method === "POST" && path === "/code") {

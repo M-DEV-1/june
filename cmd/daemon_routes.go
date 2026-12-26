@@ -218,6 +218,7 @@ func registerDaemonRoutes(mux *http.ServeMux, d routeDependencies) {
 	mux.HandleFunc("GET /work", auth(ipc.Work(d.work)))
 	mux.HandleFunc("POST /tabs", tabsRoute(func(site string) bool { return daemon.IsPaused() || tracker.Blocklisted(site) }, func(n tabs.News) { d.inbox.Add(d.ctx, n) }))
 	mux.HandleFunc("POST /work/{id}/mark", auth(ipc.WorkMark(d.work)))
+	mux.HandleFunc("POST /work/{id}/open", auth(ipc.WorkOpen(d.work)))
 	drafts := auth(ipc.Drafts(d.inbox))
 	mux.HandleFunc("GET /drafts/{id}", drafts)
 	mux.HandleFunc("POST /drafts/{id}/{action}", drafts)

@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 import { boxModel, boxText } from "./box";
 
-const need = { id: "job:k4", title: "Tidy the invoice export", question: "Shall I drop the old column?", dir: "/w/ledger", asks: true };
+const need = { id: "job:k4", title: "Tidy the invoice export", line: "The invoice export in ledger can drop its old column.", question: "Shall I drop the old column?", dir: "/w/ledger", asks: true };
 const page = { lead: "The invoice export waits on one choice.", bar: "", parts: [{ item: "job:k4", tier: "now", text: "", replies: ["Drop it", "Keep it"], offer: null }] };
 
 describe("what the box says, as sent with the owner's words", () => {

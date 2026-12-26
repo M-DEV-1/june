@@ -30,25 +30,25 @@ export interface WorkRow {
   draft?: string;
 }
 
-/** Something that needs the owner. `asks` means an answer can be sent from here. */
+/** Something that needs the owner. `line` is what June says about it, and `asks` means a typed answer can be sent from here. */
 export type Need = Ask & {
+  line: string;
   asks: boolean;
-  /** "draft" is a reply to send and "chat" is whether June may look after a chat. */
+  /** "draft" is a reply to send. */
   source?: string;
   draft?: string;
 };
 
-/** What needs the owner and has not been closed: questions June can be answered on first. `asked` is the newest one, which an event can name before the list has it. */
-export function needs(rows: WorkRow[], asked?: Ask): Need[] {
-  const waiting = rows.filter((r) => r.state === "needs_you").map((r) => ({ id: r.id, title: r.title ?? "", question: r.question || r.title || "", dir: r.dir ?? "", draft: r.draft, source: r.source, asks: r.asks ?? false }));
-  const first = asked && !waiting.some((w) => w.id === asked.id) ? [{ ...asked, asks: true }] : [];
-  return [...first, ...waiting].filter((n) => !isClosed(n)).sort((a, b) => Number(b.asks) - Number(a.asks));
+/** What needs the owner, in the daemon's order: every item the page names in `needs`, with June's line about it. */
+export function needs(rows: WorkRow[], page?: { needs?: string[] | null; parts: { item: string; text: string }[] | null } | null): Need[] {
+  return (page?.needs ?? []).flatMap((id) => {
+    const r = rows.find((row) => row.id === id);
+    const line = page?.parts?.find((p) => p.item === id)?.text;
+    return r && line ? [{ id, line, title: r.title ?? "", question: r.question ?? "", dir: r.dir ?? "", draft: r.draft, source: r.source, asks: r.asks ?? false }] : [];
+  });
 }
 
 const JOB_PREFIX = "job:";
-const CLOSED_KEY = "june-bar-closed";
-/** How many closed questions are remembered. */
-const CLOSED_KEPT = 50;
 
 const under = (j: Job) => j.state === "queued" || j.state === "running";
 
@@ -78,24 +78,3 @@ export function jobsOn(rows: WorkRow[]): Job[] {
 
 /** The id the job routes know the asking job by. */
 export const jobOf = (ask: Ask) => ask.id.replace(JOB_PREFIX, "");
-
-const keyOf = (ask: Ask) => `${ask.id} ${ask.question}`;
-
-function closedKeys(): string[] {
-  try {
-    return JSON.parse(localStorage.getItem(CLOSED_KEY) ?? "[]") as string[];
-  } catch {
-    return [];
-  }
-}
-
-export const isClosed = (ask: Ask) => closedKeys().includes(keyOf(ask));
-
-/** Remembers that the owner has closed or answered this question, across restarts. */
-export function close(ask: Ask): void {
-  try {
-    localStorage.setItem(CLOSED_KEY, JSON.stringify([...closedKeys(), keyOf(ask)].slice(-CLOSED_KEPT)));
-  } catch {
-    /* storage blocked */
-  }
-}

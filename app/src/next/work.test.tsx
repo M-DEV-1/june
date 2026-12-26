@@ -5,7 +5,7 @@ import { afterEach, expect, test, vi } from "vitest";
 
 import { OPEN_AT_KEY } from "../app/state";
 import { closeNotice } from "../shared/notice";
-import type { PagePart, WorkItem } from "./api";
+import type { PagePart, WorkItem, WorkPage } from "./api";
 import { ui } from "./store";
 import { renderApp } from "./testing";
 
@@ -16,41 +16,42 @@ afterEach(() => {
 
 const at = new Date(Date.now() - 60_000).toISOString();
 const item = (id: string, over: Partial<WorkItem> = {}): WorkItem => ({ id, state: "in_progress", source: "session", title: id, last_at: new Date(Date.now() - 3600_000).toISOString(), ...over });
-const ask = item("job:j1", { state: "needs_you", source: "job", title: "Export", question: "Tabs?", asks: true });
-const live = item("session:run", { running: true });
+const ask = item("job:j1", { state: "needs_you", source: "job", title: "Export", question: "Tabs?", asks: true, dir: "/code/harbour" });
 const part = (i: WorkItem, over: Partial<PagePart> = {}): PagePart => ({ text: `About ${i.title}`, item: i.id, tier: "now", why: ["blocks", "Stopped until you answer"], ...over });
 
-test("every open item is one block, the first is the card, and the arrow keys walk the pile", async () => {
-  const quote = item("owed:1", { state: "not_started", source: "meeting" });
-  const old = item("task:2", { state: "not_started", source: "task" });
-  const due = new Date(Date.now() + 90.5 * 60_000).toISOString();
-  renderApp({ work: [ask, quote, live, old, item("session:d", { state: "done" })], page: { at, lead: "Hello", parts: [part(ask), part(quote, { tier: "next", why: ["time", "Due 12:00"], when: due }), part(live, { tier: "mine", why: ["june", "A session is on it"] }), part(old, { tier: "later", why: ["later", "Yours to start"] })] } }, { place: "work" });
+/** A page whose parts for now are what needs the owner, as the daemon names them. */
+const page = (lead: string, ...parts: PagePart[]): WorkPage => ({ at, lead, parts, needs: parts.filter((p) => p.tier === "now").map((p) => p.item) });
+
+test("the count is how many can be gone through, one at a time, and it goes down with each one dealt with or put off", async () => {
+  const other = item("job:j2", { state: "needs_you", source: "job", title: "Parser", question: "Merge?", asks: true });
+  const quiet = item("session:o", { state: "needs_you", question: "Go on?" });
+  const { calls } = renderApp({ work: [ask, other, quiet], page: page("Two wait", part(ask, { replies: ["Use tabs"] }), part(other), part(quiet, { tier: "next" })) }, { place: "work" });
   expect(await screen.findByRole("heading", { name: "About Export" })).toBeTruthy();
-  const blocks = within(screen.getByRole("group", { name: "Everything on your list" })).getAllByRole("button");
-  expect(blocks.length).toBe(4);
-  expect(screen.getByText("One needs you")).toBeTruthy();
-  expect(screen.getByText(/Due 12:00.*in 1h/)).toBeTruthy();
-  screen.getByRole("button", { name: /^About Export/ }).focus();
-  await userEvent.keyboard("{ArrowDown}{Enter}");
-  expect(await screen.findByRole("heading", { name: "About owed:1" })).toBeTruthy();
+  expect(screen.getByRole("img", { name: "Two need you" })).toBeTruthy();
+  expect(screen.getByText("About Export").closest("article")?.textContent).toContain("harbour");
+  expect(screen.queryByText("About session:o")).toBeNull();
+  await userEvent.click(screen.getByRole("button", { name: "Use tabs" }));
+  expect(await screen.findByRole("heading", { name: "About Parser" })).toBeTruthy();
+  expect(screen.getByRole("img", { name: "One needs you" })).toBeTruthy();
+  expect(screen.getByText("Sent: Use tabs")).toBeTruthy();
+  await userEvent.click(screen.getByRole("button", { name: "Not now" }));
+  expect(await screen.findByRole("img", { name: "Nothing needs you" })).toBeTruthy();
+  expect(screen.queryByRole("article")).toBeNull();
+  expect(calls).toContainEqual({ method: "POST", path: "/work/job%3Aj2/mark", body: { mark: "hidden" } });
+  await userEvent.click(screen.getByRole("button", { name: "Everything" }));
+  expect(screen.getByText("Go on?")).toBeTruthy();
 });
 
-test("after an answer the next card comes forward, and only a mark can be undone", async () => {
-  const other = item("session:o", { state: "needs_you", question: "Merge?" });
-  renderApp({ work: [ask, other], page: { at, lead: "Two wait", parts: [part(ask, { replies: ["Use tabs"] }), part(other, { tier: "next", why: ["waits", "Waits for your answer"] })] } }, { place: "work" });
-  await userEvent.click(await screen.findByRole("button", { name: "Use tabs" }));
-  const card = await screen.findByRole("heading", { name: "About session:o" });
-  await waitFor(() => expect(document.activeElement).toBe(card));
-  expect(screen.getByText("Sent: Use tabs")).toBeTruthy();
-  expect(screen.queryByRole("button", { name: "Undo" })).toBeNull();
-  await userEvent.click(screen.getByText("More"));
-  await userEvent.click(screen.getByRole("button", { name: "Set aside: session:o" }));
-  expect(await screen.findByRole("heading", { name: "Nothing needs you" })).toBeTruthy();
-  expect(screen.getByRole("button", { name: "Undo" })).toBeTruthy();
+test("a session's question is opened in the terminal with one press, and is then off the list", async () => {
+  const asked = item("session:s1", { state: "needs_you", title: "Parser", question: "Merge?", resume: "claude --resume s1" });
+  const { calls } = renderApp({ work: [asked], page: page("", part(asked)) }, { place: "work" });
+  await userEvent.click(await screen.findByRole("button", { name: "Open it" }));
+  await waitFor(() => expect(calls.some((c) => c.method === "POST" && c.path === "/work/session%3As1/open")).toBe(true));
+  expect(await screen.findByRole("img", { name: "Nothing needs you" })).toBeTruthy();
 });
 
 test("a suggested answer and a typed one both go to the job", async () => {
-  const { calls } = renderApp({ work: [ask], page: { at, lead: "One is stuck", parts: [part(ask, { replies: ["Use tabs"] })] } }, { place: "work" });
+  const { calls } = renderApp({ work: [ask], page: page("One is stuck", part(ask, { replies: ["Use tabs"] })) }, { place: "work" });
   await userEvent.click(await screen.findByRole("button", { name: "Use tabs" }));
   await waitFor(() => expect(calls).toContainEqual({ method: "POST", path: "/jobs/j1/answer", body: { text: "Use tabs", question: "Tabs?" } }));
   cleanup();
@@ -66,7 +67,7 @@ test("a refused answer stays in its field, beside the question the job asks now"
     const url = typeof input === "string" ? input : input.url;
     if (url.endsWith("/answer")) return new Response("it asks something else", { status: 409 });
     if (!url.includes("/work?")) return daemon(input, init);
-    return Response.json({ items: [{ ...ask, question: "Spaces?" }], page: { at, lead: "", parts: [part(ask, { text: "Spaces?" })] } });
+    return Response.json({ items: [{ ...ask, question: "Spaces?" }], page: page("", part(ask, { text: "It asks about spaces" })) });
   });
   await userEvent.type(await screen.findByRole("textbox", { name: "Answer for Export" }), "no{Enter}");
   expect(await screen.findByText("Spaces?")).toBeTruthy();
@@ -74,33 +75,23 @@ test("a refused answer stays in its field, beside the question the job asks now"
   expect(await screen.findByText(/nothing was sent/)).toBeTruthy();
 });
 
-test("an offer starts its job", async () => {
-  const { calls } = renderApp({ work: [live], page: { at, lead: "Quiet", parts: [part(live, { offer: { label: "Draft it", goal: "Draft the note", dir: "/a" } })] } }, { place: "work" });
-  await userEvent.click(await screen.findByRole("button", { name: "Draft it" }));
-  await waitFor(() => expect(calls).toContainEqual({ method: "POST", path: "/code", body: { goal: "Draft the note", dir: "/a" } }));
-});
-
-test("setting a question aside can be undone", async () => {
+test("putting a question off can be undone", async () => {
   const { calls } = renderApp({ work: [ask] }, { place: "work" });
-  await userEvent.click(await screen.findByText("More"));
-  await userEvent.click(screen.getByRole("button", { name: "Set aside: Export" }));
+  await userEvent.click(await screen.findByRole("button", { name: "Not now" }));
   await userEvent.click(await screen.findByRole("button", { name: "Undo" }));
   await waitFor(() => expect(calls.filter((c) => c.path === "/work/job%3Aj1/mark").map((c) => c.body)).toEqual([{ mark: "hidden" }, { mark: "" }]));
   expect(await screen.findByRole("textbox", { name: "Answer for Export" })).toBeTruthy();
 });
 
-test("a changed reply is stored before it is sent, and a chat is answered yes or no", async () => {
+test("a changed reply is stored before it is sent", async () => {
   const reply = item("draft:7", { state: "needs_you", source: "draft", title: "Ines: review", question: "Before Friday", draft: "Looks good" });
-  const chat = item("chat:8", { state: "needs_you", source: "chat", title: "Climbing club", question: "Look after it?" });
-  const { calls } = renderApp({ work: [reply, chat] }, { place: "work" });
+  const { calls } = renderApp({ work: [reply] }, { place: "work" });
   await userEvent.type(await screen.findByRole("textbox", { name: "Reply for Ines: review" }), "!");
   await userEvent.click(within(screen.getByRole("article")).getByRole("button", { name: "Send" }));
-  await userEvent.click(await screen.findByRole("button", { name: "Yes" }));
-  await screen.findByText("Yes: Climbing club");
+  await screen.findByText("Sent: Looks good!");
   expect(calls.filter((c) => c.path.startsWith("/drafts/"))).toEqual([
     { method: "POST", path: "/drafts/7/reply", body: { reply: "Looks good!" } },
     { method: "POST", path: "/drafts/7/send", body: { reply: "Looks good!" } },
-    { method: "POST", path: "/drafts/8/yes", body: { reply: "" } },
   ]);
 });
 
@@ -114,11 +105,11 @@ test("putting off a prepared reply only sets it aside, and can be undone", async
 });
 
 test("an item opened from the bar is the card, whether the window was open or not", async () => {
-  const other = item("session:o", { state: "needs_you", title: "Parser", question: "Merge?" });
-  const page = { at, lead: "Two wait", parts: [part(ask), part(other, { tier: "next", why: ["waits", "Waits for your answer"] })] };
+  const other = item("job:o", { state: "needs_you", source: "job", title: "Parser", question: "Merge?", asks: true });
+  const two = page("Two wait", part(ask), part(other));
   const target = (id: string) => localStorage.setItem(OPEN_AT_KEY, JSON.stringify({ place: "work", id }));
   target(other.id);
-  renderApp({ work: [ask, other], page }, { place: "chats" });
+  renderApp({ work: [ask, other], page: two }, { place: "chats" });
   expect(await screen.findByRole("heading", { name: "About Parser" })).toBeTruthy();
   target(ask.id);
   window.dispatchEvent(new StorageEvent("storage", { key: OPEN_AT_KEY, newValue: "x" }));

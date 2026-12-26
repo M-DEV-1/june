@@ -41,6 +41,11 @@ func (it Item) acts() bool {
 	return it.State == NeedsYou || it.dated()
 }
 
+// needs reports whether the item waits for the owner and can be settled where June shows it: a job of hers that an answer restarts, a reply she has ready to send, or a session she can open that asked within askedFor.
+func (it Item) needs(now time.Time) bool {
+	return it.State == NeedsYou && (it.Asks || it.Draft != "" || it.Resume != "" && now.Sub(it.LastAt) < askedFor)
+}
+
 // place says where one item belongs from what is known about it, without a model, and gives it its own words.
 func place(it Item, now time.Time) Part {
 	title, question := plain(it.Title, textRunes), plain(strings.TrimPrefix(it.Question, jobFailed), askTailRunes)
@@ -101,7 +106,7 @@ func place(it Item, now time.Time) Part {
 // arrange makes the page the owner reads: June's words where an item is still as it was when she wrote them, and what is known about the item everywhere else.
 // Input: the last page she wrote or nil, the facts behind it, and the items now. Output: every item that is not done, once, with at most nowMost of them now and nextMost next.
 func arrange(words *Page, written map[string]fact, items []Item, now time.Time) *Page {
-	page := &Page{At: now, Parts: []Part{}}
+	page := &Page{At: now, Parts: []Part{}, Needs: []string{}}
 	if words != nil {
 		page.At, page.Bar = words.At, words.Bar
 	} else {
@@ -114,6 +119,7 @@ func arrange(words *Page, written map[string]fact, items []Item, now time.Time) 
 		off   time.Duration
 		since time.Time
 		known bool
+		needs bool
 	}
 	var rows []row
 	holds, unsaid := 0, len(words.Parts)
@@ -126,11 +132,13 @@ func arrange(words *Page, written map[string]fact, items []Item, now time.Time) 
 			r.off = it.due.At.Sub(now).Abs()
 		}
 		r.fact = r.Tier
+		// A question from one of June's own jobs was written for the owner, so it stands until she has a line for it.
+		r.needs = it.Asks && it.needs(now)
 		if n := slices.IndexFunc(words.Parts, func(w Part) bool { return r.known && w.Item == it.ID }); n >= 0 {
 			w := words.Parts[n]
 			holds++
 			if r.order, r.Replies, r.Offer = n, w.Replies, w.Offer; w.Text != "" {
-				r.Text, r.More = w.Text, plain(strings.TrimPrefix(it.Question, jobFailed), askTailRunes)
+				r.Text, r.More, r.needs = w.Text, plain(strings.TrimPrefix(it.Question, jobFailed), askTailRunes), it.needs(now) && !w.Unclear
 			}
 			// June can move up what the owner can act on, behind what the facts put there, and can move nothing down.
 			if it.acts() && (w.Tier == Now || w.Tier == Next && r.Tier == Later) {
@@ -165,20 +173,20 @@ func arrange(words *Page, written map[string]fact, items []Item, now time.Time) 
 	room(Now, nowMost, Next)
 	room(Next, nextMost, Later)
 	// Her lead is about what is in front, so it goes when that is something else or something new has come up.
-	says, quiet := holds == len(words.Parts), true
+	says := holds == len(words.Parts)
 	for i, r := range rows {
 		if r.Tier == Now || r.Tier == Next {
-			says, quiet = says && r.known && (i > 0 || r.order < unsaid), false
+			says = says && r.known && (i > 0 || r.order < unsaid)
 		}
 	}
 	for _, r := range rows {
 		page.Parts = append(page.Parts, r.Part)
+		if r.needs {
+			page.Needs = append(page.Needs, r.Item)
+		}
 	}
 	if says {
 		page.Lead = words.Lead
-	}
-	if page.Lead == "" && quiet {
-		page.Lead = "Nothing needs you"
 	}
 	return page
 }

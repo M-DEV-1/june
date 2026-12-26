@@ -31,7 +31,7 @@ export function boxHtml({ lead, question, offer, quiet, answers, recording, talk
   if (voice) return voiceHtml(voice);
   const button = (data: string, label: string) => `<button type="button" ${data}>${esc(label)}</button>`;
   const replies = question?.replies.map((r) => button(`class="na ${r.look}" data-act="${esc(r.key)}"`, r.label)).join("") ?? "";
-  const need = question ? `<div class="need" data-need="${esc(question.need?.id ?? question.text)}"><p dir="auto">${esc(question.text)}</p><small dir="auto">${esc(question.where)}</small>${question.draft ? `<textarea dir="auto" rows="1" aria-label="The reply">${esc(question.draft)}</textarea>` : ""}<div class="acts">${replies}</div></div>` : "";
+  const need = question ? `<div class="need" data-need="${esc(question.need?.id ?? question.text)}"><p dir="auto">${esc(question.text)}</p><small dir="auto">${esc(question.where)}</small>${question.asked ? fold("What it asked", `<p dir="auto">${esc(question.asked)}</p>`) : ""}${question.draft ? `<textarea dir="auto" rows="1" aria-label="The reply">${esc(question.draft)}</textarea>` : ""}<div class="acts">${replies}</div></div>` : "";
   const make = offer ? `<div class="acts">${button(`class="yes" data-offer`, offer.label)}</div><small dir="auto">${esc(offer.goal)}</small>` : "";
   const stop = recording ? `<div class="acts">${button("data-stop", "Stop recording")}</div>` : "";
   const hint = says || (talk?.job?.question || answers ? "Your answer" : talk ? "Ask a follow-up" : "Ask or tell June");

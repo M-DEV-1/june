@@ -1,6 +1,6 @@
 /** @vitest-environment jsdom */
 import { describe, expect, it } from "vitest";
-import { close, isClosed, jobMoved, jobOf, jobsOn, type Job } from "./barwork";
+import { jobMoved, jobOf, jobsOn, needs, type Job } from "./barwork";
 
 const run = (events: [string, string][]) => events.reduce<Job[]>((jobs, [id, state]) => jobMoved(jobs, { id, state }), []);
 
@@ -23,14 +23,11 @@ describe("the bar's jobs", () => {
   });
 });
 
-describe("a closed question", () => {
-  const ask = { id: "job:a", title: "Fix login", question: "Change the schema?", dir: "" };
-
-  it("stays closed until there is a new one", () => {
-    expect(isClosed(ask)).toBe(false);
-    close(ask);
-    expect(isClosed(ask)).toBe(true);
-    expect(isClosed({ ...ask, question: "Push it?" })).toBe(false);
-    expect(jobOf(ask)).toBe("a");
+describe("what needs the owner", () => {
+  it("is the page's list, in its order, with June's line, and nothing she has no line for", () => {
+    const rows = [{ id: "job:a", state: "needs_you", source: "job", question: "Ship it?", asks: true }, { id: "draft:1", state: "needs_you", source: "draft", draft: "Yes" }, { id: "job:b", state: "needs_you", source: "job", asks: true }];
+    const page = { needs: ["draft:1", "job:b", "job:a"], parts: [{ item: "job:a", text: "The login fix can ship" }, { item: "draft:1", text: "Ines gets a yes" }, { item: "job:b", text: "" }] };
+    expect(needs(rows, page).map((n) => [n.id, n.line])).toEqual([["draft:1", "Ines gets a yes"], ["job:a", "The login fix can ship"]]);
+    expect(jobOf(needs(rows, page)[1])).toBe("a");
   });
 });

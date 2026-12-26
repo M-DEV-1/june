@@ -1,4 +1,4 @@
-/** The Work page, what the window opens on. The daemon puts it in order (see WorkPage in api.ts), pile.tsx draws it, and this file keeps what the owner is doing to it. */
+/** The Work page, what the window opens on: the one thing that needs the owner, as the daemon names it (see WorkPage in api.ts), with its answer under it, and everything else behind one press. */
 
 import { useEffect, useRef, useState } from "react";
 
@@ -7,11 +7,12 @@ import { useSidebar } from "@/components/ui/sidebar";
 import { useMarkWorkMutation, useWorkQuery, type PagePart, type Work, type WorkItem } from "./api";
 import { Composer } from "./chat-composer";
 import { Blank, Scroller, MEASURE } from "./parts";
-import { Pile, type Cleared } from "./pile";
+import { needsYou } from "../box";
+import { D, paint } from "../pixels";
 import { isJobLive } from "../shared/job";
 import { SidebarNotice } from "./sidebar";
 import { DRAFT_CHAT, ui, useAppDispatch, useAppSelector } from "./store";
-import { Press, QUIET, Row, type Hands } from "./work-row";
+import { Act, folder, Press, QUIET, Row, type Hands } from "./work-row";
 import { WorkingGrid } from "./working-grid";
 
 /** How far back the page looks at first and when asked for more, in days. */
@@ -49,14 +50,84 @@ function useCalmWork(data: Work | undefined) {
   return { shown, hand, letGo: () => setPointing(false) };
 }
 
-/** Every item as a line of text, for what the pile only draws small, with the way to look further back. */
+/** Something the owner dealt with here: the item, what to say about it, and the way back where there is one. */
+type Cleared = { item: WorkItem; words: string; undo?: () => void };
+
+/** How often the dots are drawn again, in milliseconds. */
+const DOTS_MS = 50;
+/** The dot field in dots, the square one waiting item has in it, how far apart the squares start, and how far apart the dots are in pixels. */
+const [COLS, ROWS, SQUARE, STEP, PITCH] = [61, 9, 7, 9, 7];
+/** How long a square takes to form, and how long one dealt with takes to draw in to its middle dot and go, in seconds. */
+const [FORMS, LEAVES] = [0.4, 0.9];
+
+/** One waiting item's square: where it is now in columns, when it formed, and when it was dealt with. */
+type Square = { id: string; x: number; born: number; gone?: number };
+
+/** The page's picture: one rippling square of the bar's dots for each thing that waits, the first one brightest. One dealt with draws in to its middle dot and goes out, then the rest move up, and with none waiting a slow wave crosses the field. It stands still for a reader who asked for less motion and is not drawn while the page is hidden. */
+function Field({ needs }: { needs: string[] }) {
+  const canvas = useRef<HTMLCanvasElement>(null);
+  const squares = useRef<Square[]>([]);
+  const waiting = useRef(needs);
+  waiting.current = needs;
+  const listed = needs.join(" ");
+  useEffect(() => {
+    const still = typeof matchMedia === "function" && matchMedia("(prefers-reduced-motion: reduce)").matches;
+    const draw = () => {
+      if (!canvas.current || document.hidden) return;
+      const t = Date.now() / 1000;
+      const ids = waiting.current;
+      const kept = squares.current.filter((s) => (s.gone === undefined ? true : !still && t - s.gone < LEAVES));
+      for (const s of kept) if (s.gone === undefined && !ids.includes(s.id)) s.gone = t;
+      ids.forEach((id, n) => kept.some((s) => s.id === id && s.gone === undefined) || kept.push({ id, x: (n + kept.filter((s) => s.gone !== undefined).length) * STEP, born: still ? 0 : t }));
+      // The rest keep their places until the one dealt with has gone, then move up.
+      const leaving = kept.filter((s) => s.gone !== undefined).length;
+      for (const s of kept) if (s.gone === undefined) s.x = still ? ids.indexOf(s.id) * STEP : s.x + ((ids.indexOf(s.id) + leaving) * STEP - s.x) * 0.2;
+      squares.current = still ? kept.filter((s) => s.gone === undefined) : kept;
+      const at = still ? 1.2 : t;
+      paint(canvas.current, COLS, ROWS, (c, r) => {
+        for (const s of squares.current) {
+          const [x, y] = [c - Math.round(s.x), r - 1];
+          if (x < 0 || x >= SQUARE || y < 0 || y >= SQUARE) continue;
+          const left = s.gone === undefined ? 1 : 1 - (t - s.gone) / LEAVES;
+          if (left < 1) return [Math.max(0, 1 - Math.abs(Math.hypot(x - 3, y - 3) - 3.2 * left) * 0.85) * (0.3 + 0.7 * left), "a"];
+          const first = ids[0] === s.id;
+          return [D.wait[2](x, y, first ? at : 1.2)[0] * (first ? 1 : 0.45) * Math.min(1, (t - s.born) / FORMS), "a"];
+        }
+        return squares.current.length > 0 ? [0, "v"] : [0.1 + 0.5 * Math.max(0, Math.sin(c * 0.3 - at * 0.8 + Math.sin(r * 0.7 + at * 0.4))) ** 2, "v"];
+      }, PITCH);
+    };
+    draw();
+    if (still) return;
+    const timer = setInterval(draw, DOTS_MS);
+    return () => clearInterval(timer);
+  }, [listed]);
+  return <canvas ref={canvas} role="img" aria-label={needsYou({ needs })} className="max-w-full" />;
+}
+
+/** One thing that needs the owner: where it is, June's line, the item's own words behind a fold, and the answer given right here. */
+function Front({ part, item, hands }: { part: PagePart; item: WorkItem; hands: Hands }) {
+  return (
+    <article className="w-full animate-in duration-300 fade-in slide-in-from-right-8">
+      <p className="text-base font-medium">{folder(item.dir) || item.title}</p>
+      <h1 className="my-2 text-title text-pretty wrap-anywhere">{part.text}</h1>
+      <details className="mb-3 text-base text-muted-foreground">
+        <summary className="w-fit cursor-pointer rounded-sm">What it asked</summary>
+        <p className="pt-2 text-pretty wrap-anywhere text-foreground">{item.question}</p>
+        <p className="pt-1 wrap-anywhere">{item.title}</p>
+      </details>
+      <Act item={item} replies={part.replies} hands={hands} />
+    </article>
+  );
+}
+
+/** Every item as a line of text, one press away, with the way to look further back. */
 function Everything({ items, days, onMonth, hands }: { items: WorkItem[]; days: number; onMonth: () => void; hands: Hands }) {
   const [open, setOpen] = useState(false);
   return (
-    <section aria-label="Everything" className="mx-auto mt-6 w-full max-w-[900px] px-6">
+    <section aria-label="Everything" className="mx-auto mt-10 w-full max-w-[640px] px-6">
       {items.length > 0 ? (
         <Press open={open} onPress={() => setOpen(!open)} className="text-base text-muted-foreground">
-          <span className="min-w-0 flex-1">Show as a list</span>
+          <span className="min-w-0 flex-1">Everything</span>
         </Press>
       ) : null}
       {open ? items.map((i) => <Row key={i.id} item={i} hands={hands} />) : null}
@@ -103,7 +174,7 @@ export function WorkScreen() {
   };
   const restore = (item: WorkItem) => void send(item.id, "").then((ok) => ok && setCleared((all) => all.filter((c) => c.item.id !== item.id)));
   const hands: Hands = {
-    mark: (item, mark) => void send(item.id, mark).then((ok) => ok && clear({ item, words: `${mark === "done" ? "Marked done" : "Set aside"}: ${item.title}`, undo: () => restore(item) })),
+    mark: (item, mark) => void send(item.id, mark).then((ok) => ok && clear({ item, words: `${mark === "done" ? "Marked done" : "Not now"}: ${item.title}`, undo: () => restore(item) })),
     answered: (item, words) => {
       // The job goes on, so its next question should show again.
       if (item.state === "set_aside") void send(item.id, "");
@@ -113,10 +184,12 @@ export function WorkScreen() {
     draft: (id, text) => setDrafts((d) => ({ ...d, [id]: text })),
   };
 
-  const parts = [...(shown?.page.parts ?? []), ...deskJobs.map((i): PagePart => ({ text: i.title, item: i.id, tier: "mine", why: ["june", "June is on it"] }))];
   const items = new Map([...(shown?.items ?? []), ...deskJobs].map((i) => [i.id, i]));
-  // What was picked is in front, then a half typed answer's question, then the first that needs the owner.
-  const front = parts.find((p) => p.item === picked) ?? parts.find((p) => drafts[p.item] && (p.tier === "now" || p.tier === "next")) ?? parts.find((p) => p.tier === "now" || p.tier === "next");
+  const needs = shown?.page.needs ?? [];
+  // What was picked in the bar is in front, and otherwise the first that needs the owner.
+  const part = shown?.page.parts.find((p) => p.item === (picked && needs.includes(picked) ? picked : needs[0]));
+  const front = part && items.get(part.item);
+  const last = cleared[cleared.length - 1];
 
   return (
     <div data-pane className="relative flex h-full min-h-0 flex-col" {...hand}>
@@ -132,14 +205,26 @@ export function WorkScreen() {
           ) : null}
         </span>
       </header>
-      <Scroller bodyClassName="pt-8 pb-10">
+      <Scroller bodyClassName="pt-8 pb-40">
         {!shown || down ? (
           <div className={MEASURE}>
             <Blank up={!down} loading={!down} empty="Looking…" />
           </div>
         ) : (
           <>
-            <Pile page={{ ...shown.page, parts }} items={items} front={front} onPick={(id) => dispatch(ui.workPicked(id === picked ? undefined : id))} cleared={cleared} hands={hands} />
+            <div className="mx-auto flex w-full max-w-[640px] flex-col items-start gap-4 px-6 pt-[8vh]">
+              <Field needs={front ? needs : []} />
+              {/* With nothing waiting the dots say so, and June's own sentence stands if she wrote one. */}
+              {part && front ? <Front key={front.id} part={part} item={front} hands={hands} /> : <h1 className="line-clamp-2 animate-in text-title text-pretty duration-500 fade-in">{shown.page.lead}</h1>}
+              <p role="status" className="flex min-h-8 items-center gap-1 text-base text-muted-foreground">
+                {last ? <span className="truncate">{last.words}</span> : null}
+                {last?.undo ? (
+                  <Button variant="ghost" className="h-8 px-2 text-base" onClick={last.undo}>
+                    Undo
+                  </Button>
+                ) : null}
+              </p>
+            </div>
             <Everything
               items={[...items.values()]}
               days={days}
@@ -158,8 +243,8 @@ export function WorkScreen() {
           <SidebarNotice live={liveNotice} notice={notice} now={new Date()} />
         </div>
       ) : null}
-      {/* The same box as a new chat: June answers, and starts whatever it is asked to start. */}
-      <Composer draftKey={DRAFT_CHAT} fresh wide={false} railed={false} />
+      {/* The same box as a new chat. A job's question in front has its own answer field, which is then the only one. */}
+      {front?.asks ? null : <Composer draftKey={DRAFT_CHAT} fresh wide={false} railed={false} />}
     </div>
   );
 }
