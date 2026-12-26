@@ -277,7 +277,8 @@ function drawBox(answer = false): void {
       const before = old.find((f) => f.tagName === field.tagName);
       // A reply belongs to its own question; the line for June stays.
       // A draft keeps only what the owner changed, so a newer one from June shows.
-      if (before && (field.tagName === "INPUT" || (need === shownNeed && before.value !== before.defaultValue))) field.value = before.value;
+      // What was typed stays, except that an empty field takes the words the box puts back after a failed answer.
+      if (before && ((field.tagName === "INPUT" && (before.value || !field.value)) || (need === shownNeed && before.value !== before.defaultValue))) field.value = before.value;
       if (field.tagName === active) {
         field.focus();
         if (field.tagName === "INPUT") field.setSelectionRange(caret[0] ?? null, caret[1] ?? null);

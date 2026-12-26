@@ -218,7 +218,9 @@ describe("the window the hotkey shows", () => {
   it("shows a job's question, sends typed words to June with it, and keeps a closed one closed", async () => {
     document.body.innerHTML = `<div id="bar"><canvas></canvas><div class="say"></div></div><div id="box"></div>`;
     localStorage.clear();
-    const { jobAnswer } = await import("./daemon");
+    const { jobAnswer, ask: daemonAsk, context } = await import("./daemon");
+    vi.mocked(context).mockResolvedValue(null);
+    vi.mocked(daemonAsk).mockRejectedValueOnce(new Error("down"));
     vi.mocked(jobAnswer).mockResolvedValue(true);
     const { wireWindow } = await import("./main");
     const { shell } = fakeShell();
@@ -241,7 +243,12 @@ describe("the window the hotkey shows", () => {
     // Typed words go to June with what the box said and its item, and never straight to the job.
     await vi.waitFor(() => expect(box.querySelector("h2")?.textContent).toBe("yes"));
     expect(jobAnswer).not.toHaveBeenCalled();
-    box.querySelector<HTMLButtonElement>("[data-back]")!.click();
+    // June could not be asked, so the words are back in the field and one press sends them to the job.
+    await vi.waitFor(() => expect(box.querySelector("[data-direct]")).not.toBeNull());
+    expect(box.querySelector("input")!.value).toBe("yes");
+    box.querySelector<HTMLButtonElement>("[data-direct]")!.click();
+    await vi.waitFor(() => expect(jobAnswer).toHaveBeenCalledWith("a", "yes", "Ship <it>?"));
+    await vi.waitFor(() => expect(box.querySelector(".need")).toBeNull());
 
     ask.question = "Push it?";
     work();
