@@ -1,5 +1,6 @@
 /** How the box looks. Given what to say, it returns the markup that styles.css draws. */
 
+import { AT_WORK, type Stage } from "./step";
 import type { Box, Talk, Voice } from "./box";
 import { esc, markdown } from "./markdown";
 
@@ -27,14 +28,26 @@ function voiceHtml({ state, speaking, you, june }: Voice): string {
   return `<div class="voice"><canvas data-dots="${speaking ? "speak" : "listen"}" aria-hidden="true"></canvas><small>${esc(state)}</small>${you ? `<p class="you" dir="auto">${esc(you)}</p>` : ""}${june ? `<p dir="auto">${esc(june)}</p>` : ""}<div class="acts"><button type="button" data-hush>Stop</button></div></div>`;
 }
 
-export function boxHtml({ lead, question, offer, quiet, answers, recording, talk, waiting, voice, hint: says, canTalk }: Box): string {
+/** A step as the box draws it: its filled button, then June's dots with its words, then what it made with Copy and Done, or one sentence and a way to try again. */
+function stepHtml(stage: Stage, button: (data: string, label: string) => string): string {
+  const later = button(`class="later" data-step="later"`, "Not now");
+  if (stage.at === "ready") {
+    const { note, text } = stage.ready;
+    return `${note ? `<p class="about" dir="auto">${esc(note)}</p>` : ""}${text ? `<blockquote class="made" dir="auto">${esc(text)}</blockquote>` : ""}<div class="acts">${text ? button(`class="yes" data-step="copy"`, "Copy") : ""}${text ? button(`data-step="done"`, "Done") : ""}${later}</div>`;
+  }
+  if (stage.at === "failed") return `<p class="about" role="alert" dir="auto">${esc(stage.says)}</p><div class="acts">${button(`data-step="go"`, "Try again")}${later}</div>`;
+  if (stage.at === "running") return `<p class="about step-runs" role="status">${esc(stage.label || AT_WORK)}</p>`;
+  return `<div class="acts">${button(`class="yes" data-step="go"`, stage.label)}${later}</div><small dir="auto">${esc(stage.goal)}</small>`;
+}
+
+export function boxHtml({ lead, question, step, quiet, answers, recording, talk, waiting, voice, hint: says, canTalk }: Box): string {
   if (voice) return voiceHtml(voice);
   const button = (data: string, label: string) => `<button type="button" ${data}>${esc(label)}</button>`;
   const replies = question?.replies.map((r) => button(`class="na ${r.look}" data-act="${esc(r.key)}"`, r.label)).join("") ?? "";
   // A work item's project stands beside its buttons; a notice's body is text to read, so it comes first.
   const where = question ? `<small dir="auto">${esc(question.where)}</small>` : "";
   const need = question ? `<div class="need" data-need="${esc(question.need?.id ?? question.text)}">${question.about ? `<p class="about" dir="auto">${esc(question.about)}</p>` : ""}${question.asked ? `<blockquote dir="auto">${esc(question.asked)}</blockquote>` : ""}${question.rest ? fold("The rest of what it asked", `<p dir="auto">${esc(question.rest)}</p>`) : ""}${question.need ? "" : where}${question.draft ? `<textarea dir="auto" rows="1" aria-label="The reply">${esc(question.draft)}</textarea>` : ""}<div class="row"><div class="acts">${replies}</div>${question.need ? where : ""}</div></div>` : "";
-  const make = offer ? `<div class="acts">${button(`class="yes" data-offer`, offer.label)}</div><small dir="auto">${esc(offer.goal)}</small>` : "";
+  const make = step ? `<div class="need">${stepHtml(step.stage, button)}</div>` : "";
   const stop = recording ? `<div class="acts">${button("data-stop", "Stop recording")}</div>` : "";
   const hint = says || (talk?.job?.question || answers ? "Your answer" : talk ? "Ask a follow-up" : "Ask or tell June");
   // The whole list is one press away, at the end of the field; a conversation has its way back under it.

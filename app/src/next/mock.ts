@@ -89,6 +89,8 @@ export type Canned = {
   recording?: boolean;
   /** The routes that should fail, each written "METHOD /path", so a test can see what the window says when a write does not go through. */
   fails?: string[];
+  /** Whether a pressed step fails. */
+  stepFails?: boolean;
 };
 
 /** One call the window made, as the fake daemon saw it. */
@@ -309,6 +311,8 @@ export function daemonFetch(canned: Canned = {}, calls: Call[] = [], emit?: (ev:
   const changed = () => emit?.({ id: "work", type: "work", text: "" });
   /** The items the owner has changed, which the page June wrote is no longer true about. */
   const touched = new Set<string>();
+  /** When each item's step was pressed. */
+  const steps = new Map<string, number>();
   /** The name June gave each goal the owner has renamed. */
   const firstNames = new Map<string, string>();
   /** The page as the daemon orders it, reduced to the states the fixtures have. */
@@ -318,7 +322,14 @@ export function daemonFetch(canned: Canned = {}, calls: Call[] = [], emit?: (ev:
       const [tier, ...why]: [PagePart["tier"], ...PagePart["why"]] = i.running ? ["mine", "june", "June is on it"] : i.state !== "needs_you" ? ["later", "later", "Yours to start"] : i.asks ? ["now", "blocks", "Stopped until you answer"] : [i.source === "draft" ? "now" : "next", "waits", waits];
       return { text: i.title, more: i.question, item: i.id, tier, why };
     };
-    const written = (canned.page?.parts ?? []).filter((p) => !touched.has(p.item));
+    const stepOf = (p: PagePart): PagePart => {
+      const at = steps.get(p.item);
+      if (at === undefined || !p.offer) return p;
+      if (Date.now() - at < STEP_MS) return { ...p, offer: null, step_state: "running" };
+      if (canned.stepFails) return { ...p, step_state: "failed", step_note: "The model did not answer in time." };
+      return { ...p, offer: null, ready: { label: "Note to Olu", text: "Olu, the upgrade to Node 24 is three packages away: pdfkit, sharp and node-sass. I have the versions that fix the first two and a replacement for the third. Shall I start on Thursday?", note: "I kept it to what is left and one question. It is not sent.", at: new Date().toISOString() } };
+    };
+    const written = (canned.page?.parts ?? []).filter((p) => !touched.has(p.item)).map(stepOf);
     const others = items.filter((i) => i.state !== "done" && !written.some((p) => p.item === i.id)).map(part);
     const all = [...written, ...others];
     const of = (t: PagePart["tier"]) => all.filter((p) => p.tier === t);
@@ -403,6 +414,16 @@ export function daemonFetch(canned: Canned = {}, calls: Call[] = [], emit?: (ev:
       return { status: 204, body: null };
     }
     if (method === "POST" && title) return { status: 204, body: null };
+    // A pressed step runs for a moment, then stands ready with what it made, or failed under ?step=fail.
+    const stepped = /^\/work\/([^/]+)\/step$/.exec(path);
+    if (method === "POST" && stepped) {
+      const id = decodeURIComponent(stepped[1]);
+      if (steps.has(id) && !canned.stepFails) return { status: 409, body: {} };
+      steps.set(id, Date.now());
+      setTimeout(changed, STEP_MS + 100);
+      changed();
+      return { status: 202, body: {} };
+    }
     if (method === "POST" && path === "/ask") {
       // A question naming no conversation is what a fresh draft's first message sends; the daemon opens one of its own, exactly as POST /conversations does, and every later question in it names the id back.
       const cid = typeof body === "object" && body !== null && "conversation_id" in body ? String((body as { conversation_id: unknown }).conversation_id ?? "") : "";
@@ -716,13 +737,22 @@ const evening: Pick<WorkPage, "lead" | "ahead" | "goals"> = {
   ],
 };
 
+/** How long a pressed step runs in the mock, in milliseconds. */
+const STEP_MS = 2500;
+
+/** The steps June offers in the invented moments, by moment and by item. */
+const STEPS: Record<number, Record<string, PagePart["offer"]>> = {
+  2: { "session:3": { kind: "ask", label: "Draft the note to Olu", goal: "Write a short note to Olu on where the Node 24 upgrade stands and what is left.", dir: "" } },
+  3: { "session:3": { kind: "ask", label: "Draft the note to Ravi", goal: "Write a short note to Ravi saying whether signup is ready for the 16:00 call.", dir: "" } },
+};
+
 function moment(n: number): { work: WorkItem[]; page?: WorkPage; day?: Day[] } {
   const { items, page } = pages[Math.max(0, n - 1)] as unknown as { items: WorkItem[]; page: WorkPage };
   const moved = (at: string) => new Date(Date.parse(at) + Date.now() - 4 * 60_000 - Date.parse(page.at)).toISOString();
   const dirs = [...new Set(items.flatMap((i) => (i.dir ? [i.dir] : [])))];
   const name = (dir: string) => dir.split("/").pop()!;
   const said = n === 2 ? evening : { goals: dirs.map((d, n) => ({ id: `g${n + 1}`, name: name(d), items: items.filter((i) => i.dir === d).map((i) => i.id) })) };
-  return { day: dayOf(said.goals!.map((g) => g.id)), work: items.map((i) => ({ ...i, ...(i.id.startsWith("session:") ? { source: "session" as const, resume: `claude --resume ${i.id.slice(8)}` } : {}), last_at: moved(i.last_at) })), page: n > 0 ? { ...page, ...said, at: moved(page.at), parts: page.parts.map((p) => ({ ...p, when: p.when && moved(p.when) })) } : undefined };
+  return { day: dayOf(said.goals!.map((g) => g.id)), work: items.map((i) => ({ ...i, ...(i.id.startsWith("session:") ? { source: "session" as const, resume: `claude --resume ${i.id.slice(8)}` } : {}), last_at: moved(i.last_at) })), page: n > 0 ? { ...page, ...said, at: moved(page.at), parts: page.parts.map((p) => ({ ...p, when: p.when && moved(p.when), offer: STEPS[n]?.[p.item] ?? p.offer })) } : undefined };
 }
 
 export const demo: Canned = {
@@ -1112,6 +1142,7 @@ function fixtureFor(search: string): Canned {
   const q = new URLSearchParams(search);
   let canned: Canned = demo;
   canned = { ...canned, page: undefined, ...moment(Number(q.get("moment") ?? 1)) };
+  if (q.get("step") === "fail") canned = { ...canned, stepFails: true };
   if (q.get("empty") === "1") canned = { ...canned, work: [], page: undefined, day: dayOf([], true) };
   if (q.get("firstrun") === "1") canned = { ...demo, brains: demo.brains?.map((b) => ({ ...b, signed_in: false })), settings: { ...demo.settings, first_run: firstRunSteps } };
   if (q.get("onboarding") === "1") {

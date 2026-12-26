@@ -224,6 +224,11 @@ func (s *Service) dress(page *Page, items []Item) *Page {
 	}
 	for i, p := range page.Parts {
 		part := &page.Parts[i]
+		// What was put off keeps what June made for when it comes back, and offers nothing meanwhile.
+		if slices.ContainsFunc(items, func(it Item) bool { return it.ID == p.Item && it.State == SetAside }) {
+			part.Offer = nil
+			continue
+		}
 		if r, ok := s.cache.Ready[p.Item]; ok {
 			part.Ready, part.Offer = &r, nil
 			if page.Ahead == "" && r.Text != "" {

@@ -50,7 +50,7 @@ describe("the bar", () => {
       { id: "job:a", state: "needs_you", source: "job", title: "Login", question: "Ship it?", asks: true },
       { id: "session:c", state: "needs_you", source: "session", question: "Carry on?" },
     ];
-    const offer = { label: "Draft it", goal: "draft", dir: "/x" };
+    const offer = { kind: "job", label: "Draft it", goal: "draft", dir: "/x" };
     const parts = [{ text: "The login fix can ship", tier: "now", item: "job:a", replies: ["Ship"], offer }, { text: "The old parser can go", tier: "now", item: "job:b", replies: null, offer: null }, { text: "The rename can go on", tier: "now", item: "session:c", replies: null, offer: null }];
     const notice = { title: "Brief", body: "", place: "", id: "", kind: "brief", actions: [{ key: "default", label: "Open" }] };
     const boxes = [["job:a", "job:b"], ["job:b"], ["session:c"], []].map((ids) => {
@@ -64,7 +64,7 @@ describe("the bar", () => {
       ["", "The rename can go on", "Carry on?", ["Open it", "Not now"]],
       ["Nothing needs you.", undefined, undefined, undefined],
     ]);
-    expect([boxes[1].answers, boxes[2].answers, boxes[3].offer]).toEqual([true, false, offer]);
+    expect([boxes[1].answers, boxes[2].answers, boxes[3].step]).toEqual([true, false, { item: "job:a", stage: { at: "offer", label: "Draft it", goal: "draft" } }]);
   });
 
   it("can be stopped on the pill while a voice session is live", () => {

@@ -31,7 +31,6 @@ import {
   matters,
   jobAnswer,
   jobStop,
-  codeStart,
   draftPress,
   workList,
   meetingLive,
@@ -51,6 +50,7 @@ import {
 import { dictationKey } from "./dictate";
 import { renderLevelEvent, type LevelDetail } from "./waveform";
 import { animateDots, createBar, type Bar, type BarInput } from "./bar";
+import { boxStep } from "./box-step";
 import { type Box, boxModel, boxSaid, DEAF_MS, type Page, type Said, type Talk, type Voice } from "./box";
 import { boxHtml, endOfField, fitDraft } from "./box-view";
 import { createSurface, type Surface } from "./surface";
@@ -1198,7 +1198,7 @@ export function wireWindow(shell: Shell): void {
     // A press on plain words takes the keyboard off the field, so it goes back there, unless words were selected to copy.
     if (boxed && !boxEl.contains(document.activeElement) && (getSelection()?.isCollapsed ?? true)) boxEl.querySelector("input")?.focus();
     const button = t.closest("button");
-    const { question, offer } = shownBox ?? boxNow();
+    const { question, step } = shownBox ?? boxNow();
     // A press on a question that has only just taken another's place is not meant for it, and neither is the second press of a double click when the first one changed what is under the pointer.
     if ((t.closest(".need") && Date.now() < deafUntil) || (e.detail > 1 && draws !== drawsAtPress)) return;
     drawsAtPress = draws;
@@ -1256,9 +1256,9 @@ export function wireWindow(shell: Shell): void {
       button.disabled = true;
       return void meetingStop().then((ok) => void (ok || tryAgain("Could not stop the recording.")));
     }
-    if (button?.matches("[data-offer]") && offer) {
+    if (button?.dataset.step && step) {
       button.disabled = true;
-      return void codeStart(offer.goal, offer.dir).then((ok) => void (ok || tryAgain("Could not start it.")));
+      return void boxStep(button.dataset.step, step.item, step.stage).then((ok) => void (ok ? syncPage() : tryAgain("June could not do that.")));
     }
     const act = button?.dataset.act;
     if (question && !question.need && view.notice && (act !== undefined || t.closest(".need"))) {
