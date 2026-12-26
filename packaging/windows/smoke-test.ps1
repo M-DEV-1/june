@@ -122,7 +122,8 @@ try {
 	Assert ($config.autostart -eq $false) "June's config says not to start at sign-in"
 	Assert ($config.update_check -eq $false) "June's config says not to check for updates"
 	Invoke-Uninstall @('/PURGE', "/LOG=$Work\uninstall2.log")
-	Assert (Wait-Until { -not (Test-Path $data) } 30) '/PURGE deleted the data folder'
+	$purged = Wait-Until { -not (Test-Path $data) } 30
+	Assert $purged "/PURGE deleted the data folder (left: $((Get-ChildItem $data -Name -ErrorAction SilentlyContinue) -join ', '))"
 	Write-Host 'installer smoke test passed'
 } catch {
 	Get-ChildItem $Work -Filter *.log -ErrorAction SilentlyContinue | ForEach-Object {

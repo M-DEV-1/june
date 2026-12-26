@@ -651,7 +651,7 @@ const lostQuestionWindow = 30 * time.Second
 // lostQuestion returns what the user said just before the last session was lost, or the zero value when there is nothing, June had answered it (see briefReply and lookupTools) or it is older than lostQuestionWindow. Input: now.
 func (a *Agent) lostQuestion(now time.Time) spokenWords {
 	words, _ := a.unanswered.Load().(spokenWords)
-	if now.Sub(words.at) > lostQuestionWindow {
+	if now.Sub(words.at) >= lostQuestionWindow {
 		return spokenWords{}
 	}
 	return words

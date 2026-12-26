@@ -4,6 +4,7 @@ package tracker_test
 
 import (
 	"june/internal/tracker"
+	"june/internal/util"
 	"testing"
 )
 
@@ -12,6 +13,9 @@ import (
 // ignore noise
 
 func TestTracker_GetActiveWindow(t *testing.T) {
+	if util.DesktopOff() {
+		t.Skip("set JUNE_REAL_DESKTOP=1 to run on the real desktop")
+	}
 	eye, err := tracker.New()
 	if err != nil {
 		t.Fatalf("Failed to initialize tracker: %+v", err)

@@ -11,6 +11,8 @@ import (
 	"unsafe"
 
 	"golang.org/x/sys/windows"
+
+	"june/internal/util"
 )
 
 var (
@@ -61,6 +63,9 @@ func ValidChord(name string) error {
 
 // send hands events to SendInput. Input: a pointer to the first INPUT, how many there are, and the size of one. Output: an error when Windows inserted fewer events than it was given, which is what input aimed at a window running as administrator, or at the lock screen, looks like.
 func send(first unsafe.Pointer, n int, size uintptr) error {
+	if util.DesktopOff() {
+		return util.ErrDesktopOff
+	}
 	got, _, errno := procSendInput.Call(uintptr(n), uintptr(first), size)
 	if int(got) != n {
 		msg := fmt.Sprintf("input: Windows took %d of %d synthesized input events; the window under it may be running as administrator, or the screen is locked", got, n)
@@ -171,6 +176,9 @@ func lowSurrogate(k stroke) bool { return k.vk == 0 && k.unit >= 0xDC00 && k.uni
 
 // moveTo puts the cursor on a desktop point. Input: the point in physical virtual-desktop pixels, the space screenshots and window rectangles are measured in once the daemon is per-monitor DPI aware; it is negative on a monitor left of or above the main one. Output: an error naming the desktop's extent when the point is on no monitor, including a gap between two, or when Windows refused the move.
 func moveTo(x, y float64) error {
+	if util.DesktopOff() {
+		return util.ErrDesktopOff
+	}
 	ix, iy := int32(math.Round(x)), int32(math.Round(y))
 	// MonitorFromPoint takes a POINT by value, which 64-bit Windows passes as one 8-byte register, x in the low half; 0 is MONITOR_DEFAULTTONULL.
 	if m, _, _ := procMonitorFromPoint.Call(uintptr(uint32(ix))|uintptr(uint32(iy))<<32, 0); m == 0 {

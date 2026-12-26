@@ -3,10 +3,15 @@ package tracker
 import (
 	"context"
 	"testing"
+
+	"june/internal/util"
 )
 
 // Smoke test for the Windows capture glue, run on a real unlocked Windows desktop: the grab must be the size of the virtual desktop.
 func TestWindowsScreenCapture(t *testing.T) {
+	if util.DesktopOff() {
+		t.Skip("set JUNE_REAL_DESKTOP=1 to run on the real desktop")
+	}
 	img, origin, err := grabVirtual()
 	if err != nil {
 		t.Fatalf("grabVirtual: %v", err)

@@ -56,6 +56,9 @@ const sFalse = syscall.Errno(1)
 
 // launchEntry starts an application from its entry. A shell:AppsFolder entry from Get-StartApps is handed to explorer.exe, which starts desktop and Store apps alike the way a click on the Start tile does. A .lnk shortcut goes through ShellExecute, the same call a click on the shortcut makes, so the target, arguments and working directory stored in it are all honoured. Input: the entry. Output: the start error, if any; the application is not a child of the daemon and outlives it.
 func launchEntry(entry string) error {
+	if util.DesktopOff() {
+		return util.ErrDesktopOff
+	}
 	if strings.HasPrefix(entry, appsFolder) {
 		cmd := exec.Command("explorer.exe", entry)
 		util.Detach(cmd)
