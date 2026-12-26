@@ -122,7 +122,7 @@ func TestABlockedStartIsNotCounted(t *testing.T) {
 	begun := 0
 	h.Review = func(context.Context, string, *Verdict) (Verdict, bool, error) {
 		begun++
-		return Verdict{}, false, ErrNoRoom
+		return Verdict{}, false, ErrCannotStart
 	}
 	for range 3 {
 		h.Look(t.Context())
@@ -131,10 +131,21 @@ func TestABlockedStartIsNotCounted(t *testing.T) {
 	if begun != 3 || h.blocked != 1 {
 		t.Errorf("begun %d times, told %d times", begun, h.blocked)
 	}
+	// One that does not fit on the disk does not hold up a smaller one, and the owner is not told again.
+	h.Review = func(ctx context.Context, url string, before *Verdict) (Verdict, bool, error) {
+		if strings.HasSuffix(url, "/1") {
+			return Verdict{}, false, ErrNoRoom
+		}
+		return works(ctx, url, before)
+	}
+	h.Look(t.Context())
+	if !slices.Equal(h.reviewed, []string{"2"}) || h.blocked != 1 {
+		t.Errorf("reviewed %q, told %d times", h.reviewed, h.blocked)
+	}
 	h.restart()
 	h.Review = works
 	h.Look(t.Context())
-	if want := []string{"1", "2"}; !slices.Equal(h.reviewed, want) {
+	if want := []string{"2", "1"}; !slices.Equal(h.reviewed, want) {
 		t.Errorf("reviewed %q, want %q", h.reviewed, want)
 	}
 }

@@ -42,10 +42,10 @@ type Watcher struct {
 	PerDay func() int
 	// Changed is called when a record was added or removed.
 	Changed func()
-	// Blocked is called with the reason when no review can start any more, once until one can again.
+	// Blocked is called with the reason when a review cannot start, once while June runs.
 	Blocked func(error)
 
-	// looked is when each pull request had last been touched at the look that dealt with it, and blocked that no review could start was told. Both are Look's alone.
+	// looked is when each pull request had last been touched at the look that dealt with it, and blocked that one could not start was told. Both are Look's alone.
 	looked  map[string]time.Time
 	blocked bool
 	// approving lets one press be acted on at a time.
@@ -199,8 +199,8 @@ func (w *Watcher) Look(ctx context.Context) {
 		if kept {
 			before = &record.Verdict
 		}
-		// What keeps one from starting keeps the others too.
-		if w.review(ctx, p, me.Login, before); w.blocked {
+		// What keeps one from starting keeps the others too, except that a smaller repository can still fit on the disk.
+		if err := w.review(ctx, p, me.Login, before); errors.Is(err, ErrCannotStart) && !errors.Is(err, ErrNoRoom) {
 			return
 		}
 	}
@@ -229,7 +229,8 @@ func (w *Watcher) start(url, head string) (ok bool) {
 	return ok
 }
 
-func (w *Watcher) review(ctx context.Context, p found, me string, before *Verdict) {
+// review reviews one pull request and keeps the verdict. Output: why there is none.
+func (w *Watcher) review(ctx context.Context, p found, me string, before *Verdict) error {
 	ctx, cancel := context.WithTimeout(ctx, within)
 	defer cancel()
 	v, private, err := w.Review(ctx, p.URL, before)
@@ -244,16 +245,15 @@ func (w *Watcher) review(ctx context.Context, p found, me string, before *Verdic
 			delete(s.Tried, p.URL)
 			s.Starts = s.Starts[:max(len(s.Starts)-1, 0)]
 		})
-		return
+		return err
 	}
-	w.blocked = false
 	if err != nil {
 		// A review cut off by June ending is begun again next time.
 		if errors.Is(ctx.Err(), context.Canceled) {
 			w.Store.change(func(s *state) { delete(s.Tried, p.URL) })
 		}
 		slog.Warn("reviews: could not review a pull request", "error", err)
-		return
+		return err
 	}
 	w.Store.change(func(s *state) {
 		s.Records = slices.DeleteFunc(s.Records, func(r Record) bool { return r.URL == p.URL })
@@ -261,6 +261,7 @@ func (w *Watcher) review(ctx context.Context, p found, me string, before *Verdic
 		s.Records = append(s.Records, Record{ID: s.LastID, Repo: p.Repository.NameWithOwner, Number: p.Number, Title: p.Title, Author: p.Author.Login, By: me, URL: p.URL, Private: private, At: time.Now(), Verdict: v})
 	})
 	w.Changed()
+	return nil
 }
 
 // prune removes the records of pull requests that are closed, merged, or reviewed by the owner at the reviewed head. Input: the owner's login and the open pull requests just listed, of which one not touched since it was dealt with is not asked about.
