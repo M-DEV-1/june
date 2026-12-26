@@ -21,8 +21,10 @@ import (
 
 // The keys the desktop reports back when a button is pressed. "default" is the one the notification body itself carries: clicking the banner rather than a button sends it.
 const (
-	actionOpen     = "default"
-	actionDone     = "done"
+	actionOpen = "default"
+	actionDone = "done"
+	// actionStep is the button that has June take the step the page names for the notice's task.
+	actionStep     = "step"
 	actionHour     = "hour"
 	actionEvening  = "evening"
 	actionTomorrow = "tomorrow"
@@ -307,7 +309,7 @@ func (s *Scheduler) chose(ctx context.Context, n Notice, key string) {
 		if s.openWindow != nil {
 			s.openWindow()
 		}
-	case actionDone, actionHour, actionEvening, actionTomorrow:
+	case actionDone, actionHour, actionEvening, actionTomorrow, actionStep:
 		if err := s.Act(ctx, n.Kind, n.ID, n.Title, n.Body, key); err != nil {
 			slog.Warn("could not apply a notification's own button", "kind", n.Kind, "id", n.ID, "key", key, "error", err)
 		}
@@ -413,6 +415,9 @@ func (s *Scheduler) apply(ctx context.Context, n *Notice, action string) error {
 	n.Action = action
 	if n.Kind == cardKind {
 		return s.pressCard(ctx, n.ID, action)
+	}
+	if action == actionStep {
+		return s.takeStep(*n)
 	}
 	// A notice that asked a question of its own is answered by the goroutine waiting on it, whatever its button was called. A key that notice never offered falls through to the switch and is refused there.
 	if deliverAnswer(noticeKey(*n), action) {
@@ -566,7 +571,7 @@ func (s *Scheduler) maybeTaskNotices(ctx context.Context) {
 		held += len(whole) - len(group)
 		for _, a := range group {
 			// A task is the one notice that can be completed or pushed to later, so it names the full set of buttons; the window draws what the notice names rather than assuming every notice can answer them.
-			out = append(out, Notice{Title: "New task from " + meeting, Body: a.Text, Place: "tasks", ID: strconv.FormatInt(a.NoteID, 10), Kind: "task", Actions: noticeActions})
+			out = append(out, Notice{Title: "New task from " + meeting, Body: a.Text, Place: "tasks", ID: strconv.FormatInt(a.NoteID, 10), Kind: "task", Actions: s.taskActions(strconv.FormatInt(a.NoteID, 10))})
 		}
 	}
 	if held > 0 && len(out) > 0 {
@@ -621,4 +626,56 @@ func noticeActionFor(kind, action string) func() error {
 	noticeDoersMu.Lock()
 	defer noticeDoersMu.Unlock()
 	return noticeDoers[kind+"|"+action]
+}
+
+// taskItem is the work list's id for the task a task notice is about.
+func taskItem(noticeID string) string { return "owed:" + noticeID }
+
+// SetStep wires the step June can take on a task by herself. label returns what the page calls that step for a work item, "" when it has none; run takes it once and returns the text she made. Unset, task notices carry their usual buttons.
+func (s *Scheduler) SetStep(label func(item string) string, run func(ctx context.Context, item string) (string, error)) {
+	s.stepLabel, s.stepRun = label, run
+}
+
+// taskActions are the buttons of a task notice: the step the page names for that task first when there is one, then Done and one way to put it off, and the usual five otherwise.
+func (s *Scheduler) taskActions(noticeID string) []Action {
+	if s.stepLabel == nil {
+		return noticeActions
+	}
+	label := s.stepLabel(taskItem(noticeID))
+	if label == "" {
+		return noticeActions
+	}
+	return []Action{{actionStep, label}, {actionDone, "Done"}, {actionHour, "In an hour"}}
+}
+
+// takeStep has June take the step of a task notice in the background, with no window opening, and says once how it ended: that the text is ready, with Open to read it, or that it failed. Input: the notice. Output: an error when no step is wired; a second press while it runs, or after it is done, is told by the run itself.
+func (s *Scheduler) takeStep(n Notice) error {
+	if s.stepRun == nil {
+		return ErrBadNoticeAction
+	}
+	item := taskItem(n.ID)
+	label := s.stepLabel(item)
+	go func() {
+		ctx, cancel := context.WithTimeout(context.Background(), stepTimeout)
+		defer cancel()
+		text, err := s.stepRun(ctx, item)
+		if err != nil {
+			s.say(Notice{Title: "Could not do that", Body: n.Body + "\n" + err.Error(), Place: "work", ID: item, Kind: "note", Actions: openOnlyActions})
+			return
+		}
+		s.say(Notice{Title: "Ready to read: " + label, Body: firstLines(text), Place: "work", ID: item, Kind: "note", Actions: openOnlyActions})
+	}()
+	return nil
+}
+
+// stepTimeout bounds one step, the same twelve minutes an ask gets.
+const stepTimeout = 12 * time.Minute
+
+// firstLines is the start of a text for a notice's body, at most 200 characters.
+func firstLines(text string) string {
+	r := []rune(strings.TrimSpace(text))
+	if len(r) > 200 {
+		return string(r[:200]) + "…"
+	}
+	return string(r)
 }

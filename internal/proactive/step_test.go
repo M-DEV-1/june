@@ -1,0 +1,63 @@
+package proactive
+
+import (
+	"context"
+	"errors"
+	"strings"
+	"sync"
+	"testing"
+	"time"
+)
+
+// A task notice leads with the step the page names for its task, and a press runs it once in the background and says once how it ended.
+func TestTaskNoticeLeadsWithItsStepAndSaysHowItEnded(t *testing.T) {
+	s := &Scheduler{}
+	if got := s.taskActions("7"); len(got) != len(noticeActions) {
+		t.Fatalf("with no step wired: %+v", got)
+	}
+	var mu sync.Mutex
+	var said []Notice
+	noticeMu.Lock()
+	old := noticeSend
+	noticeSend = func(n Notice) bool { mu.Lock(); defer mu.Unlock(); said = append(said, n); return true }
+	noticeMu.Unlock()
+	defer func() { noticeMu.Lock(); noticeSend = old; noticeMu.Unlock() }()
+	count := func() int { mu.Lock(); defer mu.Unlock(); return len(said) }
+	fail := false
+	runs := 0
+	s.SetStep(func(item string) string {
+		if item == "owed:7" {
+			return "Draft the message"
+		}
+		return ""
+	}, func(_ context.Context, item string) (string, error) {
+		if runs++; fail {
+			return "", errors.New("no model")
+		}
+		return "Hi Mira, the numbers are attached.", nil
+	})
+	if got := s.taskActions("7"); len(got) != 3 || got[0] != (Action{actionStep, "Draft the message"}) || got[1].Key != actionDone {
+		t.Fatalf("actions = %+v", got)
+	}
+	if got := s.taskActions("8"); len(got) != len(noticeActions) {
+		t.Fatalf("a task with no step: %+v", got)
+	}
+	wait := func(n int) {
+		for start := time.Now(); count() < n && time.Since(start) < 2*time.Second; {
+			time.Sleep(5 * time.Millisecond)
+		}
+	}
+	if err := s.takeStep(Notice{Kind: "task", ID: "7", Body: "Send Mira the numbers"}); err != nil {
+		t.Fatal(err)
+	}
+	wait(1)
+	if len(said) != 1 || runs != 1 || !strings.Contains(said[0].Title, "Draft the message") || !strings.Contains(said[0].Body, "Hi Mira") || said[0].ID != "owed:7" {
+		t.Fatalf("said %+v after %d runs", said, runs)
+	}
+	fail = true
+	_ = s.takeStep(Notice{Kind: "task", ID: "7", Body: "Send Mira the numbers"})
+	wait(2)
+	if len(said) != 2 || !strings.Contains(said[1].Title, "Could not") || !strings.Contains(said[1].Body, "no model") {
+		t.Fatalf("said %+v", said)
+	}
+}
