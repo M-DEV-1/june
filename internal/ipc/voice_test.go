@@ -372,6 +372,26 @@ func TestVoiceState_FollowsTheSpeakerAfterTheTurnEnds(t *testing.T) {
 	voicePost(t, srv, "/voice/stop").Body.Close()
 }
 
+// TestVoiceState_SpeakingWhileHeardDuringATool verifies a tool June calls while her voice is still playing shows as thinking only once she has fallen silent.
+func TestVoiceState_SpeakingWhileHeardDuringATool(t *testing.T) {
+	srv, _, _, spk, run := newVoiceServer(t)
+	voicePost(t, srv, "/voice/start").Body.Close()
+	<-run.running
+
+	spk.setAmplitude(0.4)
+	run.text <- agent.ResponseChunk{Text: "Let me look."}
+	waitState(t, srv, "speaking")
+	run.tools <- agent.ToolActivity{Name: "query_memory", Phase: agent.ToolStarted}
+	for end := time.Now().Add(voiceQuietAfter); time.Now().Before(end); time.Sleep(20 * time.Millisecond) {
+		if _, _, state := voiceStatus(t, srv); state != "speaking" {
+			t.Fatalf("state = %q while June is heard, want speaking", state)
+		}
+	}
+	spk.setAmplitude(0)
+	waitState(t, srv, "thinking")
+	voicePost(t, srv, "/voice/stop").Body.Close()
+}
+
 // TestVoiceHeard_StopEndsTheSession covers the spoken way out: the window can be hidden while a session runs, so "stop" has to end it from the daemon's side rather than from a key the hidden window never sees.
 func TestVoiceHeard_StopEndsTheSession(t *testing.T) {
 	for _, said := range []string{"stop", "Stop.", "June, stop!", "June STOP"} {

@@ -417,21 +417,28 @@ const voiceQuietAfter = 700 * time.Millisecond
 func (v *VoiceSession) watch(ctx context.Context, id string, run voiceRunner, playing <-chan float64) {
 	transcript := &voiceTranscript{store: v.store}
 	defer transcript.flush()
-	// June's words are generated seconds before they have all been played, so unless she is thinking the speaker says whether she is still speaking.
+	// June's words are generated seconds before they have all been played, so the speaker says whether she is still speaking. thinking is what she is doing once it is silent.
 	thinking, lastAudible := false, time.Now()
+	settle := func() {
+		if time.Since(lastAudible) < voiceQuietAfter {
+			return
+		}
+		if thinking {
+			v.setState(id, "thinking")
+		} else {
+			v.setState(id, "listening")
+		}
+	}
 	for {
 		select {
 		case <-ctx.Done():
 			return
 		case level := <-playing:
-			if thinking {
-				continue
-			}
 			if level > agent.SpeakerAudible {
 				lastAudible = time.Now()
 				v.setState(id, "speaking")
-			} else if time.Since(lastAudible) >= voiceQuietAfter {
-				v.setState(id, "listening")
+			} else {
+				settle()
 			}
 		case chunk := <-run.Text():
 			switch {
@@ -451,7 +458,7 @@ func (v *VoiceSession) watch(ctx context.Context, id string, run voiceRunner, pl
 				// Connection notices and "[june stopped]" are the terminal transcript's business, not the window's.
 			case chunk.IsThought:
 				thinking = true
-				v.setState(id, "thinking")
+				settle()
 			case chunk.Text != "":
 				thinking, lastAudible = false, time.Now()
 				// The first transcribed word of a reply is the closest thing to the first sound the agent reports outside its logs, so it is what marks the session as speaking.
@@ -462,7 +469,7 @@ func (v *VoiceSession) watch(ctx context.Context, id string, run voiceRunner, pl
 		case tool := <-run.Tools():
 			if tool.Phase == agent.ToolStarted {
 				thinking = true
-				v.setState(id, "thinking")
+				settle()
 				v.emit(id, "tool", tool.Name)
 			} else if tool.Phase == agent.ToolFinished {
 				v.hub.broadcast(Event{ID: id, Type: "tool", Text: tool.Name, Failed: tool.Err, Evidence: []EvidenceItem{}, Actions: []ActionItem{}})
