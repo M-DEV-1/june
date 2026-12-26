@@ -20,8 +20,17 @@ func TestNormalizeFull_StripsChromeAndKeepsTheRest(t *testing.T) {
 func TestOpening_CutsAfterTheWordLimit(t *testing.T) {
 	for _, words := range []int{0, 1, openingWords, openingWords + 1, 5 * openingWords} {
 		got := Opening(strings.Repeat("é\n ", words))
-		if n := wordCount(got); n != min(words, openingWords) {
+		if n := CountWords(got); n != min(words, openingWords) {
 			t.Errorf("%d words became %d", words, n)
 		}
+	}
+}
+
+// TestNormalizeFull_KeepsALongTextWhole checks that a long terminal text that ends in a short paragraph keeps all that came before the paragraph.
+func TestNormalizeFull_KeepsALongTextWhole(t *testing.T) {
+	log := strings.TrimSpace(strings.Repeat("the worker handled one more request from the queue\n", 200))
+	last := "The build is done and every test passed, so the branch can be merged today."
+	if got, want := NormalizeFull("Terminal", "zsh", log+"\n\n"+last).Content, strings.ReplaceAll(log, "\n", " ")+" "+last; got != want {
+		t.Errorf("kept %d of %d characters", len(got), len(want))
 	}
 }
