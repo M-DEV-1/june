@@ -1,6 +1,7 @@
 package cmd
 
 import (
+	"cmp"
 	"context"
 	"errors"
 	"fmt"
@@ -819,9 +820,10 @@ func startDaemonServices(ctx context.Context, listener net.Listener) (stop func(
 		ipcServer.RecordTokenUse(tr, "", "step")
 		return tr.Answer, err
 	}
+	scheduler.SetTaskWorth(workList.Worth)
 	scheduler.SetStep(workList.StepLabel, func(ctx context.Context, item string) (string, error) {
 		made, err := workList.RunStep(ctx, item)
-		return made.Text, err
+		return cmp.Or(made.Text, made.Note), err
 	})
 	askAgent.Waits = func(ctx context.Context) []agent.Waiting {
 		var waits []agent.Waiting
@@ -887,6 +889,10 @@ func startDaemonServices(ctx context.Context, listener net.Listener) (stop func(
 	} else {
 		codeJobs.Usual = func() []string { return append([]string{liveConfig.Get().CodeTool}, workList.Tools(ctx)...) }
 		askAgent.CodeJobs, ipcServer.CodeJobs = codeJobs, codeJobs
+		workList.StartJob = func(ctx context.Context, goal, dir string) error {
+			_, err := codeJobs.Start(ctx, goal, dir, "")
+			return err
+		}
 		drafts.Review = reviewer(codeJobs, workList.Dirs, filepath.Join(config.DataDir(), "jobs"))
 	}
 	askAgent.AnswerJob = ipc.JobAnswer(actJobs, ipcServer.CodeJobs)
