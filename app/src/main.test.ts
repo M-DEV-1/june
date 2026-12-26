@@ -522,7 +522,7 @@ describe("the window the hotkey shows", () => {
     document.body.innerHTML = `<div id="surface"><div id="bar"><canvas></canvas><div class="say"></div></div><div id="box"></div></div>`;
     localStorage.clear();
     vi.stubGlobal("ResizeObserver", class { observe() {} });
-    const { workList } = await import("./daemon");
+    const { jobAnswer, workList } = await import("./daemon");
     // The list has the running job as a row that needs nothing.
     vi.mocked(workList).mockResolvedValue({ ...paged([]), items: [{ id: "job:j1", state: "in_progress", source: "job", title: "Export the prices" }] });
     const { wireWindow } = await import("./main");
@@ -551,11 +551,30 @@ describe("the window the hotkey shows", () => {
     work();
     await vi.waitFor(() => expect(box.querySelector(":scope > p.quiet")?.textContent).toBe("Something else waits."));
     expect(box.querySelector("h1")?.textContent).toBe("Tabs or commas?");
+    // The same job asks something else: that shows at once under the pointer, with the words typed so far, since the old question is not asked any more.
+    const field = box.querySelector("input")!;
+    field.value = "tab";
+    field.dispatchEvent(new Event("input", { bubbles: true }));
+    vi.mocked(workList).mockResolvedValue(paged([other, { ...asks, question: "With a header line?" }]));
+    work();
+    await new Promise((r) => setTimeout(r, 20));
+    expect(box.querySelector("h1")?.textContent).toBe("Tabs or commas?");
+    vi.mocked(workList).mockResolvedValue(paged([{ ...asks, question: "With a header line?" }, other]));
+    work();
+    await vi.waitFor(() => expect(box.querySelector("h1")?.textContent).toBe("With a header line?"));
+    expect(box.querySelector("input")!.value).toBe("tab");
+    // An answer to the old question is not sent as one to the new.
+    vi.mocked(jobAnswer).mockClear().mockResolvedValue(false);
+    box.querySelector("form")!.dispatchEvent(new Event("submit", { bubbles: true, cancelable: true }));
+    await vi.waitFor(() => expect(box.textContent).toContain("It is not asking that any more, so nothing was sent."));
+    expect(vi.mocked(jobAnswer).mock.calls).toEqual([["j1", "tab", "Tabs or commas?"]]);
+    box.querySelector("input")!.value = "";
+    vi.mocked(workList).mockResolvedValue(paged([other, { ...asks, question: "With a header line?" }]));
     // It stays there with the pointer gone too, and the line is the way to the other one.
     document.getElementById("surface")!.dispatchEvent(new Event("pointerenter"));
     work();
     await new Promise((r) => setTimeout(r, 20));
-    expect(box.querySelector("h1")?.textContent).toBe("Tabs or commas?");
+    expect(box.querySelector("h1")?.textContent).toBe("With a header line?");
     box.querySelector<HTMLButtonElement>("[data-else]")!.click();
     expect(box.querySelector("h1")?.textContent).toBe("Merge it?");
     vi.mocked(workList).mockResolvedValue(null);

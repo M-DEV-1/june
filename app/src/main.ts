@@ -431,12 +431,14 @@ function drawBox(answer = false): void {
   const unchanged = (n: barwork.Need) => n.id === front && n.question === shownBox?.question?.need?.question && n.draft === shownBox.question.need.draft && n.review?.id === shownBox.question.need.review?.id;
   const front = shownBox && !shownBox.talk && !shownBox.voice ? (shownBox.question?.need?.id ?? shownBox.step?.item) : undefined;
   const stands = boxed && read && front !== undefined && !now.talk && !now.voice && !!(now.question?.need ?? now.step) && fronts(now) !== front && (needsNow().some(unchanged) || !!page?.parts?.some((p) => p.item === front && stepStage(p)));
-  const kept = !!boxEl && differs && !answer && (pressing || stands || !(moved || idle || !busy()));
+  // A question that is no longer asked is not left standing: the same item's new one shows at once, and typed words stay in the field.
+  const asksAnew = front !== undefined && now.question?.need?.id === front && now.question.need.question !== shownBox?.question?.need?.question;
+  const kept = !!boxEl && differs && !answer && (pressing || stands || !(moved || asksAnew || idle || !busy()));
   // What is kept still never says what is no longer true.
   if (kept && shownBox && !pressing) refreshLines(shownBox, now);
   if (boxEl && differs && !kept) {
     // What has just come under the pointer is not what a press there was meant for.
-    const pressable = (b: Box) => [b.question?.need?.id ?? b.question?.text, b.step?.item, ...(b.jobs ?? []).map((j) => j.id)].join();
+    const pressable = (b: Box) => [b.question?.need?.id ?? b.question?.text, b.question?.need?.question, b.step?.item, ...(b.jobs ?? []).map((j) => j.id)].join();
     if (boxed && over && shownBox && pressable(now) !== pressable(shownBox)) deafUntil = Date.now() + DEAF_MS;
     // Voice has no fields, so the last ones are kept for their words until there are fields again.
     const old = fields().length ? fields() : lastFields;
@@ -1571,7 +1573,9 @@ export function wireWindow(shell: Shell): void {
       const target = question.need.id;
       return void answerAsk(question.need, text).then(async (took) => {
         if (took) return saySent(`Sent: ${text}`);
-        await tryAgain("Could not send. Try again.");
+        await syncPage();
+        const asks = needsNow().find((n) => n.id === target)?.question;
+        await tryAgain(asks === question.need?.question ? "Could not send. Try again." : "It is not asking that any more, so nothing was sent.");
         giveBack(text, target);
       });
     }
