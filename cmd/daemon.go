@@ -838,10 +838,8 @@ func startDaemonServices(ctx context.Context, listener net.Listener) (stop func(
 		// The work list shows a job only while it waits for the owner, so these are the events that change it.
 		if ev.Kind == "question" || ev.Kind == "answered" || ev.Kind == "done" {
 			go workList.Refresh(ctx)
-			if ev.Kind != "answered" {
-				go drafts.JobMoved(ctx, ev.Job, ev.State == actjob.Done, ev.Text)
-			}
 		}
+		go tellDrafts(ctx, drafts, ev)
 	})
 	drafts.Start = func(ctx context.Context, d db.Draft) (string, error) {
 		goal := inbox.SendGoal(d)
