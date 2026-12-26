@@ -251,7 +251,7 @@ let drawsAtPress = 0;
 const TALL_MS = 1200;
 
 /** What keeps its place in the box while the words above it change. */
-const GLIDES = ["form", ".more"];
+const GLIDES = ["form", "[data-back]"];
 
 /** Writes the box when what it says changed. News waits while the owner is at the box, and `answer` marks what follows from their own press, which does not. */
 function drawBox(answer = false): void {
