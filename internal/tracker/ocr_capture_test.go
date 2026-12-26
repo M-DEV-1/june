@@ -78,6 +78,17 @@ func TestTieredCapture_OCRFallback(t *testing.T) {
 				t.Errorf("screenshots = %d, OCR runs = %d, want %d and %d", shots, reads, c.wantShots, c.wantOCR)
 			}
 
+			// Once the window publishes its own text it is no longer known by its picture.
+			if (d.lastPictured.Load() != nil) != out.fromPicture {
+				t.Errorf("the window is known by its picture = %v, want %v", d.lastPictured.Load() != nil, out.fromPicture)
+			}
+			full, seen := d.text, lastA11y
+			d.text = func() (screenRead, error) { return screenRead{text: longText}, nil }
+			if d.tieredCapture(context.Background(), act, &seen, &lastOCR); d.lastPictured.Load() != nil {
+				t.Error("a window with its own text is still known by its picture")
+			}
+			d.text = full
+
 			// A second capture straight after is inside the OCR interval, so the screen is not read again.
 			d.tieredCapture(context.Background(), act, &lastA11y, &lastOCR)
 			if shots != c.wantShots || reads != c.wantOCR {

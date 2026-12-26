@@ -561,6 +561,11 @@ func (d *Daemon) tieredCapture(ctx context.Context, act Activity, lastA11yText, 
 
 	// The address is attached to whatever the capture emits, including a capture whose text did not change, because the page can change without its text doing so.
 	out := captureOut{text: diff(lastA11yText, text), url: page.url}
+	window := ocrWindow{app: act.App, title: act.Title}
+	// A window that now publishes its own text is no longer known by its picture.
+	if last := d.lastPictured.Load(); last != nil && *last == window && len([]rune(text)) >= thinTextThreshold {
+		d.lastPictured.Store(nil)
+	}
 	if d.ocr == nil || len([]rune(text)) >= thinTextThreshold || !isRealWindow(act) || d.inCall != nil && d.inCall() {
 		return out
 	}
@@ -569,7 +574,6 @@ func (d *Daemon) tieredCapture(ctx context.Context, act Activity, lastA11yText, 
 	if withBudget(mediaCtx, func() bool { return d.media(mediaCtx, act) }) {
 		return out
 	}
-	window := ocrWindow{app: act.App, title: act.Title}
 	if wait := d.ocrBudget.wait(window, now); wait > 0 {
 		if !d.ocrBudget.known(window, now) {
 			d.readAgain.Store(now.Add(wait).UnixNano())
