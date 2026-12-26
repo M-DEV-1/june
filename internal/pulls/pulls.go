@@ -3,6 +3,7 @@ package pulls
 
 import (
 	"encoding/json"
+	"errors"
 	"fmt"
 	"log/slog"
 	"os"
@@ -67,6 +68,9 @@ type Record struct {
 	At      time.Time `json:"at"`
 	Verdict Verdict   `json:"verdict"`
 }
+
+// ErrNoRoom means the disk is too full to start a review.
+var ErrNoRoom = errors.New("too little free disk space for a review")
 
 // state is the file's content. Since is how far back the first look reached, Starts when the reviews of the last day began, and Tried the head last started on for each address, so a review that failed is not begun again.
 type state struct {

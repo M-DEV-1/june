@@ -3,6 +3,7 @@
 package cmd
 
 import (
+	"errors"
 	"os"
 	"path/filepath"
 	"strings"
@@ -13,6 +14,8 @@ import (
 	"june/internal/db/dbtest"
 	"june/internal/pulls"
 )
+
+func init() { freeSpace = func(string) int64 { return 0 } }
 
 // fakeReviewer stands in for claude and answers with the commit titles of its HEAD and of pr.
 const fakeReviewer = `#!/bin/sh
@@ -203,5 +206,19 @@ func TestASecondReviewReadsWhatChangedSince(t *testing.T) {
 	git(theirs, "update-ref refs/pull/7/head HEAD")
 	if _, args := asked(&second); strings.Contains(args, "reviewed before") {
 		t.Error("after a force push only the change since was asked for")
+	}
+}
+
+func TestNoReviewIsStartedOnAFullDisk(t *testing.T) {
+	was := freeSpace
+	defer func() { freeSpace = was }()
+	freeSpace = func(string) int64 { return roomLeast - 1 }
+	review := reviewer(nil, nil, t.TempDir(), nil)
+	if _, _, err := review(t.Context(), "https://github.com/acme/api/pull/7", nil); !errors.Is(err, pulls.ErrNoRoom) {
+		t.Errorf("error %v", err)
+	}
+	freeSpace = func(string) int64 { return 10 << 30 }
+	if room(t.TempDir(), 4<<30) == nil || room(t.TempDir(), 1<<30) != nil {
+		t.Error("the size of the repository was not gone by")
 	}
 }

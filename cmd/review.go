@@ -10,10 +10,12 @@ import (
 	"path/filepath"
 	"runtime"
 	"slices"
+	"strconv"
 	"strings"
 	"time"
 
 	"june/internal/codejob"
+	"june/internal/components"
 	"june/internal/config"
 	"june/internal/inbox"
 	"june/internal/pulls"
@@ -49,8 +51,38 @@ func reviewPrompt(guide string, before *pulls.Verdict) string {
 	return goal
 }
 
+// A review is not started with less free than roomLeast, or than three times the size of the repository.
+const roomLeast = 3 << 30
+
+// freeSpace is components.FreeBytes, which answers 0 when it cannot tell.
+var freeSpace = components.FreeBytes
+
+// room returns pulls.ErrNoRoom when the disk of dir is too full for a repository of size bytes, 0 when that is not known.
+func room(dir string, size int64) error {
+	if free := freeSpace(dir); free > 0 && free < max(roomLeast, 3*size) {
+		return pulls.ErrNoRoom
+	}
+	return nil
+}
+
+// repoSize is the size in bytes of the repository in dir, or when dir is "" what gh says of the named one. Output: 0 when neither tells.
+func repoSize(ctx context.Context, dir, name string) int64 {
+	var out, key = "", "size-pack: "
+	if dir != "" {
+		out, _ = reviewGit(ctx, dir, false, "count-objects", "-v")
+	} else {
+		key = ""
+		out = ghRepo(ctx, name, "diskUsage")
+	}
+	if _, after, ok := strings.Cut(out, key); ok {
+		out = after
+	}
+	kb, _ := strconv.ParseInt(strings.TrimSpace(strings.SplitN(out, "\n", 2)[0]), 10, 64)
+	return kb << 10
+}
+
 // reviewDepth is how much history of a public repository is fetched, enough to find where a recent change branched off.
-const reviewDepth = "--depth=200"
+const reviewDepth = "--depth=100"
 
 // reviewer returns a function that reviews the pull request behind a link, given the earlier verdict on it or nil, and reports whether its repository is private. dirs lists the folders the owner works in, whose git login reads the pull request. A public repository that is in none of them is read without any login, and a private one with the login of the gh command when gh confirms that it is private.
 func reviewer(jobs *codejob.Runner, dirs func() []string, folder string, settings func() config.ReviewConfig) func(ctx context.Context, link string, before *pulls.Verdict) (pulls.Verdict, bool, error) {
@@ -64,6 +96,9 @@ func reviewer(jobs *codejob.Runner, dirs func() []string, folder string, setting
 		pull := inbox.PullLink.FindStringSubmatch(link)
 		if pull == nil {
 			return none, false, fmt.Errorf("%s is no pull request", link)
+		}
+		if err := room(folder, 0); err != nil {
+			return none, false, err
 		}
 		public, err := os.MkdirTemp(folder, "public-")
 		if err != nil {
@@ -79,6 +114,12 @@ func reviewer(jobs *codejob.Runner, dirs func() []string, folder string, setting
 			private, confirmed = said != "false", said == "true"
 		}
 		repo, depth := ownersCopy(ctx, dirs(), pull[1]), "--no-tags"
+		// Without the owner's copy, gh is asked for the size only where its login is in use anyway: for a private repository, and for the watcher.
+		if repo != "" || private || quietly(ctx) {
+			if err := room(folder, repoSize(ctx, repo, pull[1])); err != nil {
+				return none, private, err
+			}
+		}
 		// login holds the git settings for the clone and the fetch. Settings given before the command are not written into the clone.
 		var login []string
 		stranger := false
@@ -175,8 +216,11 @@ func account(review func(context.Context, string, *pulls.Verdict) (pulls.Verdict
 }
 
 // ghPrivate asks the gh command whether the named repository is private. Output: "true", "false", or "" when gh cannot tell.
-func ghPrivate(ctx context.Context, name string) string {
-	cmd := exec.CommandContext(ctx, "gh", "repo", "view", name, "--json", "isPrivate", "--jq", ".isPrivate")
+func ghPrivate(ctx context.Context, name string) string { return ghRepo(ctx, name, "isPrivate") }
+
+// ghRepo asks the gh command for one field of the named repository. Output: "" when gh cannot tell.
+func ghRepo(ctx context.Context, name, field string) string {
+	cmd := exec.CommandContext(ctx, "gh", "repo", "view", name, "--json", field, "--jq", "."+field)
 	cmd.Env = append(os.Environ(), "GH_PROMPT_DISABLED=1")
 	util.HideConsole(cmd)
 	out, err := cmd.Output()

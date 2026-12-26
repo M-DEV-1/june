@@ -41,6 +41,9 @@ type Watcher struct {
 	PerDay func() int
 	// Changed is called when a record was added or removed.
 	Changed func()
+
+	// full means the lack of disk space was logged.
+	full bool
 }
 
 // gh runs one gh command without prompts. Output: what it printed.
@@ -198,6 +201,19 @@ func (w *Watcher) review(ctx context.Context, p found, before *Verdict) {
 	ctx, cancel := context.WithTimeout(ctx, within)
 	defer cancel()
 	v, private, err := w.Review(ctx, p.URL, before)
+	// A review that never began for lack of room is not counted, and is tried again.
+	if errors.Is(err, ErrNoRoom) {
+		if !w.full {
+			slog.Warn("reviews: waiting for free disk space", "error", err)
+		}
+		w.full = true
+		w.Store.change(func(s *state) {
+			delete(s.Tried, p.URL)
+			s.Starts = s.Starts[:max(len(s.Starts)-1, 0)]
+		})
+		return
+	}
+	w.full = false
 	if err != nil {
 		// A review cut off by June ending is begun again next time.
 		if errors.Is(ctx.Err(), context.Canceled) {
