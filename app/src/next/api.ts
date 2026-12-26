@@ -494,15 +494,15 @@ export const juneApi = createApi({
     }),
     /** Ends a running job now; the daemon answers 204. */
     stopJob: build.mutation<void, string>({
-      query: (id) => ({ url: `/act/${encodeURIComponent(id)}/stop`, method: "POST" }),
+      query: (id) => ({ url: `/jobs/${encodeURIComponent(id)}/stop`, method: "POST" }),
     }),
     /** Pauses or resumes a job with one call, mirroring the single toggle its turn shows. */
     setJobPause: build.mutation<void, { id: string; pause: boolean }>({
       query: ({ id, pause }) => ({ url: `/act/${encodeURIComponent(id)}/${pause ? "pause" : "resume"}`, method: "POST" }),
     }),
     /** Answers the one question a stuck job asked, which is whatever the composer sends next; the daemon answers 204. */
-    answerJob: build.mutation<void, { id: string; text: string }>({
-      query: ({ id, text }) => ({ url: `/act/${encodeURIComponent(id)}/answer`, method: "POST", body: { text } }),
+    answerJob: build.mutation<void, { id: string; text: string; question?: string }>({
+      query: ({ id, text, question }) => ({ url: `/jobs/${encodeURIComponent(id)}/answer`, method: "POST", body: { text, question } }),
     }),
     /** The user's own open work: every task typed in, and every action item a meeting raised for the user themselves (?owner defaults to "me" when left off, which is what this sends). */
     tasks: build.query<Task[], void>({
@@ -714,12 +714,12 @@ export const juneApi = createApi({
       query: (id) => `/code/${encodeURIComponent(id)}`,
       providesTags: ["Work"],
     }),
-    answerCode: build.mutation<unknown, { id: string; text: string }>({
-      query: ({ id, text }) => ({ url: `/${id.startsWith("act-") ? "act" : "code"}/${encodeURIComponent(id)}/answer`, method: "POST", body: { text }, responseHandler: "content-type" }),
+    answerCode: build.mutation<unknown, { id: string; text: string; question?: string }>({
+      query: ({ id, text, question }) => ({ url: `/jobs/${encodeURIComponent(id)}/answer`, method: "POST", body: { text, question }, responseHandler: "content-type" }),
       invalidatesTags: ["Work"],
     }),
     stopCode: build.mutation<unknown, string>({
-      query: (id) => ({ url: `/code/${encodeURIComponent(id)}/stop`, method: "POST", responseHandler: "content-type" }),
+      query: (id) => ({ url: `/jobs/${encodeURIComponent(id)}/stop`, method: "POST", responseHandler: "content-type" }),
       invalidatesTags: ["Work"],
     }),
     /** Whether first-run setup is finished, which is what decides whether the window opens on its setup screens or on Chats. */

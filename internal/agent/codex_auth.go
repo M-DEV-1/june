@@ -45,14 +45,7 @@ func CodexAuthPath(home string) string {
 
 // codexAuthPath returns where Codex CLI keeps its login: $CODEX_HOME/auth.json when set, else ~/.codex/auth.json.
 func codexAuthPath() string {
-	if home := os.Getenv("CODEX_HOME"); home != "" {
-		return filepath.Join(home, "auth.json")
-	}
-	home, err := os.UserHomeDir()
-	if err != nil {
-		return ""
-	}
-	return CodexAuthPath(home)
+	return filepath.Join(util.CodexHome(), "auth.json")
 }
 
 // loadCodexAuth reads the Codex CLI auth file at path. Output: the parsed file, or an error when it is missing, malformed, or holds no access token.

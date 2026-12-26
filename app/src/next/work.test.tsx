@@ -34,7 +34,7 @@ test("only a June job that asks is answered in place", async () => {
   expect(fields).toHaveLength(1);
   expect(screen.getByRole("button", { name: "Copy resume command" })).toBeTruthy();
   await userEvent.type(fields[0], "yes{Enter}");
-  await waitFor(() => expect(calls).toContainEqual({ method: "POST", path: "/code/j1/answer", body: { text: "yes" } }));
+  await waitFor(() => expect(calls).toContainEqual({ method: "POST", path: "/jobs/j1/answer", body: { text: "yes" } }));
 });
 
 test("hiding a row can be undone", async () => {

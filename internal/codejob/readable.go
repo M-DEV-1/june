@@ -23,10 +23,10 @@ func readable(home, path string) []string {
 		home = h
 	}
 	var out []string
-	// add opens p unless it lies outside home, overlaps a private place, or is as wide as a dot folder, ~/.local/share or a project checkout.
+	// add opens p unless it lies outside home, overlaps a private place, or is as wide as a dot folder or a project checkout.
 	add := func(p string) bool {
 		p, err := filepath.EvalSymlinks(p)
-		if err != nil || p == home || !within(p, home) || p == filepath.Join(home, ".local", "share") || filepath.Dir(p) == home && strings.HasPrefix(filepath.Base(p), ".") {
+		if err != nil || !within(p, home) || filepath.Dir(p) == home && strings.HasPrefix(filepath.Base(p), ".") {
 			return false
 		}
 		for _, s := range private {

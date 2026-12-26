@@ -41,15 +41,14 @@ import { FACE_TICK_MS, face } from "./shared/faces";
 import { esc, markdown } from "./markdown";
 import { initialView, venueScript } from "./mock";
 import {
-  actAnswer,
   actPauseResume,
   actStart,
-  actStop,
   ask,
   context,
   events,
   matters,
-  codeAnswer,
+  jobAnswer,
+  jobStop,
   workList,
   meetingLive,
   meetingStop,
@@ -183,7 +182,7 @@ async function answerAsk(form: HTMLFormElement): Promise<void> {
   const ask = asked;
   const input = form.querySelector("input");
   if (!ask || !input?.value.trim()) return;
-  if (await codeAnswer(barwork.jobOf(ask), input.value.trim())) return closeAsk(ask);
+  if (await jobAnswer(barwork.jobOf(ask), input.value.trim())) return closeAsk(ask);
   input.value = "";
   input.placeholder = "Could not send. Try again.";
 }
@@ -423,7 +422,7 @@ function render(v: View): void {
   );
   root.querySelector(".job-stop")?.addEventListener("click", () => {
     const job = currentJobView();
-    if (job) void actStop(job.id);
+    if (job) void jobStop(job.id);
   });
   root.querySelector(".job-pauseresume")?.addEventListener("click", () => {
     const job = currentJobView();
@@ -840,7 +839,7 @@ function jobControlsHtml(job: JobMeta): string {
   return `<div class="jobctl"><button type="button" class="job-stop">Stop</button><button type="button" class="job-pauseresume">${paused ? "Resume" : "Pause"}</button></div>`;
 }
 
-/** The one question a stuck job is waiting on, shown as the current row under its steps — in the same big type an answer reads at, since it is the one thing on the card asking for a reply right now. The composer underneath it is already focused (render() focuses the input on every render), and Enter there posts the reply to /act/{id}/answer instead of asking something new (see the submit case in state.ts). Input: the job. Output: the row's HTML, or "" when nothing is asked right now. */
+/** The one question a stuck job is waiting on, shown as the current row under its steps — in the same big type an answer reads at, since it is the one thing on the card asking for a reply right now. The composer underneath it is already focused (render() focuses the input on every render), and Enter there posts the reply to /jobs/{id}/answer instead of asking something new (see the submit case in state.ts). Input: the job. Output: the row's HTML, or "" when nothing is asked right now. */
 function jobQuestionHtml(job: JobMeta): string {
   if (!job.question) return "";
   return `<div class="jobq">${esc(job.question)}</div>`;
@@ -957,9 +956,9 @@ export function dispatch(event: Parameters<typeof step>[1]): void {
     startJob(result.effect.goal);
     startStepTicker();
   }
-  if (result.effect?.kind === "stopJob") void actStop(result.effect.id);
+  if (result.effect?.kind === "stopJob") void jobStop(result.effect.id);
   if (result.effect?.kind === "answerJob")
-    void actAnswer(result.effect.id, result.effect.text);
+    void jobAnswer(result.effect.id, result.effect.text);
   if (justFinished) {
     stopStepTicker();
     collapseStepsThenRender();

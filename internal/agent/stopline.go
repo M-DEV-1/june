@@ -164,29 +164,35 @@ func (a *Agent) mayAct(ctx context.Context, s step) string {
 	key := strings.Join([]string{s.how, s.keys, s.window, s.item.Role, s.item.Label, s.item.Ref}, "\x00")
 	question, verb, state := questionFrom(ctx), matchedVerb(s.item, s.window), a.askState(ctx)
 	turn := fmt.Sprintf("%p %s %s", state, turnIDFrom(ctx), question)
-	a.askedMu.Lock()
-	defer a.askedMu.Unlock()
+	// A job keeps its own question. A conversation's is answered in a later ask, so the agent keeps that one.
+	pending := state
+	if !state.job {
+		pending = &a.askScreen
+	}
+	pending.mu.Lock()
+	defer pending.mu.Unlock()
 	said := goAllowed(ctx) || goAhead(question, verb)
-	answering := a.asked.key != "" && (a.asked.turn != turn || state.approved)
+	answering := pending.asked.key != "" && (pending.asked.turn != turn || pending.approved)
 	switch {
-	case a.asked.key == key && (state.approved || said && answering):
+	case pending.asked.key == key && (pending.approved || said && answering):
 	case !answering && state.spent != turn && (goAllowed(ctx) || verb != "" && consented(question, verb)):
 		state.spent = turn
 	default:
-		a.asked, state.approved = askedStep{key, turn, verb}, false
+		pending.asked, pending.approved = askedStep{key, turn, verb}, false
 		prompt := consentMark + "go ahead\" and I will."
 		if verb != "" {
 			prompt = consentPrompt(verb)
 		}
 		return fmt.Sprintf("%s. %s", why, prompt)
 	}
-	a.asked, state.approved = askedStep{}, false
+	pending.asked, pending.approved = askedStep{}, false
 	return ""
 }
 
 // Approve records the owner's answer to the question a job's stopped step raised, so that same step may run once.
 func (a *Agent) Approve(ctx context.Context, answer string) {
-	a.askedMu.Lock()
-	defer a.askedMu.Unlock()
-	a.askState(ctx).approved = goAhead(answer, a.asked.verb)
+	s := a.askState(ctx)
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.approved = goAhead(answer, s.asked.verb)
 }
