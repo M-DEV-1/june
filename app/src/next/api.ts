@@ -363,11 +363,17 @@ export type PagePart = {
   offer?: { label: string; goal: string; dir: string } | null;
 };
 
-/** The Work page: what June says first, a part for every item that is not done, in the order they matter, and the items that need the owner, which every count and list of them reads. */
-export type WorkPage = { at: string; lead: string; parts: PagePart[]; needs: string[] };
+/** The Work page: what June says first, what she has got ready without being asked, the goals the items belong to, a part for every item that is not done, in the order they matter, and the items that need the owner, which every count and list of them reads. */
+export type WorkPage = { at: string; lead: string; parts: PagePart[]; needs: string[]; ahead?: string; goals?: PageGoal[] };
+
+/** One thing the owner is trying to get done, in June's words, with a short name for it and the items under it. */
+export type PageGoal = { name: string; text: string; items: string[] };
+
+/** One stretch of the owner's day: when it began, how many minutes it ran, how many times June saw the screen change in it, and which of the page's goals it was for, counted from 0, or -1 for none. */
+export type DaySpan = { at: string; mins: number; seen: number; goal: number };
 
 /** What GET /work answers. writing is true while June is writing the next page. */
-export type Work = { items: WorkItem[]; page: WorkPage; writing: boolean };
+export type Work = { items: WorkItem[]; page: WorkPage; writing: boolean; day?: DaySpan[] };
 
 /** GET /setup: whether first-run setup is finished, and what its screens say. Mirrors ipc.SetupView. brain_ready is true once anything can answer (a key or a signed-in login); restart_pending says a change is waiting on a restart; hotkey is spelled the way a person reads it ("Ctrl+Alt+Space"). */
 export type SetupView = {
@@ -728,7 +734,7 @@ export const juneApi = createApi({
     /** The work list and June's page about it, as many days back as asked for. */
     work: build.query<Work, number>({
       query: (days) => `/work?days=${days}`,
-      transformResponse: (r: Partial<Work>) => ({ items: r.items ?? [], page: { at: "", lead: "", ...r.page, parts: r.page?.parts ?? [], needs: r.page?.needs ?? [] }, writing: r.writing ?? false }),
+      transformResponse: (r: Partial<Work>) => ({ items: r.items ?? [], page: { at: "", lead: "", ...r.page, parts: r.page?.parts ?? [], needs: r.page?.needs ?? [] }, writing: r.writing ?? false, day: r.day }),
       providesTags: ["Work"],
     }),
     /** Marks a row done or hidden; an empty mark takes the mark back. */

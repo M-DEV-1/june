@@ -21,6 +21,7 @@ import type {
   UpdateView,
   Usage,
   Voice,
+  DaySpan,
   PagePart,
   WorkItem,
   WorkPage,
@@ -36,6 +37,8 @@ export type Canned = {
   work?: WorkItem[];
   /** The page June wrote about that work, left out for a daemon with nothing to write one. */
   page?: WorkPage;
+  /** The owner's day so far, as GET /work would give it. */
+  day?: DaySpan[];
   /** One entry per conversation id, the answer to GET /conversations/{id}. */
   turns?: Record<string, ConversationView>;
   tasks?: Task[];
@@ -321,8 +324,9 @@ export function daemonFetch(canned: Canned = {}, calls: Call[] = [], emit?: (ev:
     const next = [...of("now").slice(3), ...of("next")].map((p) => ({ ...p, tier: "next" as const }));
     const parts = [...now, ...next.slice(0, 3), ...of("mine"), ...next.slice(3).map((p) => ({ ...p, tier: "later" as const })), ...of("later")];
     const lead = canned.page && touched.size === 0 ? canned.page.lead : "";
+    const { ahead, goals } = canned.page ?? {};
     const settles = (id: string) => items.some((i) => i.id === id && i.state === "needs_you" && (i.asks || i.draft || i.resume));
-    return { at: canned.page?.at ?? new Date().toISOString(), lead, parts, needs: canned.page?.needs?.filter((id) => !touched.has(id) && settles(id)) ?? parts.filter((p) => settles(p.item)).map((p) => p.item) };
+    return { at: canned.page?.at ?? new Date().toISOString(), lead, ahead: lead ? ahead : undefined, goals, parts, needs: canned.page?.needs?.filter((id) => !touched.has(id) && settles(id)) ?? parts.filter((p) => settles(p.item)).map((p) => p.item) };
   };
   /** Moves a job's row on, as the daemon does when a job changes. */
   const moveJob = (id: string, state: WorkItem["state"], running: boolean) => {
@@ -347,7 +351,7 @@ export function daemonFetch(canned: Canned = {}, calls: Call[] = [], emit?: (ev:
     const control = /^\/jobs\/([^/]+)\/(answer|stop)$/.exec(path);
     if (method === "GET" && path === "/work") {
       const items = work.map((i) => (marks.get(i.id) === "hidden" ? { ...i, state: "set_aside" } : marks.get(i.id) === "done" ? { ...i, state: "done", running: false, asks: false, question: undefined } : i));
-      return { status: 200, body: { items, page: pageOf(items as WorkItem[]), writing: false } };
+      return { status: 200, body: { items, page: pageOf(items as WorkItem[]), writing: false, day: canned.day } };
     }
     if (method === "POST" && mark) {
       touched.add(decodeURIComponent(mark[1]));
@@ -671,10 +675,35 @@ function featuresFixture(gpu: boolean, states: Record<string, Feature["state"]> 
 
 /** What ?mock=1 shows: enough of every screen to see the design working — a conversation with an answer, its sources and a failed ask; work of both kinds; a recording with real minutes; a day's page; brains signed in and not; and a week of token use. This is the only fixture the browser mode has, because its whole job is to make one page look at. */
 /** Work and a page June really wrote about it from an invented list, moved to four minutes ago. 0 is the first one's work without its page. */
-function moment(n: number): { work: WorkItem[]; page?: WorkPage } {
+/** An invented day from half past eight until now: stretches of ten minutes with breaks between them, each for one of the goals in turn. With thin it is only the first twenty minutes. */
+function dayOf(goals: number, thin = false): DaySpan[] {
+  const spans: DaySpan[] = [];
+  const start = new Date().setHours(8, 30, 0, 0);
+  for (let n = 0, t = start; t + 600_000 <= Date.now() && !(thin && n > 1); n++, t += 600_000) {
+    const block = Math.floor(n / 7);
+    // Every seventh stretch and the hour after one is a break.
+    if (n % 7 === 6 || new Date(t).getHours() === 13) continue;
+    spans.push({ at: new Date(t).toISOString(), mins: 10, seen: 2 + Math.round(7 * Math.abs(Math.sin(n * 1.7) * 0.6 + Math.sin(n * 0.37) * 0.4)), goal: goals ? (block * 2 + (block >> 1)) % goals : -1 });
+  }
+  return spans;
+}
+
+/** What June says she got ready and the goals on the quiet evening, written by hand. The other moments get a goal for each project folder. */
+const evening: Pick<WorkPage, "ahead" | "goals"> = {
+  ahead: "I read the Node 24 notes and found the three packages that hold the upgrade back, so the list is ready when you pick it up.",
+  goals: [
+    { name: "Lantern quotes", text: "Lantern reads nested quotes correctly now, and the date picker has its tests.", items: ["session:1", "job:2"] },
+    { name: "Ledgerly on Node 24", text: "Ledgerly is part of the way to Node 24.", items: ["session:3"] },
+  ],
+};
+
+function moment(n: number): { work: WorkItem[]; page?: WorkPage; day?: DaySpan[] } {
   const { items, page } = pages[Math.max(0, n - 1)] as unknown as { items: WorkItem[]; page: WorkPage };
   const moved = (at: string) => new Date(Date.parse(at) + Date.now() - 4 * 60_000 - Date.parse(page.at)).toISOString();
-  return { work: items.map((i) => ({ ...i, ...(i.id.startsWith("session:") ? { source: "session" as const, resume: `claude --resume ${i.id.slice(8)}` } : {}), last_at: moved(i.last_at) })), page: n > 0 ? { ...page, at: moved(page.at), parts: page.parts.map((p) => ({ ...p, when: p.when && moved(p.when) })) } : undefined };
+  const dirs = [...new Set(items.flatMap((i) => (i.dir ? [i.dir] : [])))];
+  const name = (dir: string) => dir.split("/").pop()!;
+  const said = n === 2 ? evening : { goals: dirs.map((d) => ({ name: name(d), text: `${name(d)}: ${items.find((i) => i.dir === d)!.title}`, items: items.filter((i) => i.dir === d).map((i) => i.id) })) };
+  return { day: dayOf(said.goals!.length), work: items.map((i) => ({ ...i, ...(i.id.startsWith("session:") ? { source: "session" as const, resume: `claude --resume ${i.id.slice(8)}` } : {}), last_at: moved(i.last_at) })), page: n > 0 ? { ...page, ...said, at: moved(page.at), parts: page.parts.map((p) => ({ ...p, when: p.when && moved(p.when) })) } : undefined };
 }
 
 export const demo: Canned = {
@@ -1064,7 +1093,7 @@ function fixtureFor(search: string): Canned {
   const q = new URLSearchParams(search);
   let canned: Canned = demo;
   canned = { ...canned, page: undefined, ...moment(Number(q.get("moment") ?? 1)) };
-  if (q.get("empty") === "1") canned = { ...canned, work: [], page: undefined };
+  if (q.get("empty") === "1") canned = { ...canned, work: [], page: undefined, day: dayOf(0, true) };
   if (q.get("firstrun") === "1") canned = { ...demo, brains: demo.brains?.map((b) => ({ ...b, signed_in: false })), settings: { ...demo.settings, first_run: firstRunSteps } };
   if (q.get("onboarding") === "1") {
     const nobrain = q.get("nobrain") === "1";
