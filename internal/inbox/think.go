@@ -86,7 +86,7 @@ func (s *Service) prepare(ctx context.Context, d *db.Draft) {
 		d.Note = "I could not prepare this one."
 		return
 	}
-	d.Prepared, d.Reply = util.Runes(got.Prepared, preparedRunes), util.Runes(util.OneLine(got.Reply), replyRunes)
+	d.Prepared, d.Reply = util.Runes(got.Prepared, preparedRunes), util.Runes(util.OneLine(strings.ReplaceAll(got.Reply, tabs.Mark, "")), replyRunes)
 	if private {
 		d.Note = "This reply talks about a private repository."
 	}

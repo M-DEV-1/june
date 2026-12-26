@@ -19,6 +19,8 @@ type Ready struct {
 	Text  string    `json:"text"`
 	Note  string    `json:"note"`
 	At    time.Time `json:"at"`
+	// Goal is the goal the step was taken with, kept so the step can be run again with what the owner tells June, also after the page has been written anew.
+	Goal string `json:"goal,omitempty"`
 }
 
 var (
@@ -122,12 +124,13 @@ func (s *Service) Take(ctx context.Context, item, label string, done func(Ready,
 	s.mark(item, true, "")
 	s.mu.Unlock()
 	fail := func(err error) error {
+		said := s.why(err)
 		s.mu.Lock()
 		slog.Warn("a step failed", "item", item, "error", err)
-		s.mark(item, false, stepFailedNote)
+		s.mark(item, false, said.Say)
 		s.mu.Unlock()
 		s.Refresh(context.WithoutCancel(ctx))
-		return err
+		return said
 	}
 	switch o.Kind {
 	case StepOpen:
@@ -153,7 +156,7 @@ func (s *Service) Take(ctx context.Context, item, label string, done func(Ready,
 	go func() {
 		ctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), stepTimeout)
 		defer cancel()
-		r, err := s.finish(ctx, item, o)
+		r, err := s.finish(ctx, item, o, "")
 		if done != nil {
 			done(r, err)
 		}
@@ -161,7 +164,75 @@ func (s *Service) Take(ctx context.Context, item, label string, done func(Ready,
 	return nil
 }
 
-// stepFailedNote is what the owner reads when a step failed. The reason is in the log.
+// toldRunes caps what the owner tells June about a step, about 150 tokens.
+const toldRunes = 600
+
+// ErrSecret means the owner's words hold something that looks like a secret, so June did not take them.
+var ErrSecret = errors.New("That looks like a secret, so June did not take it.")
+
+// Tell runs an item's step again with what the owner said about it, when its result is a note that asked them for something and no text. Input: the item's id, the owner's words and done, which is called once with how it ended, or nil. Output: nil once it runs; ErrNoStep when the item has no result or no goal was kept with it; ErrSecret when the words hold a secret value; ErrStepTaken when the result has a text, the step runs, or there are no words. The old result stays kept while she works and is off the page meanwhile; a new one takes its place, and a failed run leaves it as it was.
+func (s *Service) Tell(ctx context.Context, item, told string, done func(Ready, error)) error {
+	told = util.Runes(strings.TrimSpace(told), toldRunes)
+	if hide.Secrets(told) != told {
+		return ErrSecret
+	}
+	s.mu.Lock()
+	old, ok := s.cache.Ready[item]
+	var err error
+	switch {
+	case !ok || old.Goal == "" || s.Asker == nil:
+		err = ErrNoStep
+	case told == "" || old.Text != "" || old.Note == "" || s.stepping[item]:
+		err = ErrStepTaken
+	}
+	if err != nil {
+		s.mu.Unlock()
+		return err
+	}
+	s.mark(item, true, "")
+	s.mu.Unlock()
+	s.Refresh(context.WithoutCancel(ctx))
+	go func() {
+		ctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), stepTimeout)
+		defer cancel()
+		said := "\nYou asked them: " + old.Note + "\nThey said about it: " + told
+		r, err := s.finish(ctx, item, &Offer{Kind: StepAsk, Label: old.Label, Goal: old.Goal}, said)
+		if done != nil {
+			done(r, err)
+		}
+	}()
+	return nil
+}
+
+// StepError is why a step failed, as one plain sentence for the owner, with the cause kept for the log.
+type StepError struct {
+	Say string
+	Err error
+}
+
+func (e *StepError) Error() string { return e.Say }
+func (e *StepError) Unwrap() error { return e.Err }
+
+// Reason is the sentence for the owner; a notice reads it without knowing this package.
+func (e *StepError) Reason() string { return e.Say }
+
+// why wraps a step's failure with the sentence the owner reads: the one Why names for it, and stepFailedNote when Why is not wired or knows no reason. The error's own text is never shown.
+func (s *Service) why(err error) *StepError {
+	var said *StepError
+	if errors.As(err, &said) {
+		return said
+	}
+	say := ""
+	if s.Why != nil {
+		say = s.Why(err)
+	}
+	if say == "" {
+		say = stepFailedNote
+	}
+	return &StepError{Say: say, Err: err}
+}
+
+// stepFailedNote is what the owner reads when a step failed for a reason nothing names. The cause is in the log.
 const stepFailedNote = "June could not do that just now."
 
 // stepTimeout bounds one step, the same twelve minutes an ask gets.
@@ -193,23 +264,26 @@ func (s *Service) keep(item string, r Ready) {
 	s.save()
 }
 
-// finish asks June the goal of a step marked as running, with the item's own words under it as quoted material, and keeps her answer or the reason it failed.
-func (s *Service) finish(ctx context.Context, item string, o *Offer) (Ready, error) {
+// finish asks June the goal of a step marked as running, with the item's own words under it as quoted material and then told, what the owner said about it or "", and keeps her answer or the reason it failed.
+func (s *Service) finish(ctx context.Context, item string, o *Offer, told string) (Ready, error) {
 	about := ""
 	if list, err := s.build(ctx, DefaultDays); err == nil {
 		if i := slices.IndexFunc(list.Items, func(it Item) bool { return it.ID == item }); i >= 0 {
 			about = util.Quote(list.Items[i].Title + "\n" + list.Items[i].Question)
 		}
 	}
-	answer, err := s.Asker(ctx, hide.Secrets(o.Goal+"\n"+about)+stepShape)
+	answer, err := s.Asker(ctx, hide.Secrets(o.Goal+"\n"+about+told)+stepShape)
 	var r Ready
 	if err == nil {
 		r, err = made(answer, o.Label)
+		r.Goal = o.Goal
 	}
 	s.mu.Lock()
 	if err != nil {
 		slog.Warn("a step failed", "item", item, "error", err)
-		s.mark(item, false, stepFailedNote)
+		said := s.why(err)
+		s.mark(item, false, said.Say)
+		err = said
 	} else {
 		s.mark(item, false, "")
 	}
@@ -235,13 +309,18 @@ func (s *Service) dress(page *Page, items []Item) *Page {
 			part.Offer = nil
 			continue
 		}
-		if r, ok := s.cache.Ready[p.Item]; ok {
+		// A step that runs is off the page with its last result, which stays kept until a new one takes its place.
+		if s.stepping[p.Item] {
+			part.Offer, part.StepState = nil, StepRunning
+		} else if r, ok := s.cache.Ready[p.Item]; ok {
+			// A second run that failed says why ahead of the note it was to answer; the kept note itself does not grow.
+			if why := s.stepFailed[p.Item]; why != "" {
+				r.Note = strings.TrimSpace(why + " " + r.Note)
+			}
 			part.Ready, part.Offer = &r, nil
 			if page.Ahead == "" && r.Text != "" {
 				page.Ahead, page.AheadItem = "I have a text ready for you: "+r.Label+".", p.Item
 			}
-		} else if s.stepping[p.Item] {
-			part.Offer, part.StepState = nil, StepRunning
 		} else if why := s.stepFailed[p.Item]; why != "" && p.Offer != nil {
 			part.StepState, part.StepNote = StepFailed, why
 		}

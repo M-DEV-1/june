@@ -11,6 +11,7 @@ import (
 	"strings"
 
 	"june/internal/agent"
+	"june/internal/codejob"
 	"june/internal/util"
 
 	"google.golang.org/genai"
@@ -26,6 +27,9 @@ const (
 	askMalformed            = "The model turned the question down as malformed. Try asking it another way."
 	askTooLong              = "That took too long and was given up on. Ask again, or ask for less at once."
 	askStopped              = "That question was stopped before it was answered."
+	askLocalDown            = "The model server on this computer is not answering. Start it, then ask again."
+	stepNoTool              = "No coding tool is installed that June can use for this."
+	stepNoRepo              = "That project's folder is not a repository June can work in."
 	askNoNetwork            = "June cannot reach the model: this computer has no internet, or the model's service is not answering. Check the connection, then ask again."
 	askLoggedOut            = "This brain's login has expired. Open its app and sign in again, or pick another brain."
 	askLoggedOutChatGPT     = "Your ChatGPT login has expired. Open the Codex app and sign in again, or pick another brain."
@@ -98,6 +102,9 @@ func askSentence(err error, text string) string {
 			return askMalformed
 		}
 	}
+	if localRefused(err) {
+		return askLocalDown
+	}
 	if noNetwork(err, text) {
 		return askNoNetwork
 	}
@@ -150,6 +157,33 @@ func askStatus(err error, text string) int {
 		return code
 	}
 	return 0
+}
+
+// localRefused reports whether the call was to an address on this computer and found nobody there, which is a model server that is not running and has nothing to do with the internet. Input: the error. Output: true for a dial to a loopback address that failed.
+func localRefused(err error) bool {
+	var op *net.OpError
+	if !errors.As(err, &op) {
+		return false
+	}
+	addr, ok := op.Addr.(*net.TCPAddr)
+	return ok && addr.IP.IsLoopback()
+}
+
+// StepSentence names why a step June took for the owner failed, for the page and the notice. Input: the error of the step's ask or of starting its coding job. Output: one plain sentence, or "" when the failure is of no kind this file knows, so the caller says only that it could not be done. A coding job that cannot start says whether no coding tool is installed or the folder cannot be worked in.
+func StepSentence(err error) string {
+	if err == nil {
+		return ""
+	}
+	if errors.Is(err, codejob.ErrBadRequest) {
+		if errors.Is(err, exec.ErrNotFound) {
+			return stepNoTool
+		}
+		return stepNoRepo
+	}
+	if said := AskSentence(err); said != askUnexplained {
+		return said
+	}
+	return ""
 }
 
 // noNetwork reports whether the call never reached the provider at all. Input: the error and its text. Output: true for a dial, DNS or connection failure, whether it arrived as one of net's own types or only as text.

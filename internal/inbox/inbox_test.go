@@ -49,7 +49,7 @@ func start(t *testing.T, ctx context.Context, store *db.Store, hold bool) *harne
 			<-ctx.Done()
 			return "", ctx.Err()
 		}
-		return fmt.Sprintf(`{"prepared":"links %v","reply":"Looks\ngood"}`, links), nil
+		return fmt.Sprintf(`{"prepared":"links %v","reply":"Looks\n\u2063good"}`, links), nil
 	}
 	h.Run(ctx)
 	return h
