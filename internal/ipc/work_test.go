@@ -159,7 +159,13 @@ func TestWorkSayRefuses(t *testing.T) {
 	}
 	defer store.Close()
 	mux := http.NewServeMux()
-	mux.HandleFunc("POST /work/{id}/say", WorkSay(work.New(store, filepath.Join(dir, "projects"), dir)))
+	svc := work.New(store, filepath.Join(dir, "projects"), dir)
+	mux.HandleFunc("POST /work/{id}/say", WorkSay(svc))
+	mux.HandleFunc("POST /work/{id}/allow", WorkAllow(svc))
+	rec := httptest.NewRecorder()
+	if mux.ServeHTTP(rec, httptest.NewRequest(http.MethodPost, "/work/session:none/allow", strings.NewReader(`{"question":"Go?"}`))); rec.Code != http.StatusConflict {
+		t.Errorf("allowing what nothing asks: status %d", rec.Code)
+	}
 	for body, want := range map[string]int{`{"text":"yes","question":"Go?"}`: http.StatusConflict, `{"text":"/clear","question":"Go?"}`: http.StatusConflict, `{`: http.StatusBadRequest} {
 		rec := httptest.NewRecorder()
 		mux.ServeHTTP(rec, httptest.NewRequest(http.MethodPost, "/work/session:none/say", strings.NewReader(body)))

@@ -78,14 +78,32 @@ func WorkSay(svc *work.Service) http.HandlerFunc {
 			return
 		}
 		// A caller that leaves must not cut the typing short.
-		switch err := svc.Say(context.WithoutCancel(r.Context()), r.PathValue("id"), req.Text, req.Question); {
-		case errors.Is(err, work.ErrSay):
-			http.Error(w, err.Error(), http.StatusConflict)
-		case err != nil:
-			fail(w, err, http.StatusInternalServerError)
-		default:
-			w.WriteHeader(http.StatusNoContent)
+		answered(w, svc.Say(context.WithoutCancel(r.Context()), r.PathValue("id"), req.Text, req.Question))
+	}
+}
+
+// WorkAllow handles POST /work/{id}/allow with {"question"}, what the owner saw the session was refused: June continues it with their yes to exactly that, for one turn, and answers as WorkSay does.
+func WorkAllow(svc *work.Service) http.HandlerFunc {
+	return func(w http.ResponseWriter, r *http.Request) {
+		var req struct {
+			Question string `json:"question"`
 		}
+		if !DecodeJSON(w, r, &req) {
+			return
+		}
+		answered(w, svc.Allow(context.WithoutCancel(r.Context()), r.PathValue("id"), req.Question))
+	}
+}
+
+// answered writes how giving a session the owner's answer went.
+func answered(w http.ResponseWriter, err error) {
+	switch {
+	case errors.Is(err, work.ErrSay):
+		http.Error(w, err.Error(), http.StatusConflict)
+	case err != nil:
+		fail(w, err, http.StatusInternalServerError)
+	default:
+		w.WriteHeader(http.StatusNoContent)
 	}
 }
 

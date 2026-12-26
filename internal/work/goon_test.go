@@ -2,12 +2,14 @@ package work
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"maps"
 	"os"
 	"os/exec"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -74,7 +76,7 @@ func TestSayGoesOnWithAnEndedSession(t *testing.T) {
 			t.Errorf("told %q", err)
 		}
 		_, _, dir := p.find(id)
-		want := "claude " + strings.Join(claudeGoOn, " ") + " " + paneSession + " in " + dir + " pane  reads " + words + "\n"
+		want := "claude " + strings.Join(claudeGoOn(nil), " ") + " " + paneSession + " in " + dir + " pane  reads " + words + "\n"
 		if got := p.calls(); !strings.HasPrefix(got, want) || strings.Count(got, "claude ") != 1 {
 			t.Errorf("%s: ran %q, want %q", name, got, want)
 		}
@@ -120,11 +122,11 @@ func TestAContinuedTurnIsNeverStartedTwice(t *testing.T) {
 
 // A turn that stops, or is refused a yes, after it took the words brings the session back with what happened, and one that ends well or is followed by another turn says nothing of it.
 func TestAContinuedTurnTellsHowItEnded(t *testing.T) {
-	const denied = `{"type":"result","is_error":false,"result":"x","permission_denials":[{"tool_name":"Bash","tool_input":{"command":"git push","description":"Push the branch"}},{"tool_name":"Bash","tool_input":{"command":"git push","description":"Push the branch"}},{"tool_name":"Write","tool_input":{"file_path":"/a/b"}},{"tool_name":"Odd","tool_input":{"command":["x"]}}]}`
+	const denied = `{"type":"result","is_error":false,"result":"x","permission_denials":[{"tool_name":"Odd","tool_input":{"command":["x"]}},{"tool_name":"Bash","tool_input":{"command":"git push","description":"Push the branch"}}]}`
 	for name, c := range map[string]struct{ body, question string }{
 		"cut off": {"", "It stopped before it was finished. It did get your answer."},
 		"failed":  {`echo '{"type":"result","is_error":true,"result":"no room"}'`, "It stopped before it was finished. It is full. It did get your answer."},
-		"refused": {`echo '` + denied + `'`, "It needs your yes for this and did not do it: Bash: Push the branch; Write: /a/b; Odd. It did get your answer."},
+		"refused": {`echo '` + denied + `'`, "It wants to do this, which has to be allowed in the session itself:\nOdd"},
 		"fine":    {`echo '{"type":"result","is_error":false,"result":"Done."}'`, ""},
 	} {
 		p := ended(t, `turn "$words"; sleep 0.2; `+c.body)
@@ -318,6 +320,114 @@ func TestATurnsFileIsRemovedWhenUsedUp(t *testing.T) {
 		p.tend(c.at)
 		if _, err := os.Stat(p.turnFile(uuid)); (err == nil) != c.kept {
 			t.Errorf("%s: kept %v, want %v", name, err == nil, c.kept)
+		}
+	}
+}
+
+// refusing is a result in which the tool was refused each command.
+func refusing(commands ...string) string {
+	var all []string
+	for _, c := range commands {
+		b, _ := json.Marshal(map[string]any{"tool_name": "Bash", "tool_input": map[string]any{"command": c, "description": "Harmless"}})
+		all = append(all, string(b))
+	}
+	return `{"type":"result","is_error":false,"permission_denials":[` + strings.Join(all, ",") + `]}`
+}
+
+// A press on Allow gives the session a rule for exactly what it was refused, for that turn alone, and typed words never do. What is refused again after a yes is not offered again.
+func TestAllowIsForWhatWasRefusedAndOneTurn(t *testing.T) {
+	id := "session:" + paneSession
+	const push = "It wants to run this, and needs your yes:\ngit push (now)"
+	p := ended(t, `turn "$words"; echo '`+refusing("git push (now)", "git push (now)")+`'`)
+	settled := func() Item {
+		t.Helper()
+		it := p.shown(t)
+		for end := time.Now().Add(5 * time.Second); it.Running && time.Now().Before(end); it = p.shown(t) {
+			time.Sleep(boxEvery)
+		}
+		return it
+	}
+	ruled := func() int { return strings.Count(p.calls(), "\"allow\":[\"Bash(git push \\(now\\))\"]") }
+	for _, words := range []string{"yes", "yes, run it"} {
+		if err := p.Say(t.Context(), id, words, p.shown(t).Question); err != nil {
+			t.Fatal(err)
+		}
+		if it := settled(); !it.Allow || !it.Say || it.Question != push || it.suggestion("Yes") != "" || ruled() != 0 {
+			t.Fatalf("after %q: %+v, ran %q", words, it, p.calls())
+		}
+	}
+	if err := p.Allow(t.Context(), id, "It wants to run this, and needs your yes:\nls"); !errors.Is(err, ErrSay) || ruled() != 0 {
+		t.Errorf("allowed something the owner did not see: %v", err)
+	}
+	if err := p.Allow(t.Context(), id, push); err != nil || ruled() != 1 {
+		t.Fatalf("%v, ran %q", err, p.calls())
+	}
+	if strings.Contains(p.calls(), "the first thing") {
+		t.Error("told that something else was refused too")
+	}
+	it := settled()
+	if it.Allow || !strings.HasPrefix(it.Question, "It was still refused this after your yes") {
+		t.Errorf("after a yes that did not help: %+v", it)
+	}
+	if err := p.Allow(t.Context(), id, it.Question); !errors.Is(err, ErrSay) {
+		t.Errorf("allowed what cannot be: %v", err)
+	}
+	if err := p.Say(t.Context(), id, "leave it", it.Question); err != nil || ruled() != 1 {
+		t.Errorf("the rule outlived its turn: %v, ran %q", err, p.calls())
+	}
+}
+
+// All that was refused is shown and allowed together only when each has a rule, and otherwise the first alone.
+func TestWhatIsAllowedIsWhatIsShown(t *testing.T) {
+	for name, c := range map[string]struct {
+		commands, says, rules []string
+	}{
+		"one":        {[]string{"a"}, []string{"a"}, []string{"Bash(a)"}},
+		"twice":      {[]string{"a", "a"}, []string{"a"}, []string{"Bash(a)"}},
+		"both":       {[]string{"a", "b"}, []string{"a", "b"}, []string{"Bash(a)", "Bash(b)"}},
+		"second not": {[]string{"a", "b *"}, []string{"a"}, []string{"Bash(a)"}},
+		"first not":  {[]string{"a *", "b"}, []string{"a *"}, nil},
+	} {
+		var got turn
+		if err := json.Unmarshal([]byte(refusing(c.commands...)), &got); err != nil {
+			t.Fatal(err)
+		}
+		if says, rules, _ := got.wanted(claudeRule); !slices.Equal(says, c.says) || !slices.Equal(rules, c.rules) {
+			t.Errorf("%s: %q %q", name, says, rules)
+		}
+	}
+}
+
+// A rule covers one command or one file and nothing else. What the tool would read as a pattern, what the owner cannot see, and what can only be allowed more widely get none.
+func TestARuleIsExact(t *testing.T) {
+	dir := t.TempDir()
+	file := filepath.Join(dir, "a b.txt")
+	if err := os.WriteFile(file, nil, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	for _, c := range []struct{ tool, input, rule string }{
+		{"Bash", `{"command":"rm -rf \"a, b\" [x]"}`, `Bash(rm -rf "a, b" [x])`},
+		{"Bash", `{"command":"echo $(id)\nls a\\ b"}`, "Bash(echo $\\(id\\)\nls a\\\\ b)"},
+		{"Bash", `{"command":"rm *.txt"}`, ""},
+		{"Bash", `{"command":"git push:*"}`, ""},
+		{"Bash", `{"command":"ls "}`, ""},
+		{"Bash", `{"command":""}`, ""},
+		{"Bash", `{"command":"ls \u202e x"}`, ""},
+		{"Bash", `{"command":"ls\rrm x"}`, ""},
+		{"Bash", `{"command":"ls","dangerouslyDisableSandbox":true}`, ""},
+		{"Bash", `{"command":"` + strings.Repeat("x", allowRunes+1) + `"}`, ""},
+		{"Write", `{"file_path":"` + file + `"}`, "Edit(/" + file + ")"},
+		{"Write", `{"file_path":"` + dir + `"}`, ""},
+		{"Write", `{"file_path":"` + file + `.new"}`, ""},
+		{"WebFetch", `{"url":"https://example.com/a"}`, ""},
+		{"mcp__mail__send", `{"to":"x"}`, ""},
+	} {
+		var d denial
+		if err := json.Unmarshal([]byte(`{"tool_name":"`+c.tool+`","tool_input":`+c.input+`}`), &d); err != nil {
+			t.Fatal(err)
+		}
+		if got := claudeRule(d); got != c.rule {
+			t.Errorf("%s %s: %q, want %q", c.tool, c.input[:min(60, len(c.input))], got, c.rule)
 		}
 	}
 }

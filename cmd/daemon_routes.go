@@ -224,6 +224,7 @@ func registerDaemonRoutes(mux *http.ServeMux, d routeDependencies) {
 	mux.HandleFunc("POST /work/goals/{id}/name", auth(ipc.WorkGoalName(d.work)))
 	mux.HandleFunc("POST /work/{id}/open", auth(ipc.WorkOpen(d.work)))
 	mux.HandleFunc("POST /work/{id}/say", auth(ipc.WorkSay(d.work)))
+	mux.HandleFunc("POST /work/{id}/allow", auth(ipc.WorkAllow(d.work)))
 	drafts := auth(ipc.Drafts(d.inbox))
 	mux.HandleFunc("GET /drafts/{id}", drafts)
 	mux.HandleFunc("POST /drafts/{id}/{action}", drafts)

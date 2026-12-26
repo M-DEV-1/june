@@ -70,10 +70,12 @@ type reader struct {
 	add                func(s *session, line []byte)
 	// live is the folder where the tool keeps one file for each session that is running, or "" when it keeps none.
 	live string
-	// goOn is the arguments that continue a session, whose id follows them, without a terminal and with the words read from stdin, or nil when June does not continue this tool's sessions.
-	goOn []string
+	// goOn returns the arguments that continue a session, whose id follows them, without a terminal and with the words read from stdin, with the rules in allow for that turn alone. It is nil when June does not continue this tool's sessions.
+	goOn func(allow []string) []string
 	// trusts reports whether the owner has accepted a folder in the tool, for a tool with goOn.
 	trusts func(dir string) bool
+	// rule returns the tool's rule that allows one refused thing and nothing else, or "", for a tool with goOn.
+	rule func(denial) string
 }
 
 func (s *session) title() string {

@@ -89,7 +89,9 @@ type Item struct {
 	Draft string `json:"draft"`
 	Asks  bool   `json:"asks"`
 	// Say means the owner's words can be given to the session from here (see Service.Say).
-	Say     bool      `json:"say"`
+	Say bool `json:"say"`
+	// Allow means Question is something the session was refused, which a press can allow it for one turn (see Service.Allow).
+	Allow   bool      `json:"allow"`
 	Running bool      `json:"running"`
 	Source  string    `json:"source"`
 	Link    string    `json:"link"`
@@ -260,7 +262,7 @@ func New(store *db.Store, projects, dataDir string) *Service {
 	if os.Getenv("CLAUDE_CONFIG_DIR") != "" {
 		config = filepath.Join(claudeDir, ".claude.json")
 	}
-	s := &Service{store: store, readers: []reader{{"claude", filepath.Join(projects, "*", "*.jsonl"), "--resume", addClaude, filepath.Join(claudeDir, "sessions"), claudeGoOn, claudeTrusts(config)}}, path: filepath.Join(dataDir, cacheFileName), gh: "gh"}
+	s := &Service{store: store, readers: []reader{{"claude", filepath.Join(projects, "*", "*.jsonl"), "--resume", addClaude, filepath.Join(claudeDir, "sessions"), claudeGoOn, claudeTrusts(config), claudeRule}}, path: filepath.Join(dataDir, cacheFileName), gh: "gh"}
 	if b, err := os.ReadFile(s.path); err == nil {
 		_ = json.Unmarshal(b, &s.cache)
 	}
@@ -272,7 +274,7 @@ func New(store *db.Store, projects, dataDir string) *Service {
 
 // ReadCodex adds the sessions of a Codex home folder to the list. Call it before Run.
 func (s *Service) ReadCodex(home string) {
-	s.readers = append(s.readers, reader{"codex", filepath.Join(home, "sessions", "*", "*", "*", "*.jsonl"), "resume", addCodex, "", nil, nil})
+	s.readers = append(s.readers, reader{"codex", filepath.Join(home, "sessions", "*", "*", "*", "*.jsonl"), "resume", addCodex, "", nil, nil, nil})
 }
 
 // Tools names the coding tool of each session the owner had in the last year, newest first. June's own jobs are not their choice, so they do not count.

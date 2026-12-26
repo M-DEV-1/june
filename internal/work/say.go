@@ -64,6 +64,10 @@ func (it Item) suggestion(text string) string {
 	if !it.Say {
 		return plain(text, labelRunes)
 	}
+	// A yes to what was refused is a press of its own.
+	if it.Allow {
+		return ""
+	}
 	if text = said(text, it.Title+" "+it.Question+" "+it.said, 0); !sendable(text) || len([]rune(text)) > labelRunes {
 		return ""
 	}
@@ -204,6 +208,7 @@ func (s *Service) sayable(ctx context.Context, items []Item) {
 		pid := s.openAs(live[r.live], r, uuid, dir)
 		if pid == 0 {
 			it.Say = r.canGoOn(dir)
+			it.Allow = it.Allow && it.Say
 		} else if p, ok := claimed(pid); ok && p.say != nil {
 			it.Say = slices.Contains(s.atPrompt(ctx, p), uuid)
 		}
@@ -240,32 +245,23 @@ func (s *Service) Say(ctx context.Context, id, text, question string) error {
 	// One at a time, so a second press finds the item put off by the first.
 	s.saying.Lock()
 	defer s.saying.Unlock()
-	s.Scan(ctx)
-	list, err := s.build(ctx, DefaultDays)
-	if err != nil || !slices.ContainsFunc(list.Items, func(it Item) bool {
-		return it.ID == id && it.Source == "session" && it.State == NeedsYou && it.Question == question
-	}) || !s.readToEnd(id) {
-		return refused{why: "That session no longer waits with that question, so June sent nothing."}
+	if _, err := s.waiting(ctx, id, question); err != nil {
+		return err
 	}
 	path, uuid, dir := s.find(id)
 	r := s.readerOf(path)
 	pid := s.openAs(running(r.live), r, uuid, dir)
 	if pid == 0 {
-		if err := s.goOn(r, path, uuid, dir, text); err != nil {
-			return err
-		}
-		// The turn itself takes the question off the list, and how it ends must show, so nothing is put off.
-		s.Scan(ctx)
-		s.record(s.item(ctx, id), "took")
-		return s.SetMark(ctx, id, "")
-	} else if p, ok := paneOf(ctx, pid); !ok || p.say == nil {
-		return refused{why: "June cannot type into the terminal that session is open in."}
-	} else if len([]rune(text)) > sayRunes {
-		return refused{why: "That answer is too long to type into that session. Open it to give the answer there."}
-	} else {
-		err = p.say(ctx, p, uuid, text)
+		return s.wentOn(ctx, id, s.goOn(r, path, uuid, dir, text, nil))
 	}
-	if err != nil {
+	p, ok := paneOf(ctx, pid)
+	if !ok || p.say == nil {
+		return refused{why: "June cannot type into the terminal that session is open in."}
+	}
+	if len([]rune(text)) > sayRunes {
+		return refused{why: "That answer is too long to type into that session. Open it to give the answer there."}
+	}
+	if err := p.say(ctx, p, uuid, text); err != nil {
 		if no := (refused{}); errors.As(err, &no) && no.look {
 			s.show(ctx, pid)
 		}
@@ -277,6 +273,51 @@ func (s *Service) Say(ctx context.Context, id, text, question string) error {
 	}
 	s.record(it, "took")
 	return nil
+}
+
+// waiting returns the session's item as it is after a scan, or an ErrSay unless it still waits with the question the owner saw and its file has been read to the end.
+func (s *Service) waiting(ctx context.Context, id, question string) (Item, error) {
+	s.Scan(ctx)
+	list, err := s.build(ctx, DefaultDays)
+	i := slices.IndexFunc(list.Items, func(it Item) bool {
+		return it.ID == id && it.Source == "session" && it.State == NeedsYou && it.Question == question
+	})
+	if err != nil || i < 0 || !s.readToEnd(id) {
+		return Item{}, refused{why: "That session no longer waits with that question, so June sent nothing."}
+	}
+	return list.Items[i], nil
+}
+
+// wentOn records the press that made a session go on, unless err says it did not. The turn itself takes the question off the list, and how it ends must show, so nothing is put off.
+func (s *Service) wentOn(ctx context.Context, id string, err error) error {
+	if err != nil {
+		return err
+	}
+	s.Scan(ctx)
+	s.record(s.item(ctx, id), "took")
+	return s.SetMark(ctx, id, "")
+}
+
+// Allow continues an ended session with the owner's yes to exactly what its last turn was refused, for one turn. Input: the item's id and the question the owner saw, which names what they allow. Output: as Say gives it. The owner's own rules against it still win.
+func (s *Service) Allow(ctx context.Context, id, question string) error {
+	s.saying.Lock()
+	defer s.saying.Unlock()
+	it, err := s.waiting(ctx, id, question)
+	if err != nil {
+		return err
+	}
+	path, uuid, dir := s.find(id)
+	r := s.readerOf(path)
+	if !it.Allow || s.openAs(running(r.live), r, uuid, dir) != 0 {
+		return refused{why: "June cannot allow that from here. Open the session to allow it."}
+	}
+	t, _ := s.lastTurn(uuid)
+	says, rules, _ := t.wanted(r.rule)
+	words := "Yes, you may do what you were just refused, exactly as you asked for it. Do it now. Nothing else is allowed by this."
+	if slices.ContainsFunc(t.Denied, func(d denial) bool { return !slices.Contains(says, d.says()) }) {
+		words = "Yes, you may do the first thing you were just refused, exactly as you asked for it. Do it now. Nothing else is allowed by this."
+	}
+	return s.wentOn(ctx, id, s.goOn(r, path, uuid, dir, words, rules))
 }
 
 // readToEnd reports whether June has read everything in the item's session file, which is not so while another scan is still at it.

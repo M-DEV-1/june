@@ -14,12 +14,20 @@ import (
 	"slices"
 	"strings"
 	"time"
+	"unicode"
 
 	"june/internal/util"
 )
 
-// claudeGoOn continues a Claude Code session without a terminal. The session gets the owner's own settings, except that skipping every permission check is off, and what would need their yes is refused and listed in the result it prints.
-var claudeGoOn = []string{"-p", "--output-format", "json", "--settings", `{"permissions":{"disableBypassPermissionsMode":"disable"}}`, "--resume"}
+// claudeGoOn returns the arguments that continue a Claude Code session without a terminal, with the rules in allow added for that one turn. The session gets the owner's own settings, except that skipping every permission check is off, and what would need their yes is refused and listed in the result it prints.
+func claudeGoOn(allow []string) []string {
+	permissions := map[string]any{"disableBypassPermissionsMode": "disable"}
+	if len(allow) > 0 {
+		permissions["allow"] = allow
+	}
+	settings, _ := json.Marshal(map[string]any{"permissions": permissions})
+	return []string{"-p", "--output-format", "json", "--settings", string(settings), "--resume"}
+}
 
 // goOnWait is how long a continued session has to write the owner's words into its file. It is a variable so a test need not wait that long.
 var goOnWait = 30 * time.Second
@@ -84,25 +92,78 @@ func ownersEnv() []string {
 	})
 }
 
-// turn is what the file of a turn June continued says. June writes the process, when it started, its scope if it has one, Given once the session held the owner's words, and Hung when she stopped it because it no longer moved, and the tool prints its result at the end. The file outlives June, so she knows of the turn after a restart.
+// denial is one thing a tool wanted to do that needs the owner's yes, as Claude Code lists it. Its description is left out, since the model writes it and the owner must see what they allow.
+type denial struct {
+	Tool  string `json:"tool_name"`
+	Input struct {
+		Command string `json:"command"`
+		File    string `json:"file_path"`
+		URL     string `json:"url"`
+		Unboxed bool   `json:"dangerouslyDisableSandbox"`
+	} `json:"tool_input"`
+}
+
+// says is the denial in the tool's own words: the command, or the tool with its file or address.
+func (d denial) says() string {
+	return cmp.Or(d.Input.Command, strings.TrimSpace(d.Tool+" "+cmp.Or(d.Input.File, d.Input.URL)))
+}
+
+// allowRunes is the longest command the owner can allow from June, so all of it can be read behind the fold.
+const allowRunes = 4000
+
+// claudeRule returns the Claude Code rule that allows what was refused and nothing else, or "" when there is none. In a rule a * stands for any text and a folder for all in it, an address can only be allowed with its whole site, and what holds characters that cannot be seen cannot be shown.
+func claudeRule(d denial) string {
+	what := cmp.Or(d.Input.Command, d.Input.File)
+	unseen := func(r rune) bool { return r != '\n' && r != '\t' && !unicode.IsPrint(r) }
+	if what == "" || what != strings.TrimSpace(what) || len([]rune(what)) > allowRunes || strings.Contains(what, "*") || strings.ContainsFunc(what, unseen) {
+		return ""
+	}
+	switch d.Tool {
+	case "Bash":
+		if !d.Input.Unboxed {
+			return "Bash(" + strings.NewReplacer(`\`, `\\`, "(", `\(`, ")", `\)`).Replace(what) + ")"
+		}
+	case "Edit", "Write":
+		// A file that is not there yet could become a folder.
+		if info, err := os.Lstat(what); err == nil && info.Mode().IsRegular() && filepath.IsAbs(what) && !strings.ContainsAny(what, "?[]{}!\\()\n") {
+			return "Edit(/" + what + ")"
+		}
+	}
+	return ""
+}
+
+// wanted returns what the turn was refused, each once, in the words the owner reads, and the rules that allow it. It is all of it when each can be allowed, and otherwise the first alone, without a rule when that one cannot be. again means the turn was refused what the owner had already allowed it.
+func (t turn) wanted(rule func(denial) string) (says, rules []string, again bool) {
+	for _, d := range t.Denied {
+		if slices.Contains(says, d.says()) {
+			continue
+		}
+		says, rules = append(says, d.says()), append(rules, rule(d))
+	}
+	if slices.Contains(rules, "") {
+		says, rules = says[:1], slices.DeleteFunc(rules[:1], func(r string) bool { return r == "" })
+	}
+	again = slices.ContainsFunc(rules, func(r string) bool { return slices.Contains(t.Allowed, r) })
+	if again {
+		rules = nil
+	}
+	return says, rules, again
+}
+
+// turn is what the file of a turn June continued says. June writes the process, when it started, its scope if it has one, what the owner allowed it, Given once the session held the owner's words, and Hung when she stopped it because it no longer moved, and the tool prints its result at the end. The file outlives June, so she knows of the turn after a restart.
 type turn struct {
 	Pid   int    `json:"pid"`
 	Start string `json:"start"`
 	Scope string `json:"scope"`
 	Given bool   `json:"given"`
 	Hung  bool   `json:"hung"`
+	// Allowed is the rules the owner's yes gave this turn.
+	Allowed []string `json:"allowed"`
 
-	Type   string `json:"type"`
-	Failed bool   `json:"is_error"`
-	Result string `json:"result"`
-	Denied []struct {
-		Tool  string `json:"tool_name"`
-		Input struct {
-			Description string `json:"description"`
-			Command     string `json:"command"`
-			File        string `json:"file_path"`
-		} `json:"tool_input"`
-	} `json:"permission_denials"`
+	Type   string   `json:"type"`
+	Failed bool     `json:"is_error"`
+	Result string   `json:"result"`
+	Denied []denial `json:"permission_denials"`
 	// wrote is when the file was last written.
 	wrote time.Time
 }
@@ -188,18 +249,6 @@ func (s *Service) openAs(live map[string]int, r reader, uuid, dir string) int {
 	return holder(live, r.tool, uuid, dir)
 }
 
-// wanted names what the tool wanted a yes for and was refused, each once.
-func (t turn) wanted() string {
-	var all []string
-	for _, d := range t.Denied {
-		what := util.OneLine(cmp.Or(d.Input.Description, d.Input.Command, d.Input.File))
-		if what = strings.TrimSuffix(d.Tool+": "+util.Runes(what, labelRunes), ": "); !slices.Contains(all, what) {
-			all = append(all, what)
-		}
-	}
-	return util.Runes(strings.Join(all, "; "), askTailRunes)
-}
-
 // continued returns a session's item as the last turn June continued left it: at work while that turn runs, and waiting for the owner when it stopped or was refused a yes, until the session goes on without June. The caller holds the lock.
 func (s *Service) continued(it Item, f session, r reader, uuid string, now time.Time) Item {
 	t, ok := s.lastTurn(uuid)
@@ -224,7 +273,19 @@ func (s *Service) continued(it Item, f session, r reader, uuid string, now time.
 			says = append(says, s.Why(errors.New(t.Result)))
 		}
 	case len(t.Denied) > 0:
-		says = append(says, "It needs your yes for this and did not do it: "+t.wanted()+".")
+		what, rules, again := t.wanted(r.rule)
+		lead := "It wants to do this, and needs your yes:"
+		switch {
+		case again:
+			lead = "It was still refused this after your yes, so it has to be allowed in the session itself:"
+		case len(rules) == 0:
+			lead = "It wants to do this, which has to be allowed in the session itself:"
+		case !slices.ContainsFunc(t.Denied, func(d denial) bool { return d.Input.Command == "" }):
+			lead = "It wants to run this, and needs your yes:"
+		}
+		it.State, it.Running, it.said, it.Allow = NeedsYou, false, f.Reply, len(rules) > 0
+		it.Question = lead + "\n" + strings.Join(what, "\n")
+		return settle(it, now)
 	default:
 		return it
 	}
@@ -234,7 +295,7 @@ func (s *Service) continued(it Item, f session, r reader, uuid string, now time.
 		says = append(says, "June cannot tell whether it got your answer.")
 	}
 	// After a turn that was cut off, the question June has read is the one already answered.
-	if finished && !t.Failed || !t.Given && !f.Open {
+	if !t.Given && !f.Open {
 		says = append(says, f.Question)
 	}
 	it.State, it.Running, it.said = NeedsYou, false, f.Reply
@@ -256,8 +317,8 @@ func took(path string, was session, words string) (found bool) {
 	return found
 }
 
-// goOn continues an ended session with the owner's words, by its tool's own command in the session's folder, and leaves it running, outside June's own systemd unit where it can. Input: the session's reader, file, id and folder, and the words. Output: nil once the session's file holds the words; ErrSay when the tool ended without them; any other error when June had to stop it and cannot tell.
-func (s *Service) goOn(r reader, path, uuid, dir, words string) error {
+// goOn continues an ended session with the owner's words, by its tool's own command in the session's folder, and leaves it running, outside June's own systemd unit where it can. Input: the session's reader, file, id and folder, the words, and the rules the owner allows for this turn alone. Output: nil once the session's file holds the words; ErrSay when the tool ended without them; any other error when June had to stop it and cannot tell.
+func (s *Service) goOn(r reader, path, uuid, dir, words string, allow []string) error {
 	if !r.canGoOn(dir) {
 		return refused{why: "June cannot continue that session: its tool or folder is gone, or you have not trusted the folder in that tool."}
 	}
@@ -283,7 +344,7 @@ func (s *Service) goOn(r reader, path, uuid, dir, words string) error {
 	}
 	defer out.Close()
 	command := func() *exec.Cmd {
-		cmd := exec.Command(r.tool, append(slices.Clone(r.goOn), uuid)...)
+		cmd := exec.Command(r.tool, append(r.goOn(allow), uuid)...)
 		cmd.Dir, cmd.Env, cmd.Stdin, cmd.Stdout, cmd.Stderr = dir, ownersEnv(), strings.NewReader(words), out, out
 		return cmd
 	}
@@ -301,7 +362,7 @@ func (s *Service) goOn(r reader, path, uuid, dir, words string) error {
 		}
 	}
 	_, start, _ := stat(cmd.Process.Pid)
-	note(out, map[string]any{"pid": cmd.Process.Pid, "start": start, "scope": scope})
+	note(out, map[string]any{"pid": cmd.Process.Pid, "start": start, "scope": scope, "allowed": allow})
 	ended := make(chan struct{})
 	go func() {
 		if err := cmd.Wait(); err != nil {
