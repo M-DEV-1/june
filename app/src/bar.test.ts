@@ -48,9 +48,9 @@ describe("the bar", () => {
       { id: "session:c", state: "needs_you", source: "session", question: "Go on?" },
     ];
     const offer = { label: "Draft it", goal: "draft", dir: "/x" };
-    const parts = [{ text: "The login fix can ship", tier: "now", item: "job:a", replies: ["Ship"], offer }, { text: "The old parser can go", tier: "now", item: "job:b", replies: null, offer: null }];
+    const parts = [{ text: "The login fix can ship", tier: "now", item: "job:a", replies: ["Ship"], offer }, { text: "The old parser can go", tier: "now", item: "job:b", replies: null, offer: null }, { text: "The rename can go on", tier: "now", item: "session:c", replies: null, offer: null }];
     const notice = { title: "Brief", body: "", place: "", id: "", kind: "brief", actions: [{ key: "default", label: "Open" }] };
-    const boxes = [["job:a", "job:b"], ["job:b"], []].map((ids) => {
+    const boxes = [["job:a", "job:b"], ["job:b"], ["session:c"], []].map((ids) => {
       const page = { lead: "Two things.", bar: "", parts, needs: ids };
       return boxModel({ running: 0, page, needs: needs(rows, page) });
     });
@@ -58,9 +58,10 @@ describe("the bar", () => {
     expect(boxes.map((b) => [b.lead, b.question?.text, b.question?.asked, b.question?.replies.map((r) => r.label)])).toEqual([
       ["Two things.", "The login fix can ship", "Ship it?", ["Ship", "Not now"]],
       ["One needs you.", "The old parser can go", "Remove it?", ["Not now"]],
+      ["One needs you.", "The rename can go on", "Go on?", ["Open it", "Not now"]],
       ["Nothing needs you.", undefined, undefined, undefined],
     ]);
-    expect([boxes[1].answers, boxes[2].offer]).toEqual([true, offer]);
+    expect([boxes[1].answers, boxes[2].answers, boxes[3].offer]).toEqual([true, false, offer]);
   });
 
   it("books no frame for a failed job alone", () => {

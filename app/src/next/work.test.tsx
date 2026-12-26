@@ -42,6 +42,14 @@ test("the count is how many can be gone through, one at a time, and it goes down
   expect(screen.getByText("Go on?")).toBeTruthy();
 });
 
+test("a session's question is opened in the terminal with one press, and is then off the list", async () => {
+  const asked = item("session:s1", { state: "needs_you", title: "Parser", question: "Merge?", resume: "claude --resume s1" });
+  const { calls } = renderApp({ work: [asked], page: page("", part(asked)) }, { place: "work" });
+  await userEvent.click(await screen.findByRole("button", { name: "Open it" }));
+  await waitFor(() => expect(calls.some((c) => c.method === "POST" && c.path === "/work/session%3As1/open")).toBe(true));
+  expect(await screen.findByRole("img", { name: "Nothing needs you" })).toBeTruthy();
+});
+
 test("a suggested answer and a typed one both go to the job", async () => {
   const { calls } = renderApp({ work: [ask], page: page("One is stuck", part(ask, { replies: ["Use tabs"] })) }, { place: "work" });
   await userEvent.click(await screen.findByRole("button", { name: "Use tabs" }));

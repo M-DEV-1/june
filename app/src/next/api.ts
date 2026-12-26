@@ -735,6 +735,11 @@ export const juneApi = createApi({
       query: ({ id, mark }) => ({ url: `/work/${encodeURIComponent(id)}/mark`, method: "POST", body: { mark }, responseHandler: "content-type" }),
       invalidatesTags: ["Work"],
     }),
+    /** Opens a session in the owner's terminal. The daemon answers 409 when it is already open there. */
+    openWork: build.mutation<unknown, string>({
+      query: (id) => ({ url: `/work/${encodeURIComponent(id)}/open`, method: "POST", responseHandler: "content-type" }),
+      invalidatesTags: ["Work"],
+    }),
     startCode: build.mutation<{ id: string }, { goal: string; dir: string }>({
       query: (body) => ({ url: "/code", method: "POST", body }),
       invalidatesTags: ["Work"],
@@ -867,6 +872,7 @@ export const juneApi = createApi({
 export const {
   useWorkQuery,
   useMarkWorkMutation,
+  useOpenWorkMutation,
   useStartCodeMutation,
   useActDraftMutation,
   useAnswerCodeMutation,

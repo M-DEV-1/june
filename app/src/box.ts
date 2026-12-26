@@ -113,11 +113,11 @@ export function boxModel({ notice, pressed, needs, page, running, recording, tal
     const actions = own.map((a, i): Reply => ({ ...a, look: i === 0 ? "yes" : "" }));
     box.question = { text: notice.title, where: notice.body, replies: [...actions, { key: "dismiss", label: "Dismiss", look: "later" }] };
   } else if (need) {
-    // A drafted reply can be changed before it is sent, and a job takes one of June's answers or a typed one.
-    const drafted = need.source === "draft";
-    const labels = drafted ? ["Send"] : (about?.replies ?? []);
-    box.answers = !drafted && labels.length === 0;
-    box.question = { need, text: need.line, asked: need.question, where: need.dir.split("/").pop() ?? "", replies: [...labels.map((label): Reply => ({ key: drafted ? "send" : label, label, look: "yes" })), later], draft: need.draft };
+    // A drafted reply is sent and a session is opened with one press; a job takes one of June's answers or a typed one.
+    const own = { draft: ["send", "Send"], session: ["open", "Open it"] }[need.source ?? ""];
+    const replies = own ? [own] : (about?.replies ?? []).map((label) => [label, label]);
+    box.answers = need.asks && replies.length === 0;
+    box.question = { need, text: need.line, asked: need.question, where: need.dir.split("/").pop() ?? "", replies: [...replies.map(([key, label]): Reply => ({ key, label, look: "yes" })), later], draft: need.draft };
   } else box.offer = page?.parts?.find((p) => p.offer)?.offer ?? undefined;
   return box;
 }

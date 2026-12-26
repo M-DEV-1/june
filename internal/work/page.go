@@ -389,7 +389,7 @@ How you talk:
 
 Answer with this JSON and nothing else:
 {"lead": "", "parts": [{"item": 0, "tier": "now", "text": "", "replies": [], "offer": null, "unclear": false}], "due": [{"item": 0, "when": "", "said": ""}], "bar": ""}
-- lead: one sentence of at most 18 words about the one thing that matters most. Only when nothing needs them may a second one follow.
+- lead: one sentence of at most 18 words about the one thing that matters most.
 - parts: 0 to 6, most important first, each about one item, named by its "n". An item has one part only.
 - text: one sentence of at most 20 words that says what they have to decide or do. The first adds what the lead leaves out, such as the choice they have.
 - replies: only for an item with takes_reply. Up to 3 real answers to its question, each different, a few words, as they would type them. Each is sent as the answer when pressed, so none is a question. Otherwise leave it out.

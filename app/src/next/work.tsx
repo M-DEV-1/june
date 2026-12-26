@@ -57,13 +57,13 @@ type Cleared = { item: WorkItem; words: string; undo?: () => void };
 const DOTS_MS = 50;
 /** The dot field in dots, the square one waiting item has in it, how far apart the squares start, and how far apart the dots are in pixels. */
 const [COLS, ROWS, SQUARE, STEP, PITCH] = [61, 9, 7, 9, 7];
-/** How long a square takes to form, and how long the tick of one dealt with stays, in seconds. */
-const [FORMS, LEAVES] = [0.4, 1.1];
+/** How long a square takes to form, and how long one dealt with takes to draw in to its middle dot and go, in seconds. */
+const [FORMS, LEAVES] = [0.4, 0.9];
 
 /** One waiting item's square: where it is now in columns, when it formed, and when it was dealt with. */
 type Square = { id: string; x: number; born: number; gone?: number };
 
-/** The page's picture: one rippling square of the bar's dots for each thing that waits, the first one brightest. One dealt with turns into a tick and fades while the rest move up, and with none waiting a slow wave crosses the field. It stands still for a reader who asked for less motion and is not drawn while the page is hidden. */
+/** The page's picture: one rippling square of the bar's dots for each thing that waits, the first one brightest. One dealt with draws in to its middle dot and goes out, then the rest move up, and with none waiting a slow wave crosses the field. It stands still for a reader who asked for less motion and is not drawn while the page is hidden. */
 function Field({ needs }: { needs: string[] }) {
   const canvas = useRef<HTMLCanvasElement>(null);
   const squares = useRef<Square[]>([]);
@@ -78,15 +78,18 @@ function Field({ needs }: { needs: string[] }) {
       const ids = waiting.current;
       const kept = squares.current.filter((s) => (s.gone === undefined ? true : !still && t - s.gone < LEAVES));
       for (const s of kept) if (s.gone === undefined && !ids.includes(s.id)) s.gone = t;
-      ids.forEach((id, n) => kept.some((s) => s.id === id && s.gone === undefined) || kept.push({ id, x: n * STEP, born: still ? 0 : t }));
-      for (const s of kept) if (s.gone === undefined) s.x = still ? ids.indexOf(s.id) * STEP : s.x + (ids.indexOf(s.id) * STEP - s.x) * 0.2;
+      ids.forEach((id, n) => kept.some((s) => s.id === id && s.gone === undefined) || kept.push({ id, x: (n + kept.filter((s) => s.gone !== undefined).length) * STEP, born: still ? 0 : t }));
+      // The rest keep their places until the one dealt with has gone, then move up.
+      const leaving = kept.filter((s) => s.gone !== undefined).length;
+      for (const s of kept) if (s.gone === undefined) s.x = still ? ids.indexOf(s.id) * STEP : s.x + ((ids.indexOf(s.id) + leaving) * STEP - s.x) * 0.2;
       squares.current = still ? kept.filter((s) => s.gone === undefined) : kept;
       const at = still ? 1.2 : t;
       paint(canvas.current, COLS, ROWS, (c, r) => {
         for (const s of squares.current) {
           const [x, y] = [c - Math.round(s.x), r - 1];
           if (x < 0 || x >= SQUARE || y < 0 || y >= SQUARE) continue;
-          if (s.gone !== undefined) return y < 1 || y > 5 ? [0, "g"] : [D.done[2](x, y - 1, t - s.gone)[0] * (1 - (t - s.gone) / LEAVES), "g"];
+          const left = s.gone === undefined ? 1 : 1 - (t - s.gone) / LEAVES;
+          if (left < 1) return [Math.max(0, 1 - Math.abs(Math.hypot(x - 3, y - 3) - 3.2 * left) * 0.85) * (0.3 + 0.7 * left), "a"];
           const first = ids[0] === s.id;
           return [D.wait[2](x, y, first ? at : 1.2)[0] * (first ? 1 : 0.45) * Math.min(1, (t - s.born) / FORMS), "a"];
         }
@@ -212,7 +215,7 @@ export function WorkScreen() {
             <div className="mx-auto flex w-full max-w-[640px] flex-col items-start gap-4 px-6 pt-[8vh]">
               <Field needs={front ? needs : []} />
               {/* With nothing waiting the dots say so, and June's own sentence stands if she wrote one. */}
-              {part && front ? <Front key={front.id} part={part} item={front} hands={hands} /> : <h1 className="animate-in text-title text-pretty duration-500 fade-in">{shown.page.lead}</h1>}
+              {part && front ? <Front key={front.id} part={part} item={front} hands={hands} /> : <h1 className="line-clamp-2 animate-in text-title text-pretty duration-500 fade-in">{shown.page.lead}</h1>}
               <p role="status" className="flex min-h-8 items-center gap-1 text-base text-muted-foreground">
                 {last ? <span className="truncate">{last.words}</span> : null}
                 {last?.undo ? (

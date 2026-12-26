@@ -54,6 +54,7 @@ body.away #surface { visibility: hidden; }
 #box h1 { margin: 0; font-size: 19px; line-height: 1.3; font-weight: 600; }
 #box .need { margin-top: 15px; padding-top: 14px; border-top: 1px solid var(--line); }
 #box .need p { margin: 0; max-height: 200px; overflow: auto; font-size: 17px; line-height: 1.38; font-weight: 500; }
+#box .need details p { margin-top: 6px; font-size: 14px; font-weight: 400; color: var(--mute); }
 #box small { display: block; max-height: 160px; overflow: auto; margin-top: 3px; font-size: 14px; color: var(--mute); white-space: pre-wrap; }
 #box .acts { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 12px; }
 #box .acts button { min-height: 40px; padding: 0 15px; border: 0; border-radius: 20px; background: var(--well); color: inherit; font: 500 15px var(--body); cursor: pointer; }

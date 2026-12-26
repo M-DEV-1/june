@@ -6,7 +6,7 @@ import { ChevronRight } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Textarea } from "@/components/ui/textarea";
-import { errorStatus, useActDraftMutation, useAnswerCodeMutation, useStopCodeMutation, type WorkItem } from "./api";
+import { errorStatus, useActDraftMutation, useAnswerCodeMutation, useOpenWorkMutation, useStopCodeMutation, type WorkItem } from "./api";
 import { waited } from "./format";
 import { useOpenLink } from "./parts";
 import { ui, useAppDispatch } from "./store";
@@ -33,19 +33,26 @@ export function Press({ open, onPress, className = "", running, children }: { op
   );
 }
 
-/** The button that copies the command which reopens a session, since June cannot answer one itself. */
-function CopyResume({ command }: { command: string }) {
+/** The button that opens a session in the owner's terminal, since June cannot answer one itself, and the way to put its question off. */
+function OpenIt({ item, hands }: { item: WorkItem; hands: Hands }) {
   const dispatch = useAppDispatch();
-  const [copied, setCopied] = useState(false);
-  const copy = () =>
-    navigator.clipboard
-      .writeText(command)
-      .then(() => setCopied(true))
-      .catch(() => dispatch(ui.noticed({ text: "Could not copy", kind: "error" })));
+  const [open, { isLoading }] = useOpenWorkMutation();
+  const press = () =>
+    open(item.id)
+      .unwrap()
+      .then(() => dispatch(ui.noticed({ text: "Opened in your terminal", kind: "info" })))
+      .catch((e) => dispatch(errorStatus(e) === 409 ? ui.noticed({ text: "It is already open in a terminal", kind: "info" }) : ui.noticed({ text: "Could not open it", kind: "error" })));
   return (
-    <Button className={`my-1 ${PILL} ${MAIN}`} title={command} onClick={() => void copy()}>
-      {copied ? "Copied, paste it in a terminal" : "Copy the command that opens it"}
-    </Button>
+    <div className="flex flex-wrap items-center gap-2 py-1">
+      <Button className={`${PILL} ${MAIN}`} disabled={isLoading} onClick={() => void press()}>
+        Open it
+      </Button>
+      {item.state === "needs_you" ? (
+        <Button variant="ghost" className="h-10 px-2 text-base font-normal text-muted-foreground" onClick={() => hands.mark(item, "hidden")}>
+          Not now
+        </Button>
+      ) : null}
+    </div>
   );
 }
 
@@ -143,7 +150,7 @@ export function Act({ item, replies = [], hands }: { item: WorkItem; replies?: s
       </Button>
     );
   if (item.asks) return <Answer item={item} replies={replies} hands={hands} />;
-  return item.resume && item.state !== "done" ? <CopyResume command={item.resume} /> : null;
+  return item.resume && item.state !== "done" ? <OpenIt item={item} hands={hands} /> : null;
 }
 
 /** What is behind an item: where it comes from, and the ways to put it away. */
@@ -165,7 +172,7 @@ function Detail({ item, hands }: { item: WorkItem; hands: Hands }) {
     ]);
   if (kind === "job" && item.running) acts.push(["Stop", () => void stop(jobId(item)).unwrap().catch(() => dispatch(ui.noticed({ text: "Could not stop that job", kind: "error" })))]);
   if (item.state !== "done" && !prepared(item) && !own(item)) acts.push(["Mark done", () => hands.mark(item, "done")]);
-  if (item.state === "needs_you" && !prepared(item) && !item.asks) acts.push(["Set aside", () => hands.mark(item, "hidden")]);
+  if (item.state === "needs_you" && !prepared(item) && !item.asks && !item.resume) acts.push(["Set aside", () => hands.mark(item, "hidden")]);
   const about = [folder(item.dir), item.source === "meeting" ? "from a meeting" : "", `${waited(item.last_at)} ago`].filter(Boolean);
   return (
     <div className="animate-in pb-1 text-base break-words duration-200 fade-in">
