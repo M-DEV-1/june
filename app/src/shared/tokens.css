@@ -16,6 +16,7 @@
     --accent: rgba(0, 0, 0, .045);
     --accent-foreground: #17181c;
     --destructive: #c3372b;
+    --done: #0f8c50;
     /* #a3660a read at 4.40:1 against the sidebar's #f7f7f9, under the 4.5:1 AA floor for normal text; this shade clears it (4.87:1) while staying the same amber. */
     --work: #996009;
     --border: rgba(0, 0, 0, .075);
@@ -56,6 +57,7 @@
     --accent: rgba(255, 255, 255, .06);
     --accent-foreground: #ededf0;
     --destructive: #f08279;
+    --done: #5cd692;
     --work: #e0b341;
     --border: rgba(255, 255, 255, .08);
     --border-strong: rgba(255, 255, 255, .14);

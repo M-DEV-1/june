@@ -1,0 +1,184 @@
+package work
+
+import (
+	"cmp"
+	"slices"
+	"strconv"
+	"strings"
+	"time"
+)
+
+// due is when an item has to be done, as June read it from the item's title. A day has no clock time, and at is then the end of it.
+type due struct {
+	at    time.Time
+	day   bool
+	title string
+}
+
+// readDue keeps what June read only if she copied said from the title of an open task or promise, and the time is no earlier than the day that was written down and no later than dueWithin after it.
+func readDue(it Item, when, said string, loc *time.Location) (d due, ok bool) {
+	if said = strings.TrimSpace(said); said == "" || !it.dated() || !strings.Contains(it.Title, said) {
+		return d, false
+	}
+	at, err := time.Parse(time.RFC3339, when)
+	hour := strconv.Itoa((at.Hour()+11)%12 + 1)
+	if day, dayErr := time.ParseInLocation(time.DateOnly, when, loc); dayErr == nil {
+		d.day, at = true, day.AddDate(0, 0, 1)
+	} else if named := numbers(said); err != nil || len(named) == 0 && at.Format("15:04") != "12:00" || len(named) > 0 && !slices.ContainsFunc(named, func(n string) bool { return strings.TrimLeft(n, "0") == hour || n == at.Format("15") }) {
+		// A clock time whose hour is not in the words was made up. Only noon is said without a number.
+		return d, false
+	}
+	from := it.LastAt.In(loc)
+	d.at, d.title = at.In(loc), it.Title
+	return d, d.at.After(time.Date(from.Year(), from.Month(), from.Day(), 0, 0, 0, 0, loc)) && !d.at.After(from.Add(dueWithin))
+}
+
+// dated reports whether the item is one whose words can say when it is due: an open task or promise of the owner's.
+func (it Item) dated() bool { return it.State == NotStarted && it.Source != "job" }
+
+// acts reports whether the owner can do something about the item now.
+func (it Item) acts() bool {
+	return it.State == NeedsYou || it.dated()
+}
+
+// place says where one item belongs from what is known about it, without a model, and gives it its own words.
+func place(it Item, now time.Time) Part {
+	title, question := plain(it.Title, textRunes), plain(strings.TrimPrefix(it.Question, jobFailed), askTailRunes)
+	p := Part{Item: it.ID, Text: cmp.Or(title, "No title"), More: question, Tier: Later, Why: [2]string{whyLater, "Yours to start"}, Replies: []string{}}
+	if question != "" && !it.failed && it.Source != "draft" {
+		p.Text, p.More = question, title
+	}
+	set := func(t Tier, kind, words string) { p.Tier, p.Why = t, [2]string{kind, words} }
+	at := it.due.at
+	switch {
+	case it.Running && it.Source == "session":
+		set(Mine, whyJune, "A session is on it")
+	case it.Running:
+		set(Mine, whyJune, "June is on it")
+	case it.State == NotStarted && it.Source == "job":
+		set(Mine, whyJune, "June starts it when there is room")
+	case it.State == NeedsYou && it.Asks:
+		set(Now, whyBlocks, "Stopped until you answer")
+	case it.State == NeedsYou && it.failed:
+		set(Now, whyFailed, "This job failed")
+	case it.State == NeedsYou && it.Source == "draft":
+		set(Now, whyWaits, "Waits for your reply")
+	case it.State == NeedsYou && it.Source == "chat":
+		set(Next, whyWaits, "Needs your yes or no")
+	case it.State == NeedsYou:
+		set(Next, whyWaits, "Waits for your answer")
+	case it.State == InProgress:
+		p.Why[1] = "Paused"
+	case it.State == SetAside:
+		p.Why[1] = "Set aside"
+	case it.dated() && !at.IsZero():
+		tier, words := Later, "Due "
+		if left := at.Sub(now); left <= dueSoon && left > -dueNear {
+			tier = Now
+		} else if left <= dueNear {
+			tier = Next
+		}
+		if !at.After(now) {
+			words = "Was due "
+		}
+		// The end of a day is the first moment of the next, so the day is read a second earlier.
+		day := at.Add(-time.Second)
+		if off := day.Sub(now).Abs(); off > 6*24*time.Hour {
+			words += day.Format("2 January ")
+		} else if day.Format(time.DateOnly) != now.Format(time.DateOnly) {
+			words += day.Format("Monday ")
+		} else if it.due.day {
+			words += "today"
+		}
+		if !it.due.day {
+			words, p.When = words+at.Format("15:04"), &at
+		}
+		set(tier, whyTime, strings.TrimSpace(words))
+	}
+	return p
+}
+
+// arrange makes the page the owner reads: June's words where an item is still as it was when she wrote them, and what is known about the item everywhere else.
+// Input: the last page she wrote or nil, the facts behind it, and the items now. Output: every item that is not done, once, with at most nowMost of them now and nextMost next.
+func arrange(words *Page, written map[string]fact, items []Item, now time.Time) *Page {
+	page := &Page{At: now, Parts: []Part{}}
+	if words != nil {
+		page.At, page.Bar = words.At, words.Bar
+	} else {
+		words = &Page{}
+	}
+	type row struct {
+		Part
+		fact  Tier
+		order int
+		off   time.Duration
+		since time.Time
+		known bool
+	}
+	var rows []row
+	holds, unsaid := 0, len(words.Parts)
+	for _, it := range items {
+		if it.State == Done {
+			continue
+		}
+		r := row{Part: place(it, now), order: unsaid, since: it.LastAt, known: written[it.ID] == it.fact()}
+		if !it.due.at.IsZero() {
+			r.off = it.due.at.Sub(now).Abs()
+		}
+		r.fact = r.Tier
+		if n := slices.IndexFunc(words.Parts, func(w Part) bool { return r.known && w.Item == it.ID }); n >= 0 {
+			w := words.Parts[n]
+			holds++
+			if r.order, r.Replies, r.Offer = n, w.Replies, w.Offer; w.Text != "" {
+				r.Text, r.More = w.Text, plain(strings.TrimPrefix(it.Question, jobFailed), askTailRunes)
+			}
+			// June can move up what the owner can act on, behind what the facts put there, and can move nothing down.
+			if it.acts() && (w.Tier == Now || w.Tier == Next && r.Tier == Later) {
+				r.Tier = w.Tier
+			}
+		}
+		rows = append(rows, r)
+	}
+	rank := func(t Tier) int { return slices.Index(tiers, t) }
+	sort := func() {
+		slices.SortStableFunc(rows, func(a, b row) int {
+			waited := a.since.Compare(b.since)
+			if a.Tier == Later {
+				waited = -waited
+			}
+			return cmp.Or(rank(a.Tier)-rank(b.Tier), cmp.Compare(rank(a.fact), rank(a.Tier))-cmp.Compare(rank(b.fact), rank(b.Tier)), a.order-b.order, slices.Index(whys, a.Why[0])-slices.Index(whys, b.Why[0]), cmp.Compare(a.off, b.off), waited)
+		})
+	}
+	// What a tier has no room for goes to the one below it, where what the facts put higher comes first and what June moved up last.
+	room := func(t Tier, most int, below Tier) {
+		n := 0
+		for i := range rows {
+			if rows[i].Tier == t {
+				if n++; n > most {
+					rows[i].Tier = below
+				}
+			}
+		}
+		sort()
+	}
+	sort()
+	room(Now, nowMost, Next)
+	room(Next, nextMost, Later)
+	// Her lead is about what is in front, so it goes when that is something else or something new has come up.
+	says, quiet := holds == len(words.Parts), true
+	for i, r := range rows {
+		if r.Tier == Now || r.Tier == Next {
+			says, quiet = says && r.known && (i > 0 || r.order < unsaid), false
+		}
+	}
+	for _, r := range rows {
+		page.Parts = append(page.Parts, r.Part)
+	}
+	if says {
+		page.Lead = words.Lead
+	}
+	if page.Lead == "" && quiet {
+		page.Lead = "Nothing needs you"
+	}
+	return page
+}

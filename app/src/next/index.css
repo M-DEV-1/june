@@ -53,8 +53,9 @@
     --font-sans: "Geist Variable", system-ui, "Inter", "Cantarell", "Noto Sans", sans-serif;
     --font-mono: ui-monospace, "Source Code Pro", "DejaVu Sans Mono", monospace;
 
-    /* Work in flight, and nothing else. */
+    /* Work in flight, and what waits for the owner. */
     --color-work: var(--work);
+    --color-done: var(--done);
     /* The three washes every row, menu item and selected thing is drawn with, so no component mixes its own alpha. */
     --color-hover: var(--hover);
     --color-selected: var(--selected);

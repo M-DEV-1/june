@@ -5,17 +5,21 @@ import { ChevronRight } from "lucide-react";
 
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
-import { errorStatus, useAnswerCodeMutation, useCodeJobQuery, useStopCodeMutation, type WorkItem } from "./api";
+import { Textarea } from "@/components/ui/textarea";
+import { errorStatus, useActDraftMutation, useAnswerCodeMutation, useStartCodeMutation, useStopCodeMutation, type PagePart, type WorkItem } from "./api";
 import { waited } from "./format";
 import { useOpenLink } from "./parts";
 import { ui, useAppDispatch } from "./store";
 import { WorkingGrid } from "./working-grid";
 
-/** What an item can do to the page: put a mark on itself, and keep the answer being typed for it. */
-export type Hands = { mark: (item: WorkItem, mark: "done" | "hidden" | "") => void; drafts: Record<string, string>; draft: (id: string, text: string) => void };
+/** What an item can do to the page: put a mark on itself, keep the answer being typed for it, and say that one was sent. */
+export type Hands = { mark: (item: WorkItem, mark: "done" | "hidden") => void; answered: (item: WorkItem, words: string) => void; drafts: Record<string, string | undefined>; draft: (id: string, text?: string) => void };
 
-const jobId = (item: WorkItem) => item.id.replace(/^job:/, "");
-export const folder = (dir = "") => dir.split(/[\\/]/).filter(Boolean).pop() ?? "";
+export const jobId = (item: WorkItem) => item.id.replace(/^job:/, "");
+const folder = (dir = "") => dir.split(/[\\/]/).filter(Boolean).pop() ?? "";
+/** The one button of a card that is filled. */
+export const MAIN = "bg-foreground text-background hover:bg-foreground/85";
+const PILL = "h-auto min-h-10 max-w-full shrink rounded-full px-4 py-2 text-base wrap-anywhere whitespace-normal";
 export const QUIET = "h-8 px-2 text-base font-normal text-muted-foreground";
 
 /** A line that opens what is under it when pressed, with moving dots while something in it runs. */
@@ -39,7 +43,7 @@ function CopyResume({ command }: { command: string }) {
       .then(() => setCopied(true))
       .catch(() => dispatch(ui.noticed({ text: "Could not copy", kind: "error" })));
   return (
-    <Button variant="secondary" className="my-1 h-10 px-4 text-base" title={command} onClick={() => void copy()}>
+    <Button className={`my-1 ${PILL} ${MAIN}`} title={command} onClick={() => void copy()}>
       {copied ? "Copied, paste it in a terminal" : "Copy the command that opens it"}
     </Button>
   );
@@ -57,9 +61,8 @@ function Answer({ item, replies, hands }: { item: WorkItem; replies: string[]; h
     answer({ id: jobId(item), text: said.trim(), question: item.question ?? "" })
       .unwrap()
       .then(() => {
-        hands.draft(item.id, "");
-        // The job goes on, so its next question should show again.
-        if (item.state === "set_aside") hands.mark(item, "");
+        hands.draft(item.id);
+        hands.answered(item, `Sent: ${said.trim()}`);
       })
       .catch((e) => dispatch(ui.noticed({ text: errorStatus(e) === 409 ? "The job is not asking that any more, so nothing was sent" : "Could not send that answer", kind: "error" })));
   };
@@ -67,8 +70,8 @@ function Answer({ item, replies, hands }: { item: WorkItem; replies: string[]; h
     <div className="flex flex-col gap-2 py-1">
       {replies.length > 0 ? (
         <div className="flex flex-wrap gap-2">
-          {replies.map((r) => (
-            <Button key={r} variant="secondary" className="h-auto min-h-10 max-w-full shrink px-3 py-2 text-base wrap-anywhere whitespace-normal" disabled={isLoading} onClick={() => send(r)}>
+          {replies.map((r, n) => (
+            <Button key={r} variant="secondary" className={`${PILL} ${n === 0 ? MAIN : ""}`} disabled={isLoading} onClick={() => send(r)}>
               {r}
             </Button>
           ))}
@@ -93,21 +96,82 @@ function Answer({ item, replies, hands }: { item: WorkItem; replies: string[]; h
   );
 }
 
+/** The thing June offers to do now, with what she would do under it, because words from outside can shape it. The page's time and the offer name the press, so it stays pressed when the owner comes back. */
+export function Offer({ offer, at, main }: { offer: NonNullable<PagePart["offer"]>; at: string; main: boolean }) {
+  const dispatch = useAppDispatch();
+  const [start, { isLoading, isSuccess }] = useStartCodeMutation({ fixedCacheKey: `${at} ${offer.dir} ${offer.goal}` });
+  return (
+    <div className="py-1 text-base">
+      <Button variant="secondary" className={`${PILL} ${main ? MAIN : ""}`} disabled={isLoading || isSuccess} onClick={() => void start({ goal: offer.goal, dir: offer.dir }).unwrap().catch(() => dispatch(ui.noticed({ text: "Could not start that job", kind: "error" })))}>
+        {isSuccess ? "Started" : offer.label}
+      </Button>
+      <p className="py-2 wrap-anywhere text-muted-foreground" title={offer.dir}>
+        {offer.goal}
+      </p>
+    </div>
+  );
+}
+
+/** What June wrote for the owner to send, which can be changed first, or her question whether to look after a chat. */
+function Draft({ item, hands }: { item: WorkItem; hands: Hands }) {
+  const dispatch = useAppDispatch();
+  const [act, { isLoading }] = useActDraftMutation();
+  const id = item.id.split(":")[1];
+  const text = hands.drafts[item.id] ?? item.draft ?? "";
+  const press = async (action: "send" | "dismiss" | "yes" | "no", words: string) => {
+    try {
+      // The daemon sends only the reply it holds, so a changed one is stored first.
+      if (action === "send" && text !== item.draft) await act({ id, action: "reply", reply: text }).unwrap();
+      await act({ id, action, reply: action === "send" ? text : "" }).unwrap();
+      hands.draft(item.id);
+      hands.answered(item, words);
+    } catch (e) {
+      dispatch(ui.noticed({ text: errorStatus(e) === 409 ? "That has changed since you read it, so nothing was sent" : "Could not do that", kind: "error" }));
+    }
+  };
+  const chat = item.source === "chat";
+  return (
+    <div className="flex flex-col gap-3 py-1">
+      {chat ? null : <Textarea value={text} onChange={(e) => hands.draft(item.id, e.target.value)} aria-label={`Reply for ${item.title}`} className="max-h-64 px-3 text-base md:text-base" />}
+      <div className="flex flex-wrap gap-2">
+        <Button className={`${PILL} ${MAIN}`} disabled={isLoading || (!chat && !text.trim())} onClick={() => void (chat ? press("yes", `Yes: ${item.title}`) : press("send", `Sent: ${text}`))}>
+          {chat ? "Yes" : "Send"}
+        </Button>
+        <Button variant="secondary" className={PILL} disabled={isLoading} onClick={() => void (chat ? press("no", `No: ${item.title}`) : press("dismiss", `Not now: ${item.title}`))}>
+          {chat ? "No" : "Not now"}
+        </Button>
+      </div>
+    </div>
+  );
+}
+
+/** Whether an item is a reply June wrote or her question about a chat, which only its own buttons settle. */
+export const prepared = (item: WorkItem) => item.source === "draft" || item.source === "chat";
+/** Whether an item is the owner's own task or promise. */
+const own = (item: WorkItem) => item.source === "task" || item.source === "meeting";
+
 /** The one thing to do about an item, or nothing when it asks for nothing. */
 export function Act({ item, replies = [], hands }: { item: WorkItem; replies?: string[]; hands: Hands }) {
+  if (prepared(item)) return item.state === "needs_you" ? <Draft item={item} hands={hands} /> : null;
+  if (own(item) && item.state !== "done")
+    return (
+      <Button className={`my-1 ${PILL} ${MAIN}`} onClick={() => hands.mark(item, "done")}>
+        Mark done
+      </Button>
+    );
   if (item.asks) return <Answer item={item} replies={replies} hands={hands} />;
   return item.resume && item.state !== "done" ? <CopyResume command={item.resume} /> : null;
 }
 
-/** What is behind an item: its own question unless that was already said, where it comes from, and the ways to put it away. */
-export function Detail({ item, said, hands }: { item: WorkItem; said: string; hands: Hands }) {
+/** What is behind an item: where it comes from, and the ways to put it away. */
+export function Detail({ item, hands }: { item: WorkItem; hands: Hands }) {
   const dispatch = useAppDispatch();
   const openLink = useOpenLink();
   const [stop] = useStopCodeMutation();
   const [kind, n] = item.id.split(":");
   const acts: [words: string, act: () => void][] = [];
   if (item.link) acts.push(["Pull request", () => openLink(item.link!)]);
-  if (kind === "task" || kind === "owed")
+  if (own(item))
     acts.push([
       "Open in Tasks",
       () => {
@@ -117,12 +181,11 @@ export function Detail({ item, said, hands }: { item: WorkItem; said: string; ha
       },
     ]);
   if (kind === "job" && item.running) acts.push(["Stop", () => void stop(jobId(item)).unwrap().catch(() => dispatch(ui.noticed({ text: "Could not stop that job", kind: "error" })))]);
-  if (item.state !== "done") acts.push(["Mark done", () => hands.mark(item, "done")]);
-  if (item.state === "needs_you") acts.push(["Set aside", () => hands.mark(item, "hidden")]);
-  const about = [item.title, folder(item.dir), item.source === "meeting" ? "from a meeting" : "", `${waited(item.last_at)} ago`].filter((s) => s && s !== said);
+  if (item.state !== "done" && !prepared(item) && !own(item)) acts.push(["Mark done", () => hands.mark(item, "done")]);
+  if (item.state === "needs_you" && !prepared(item)) acts.push(["Set aside", () => hands.mark(item, "hidden")]);
+  const about = [folder(item.dir), item.source === "meeting" ? "from a meeting" : "", `${waited(item.last_at)} ago`].filter(Boolean);
   return (
     <div className="animate-in pb-1 text-base break-words duration-200 fade-in">
-      {item.question && item.question !== said ? <p>{item.question}</p> : null}
       <p className="text-muted-foreground" title={[item.dir, item.branch].filter(Boolean).join(", ")}>
         {about.join(", ")}
       </p>
@@ -137,19 +200,19 @@ export function Detail({ item, said, hands }: { item: WorkItem; said: string; ha
   );
 }
 
-/** One item on one line, which opens what is behind it and what can be done about it. A quiet row is one that just changed, and leads with the job's own latest words. */
-export function Row({ item, quiet, hands }: { item: WorkItem; quiet?: boolean; hands: Hands }) {
+/** One item on one line, which opens what is behind it and what can be done about it. */
+export function Row({ item, hands }: { item: WorkItem; hands: Hands }) {
   const [open, setOpen] = useState(false);
-  const { data: job } = useCodeJobQuery(jobId(item), { skip: !item.running || !/^job:(?!act-)/.test(item.id) });
   const said = item.question || item.title;
   return (
     <div>
-      <Press open={open} onPress={() => setOpen(!open)} running={item.running} className={`text-base ${quiet ? "text-muted-foreground" : ""}`}>
-        <span className={`min-w-0 flex-1 ${open ? "break-words" : "truncate"}`}>{[job?.last, said].filter(Boolean).join(": ")}</span>
+      <Press open={open} onPress={() => setOpen(!open)} running={item.running} className="text-base">
+        <span className={`min-w-0 flex-1 ${open ? "break-words" : "truncate"}`}>{said}</span>
       </Press>
       {open ? (
         <div className="pb-3">
-          <Detail item={item} said={said} hands={hands} />
+          {item.question ? <p className="text-base break-words">{item.title}</p> : null}
+          <Detail item={item} hands={hands} />
           <Act item={item} hands={hands} />
         </div>
       ) : null}

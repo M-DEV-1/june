@@ -326,7 +326,7 @@ export type ActJob = {
 /** Where a piece of work stands on the Work page. Mirrors work.State. */
 export type WorkState = "needs_you" | "in_progress" | "done" | "not_started" | "set_aside";
 
-/** One row of GET /work. Mirrors work.Item; id is "session:<uuid>", "job:<id>", "task:<n>" or "owed:<n>", question is what it last asked the owner, if anything, and link is the pull request where there is one. */
+/** One row of GET /work. Mirrors work.Item; id is "session:<uuid>", "job:<id>", "task:<n>", "owed:<n>", "draft:<n>" or "chat:<n>", question is what it last asked the owner, if anything, and link is the pull request where there is one. */
 export type WorkItem = {
   id: string;
   state: WorkState;
@@ -335,7 +335,9 @@ export type WorkItem = {
   /** True when a June job waits for an answer to question. */
   asks?: boolean;
   running?: boolean;
-  source: "session" | "job" | "task" | "meeting";
+  source: "session" | "job" | "task" | "meeting" | "draft" | "chat";
+  /** The whole reply June wrote, on a draft. */
+  draft?: string;
   /** The coding tool it runs in, and the shell command that reopens a session. */
   tool?: string;
   resume?: string;
@@ -346,14 +348,23 @@ export type WorkItem = {
   last_at: string;
 };
 
-/** One sentence June writes on the Work page: the ids of the items it is about, whether they show at once, up to three short answers for a waiting question, and something she offers to start. */
-export type PagePart = { text: string; items: string[]; open?: boolean; replies?: string[]; offer?: { label: string; goal: string; dir: string } | null };
+/** One item on the Work page: how soon it matters, the kind of reason with the reason in words, the clock time it is due if there is one, what June says about it and more from its own words, up to three short answers for a waiting question, and something she offers to start. */
+export type PagePart = {
+  text: string;
+  more?: string;
+  item: string;
+  tier: "now" | "next" | "mine" | "later";
+  why: [kind: "blocks" | "failed" | "time" | "waits" | "june" | "later", words: string];
+  when?: string | null;
+  replies?: string[];
+  offer?: { label: string; goal: string; dir: string } | null;
+};
 
-/** The Work page as June wrote it at one moment: what she says first, and up to three parts in the order that matters. */
+/** The Work page: what June says first, and a part for every item that is not done, in the order they matter. */
 export type WorkPage = { at: string; lead: string; parts: PagePart[] };
 
-/** What GET /work answers. page is null when nothing can write one, and writing is true while June is writing the next. */
-export type Work = { items: WorkItem[]; page: WorkPage | null; writing: boolean };
+/** What GET /work answers. writing is true while June is writing the next page. */
+export type Work = { items: WorkItem[]; page: WorkPage; writing: boolean };
 
 /** A code job's record from GET /code/{id}, as far as the window reads it; last is its latest step. Mirrors codejob.CodeJob. */
 export type CodeJob = { id: string; goal: string; state: string; question?: string; say?: string; err?: string; last?: string };
@@ -717,7 +728,7 @@ export const juneApi = createApi({
     /** The work list and June's page about it, as many days back as asked for. */
     work: build.query<Work, number>({
       query: (days) => `/work?days=${days}`,
-      transformResponse: (r: Partial<Work>) => ({ items: r.items ?? [], page: r.page ?? null, writing: r.writing ?? false }),
+      transformResponse: (r: Partial<Work>) => ({ items: r.items ?? [], page: r.page ?? { at: "", lead: "", parts: [] }, writing: r.writing ?? false }),
       providesTags: ["Work"],
     }),
     /** Marks a row done or hidden; an empty mark takes the mark back. */
@@ -736,6 +747,11 @@ export const juneApi = createApi({
     /** Answers a job's question. The question the owner saw goes along, so the daemon can refuse an answer to one that has changed. */
     answerCode: build.mutation<unknown, { id: string; text: string; question: string }>({
       query: ({ id, ...body }) => ({ url: `/jobs/${encodeURIComponent(id)}/answer`, method: "POST", body, responseHandler: "content-type" }),
+      invalidatesTags: ["Work"],
+    }),
+    /** Does one thing with a reply June wrote. The reply goes along, and the daemon answers 409 when it holds another one. */
+    actDraft: build.mutation<unknown, { id: string; action: "reply" | "send" | "dismiss" | "yes" | "no"; reply: string }>({
+      query: ({ id, action, reply }) => ({ url: `/drafts/${id}/${action}`, method: "POST", body: { reply }, responseHandler: "content-type" }),
       invalidatesTags: ["Work"],
     }),
     stopCode: build.mutation<unknown, string>({
@@ -858,6 +874,7 @@ export const {
   useMarkWorkMutation,
   useStartCodeMutation,
   useCodeJobQuery,
+  useActDraftMutation,
   useAnswerCodeMutation,
   useStopCodeMutation,
   useConversationsQuery,
