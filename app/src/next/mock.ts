@@ -791,8 +791,8 @@ function moment(n: number): { work: WorkItem[]; page?: WorkPage; day?: Day[] } {
 export const demo: Canned = {
   ...moment(1),
   habits: [
-    { id: 2, says: "The orders that came in since yesterday and what is due today", where: "shop.example.com/orders", when: "every day at 7:46", state: "offered" },
-    { id: 1, says: "Notes on the pull requests opened since yesterday", where: "code.example.com/pulls", when: "every weekday at 9:15", state: "on" },
+    { id: 2, says: "List the new orders and what is due today.", where: "shop.example.com/orders", when: "every day at 7:45", state: "offered" },
+    { id: 1, says: "Write notes on the pull requests opened since yesterday.", where: "code.example.com/pulls", when: "on weekdays at 9:15", state: "on" },
   ],
   rules: [
     { id: 3, says: "acme/widgets: June no longer reviews its pull requests ahead. You put off or left the last 5.", on: true },

@@ -99,10 +99,9 @@ function HabitOffer() {
   const answer = (to: "yes" | "no") => void change({ id: offer.id, change: to }).unwrap().catch(() => dispatch(ui.noticed({ text: "Could not send that answer", kind: "error" })));
   return (
     <section aria-label="June's offer" className="mt-6 max-w-[640px] rounded-2xl border border-hairline-strong bg-card px-5 py-4">
-      <p className="text-ui text-muted-foreground wrap-anywhere">
-        {offer.where}, {offer.when}
-      </p>
+      <p className="text-ui text-muted-foreground wrap-anywhere">You use {offer.where} often. I could do this for you:</p>
       <p className="mt-1 text-base text-pretty wrap-anywhere">{offer.says}</p>
+      <p className="mt-1 text-base">Shall I do it {offer.when}?</p>
       <div className="mt-3 flex gap-2">
         <Button variant="secondary" className={`h-10 rounded-full px-4 text-base ${MAIN}`} disabled={isLoading} onClick={() => answer("yes")}>
           Yes
