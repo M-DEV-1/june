@@ -1,38 +1,40 @@
-/** A step June can take on an item when the owner presses it. The hover box and the main page both decide what a press does here, so the two never differ. */
+/** A step June can take on an item when the owner presses it. The hover box and the main page both read what to show and what a press does here, so the two never differ. The daemon decides what the step is and carries it out; the app only presses. */
 
-/** The step as the daemon gives it: its kind, the label on its button, the goal June is given, and the item's project folder for a coding job. Mirrors work.Offer. */
+/** The step as the daemon offers it: its kind, the label on its button, the goal June is given, and the item's project folder. Mirrors work.Offer. */
 export type Offer = { kind: string; label: string; goal: string; dir: string };
 
-/** How one surface carries a step out: start a coding job, ask June with the item under the question and give back her text, or open the item's session. */
-export type StepHands = {
-  job: (goal: string, dir: string) => Promise<boolean>;
-  ask: (goal: string, item: string) => Promise<string | undefined>;
-  open: (item: string) => Promise<boolean>;
-};
+/** What a finished step made: a label for it, the text to read or send exactly as it is, a note of at most two sentences to the owner, and when it was made. */
+export type Ready = { label: string; text: string; note: string; at: string };
 
-/** How a step ended: whether it worked, and the text to read or send when it made one. */
-export type StepEnd = { ok: boolean; text?: string };
+/** The part of a page's part that a step reads: its item, the step offered (null while it runs or stands ready), whether that step is "running" or "failed" with the one sentence that says why, and what it made. */
+export type StepPart = { item: string; offer?: Offer | null; step_state?: string; step_note?: string; ready?: Ready | null };
 
-/** The steps begun in this window, by item and step, so two presses start one and a page written anew does not offer it again. */
-const begun = new Map<string, Promise<StepEnd>>();
-const key = (offer: Offer, item: string) => [item, offer.kind, offer.goal].join("\n");
+/** Where a step stands, as a surface shows it: offered with its button, running with June's dots and the step's words, failed with one sentence and a way to try again, or ready with what it made. A running step's label is the one that was pressed here, or "" after a reload. */
+export type Stage = { at: "offer" | "running"; label: string } | { at: "failed"; label: string; says: string } | { at: "ready"; ready: Ready };
 
-/** Whether this step was pressed here and is in work or finished. A failed one is not. */
-export const stepBegun = (offer: Offer, item: string) => begun.has(key(offer, item));
+/** The label of each step pressed in this window, by item, until the page says it is ready or failed. The page gives a running step no label of its own. */
+const pressed = new Map<string, string>();
 
-/** What a press on a step does, by its kind. Input: the step, its item's id and the surface's ways of doing things. Output: undefined for a kind this build does not know, which means no button; otherwise the function to call on a press, which starts the step once however often it is called and says how it ended. A step that failed can be pressed again. */
-export function stepPress(offer: Offer, item: string, hands: StepHands): (() => Promise<StepEnd>) | undefined {
-  const kinds: Record<string, () => Promise<StepEnd>> = {
-    job: () => hands.job(offer.goal, offer.dir).then((ok) => ({ ok })),
-    ask: () => hands.ask(offer.goal, item).then((text) => ({ ok: text !== undefined, text })),
-    open: () => hands.open(item).then((ok) => ({ ok })),
-  };
-  if (!Object.hasOwn(kinds, offer.kind)) return undefined;
-  const k = key(offer, item);
-  return () => {
-    const running = begun.get(k) ?? kinds[offer.kind]().catch((): StepEnd => ({ ok: false }));
-    begun.set(k, running);
-    void running.then((end) => end.ok || begun.delete(k));
-    return running;
-  };
+/** What a surface says beside the dots when a running step has no label left. */
+export const AT_WORK = "June is working on it";
+
+/** Where the step of a part stands. Input: the part. Output: the stage to show, or undefined when it has no step. A step pressed here counts as running until the page says how it stands. */
+export function stepStage(part: StepPart): Stage | undefined {
+  const running = part.step_state === "running" || (pressed.has(part.item) && !part.ready && part.step_state !== "failed");
+  const label = pressed.get(part.item) ?? part.offer?.label ?? "";
+  if (!running) pressed.delete(part.item);
+  if (part.ready) return { at: "ready", ready: part.ready };
+  if (part.step_state === "failed") return { at: "failed", label: part.offer?.label ?? "", says: part.step_note || "June could not do that." };
+  if (running) return { at: "running", label };
+  return part.offer ? { at: "offer", label } : undefined;
+}
+
+/** What a press on a step does: asks the daemon to start the item's step, once however often it is pressed. Input: the item's id, the label that was pressed, and the surface's way to POST a path, which gives the status it got or 0 when nothing answered. Output: true when the step runs, which is a 202 or the 409 of one that runs already or is done, and false otherwise, when the button stands again. */
+export async function stepPress(item: string, label: string, post: (path: string) => Promise<number>): Promise<boolean> {
+  if (pressed.has(item)) return true;
+  pressed.set(item, label);
+  const status = await post(`/work/${encodeURIComponent(item)}/step`).catch(() => 0);
+  if (status === 202 || status === 409) return true;
+  pressed.delete(item);
+  return false;
 }

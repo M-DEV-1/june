@@ -1,38 +1,37 @@
 import { expect, test, vi } from "vitest";
 
-import { stepBegun, stepPress, type Offer, type StepHands } from "./step";
+import { stepPress, stepStage, type StepPart } from "./step";
 
-const hands = (over: Partial<StepHands> = {}): StepHands => ({ job: vi.fn(async () => true), ask: vi.fn(async () => "A note"), open: vi.fn(async () => true), ...over });
-const offer = (kind: string, goal = `goal ${Math.random()}`): Offer => ({ kind, label: "Do it", goal, dir: "/p" });
+const offer = { kind: "ask", label: "Draft the note", goal: "g", dir: "" };
+let n = 0;
+const part = (over: Partial<StepPart> = {}): StepPart => ({ item: `job:${n++}`, offer, ...over });
 
-test("each kind does its own thing, and a kind this build does not know has no press", async () => {
-  const h = hands();
-  expect(await stepPress(offer("job", "g"), "i", h)!()).toEqual({ ok: true });
-  expect(h.job).toHaveBeenCalledWith("g", "/p");
-  expect(await stepPress(offer("ask", "q"), "i", h)!()).toEqual({ ok: true, text: "A note" });
-  expect(h.ask).toHaveBeenCalledWith("q", "i");
-  expect(await stepPress(offer("open"), "i", h)!()).toEqual({ ok: true });
-  expect(h.open).toHaveBeenCalledWith("i");
-  for (const kind of ["", "send", "constructor"]) expect(stepPress(offer(kind), "i", h)).toBeUndefined();
+test("a part's step is offered, running, failed with its sentence, or ready, and a part without one has none", () => {
+  expect(stepStage(part())).toEqual({ at: "offer", label: "Draft the note" });
+  expect(stepStage(part({ offer: null, step_state: "running" }))).toEqual({ at: "running", label: "" });
+  expect(stepStage(part({ step_state: "failed", step_note: "The model did not answer." }))).toEqual({ at: "failed", label: "Draft the note", says: "The model did not answer." });
+  const ready = { label: "Note to Olu", text: "Hello", note: "Short.", at: "" };
+  expect(stepStage(part({ offer: null, ready }))).toEqual({ at: "ready", ready });
+  expect(stepStage(part({ offer: null }))).toBeUndefined();
 });
 
-test("two presses start one step, and it is begun for a page written anew", async () => {
-  const h = hands();
-  const o = offer("job");
-  const ends = await Promise.all([stepPress(o, "i", h)!(), stepPress({ ...o }, "i", h)!()]);
-  expect(ends).toEqual([{ ok: true }, { ok: true }]);
-  expect(h.job).toHaveBeenCalledTimes(1);
-  expect(stepBegun({ ...o }, "i")).toBe(true);
-  expect(stepBegun(o, "another item")).toBe(false);
+test("two presses start one step, which counts as running until the page speaks", async () => {
+  const p = part();
+  const post = vi.fn(async () => 202);
+  expect(await Promise.all([stepPress(p.item, "Draft the note", post), stepPress(p.item, "Draft the note", post)])).toEqual([true, true]);
+  expect(post).toHaveBeenCalledTimes(1);
+  expect(post).toHaveBeenCalledWith(`/work/${encodeURIComponent(p.item)}/step`);
+  expect(stepStage(p)?.at).toBe("running");
+  expect(stepStage({ ...p, offer: null, step_state: "running" })).toEqual({ at: "running", label: "Draft the note" });
+  expect(stepStage({ ...p, step_state: "failed" })?.at).toBe("failed");
+  expect(stepStage(p)?.at).toBe("offer");
 });
 
-test("a step that failed or threw can be pressed again", async () => {
-  for (const ask of [async () => undefined, async () => Promise.reject(new Error("down"))]) {
-    const h = hands({ ask: vi.fn(ask) });
-    const o = offer("ask");
-    expect(await stepPress(o, "i", h)!()).toMatchObject({ ok: false });
-    expect(stepBegun(o, "i")).toBe(false);
-    await stepPress(o, "i", h)!();
-    expect(h.ask).toHaveBeenCalledTimes(2);
+test("a step that runs already counts as started, and one that could not start is offered again", async () => {
+  expect(await stepPress(part().item, "x", async () => 409)).toBe(true);
+  for (const post of [async () => 404, async () => 500, async () => Promise.reject(new Error("down"))]) {
+    const p = part();
+    expect(await stepPress(p.item, "x", post)).toBe(false);
+    expect(stepStage(p)?.at).toBe("offer");
   }
 });
