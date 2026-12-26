@@ -151,8 +151,11 @@ type cache struct {
 type Service struct {
 	// Asker asks June a question the owner did not type, with private values hidden, and returns her answer; nil when steps cannot be run.
 	Asker func(ctx context.Context, question string) (string, error)
-	// stepping holds the items whose step is being taken now.
-	stepping map[string]bool
+	// StartJob starts a coding job with a goal in a project folder, as POST /code does; nil when jobs are off.
+	StartJob func(ctx context.Context, goal, dir string) error
+	// stepping holds the items whose step is being taken now, and stepFailed why an item's step last failed.
+	stepping   map[string]bool
+	stepFailed map[string]string
 	// Changed is called with the new headline when it differs from the last one, with ping true when a job has a new question or has ended.
 	Changed func(h Headline, ping bool)
 	// Listening reports whether a window is reading events.

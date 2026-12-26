@@ -86,6 +86,9 @@ type Part struct {
 	Offer   *Offer     `json:"offer"`
 	// Ready is what June made when this item's step was pressed, nil when there is nothing.
 	Ready *Ready `json:"ready"`
+	// StepState is "" while the step can be pressed, StepRunning while June takes it and StepFailed after it failed, with one sentence in StepNote.
+	StepState string `json:"step_state"`
+	StepNote  string `json:"step_note"`
 	// Unclear means June could not say what a yes to it would do, so it comes after the clear ones.
 	Unclear bool `json:"unclear"`
 }

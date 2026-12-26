@@ -2,93 +2,210 @@ package work
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"slices"
+	"strings"
 	"time"
 
 	"june/internal/util"
 )
 
-// Ready is what June made when the owner pressed an item's step: the step's label, the text, and when it was finished.
+// Ready is what June made when the owner pressed an item's step: the step's label, the text, which is exactly the thing to read or send and "" when she could not make it, a note to the owner of at most two sentences on what is missing or was assumed, and when it was finished.
 type Ready struct {
 	Label string    `json:"label"`
 	Text  string    `json:"text"`
+	Note  string    `json:"note"`
 	At    time.Time `json:"at"`
 }
 
-// ErrNoStep means the item has no step June can run by herself, or the step is running or already done.
-var ErrNoStep = errors.New("there is no step to take on that item")
+var (
+	// ErrNoStep means the page names no step for the item.
+	ErrNoStep = errors.New("there is no step to take on that item")
+	// ErrStepTaken means the item's step is running or has been taken.
+	ErrStepTaken = errors.New("that step is running or already done")
+)
 
-// readyRunes caps a kept result, about 1,500 tokens.
-const readyRunes = 6000
+const (
+	// readyRunes caps a kept text, about 1,500 tokens, and noteRunes its note.
+	readyRunes, noteRunes = 6000, 300
+	// The states of a step as a part tells them.
+	StepRunning, StepFailed = "running", "failed"
+	// stepShape is how June answers a step, so the text and her remarks about it never mix.
+	stepShape = `
+Answer with this JSON and nothing else: {"text": "", "note": ""}
+- text: exactly the thing to read or send, with no word to the owner in it. When what it needs is missing, text is "": a message that only asks its receiver for what the owner was to send is not useful.
+- note: at most two short sentences to the owner on what you could not find or had to assume, "" when there is nothing to say. Send nothing.
+`
+)
 
-// StepLabel returns the label of the step June can run by herself on an item, the kind that writes a text, or "" when the page has none for it or it is running or done.
+// made reads June's answer to a step. Input: her answer and the step's label. Output: the result, or an error when the answer is not the JSON asked for or holds neither a text nor a note.
+func made(answer, label string) (Ready, error) {
+	var a struct{ Text, Note string }
+	if err := json.Unmarshal([]byte(object.FindString(answer)), &a); err != nil {
+		return Ready{}, errors.New("her answer was not in the shape asked for")
+	}
+	r := Ready{Label: label, Text: util.Runes(strings.TrimSpace(a.Text), readyRunes), Note: fitSentences(plain(a.Note, noteRunes), 2), At: time.Now()}
+	if r.Text == "" && r.Note == "" {
+		return Ready{}, errors.New("she came back with nothing")
+	}
+	return r, nil
+}
+
+// fitSentences keeps the first most sentences of text.
+func fitSentences(text string, most int) string {
+	end := 0
+	for range most {
+		i := strings.IndexAny(text[end:], ".!?")
+		if i < 0 {
+			return text
+		}
+		end += i + 1
+	}
+	return strings.TrimSpace(text[:end])
+}
+
+// stepOf returns the step the page names for an item, or an error: ErrNoStep when it names none, ErrStepTaken when it is running or has a result. The caller holds the lock.
+func (s *Service) stepOf(item string) (*Offer, error) {
+	if s.cache.Page != nil {
+		for _, p := range s.cache.Page.Parts {
+			if p.Item != item || p.Offer == nil {
+				continue
+			}
+			if _, done := s.cache.Ready[item]; done || s.stepping[item] {
+				return nil, ErrStepTaken
+			}
+			return p.Offer, nil
+		}
+	}
+	return nil, ErrNoStep
+}
+
+// StepLabel returns the label of the step June can take by herself on an item and give back as a text, or "" when the page has none for it or it is running or done.
 func (s *Service) StepLabel(item string) string {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	if o := s.stepOf(item); o != nil {
+	if o, err := s.stepOf(item); err == nil && o.Kind == StepAsk {
 		return o.Label
 	}
 	return ""
 }
 
-// stepOf returns the page's ask step for an item that is not running and has no result yet. The caller holds the lock.
-func (s *Service) stepOf(item string) *Offer {
-	if s.cache.Page == nil || s.stepping[item] || s.cache.Ready[item].Text != "" {
+// Step starts the step the page names for an item, whatever its kind: a text June writes is made in the background, a coding job is started in the item's project, and a session is opened. Input: the item's id. Output: nil once it is started, ErrNoStep, ErrStepTaken, or why it could not start.
+func (s *Service) Step(ctx context.Context, item string) error {
+	s.mu.Lock()
+	o, err := s.stepOf(item)
+	s.mu.Unlock()
+	if err != nil {
+		return err
+	}
+	switch o.Kind {
+	case StepOpen:
+		return s.Open(ctx, item)
+	case StepJob:
+		if s.StartJob == nil {
+			return ErrNoStep
+		}
+		if err := s.StartJob(ctx, o.Goal, o.Dir); err != nil {
+			return err
+		}
+		s.keep(item, Ready{Label: o.Label, Note: "Started as a job of mine.", At: time.Now()})
+		s.Refresh(context.WithoutCancel(ctx))
 		return nil
 	}
-	for _, p := range s.cache.Page.Parts {
-		if p.Item == item && p.Offer != nil && p.Offer.Kind == StepAsk {
-			return p.Offer
-		}
+	if s.Asker == nil {
+		return ErrNoStep
 	}
+	s.mu.Lock()
+	if s.stepping[item] {
+		s.mu.Unlock()
+		return ErrStepTaken
+	}
+	s.mark(item, true, "")
+	s.mu.Unlock()
+	s.Refresh(context.WithoutCancel(ctx))
+	go func() {
+		ctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), stepTimeout)
+		defer cancel()
+		_, _ = s.finish(ctx, item, o)
+	}()
 	return nil
 }
 
-// RunStep takes an item's step once: it asks June the step's goal with the item's own words under it as quoted material, keeps the answer with the item and tells the listeners the page changed. Input: the item's id. Output: what she made, ErrNoStep when there is no step to run or it has been run, or the ask's error, after which the step can be pressed again.
+// stepTimeout bounds one step, the same twelve minutes an ask gets.
+const stepTimeout = 12 * time.Minute
+
+// RunStep takes an item's text step and waits for it, for a caller that tells the owner how it ended. Input: the item's id. Output: what she made, ErrNoStep or ErrStepTaken, or why it failed, after which the step can be pressed again.
 func (s *Service) RunStep(ctx context.Context, item string) (Ready, error) {
 	s.mu.Lock()
-	o := s.stepOf(item)
-	if o == nil || s.Asker == nil {
+	o, err := s.stepOf(item)
+	if err == nil && (o.Kind != StepAsk || s.Asker == nil) {
+		err = ErrNoStep
+	}
+	if err != nil {
 		s.mu.Unlock()
-		return Ready{}, ErrNoStep
+		return Ready{}, err
 	}
-	if s.stepping == nil {
-		s.stepping = map[string]bool{}
-	}
-	s.stepping[item] = true
-	label, goal := o.Label, o.Goal
+	s.mark(item, true, "")
 	s.mu.Unlock()
+	s.Refresh(context.WithoutCancel(ctx))
+	return s.finish(ctx, item, o)
+}
 
+// mark sets whether an item's step is running and why it last failed. The caller holds the lock. Both are kept in memory only, so a step that was running when June stopped can be pressed again after she starts.
+func (s *Service) mark(item string, running bool, failed string) {
+	if s.stepping == nil {
+		s.stepping, s.stepFailed = map[string]bool{}, map[string]string{}
+	}
+	delete(s.stepping, item)
+	delete(s.stepFailed, item)
+	if running {
+		s.stepping[item] = true
+	}
+	if failed != "" {
+		s.stepFailed[item] = failed
+	}
+}
+
+// keep stores a result with its item.
+func (s *Service) keep(item string, r Ready) {
+	s.mu.Lock()
+	if s.cache.Ready == nil {
+		s.cache.Ready = map[string]Ready{}
+	}
+	s.cache.Ready[item] = r
+	s.mu.Unlock()
+	s.save()
+}
+
+// finish asks June the goal of a step marked as running, with the item's own words under it as quoted material, and keeps her answer or the reason it failed.
+func (s *Service) finish(ctx context.Context, item string, o *Offer) (Ready, error) {
 	about := ""
 	if list, err := s.build(ctx, DefaultDays); err == nil {
 		if i := slices.IndexFunc(list.Items, func(it Item) bool { return it.ID == item }); i >= 0 {
 			about = util.Quote(list.Items[i].Title + "\n" + list.Items[i].Question)
 		}
 	}
-	text, err := s.Asker(ctx, goal+"\nWrite the finished text itself, ready to read or send, and say plainly what you could not find. Send nothing.\n"+about)
-
+	answer, err := s.Asker(ctx, o.Goal+"\n"+about+stepShape)
+	var r Ready
+	if err == nil {
+		r, err = made(answer, o.Label)
+	}
 	s.mu.Lock()
-	delete(s.stepping, item)
-	made := Ready{Label: label, Text: util.Runes(text, readyRunes), At: time.Now()}
-	if err == nil && made.Text != "" {
-		if s.cache.Ready == nil {
-			s.cache.Ready = map[string]Ready{}
-		}
-		s.cache.Ready[item] = made
-	} else if err == nil {
-		err = errors.New("she came back with nothing")
+	if err != nil {
+		s.mark(item, false, "June could not do that: "+util.OneLine(err.Error())+".")
+	} else {
+		s.mark(item, false, "")
 	}
 	s.mu.Unlock()
-	if err != nil {
-		return Ready{}, err
+	if err == nil {
+		s.keep(item, r)
 	}
-	s.save()
 	s.Refresh(context.WithoutCancel(ctx))
-	return made, nil
+	return r, err
 }
 
-// dress puts what June made on the page: each result with its item, no step on an item whose step is running or done, and a sentence of her own when she wrote none. A result goes when its item is done or gone. The caller holds the lock.
+// dress puts what June made and how her steps stand on the page: each result with its item, no step on an item whose step is running or done, the state of a step that runs or failed, and a sentence of her own about a finished text when she wrote none. A result goes when its item is done or gone. The caller holds the lock.
 func (s *Service) dress(page *Page, items []Item) *Page {
 	for id := range s.cache.Ready {
 		if !slices.ContainsFunc(items, func(it Item) bool { return it.ID == id && it.State != Done }) {
@@ -96,14 +213,32 @@ func (s *Service) dress(page *Page, items []Item) *Page {
 		}
 	}
 	for i, p := range page.Parts {
-		if made, ok := s.cache.Ready[p.Item]; ok {
-			page.Parts[i].Ready, page.Parts[i].Offer = &made, nil
-			if page.Ahead == "" {
-				page.Ahead, page.AheadItem = "I have a text ready for you: "+made.Label+".", p.Item
+		part := &page.Parts[i]
+		if r, ok := s.cache.Ready[p.Item]; ok {
+			part.Ready, part.Offer = &r, nil
+			if page.Ahead == "" && r.Text != "" {
+				page.Ahead, page.AheadItem = "I have a text ready for you: "+r.Label+".", p.Item
 			}
 		} else if s.stepping[p.Item] {
-			page.Parts[i].Offer = nil
+			part.Offer, part.StepState = nil, StepRunning
+		} else if why := s.stepFailed[p.Item]; why != "" && p.Offer != nil {
+			part.StepState, part.StepNote = StepFailed, why
 		}
 	}
 	return page
+}
+
+// Worth reports whether an item is worth a notice of its own: the page names a step for it, or it has a time the owner set. Input: the item's id; a task of the owner's own answers under "task:" as well as "owed:".
+func (s *Service) Worth(item string) bool {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	for _, id := range []string{item, "task:" + strings.TrimPrefix(item, "owed:")} {
+		if _, err := s.stepOf(id); err == nil {
+			return true
+		}
+		if _, ok := s.cache.Dues[id]; ok {
+			return true
+		}
+	}
+	return false
 }
