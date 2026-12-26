@@ -137,7 +137,7 @@ export function createBar(el: HTMLElement, levels: () => LevelDetail | undefined
     if (clock && input.call) clock.textContent = elapsed(Date.now() - input.call.startedAt);
     // Blocks with nothing running stand still.
     const settled = now - since >= (state.moves ?? Infinity) || (state.id === "jobs" && !blocks(input.jobs).includes("r"));
-    if (!document.hidden) dots((document.body.classList.contains("boxed") && document.querySelector<HTMLCanvasElement>("#box canvas")) || canvas, state.px, settled || reduce ? STILL_S : (now - since) / 1000, blocks(input.jobs), mic, speaker);
+    if (!document.hidden) dots((document.body.classList.contains("boxed") && document.querySelector<HTMLCanvasElement>("#box .head canvas")) || canvas, state.px, settled || reduce ? STILL_S : (now - since) / 1000, blocks(input.jobs), mic, speaker);
     // With reduced motion only real sound and the call's clock still change.
     // A settled or hidden bar draws once and books nothing.
     if (settled || document.body.classList.contains("away")) return;

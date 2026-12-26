@@ -90,7 +90,7 @@ describe("the bar", () => {
 });
 
 describe("a question asked in the box", () => {
-  const talk = { q: "What is on my screen?", doing: "Reading the screen", a: "", failed: false, sources: [] };
+  const talk = { q: "What is on my screen?", doing: "Reading the screen", a: "", failed: false, detail: "", sources: [], spend: "" };
   const facts = { needs: [], running: 0 };
   it("is answered in the box, with no mark for a step that failed on the way", async () => {
     const { boxHtml } = await import("./box-view");
@@ -104,7 +104,8 @@ describe("a question asked in the box", () => {
   it("says so in one sentence with a way to try again only when the whole question failed", async () => {
     const { boxHtml } = await import("./box-view");
     const html = boxHtml(boxModel({ ...facts, talk: { ...talk, a: "No model answered.", failed: true } }));
-    expect(html).toContain("June could not answer that. No model answered.");
+    expect(html).toContain("June could not answer that.");
+    expect(html).toContain("No model answered.");
     expect(html).toContain("data-retry");
   });
 });

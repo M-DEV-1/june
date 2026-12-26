@@ -20,7 +20,6 @@ export type ToolStep = {
   error?: string;
 };
 
-/** Turn.progress is the latest live "tool" event's Detail, the short summary of what the daemon is doing right now ("clicking Reload", "3 hits"). It is shown under the question while the answer is still empty, so a long multi-step screen task has something on screen instead of a bare "…", and it stops being read once the answer lands, since the answer then takes over the same line. Turn.detail is the whole of a failed ask's message when only one line of it went into the answer (see errorLine); it is what the fold under the answer opens on, and it is absent on every turn that did not fail. Turn.steps is the same tool activity as progress/tools, kept instead as a timeline for the live step-list card (see applyToolEvent) — progress and tools stay as they were for whatever still reads them; steps is what the card actually draws now. */
 /** A long computer-use job in flight, attached to the turn its goal opened (see the "do:" prefix in the submit case below). id is the daemon's job id ("act-1"), the one every "act" event on the stream carries as its own id. state is the job's own state word straight off the wire (see internal/actjob.State: "planning", "stepping", "verifying", "paused", "stuck", "done", "stopped" or "failed") — isJobLive in shared/job.ts is what turns that into a yes/no. question is the one thing a stuck job is waiting on, set by a "question" event and cleared by "answered" or "done"; while it is set, the composer's Enter answers it instead of asking something new (see the submit case). spend is only set once, by "done": what the whole job cost, for the closing cost line. */
 export type JobMeta = {
   id: string;
@@ -36,7 +35,6 @@ type Turn = {
   evidence?: Evidence[];
   status?: string;
   tools?: string[];
-  progress?: string;
   detail?: string;
   /** The whole question failed, so `a` is the reason and not an answer. */
   failed?: boolean;
@@ -709,12 +707,11 @@ export function step(
           const last = m?.turns[m.turns.length - 1];
           const tools = [...(last?.tools ?? []), ev.text ?? ""];
           // An empty Detail (a tool with no argument summary, e.g. click) must not blank out the line the previous event set; keep the last one shown until a real one replaces it or the answer arrives.
-          const progress = ev.detail || last?.progress || "";
           const steps = applyToolEvent(last?.steps ?? [], ev, now);
           return {
             view: {
               ...view,
-              matters: patchPendingTurn(view, { tools, progress, steps }),
+              matters: patchPendingTurn(view, { tools, steps }),
             },
           };
         }

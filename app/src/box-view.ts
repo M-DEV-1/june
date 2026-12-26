@@ -1,28 +1,41 @@
 /** How the box looks. Given what to say, it returns the markup that styles.css draws. */
 
-import type { Box, Talk } from "./box";
+import type { Box, Talk, Voice } from "./box";
 import { esc, markdown } from "./markdown";
 
+/** Source text with its bold and marked words kept. */
+const rich = (s: string) => esc(s).replace(/&lt;(\/?)(b|mark)&gt;/g, "<$1$2>");
+
+/** A line that opens to show more, with the browser's own fold. */
+const fold = (line: string, inside: string) => `<details><summary dir="auto">${esc(line)}</summary>${inside}</details>`;
+
 /** The owner's question, then what June is doing or her answer, with a failed question as one sentence and a way to ask it again. */
-function talkHtml({ q, doing, a, failed, sources, job }: Talk): string {
+function talkHtml({ q, doing, a, failed, detail, sources, spend, job }: Talk): string {
   const ctl = job ? `<div class="acts"><button type="button" data-job="stop">Stop</button><button type="button" data-job="pause">${job.paused ? "Resume" : "Pause"}</button></div>` : "";
   const ask = job?.question ? `<p class="ans" dir="auto">${esc(job.question)}</p>` : "";
+  const read = sources.length ? fold(`From ${sources.map((s) => s.title).join(", ")}`, sources.map((s) => `<p dir="auto"><b>${esc(s.title)}</b> ${esc(s.meta)}<br>${rich(s.body)}</p>`).join("")) : "";
   const body = failed
-    ? `<p class="quiet" dir="auto">June could not answer that. ${esc(a)}</p><div class="acts"><button type="button" class="yes" data-retry>Try again</button></div>`
+    ? `<p class="ans" dir="auto">June could not answer that.</p><p class="quiet why" dir="auto">${esc(a)}</p>${detail ? fold("The whole message", `<p dir="auto">${esc(detail)}</p>`) : ""}<div class="acts"><button type="button" class="yes" data-retry>Try again</button></div>`
     : a
-      ? `<div class="ans" dir="auto">${markdown(a)}</div>${sources.length ? `<small dir="auto">From ${esc(sources.join(", "))}</small>` : ""}`
+      ? `<div class="ans" dir="auto">${markdown(a)}</div>${read}${spend ? `<small>${esc(spend)}</small>` : ""}`
       : `<p class="quiet doing" dir="auto">${esc(doing)}</p>`;
   return `<div class="head"><canvas aria-hidden="true"></canvas><h2 dir="auto">${esc(q)}</h2></div>${body}${ask}${ctl}`;
 }
 
-export function boxHtml({ lead, question, offer, quiet, answers, recording, talk, waiting }: Box): string {
+/** The live voice session: the wave is the picture, with the state, the words heard and said, and one way to stop. */
+function voiceHtml({ state, speaking, you, june }: Voice): string {
+  return `<div class="voice"><canvas data-dots="${speaking ? "speak" : "listen"}" aria-hidden="true"></canvas><small>${esc(state)}</small>${you ? `<p class="you" dir="auto">${esc(you)}</p>` : ""}${june ? `<p dir="auto">${esc(june)}</p>` : ""}<div class="acts"><button type="button" data-voice>Stop</button></div></div>`;
+}
+
+export function boxHtml({ lead, question, offer, quiet, answers, recording, talk, waiting, voice, hint: says, canTalk }: Box): string {
+  if (voice) return voiceHtml(voice);
   const button = (data: string, label: string) => `<button type="button" ${data}>${esc(label)}</button>`;
   const replies = question?.replies.map((r) => button(`class="na ${r.look}" data-act="${esc(r.key)}"`, r.label)).join("") ?? "";
   const need = question ? `<div class="need" data-need="${esc(question.need?.id ?? question.text)}"><p dir="auto">${esc(question.text)}</p><small dir="auto">${esc(question.where)}</small>${question.draft ? `<textarea dir="auto" rows="1" aria-label="The reply">${esc(question.draft)}</textarea>` : ""}<div class="acts">${replies}</div></div>` : "";
   const make = offer ? `<div class="acts">${button(`class="yes" data-offer`, offer.label)}</div><small dir="auto">${esc(offer.goal)}</small>` : "";
   const stop = recording ? `<div class="acts">${button("data-stop", "Stop recording")}</div>` : "";
-  const hint = talk?.job?.question || answers ? "Your answer" : talk ? "Ask a follow-up" : "Ask or tell June";
-  const field = `<form><input dir="auto" aria-label="${hint}" placeholder="${hint}" autocomplete="off" /></form>`;
+  const hint = says || talk?.job?.question || answers ? "Your answer" : talk ? "Ask a follow-up" : "Ask or tell June";
+  const field = `<form><input dir="auto" aria-label="${hint}" placeholder="${hint}" autocomplete="off" />${canTalk ? `<button type="button" class="talk" data-voice aria-label="Talk to June" title="Talk to June (Shift+Space)"><i></i><i></i><i></i></button>` : ""}</form>`;
   if (talk) return `${talkHtml(talk)}${field}<button type="button" class="more" data-back>${esc(waiting ? `Done · ${waiting}` : "Done")}</button>`;
   return `<div class="head"><canvas aria-hidden="true"></canvas>${lead ? `<h1 dir="auto">${esc(lead)}</h1>` : ""}</div>${need}${quiet ? `<p class="quiet">${esc(quiet)}</p>` : ""}${make}${stop}${field}<button type="button" class="more">See everything</button>`;
 }

@@ -49,9 +49,9 @@ export function createSurface(el: HTMLElement, sheet: HTMLElement, reduce: boole
   /** Keeps the current size and speed, so a change of mind midway turns around smoothly. */
   const aim = () => {
     const [width, height] = (full = [sheet.offsetWidth, sheet.offsetHeight]);
-    const next = [width, height, Math.min(height / 2, document.body.classList.contains("open") ? 16 : document.body.classList.contains("boxed") ? 24 : height / 2)];
+    const next = [width, height, Math.min(height / 2, document.body.classList.contains("boxed") ? 24 : height / 2)];
     if (next.every((v, i) => v === to[i])) return paint();
-    spring = document.body.matches(".open, .boxed") ? OPEN : PILL;
+    spring = document.body.classList.contains("boxed") ? OPEN : PILL;
     to = next;
     if (reduce || !at[0]) {
       to.forEach((t, i) => ((at[i] = t), (speed[i] = 0)));
