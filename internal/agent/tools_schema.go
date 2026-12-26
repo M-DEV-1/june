@@ -241,7 +241,7 @@ func toolDefinitions() []*genai.Tool {
 				Behavior: genai.BehaviorNonBlocking,
 				Name:     "query_memory",
 				Description: "Topical search over memory (moments, facts, arcs, period summaries). " +
-					"It searches June's record of what the user has already done: it is not a web search and it never reaches or opens anything, so it can no more find a page than remember one nobody visited. For anything on the screen now, or anywhere to get to, use observe_screen and the screen tools. " +
+					"It searches June's record of what the user has done, seen and been told, including dates and plans still to come: it is not a web search and it never reaches or opens anything, so it can no more find a page than remember one nobody visited. For anything on the screen now, or anywhere to get to, use observe_screen and the screen tools. " +
 					"Moments (screen observations) rank with recency; facts/notes do not expire. " +
 					"Use app to restrict to one application (Slack, Firefox, Code). " +
 					"Whenever the question is anchored to a time, a day, a part of a day, a range, pass since/until: " +
