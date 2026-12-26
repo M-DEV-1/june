@@ -40,6 +40,9 @@ const (
 	MarkHidden = "hidden"
 )
 
+// jobFailed comes before the error of a job that failed, in its question.
+const jobFailed = "This job failed: "
+
 // DefaultDays is how far back the list looks when the caller names no number.
 const DefaultDays = 7
 
@@ -72,6 +75,10 @@ type Item struct {
 
 	// pull is the state of the pull request, as gh names it.
 	pull string
+	// due is when it has to be done, if June has read that from its words.
+	due due
+	// failed means the item is a job that ended in an error.
+	failed bool
 }
 
 // Headline is the count in each state and the newest question from one of June's own jobs. Questions in sessions are only counted, because the user reads those in the session itself.
@@ -89,7 +96,7 @@ func (h Headline) String() string {
 	return fmt.Sprintf("%d need you, %d in progress, %d done, %d not started", h.NeedsYou, h.InProgress, h.Done, h.NotStarted)
 }
 
-// List is the headline, every item, newest first, and what June says about them, or nil when she has not written it.
+// List is the headline, every item, newest first, and the page about them.
 type List struct {
 	Headline Headline `json:"headline"`
 	Items    []Item   `json:"items"`
@@ -141,6 +148,8 @@ type Service struct {
 	written, seen, failed map[string]fact
 	tried                 time.Time
 	drafting              bool
+	// dues holds what June read about each item, and is written under mu.
+	dues map[string]due
 
 	// running is the context of Run, set before ready.
 	running context.Context
@@ -335,7 +344,10 @@ func (s *Service) publish(ctx context.Context) {
 	if err != nil {
 		return
 	}
-	if s.Listening != nil && s.Listening() && s.newNeed(list.Items) {
+	s.mu.Lock()
+	stale := s.stale(list.Items, time.Now())
+	s.mu.Unlock()
+	if s.Listening != nil && s.Listening() && stale {
 		go s.write()
 	}
 	b, _ := json.Marshal(list.Headline)
@@ -474,7 +486,7 @@ func (s *Service) build(ctx context.Context, days int) (List, error) {
 			if j.Started.Before(since) {
 				continue
 			}
-			it.State, it.Question = NeedsYou, "This job failed: "+util.OneLine(util.Runes(c.Err, askTailRunes))
+			it.State, it.failed, it.Question = NeedsYou, true, jobFailed+util.OneLine(util.Runes(c.Err, askTailRunes))
 			it = settle(it, now)
 		case "running":
 			it.State, it.Running = InProgress, true
@@ -530,7 +542,13 @@ func (s *Service) build(ctx context.Context, days int) (List, error) {
 	slices.SortFunc(items, func(a, b Item) int { return b.LastAt.Compare(a.LastAt) })
 	h := &list.Headline
 	count := map[State]*int{NeedsYou: &h.NeedsYou, InProgress: &h.InProgress, Done: &h.Done, NotStarted: &h.NotStarted, SetAside: &h.SetAside}
+	s.mu.Lock()
+	dues := s.dues
+	s.mu.Unlock()
 	for _, it := range items {
+		if d := dues[it.ID]; d.title == it.Title {
+			it.due = d
+		}
 		mark := marks[it.ID]
 		// Work that went on after it was marked belongs in the list again.
 		if it.LastAt.After(mark.At) {

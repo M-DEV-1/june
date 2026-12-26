@@ -1,11 +1,10 @@
 // @vitest-environment jsdom
-import { cleanup, screen, waitFor } from "@testing-library/react";
+import { cleanup, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { afterEach, expect, test, vi } from "vitest";
 
-import type { WorkItem, WorkPage } from "./api";
+import type { PagePart, WorkItem } from "./api";
 import { renderApp } from "./testing";
-import { compose, standings } from "./work-page";
 
 afterEach(() => {
   cleanup();
@@ -16,33 +15,39 @@ const at = new Date(Date.now() - 60_000).toISOString();
 const item = (id: string, over: Partial<WorkItem> = {}): WorkItem => ({ id, state: "in_progress", source: "session", title: id, last_at: new Date(Date.now() - 3600_000).toISOString(), ...over });
 const ask = item("job:j1", { state: "needs_you", source: "job", title: "Export", question: "Tabs?", asks: true });
 const live = item("session:run", { running: true });
-const STATES: Partial<WorkItem>[] = [{ state: "needs_you", question: "Merge?" }, { running: true }, {}, { state: "done" }, { state: "not_started" }, { state: "set_aside" }];
+const part = (i: WorkItem, over: Partial<PagePart> = {}): PagePart => ({ text: `About ${i.title}`, item: i.id, tier: "now", why: ["blocks", "Stopped until you answer"], ...over });
 
-test("every item is on the page exactly once, with a page and without one", () => {
-  const items = [ask, ...STATES.flatMap((s, n) => [item(`a${n}`, s), item(`b${n}`, s)])];
-  const page: WorkPage = { at, lead: "Hello", parts: [{ text: "Two", items: ["a1", "b3"] }, { text: "Gone", items: ["nowhere", "a0"] }] };
-  const now = items.map((i) => (i.id === "b3" ? { ...i, state: "set_aside" as const } : i));
-  for (const p of [page, null]) {
-    const { lines, moved, rest } = compose(now, p, standings(items));
-    expect([...lines.flatMap((l) => l.items), ...moved, ...rest].map((i) => i.id).sort()).toEqual(items.map((i) => i.id).sort());
-  }
+test("every open item is one block, the first is the card, and the arrow keys walk the pile", async () => {
+  const quote = item("owed:1", { state: "not_started", source: "meeting" });
+  const old = item("task:2", { state: "not_started", source: "task" });
+  const due = new Date(Date.now() + 90.5 * 60_000).toISOString();
+  renderApp({ work: [ask, quote, live, old, item("session:d", { state: "done" })], page: { at, lead: "Hello", parts: [part(ask), part(quote, { tier: "next", why: ["time", "Due 12:00"], when: due }), part(live, { tier: "mine", why: ["june", "A session is on it"] }), part(old, { tier: "later", why: ["later", "Yours to start"] })] } }, { place: "work" });
+  expect(await screen.findByRole("heading", { name: "About Export" })).toBeTruthy();
+  const blocks = within(screen.getByRole("group", { name: "Everything on your list" })).getAllByRole("button");
+  expect(blocks.length).toBe(4);
+  expect(screen.getByText("One needs you")).toBeTruthy();
+  expect(screen.getByText(/Due 12:00.*in 1h/)).toBeTruthy();
+  screen.getByRole("button", { name: /^About Export/ }).focus();
+  await userEvent.keyboard("{ArrowDown}{Enter}");
+  expect(await screen.findByRole("heading", { name: "About owed:1" })).toBeTruthy();
 });
 
-test("an answered question goes quiet, and the next sentence takes the lead without a count", () => {
-  const page: WorkPage = { at, lead: "One is stuck", parts: [{ text: "It wants tabs", items: [ask.id], open: true, replies: ["Yes"] }, { text: "One runs", items: [live.id] }] };
-  const then = standings([ask, live]);
-  expect(compose([ask, live], page, then)).toMatchObject({ lead: "One is stuck", lines: [{ text: "It wants tabs", replies: ["Yes"] }, { text: "One runs" }], moved: [] });
-  const after = compose([{ ...ask, state: "in_progress", running: true, asks: false, question: "" }, live], page, then);
-  expect(after).toMatchObject({ lead: "", lines: [{ text: "One runs" }], moved: [{ id: ask.id }], rest: [] });
-});
-
-test("a question that came after the page was written still shows", () => {
-  const { lead, lines } = compose([{ ...ask, last_at: new Date().toISOString() }, live], { at, lead: "All quiet", parts: [{ text: "One runs", items: [live.id] }] }, standings([live]));
-  expect([lead, ...lines.map((l) => l.text)]).toEqual(["", "One runs", "Tabs?"]);
+test("after an answer the next card comes forward, and only a mark can be undone", async () => {
+  const other = item("session:o", { state: "needs_you", question: "Merge?" });
+  renderApp({ work: [ask, other], page: { at, lead: "Two wait", parts: [part(ask, { replies: ["Use tabs"] }), part(other, { tier: "next", why: ["waits", "Waits for your answer"] })] } }, { place: "work" });
+  await userEvent.click(await screen.findByRole("button", { name: "Use tabs" }));
+  const card = await screen.findByRole("heading", { name: "About session:o" });
+  await waitFor(() => expect(document.activeElement).toBe(card));
+  expect(screen.getByText("Sent: Use tabs")).toBeTruthy();
+  expect(screen.queryByRole("button", { name: "Undo" })).toBeNull();
+  await userEvent.click(screen.getByText("More"));
+  await userEvent.click(screen.getByRole("button", { name: "Set aside: session:o" }));
+  expect(await screen.findByRole("heading", { name: "Nothing needs you" })).toBeTruthy();
+  expect(screen.getByRole("button", { name: "Undo" })).toBeTruthy();
 });
 
 test("a suggested answer and a typed one both go to the job", async () => {
-  const { calls } = renderApp({ work: [ask], page: { at, lead: "One is stuck", parts: [{ text: "It wants tabs", items: [ask.id], open: true, replies: ["Use tabs"] }] } }, { place: "work" });
+  const { calls } = renderApp({ work: [ask], page: { at, lead: "One is stuck", parts: [part(ask, { replies: ["Use tabs"] })] } }, { place: "work" });
   await userEvent.click(await screen.findByRole("button", { name: "Use tabs" }));
   await waitFor(() => expect(calls).toContainEqual({ method: "POST", path: "/jobs/j1/answer", body: { text: "Use tabs", question: "Tabs?" } }));
   cleanup();
@@ -58,7 +63,7 @@ test("a refused answer stays in its field, beside the question the job asks now"
     const url = typeof input === "string" ? input : input.url;
     if (url.endsWith("/answer")) return new Response("it asks something else", { status: 409 });
     if (!url.includes("/work?")) return daemon(input, init);
-    return Response.json({ items: [{ ...ask, question: "Spaces?" }], page: null });
+    return Response.json({ items: [{ ...ask, question: "Spaces?" }], page: { at, lead: "", parts: [part(ask, { text: "Spaces?" })] } });
   });
   await userEvent.type(await screen.findByRole("textbox", { name: "Answer for Export" }), "no{Enter}");
   expect(await screen.findByText("Spaces?")).toBeTruthy();
@@ -67,16 +72,31 @@ test("a refused answer stays in its field, beside the question the job asks now"
 });
 
 test("an offer starts its job", async () => {
-  const { calls } = renderApp({ work: [live], page: { at, lead: "Quiet", parts: [{ text: "I can draft it", items: [], offer: { label: "Draft it", goal: "Draft the note", dir: "/a" } }] } }, { place: "work" });
+  const { calls } = renderApp({ work: [live], page: { at, lead: "Quiet", parts: [part(live, { offer: { label: "Draft it", goal: "Draft the note", dir: "/a" } })] } }, { place: "work" });
   await userEvent.click(await screen.findByRole("button", { name: "Draft it" }));
   await waitFor(() => expect(calls).toContainEqual({ method: "POST", path: "/code", body: { goal: "Draft the note", dir: "/a" } }));
 });
 
 test("setting a question aside can be undone", async () => {
   const { calls } = renderApp({ work: [ask] }, { place: "work" });
-  await userEvent.click(await screen.findByRole("button", { name: "Tabs?" }));
-  await userEvent.click(await screen.findByRole("button", { name: "Set aside: Export" }));
+  await userEvent.click(await screen.findByText("More"));
+  await userEvent.click(screen.getByRole("button", { name: "Set aside: Export" }));
   await userEvent.click(await screen.findByRole("button", { name: "Undo" }));
   await waitFor(() => expect(calls.filter((c) => c.path === "/work/job%3Aj1/mark").map((c) => c.body)).toEqual([{ mark: "hidden" }, { mark: "" }]));
   expect(await screen.findByRole("textbox", { name: "Answer for Export" })).toBeTruthy();
+});
+
+test("a changed reply is stored before it is sent, and a chat is answered yes or no", async () => {
+  const reply = item("draft:7", { state: "needs_you", source: "draft", title: "Ines: review", question: "Before Friday", draft: "Looks good" });
+  const chat = item("chat:8", { state: "needs_you", source: "chat", title: "Climbing club", question: "Look after it?" });
+  const { calls } = renderApp({ work: [reply, chat] }, { place: "work" });
+  await userEvent.type(await screen.findByRole("textbox", { name: "Reply for Ines: review" }), "!");
+  await userEvent.click(within(screen.getByRole("article")).getByRole("button", { name: "Send" }));
+  await userEvent.click(await screen.findByRole("button", { name: "Yes" }));
+  await screen.findByText("Yes: Climbing club");
+  expect(calls.filter((c) => c.path.startsWith("/drafts/"))).toEqual([
+    { method: "POST", path: "/drafts/7/reply", body: { reply: "Looks good!" } },
+    { method: "POST", path: "/drafts/7/send", body: { reply: "Looks good!" } },
+    { method: "POST", path: "/drafts/8/yes", body: { reply: "" } },
+  ]);
 });

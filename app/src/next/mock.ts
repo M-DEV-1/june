@@ -21,6 +21,7 @@ import type {
   UpdateView,
   Usage,
   Voice,
+  PagePart,
   WorkItem,
   WorkPage,
   CodeJob,
@@ -305,25 +306,31 @@ export function daemonFetch(canned: Canned = {}, calls: Call[] = [], emit?: (ev:
   let work = [...(canned.work ?? [])];
   const marks = new Map<string, string>();
   const codeJobs: Record<string, CodeJob> = { ...(canned.codeJobs ?? {}) };
-  let page = canned.page ?? null;
-  let writing = false;
   const changed = () => emit?.({ id: "work", type: "work", text: "" });
-  /** June writes the page again a few seconds after an item changes, without the parts about it. */
-  const rewrite = (id: string) => {
-    if (!page) return;
-    writing = true;
-    setTimeout(() => {
-      const [next, ...parts] = page?.parts.filter((p) => !p.items.includes(id)) ?? [];
-      page = next ? { ...page!, at: new Date().toISOString(), lead: next.text, parts } : null;
-      writing = false;
-      changed();
-    }, 4000);
+  /** The items the owner has changed, which the page June wrote is no longer true about. */
+  const touched = new Set<string>();
+  /** The page as the daemon orders it, reduced to the states the fixtures have. */
+  const pageOf = (items: WorkItem[]): WorkPage => {
+    const part = (i: WorkItem): PagePart => {
+      const waits = i.source === "draft" ? "Waits for your reply" : i.source === "chat" ? "Needs your yes or no" : "Waits for your answer";
+      const [tier, ...why]: [PagePart["tier"], ...PagePart["why"]] = i.running ? ["mine", "june", "June is on it"] : i.state !== "needs_you" ? ["later", "later", "Yours to start"] : i.asks ? ["now", "blocks", "Stopped until you answer"] : [i.source === "draft" ? "now" : "next", "waits", waits];
+      return { text: (i.source !== "draft" && i.question) || i.title, more: i.source === "draft" ? i.question : i.question && i.title, item: i.id, tier, why };
+    };
+    const written = (canned.page?.parts ?? []).filter((p) => !touched.has(p.item));
+    const others = items.filter((i) => i.state !== "done" && !written.some((p) => p.item === i.id)).map(part);
+    const all = [...written, ...others];
+    const of = (t: PagePart["tier"]) => all.filter((p) => p.tier === t);
+    const now = of("now").slice(0, 3);
+    const next = [...of("now").slice(3), ...of("next")].map((p) => ({ ...p, tier: "next" as const }));
+    const parts = [...now, ...next.slice(0, 3), ...of("mine"), ...next.slice(3).map((p) => ({ ...p, tier: "later" as const })), ...of("later")];
+    const lead = canned.page && touched.size === 0 ? canned.page.lead : now.length + next.length === 0 ? "Nothing needs you" : "";
+    return { at: canned.page?.at ?? new Date().toISOString(), lead, parts };
   };
   /** Moves a job's row and record on, as the daemon does when a job changes. */
   const moveJob = (id: string, state: WorkItem["state"], running: boolean, last: string) => {
     work = work.map((i) => (i.id === `job:${id}` ? { ...i, state, running, question: undefined, last_at: new Date().toISOString() } : i));
     codeJobs[id] = { ...codeJobs[id], state: running ? "running" : "stopped", last };
-    rewrite(`job:${id}`);
+    touched.add(`job:${id}`);
     changed();
   };
 
@@ -344,9 +351,10 @@ export function daemonFetch(canned: Canned = {}, calls: Call[] = [], emit?: (ev:
     const control = /^\/jobs\/([^/]+)\/(answer|stop)$/.exec(path);
     if (method === "GET" && path === "/work") {
       const items = work.map((i) => (marks.get(i.id) === "hidden" ? { ...i, state: "set_aside" } : marks.get(i.id) === "done" ? { ...i, state: "done", running: false, asks: false, question: undefined } : i));
-      return { status: 200, body: { items, page, writing } };
+      return { status: 200, body: { items, page: pageOf(items as WorkItem[]), writing: false } };
     }
     if (method === "POST" && mark) {
+      touched.add(decodeURIComponent(mark[1]));
       marks.set(decodeURIComponent(mark[1]), (body as { mark: string }).mark);
       return { status: 204, body: null };
     }
@@ -358,6 +366,15 @@ export function daemonFetch(canned: Canned = {}, calls: Call[] = [], emit?: (ev:
       return { status: 202, body: { id } };
     }
     if (method === "GET" && code && codeJobs[code[1]]) return { status: 200, body: codeJobs[code[1]] };
+    const drafted = /^\/drafts\/([^/]+)\/(\w+)$/.exec(path);
+    if (method === "POST" && drafted) {
+      const { reply } = body as { reply: string };
+      const held = work.find((i) => i.id === `draft:${drafted[1]}` || i.id === `chat:${drafted[1]}`);
+      if (drafted[2] === "send" && held?.draft !== reply) return { status: 409, body: null };
+      touched.add(held?.id ?? "");
+      work = work.flatMap((i) => (i !== held ? [i] : drafted[2] === "reply" ? [{ ...i, draft: reply }] : drafted[2] === "send" ? [{ ...i, state: "done" as const }] : []));
+      return { status: 204, body: null };
+    }
     if (method === "POST" && control) {
       if (control[2] === "answer") moveJob(control[1], "in_progress", true, "Reading your answer");
       else moveJob(control[1], "done", false, "Stopped");
@@ -661,9 +678,9 @@ function featuresFixture(gpu: boolean, states: Record<string, Feature["state"]> 
 /** What ?mock=1 shows: enough of every screen to see the design working — a conversation with an answer, its sources and a failed ask; work of both kinds; a recording with real minutes; a day's page; brains signed in and not; and a week of token use. This is the only fixture the browser mode has, because its whole job is to make one page look at. */
 /** Work and a page June really wrote about it from an invented list, moved to four minutes ago. 0 is the first one's work without its page. */
 function moment(n: number): { work: WorkItem[]; page?: WorkPage } {
-  const { items, page } = pages[Math.max(0, n - 1)] as { items: WorkItem[]; page: WorkPage };
+  const { items, page } = pages[Math.max(0, n - 1)] as unknown as { items: WorkItem[]; page: WorkPage };
   const moved = (at: string) => new Date(Date.parse(at) + Date.now() - 4 * 60_000 - Date.parse(page.at)).toISOString();
-  return { work: items.map((i) => ({ ...i, ...(i.id.startsWith("session:") ? { source: "session" as const, resume: `claude --resume ${i.id.slice(8)}` } : {}), last_at: moved(i.last_at) })), page: n > 0 ? { ...page, at: moved(page.at) } : undefined };
+  return { work: items.map((i) => ({ ...i, ...(i.id.startsWith("session:") ? { source: "session" as const, resume: `claude --resume ${i.id.slice(8)}` } : {}), last_at: moved(i.last_at) })), page: n > 0 ? { ...page, at: moved(page.at), parts: page.parts.map((p) => ({ ...p, when: p.when && moved(p.when) })) } : undefined };
 }
 
 export const demo: Canned = {
@@ -1046,7 +1063,7 @@ const newerRelease: UpdateView = {
 
 /** What the page's query string asks the fake daemon to be, on top of the demo. Input: the query string. Output: the fixture.
  *
- * ?moment=1, 2 or 3 is a busy morning, a quiet evening or a failed job on the Work page, ?moment=0 is the busy morning with nothing to write the page, and ?empty=1 has no work at all.
+ * ?moment=1, 2, 3 or 4 is a busy morning, a quiet evening, a failed job or messages to answer on the Work page, ?moment=0 is the busy morning with nothing to write the page, and ?empty=1 has no work at all.
  * ?firstrun=1 answers /settings and /brains as a daemon that cannot answer yet, so the panels Settings and the chat page only draw in that state can be screenshotted.
  * ?onboarding=1 is a fresh install on Windows: setup not done, Claude signed in, an expired ChatGPT login, no Gemini key, an NVIDIA laptop with no local features yet. On top of it, nobrain=1 signs everything out, chatgpt=1 keeps ChatGPT signed in (and so answering, ahead of Claude), grok=1 adds a signed-in Grok, mic=blocked or mic=silent fails the microphone test the two ways it can (mic=denied is blocked with the microphone also refusing to open), gpu=none is a machine without an NVIDIA card, and done=fail has finishing setup fail to save.
  * ?update=1 offers a newer June (update=fail has its download fail the checksum, update=linux is a machine June cannot replace itself on, update=later has the daily check find it a few seconds after the page opens).
