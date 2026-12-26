@@ -62,7 +62,7 @@ describe("the bar", () => {
       ["Two need you.", "The login fix can ship", "Ship it?", ["Ship", "Not now"]],
       ["", "The old parser can go", "Remove it?", ["Not now"]],
       ["", "The rename can go on", "Carry on?", ["Open it", "Not now"]],
-      ["Nothing needs you.", undefined, undefined, undefined],
+      ["The login fix can ship", undefined, undefined, undefined],
     ]);
     expect([boxes[1].answers, boxes[2].answers, boxes[3].step]).toEqual([true, false, { item: "job:a", stage: { at: "offer", label: "Draft it", goal: "draft" } }]);
   });

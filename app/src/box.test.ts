@@ -56,6 +56,24 @@ describe("a step that came back with a note and nothing to read", () => {
   });
 });
 
+describe("what stands in the box's head and what can be copied", () => {
+  it("names a step's item, never that nothing needs the owner", () => {
+    const parts = [{ item: "task:3", tier: "later", text: "Retry the price list", replies: null, offer: { kind: "ask", label: "Retry it", goal: "g", dir: "" } }];
+    const box = boxModel({ needs: [], page: { lead: "", parts }, running: 0 });
+    expect([box.lead, box.step?.item]).toEqual(["Retry the price list", "task:3"]);
+    expect(boxModel({ needs: [], page: { lead: "", parts }, running: 0, refused: "June could not do that." })).toMatchObject({ lead: "Retry the price list", quiet: "June could not do that." });
+  });
+
+  it("shows a review's note though the daemon gives the item an empty draft", async () => {
+    const { boxHtml } = await import("./box-view");
+    const review = { id: 1, number: 53, url: "u", verdict: { verdict: "not_ready", why: "it drops a row", note: "Please keep the last row." } };
+    const needs = [{ id: "review:1", source: "review", review, draft: "", line: "Nightly export", about: "", title: "", question: "", dir: "", asks: false }];
+    const box = boxModel({ needs, page: { lead: "", parts: [{ item: "review:1", tier: "now", text: "Nightly export" }] }, running: 0 });
+    expect(box.question?.draft).toBe("Please keep the last row.");
+    expect(boxHtml(box)).toContain(">Please keep the last row.</textarea>");
+  });
+});
+
 describe("a press that did not take", () => {
   it("is said by the box itself: in the head row when that is free, under a question when it holds the subject", async () => {
     const { boxHtml } = await import("./box-view");
@@ -70,14 +88,15 @@ describe("a press that did not take", () => {
 });
 
 describe("a question as the box shows it", () => {
-  it("is whole when it is short, cut at a sentence when it is long, and names its project and pull request", () => {
+  it("is whole when it is short, keeps its last sentences when it is long, and names its project and pull request", () => {
     const short = "Do you want me to merge #412 now?";
     expect(askedParts(short)).toEqual([short, ""]);
     const sentences = Array.from({ length: 9 }, (_, i) => `Sentence ${i} names table ${i * 7} and asks nothing.`);
     const [shown, rest] = askedParts(`${sentences.join(" ")} Shall I?`);
+    // The question itself is at the end, so the end shows whole from a sentence's start, and what led up to it is folded.
     expect(shown.length).toBeLessThanOrEqual(240);
-    expect(shown.endsWith(".")).toBe(true);
-    expect(`${shown} ${rest}`).toBe(`${sentences.join(" ")} Shall I?`);
+    expect([shown.startsWith("Sentence"), shown.endsWith("Shall I?")]).toEqual([true, true]);
+    expect(`${rest} ${shown}`).toBe(`${sentences.join(" ")} Shall I?`);
     expect([whereOf("/code/harbor", "https://github.com/x/harbor/pull/1731"), whereOf("/code/harbor"), whereOf()]).toEqual(["harbor · pull request 1731", "harbor", ""]);
   });
 

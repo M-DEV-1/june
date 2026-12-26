@@ -235,6 +235,34 @@ describe("the window the hotkey shows", () => {
     expect(calls.filter((c) => c !== "raise")).toEqual(once);
   });
 
+  it("says on the pill why an answer to a session did not go, and keeps the unsent words only with that session", async () => {
+    document.body.innerHTML = `<div id="bar"><canvas></canvas><div class="say"></div></div><div id="box"></div>`;
+    localStorage.clear();
+    vi.stubGlobal("fetch", vi.fn(async (url: unknown) => (String(url).endsWith("/say") ? new Response("The session has moved on, so nothing was sent.", { status: 409 }) : new Response(null, { status: 204 }))));
+    const { workList } = await import("./daemon");
+    const { wireWindow } = await import("./main");
+    const { shell } = fakeShell();
+    let emit: (ev: DaemonEvent) => void = () => {};
+    wireWindow({ ...shell, onDaemonEvent: (run) => (emit = run), bar: { monitor: async () => null, clickable: async () => true } });
+    const bar = document.getElementById("bar") as HTMLElement;
+    const session = { id: "session:s", title: "Tide", question: "Merge it?", dir: "", state: "needs_you", source: "session", say: true };
+    const other = { id: "job:b", title: "Parser", question: "Ship B?", dir: "", state: "needs_you", source: "job", asks: true };
+    vi.mocked(workList).mockResolvedValue(paged([session, other]));
+    emit({ id: "work", type: "work", detail: JSON.stringify({ needs_you: 2, ask: null }) } as DaemonEvent);
+    bar.click();
+    const box = document.getElementById("box") as HTMLElement;
+    await vi.waitFor(() => expect(box.querySelector("h1")?.textContent).toBe("Merge it?"));
+    box.querySelector("input")!.value = "yes, merge";
+    // The session is gone from the list by the time the refusal is read.
+    vi.mocked(workList).mockResolvedValue(paged([other]));
+    box.querySelector("form")!.dispatchEvent(new Event("submit", { bubbles: true, cancelable: true }));
+    await vi.waitFor(() => expect([bar.dataset.state, bar.querySelector(".words")?.textContent]).toEqual(["told", "The session has moved on, so nothing was sent."]));
+    await vi.waitFor(() => expect(box.querySelector("h1")?.textContent).toBe("Ship B?"));
+    expect(box.querySelector("input")!.value).toBe("");
+    vi.mocked(workList).mockResolvedValue(null);
+    vi.unstubAllGlobals();
+  });
+
   it("settles at the first key what the words in the box are for", async () => {
     document.body.innerHTML = `<div id="bar"><canvas></canvas><div class="say"></div></div><div id="box"></div>`;
     localStorage.clear();
@@ -488,6 +516,43 @@ describe("the window the hotkey shows", () => {
     undo()!.click();
     vi.mocked(workList).mockResolvedValue(null);
     document.body.className = "";
+  });
+
+  it("follows a job in an open box that holds nothing to press, and never leaves a line standing that is no longer true", async () => {
+    document.body.innerHTML = `<div id="surface"><div id="bar"><canvas></canvas><div class="say"></div></div><div id="box"></div></div>`;
+    localStorage.clear();
+    vi.stubGlobal("ResizeObserver", class { observe() {} });
+    const { workList } = await import("./daemon");
+    // The list has the running job as a row that needs nothing.
+    vi.mocked(workList).mockResolvedValue({ ...paged([]), items: [{ id: "job:j1", state: "in_progress", source: "job", title: "Export the prices" }] });
+    const { wireWindow } = await import("./main");
+    const { shell } = fakeShell();
+    let emit: (ev: DaemonEvent) => void = () => {};
+    wireWindow({ ...shell, onDaemonEvent: (run) => (emit = run), bar: { monitor: async () => null, clickable: async () => true } });
+    await new Promise((r) => setTimeout(r, 0));
+    const box = document.getElementById("box") as HTMLElement;
+    const code = (state: string) => emit({ id: "", type: "code", detail: JSON.stringify({ id: "j1", state, goal: "Export the prices" }) } as DaemonEvent);
+    const work = () => emit({ id: "work", type: "work", detail: JSON.stringify({ needs_you: 1, ask: null }) } as DaemonEvent);
+    code("running");
+    document.getElementById("bar")!.click();
+    document.getElementById("surface")!.dispatchEvent(new Event("pointerenter"));
+    // The running job stands in the box by its name, with its own Stop.
+    await vi.waitFor(() => expect([box.querySelector(".job p")?.textContent, box.querySelector(".job button")?.textContent]).toEqual(["Export the prices", "Stop"]));
+    // The job asks while the pointer rests on the box: nothing was in front, so the question shows at once.
+    const asks = { id: "job:j1", title: "Export the prices", question: "Tabs or commas?", state: "needs_you", source: "job", asks: true };
+    vi.mocked(workList).mockResolvedValue(paged([asks]));
+    code("stuck");
+    work();
+    await vi.waitFor(() => expect(box.querySelector("h1")?.textContent).toBe("Tabs or commas?"));
+    expect(box.querySelector(".job")).toBeNull();
+    // With that question in front another one comes up: the box keeps the first and says in one line that something else waits.
+    const other = { id: "job:j2", title: "Parser", question: "Merge it?", state: "needs_you", source: "job", asks: true };
+    vi.mocked(workList).mockResolvedValue(paged([other, asks]));
+    work();
+    await vi.waitFor(() => expect(box.querySelector(":scope > p.quiet")?.textContent).toBe("Something else waits."));
+    expect(box.querySelector("h1")?.textContent).toBe("Tabs or commas?");
+    vi.mocked(workList).mockResolvedValue(null);
+    vi.unstubAllGlobals();
   });
 
   it("keeps what it shows while the owner is at it, and takes the keys typed into its fields", async () => {
@@ -1060,6 +1125,19 @@ describe("the window the hotkey shows", () => {
       await vi.advanceTimersByTimeAsync(2000);
       expect(isOpen()).toBe(true);
       surface.dispatchEvent(new Event("pointerleave"));
+      await vi.advanceTimersByTimeAsync(2000);
+      expect(isOpen()).toBe(false);
+      // A selection that is dragged becomes the system's own drag: the press is cancelled as it starts, and the box still stays until the drag ends.
+      surface.dispatchEvent(new Event("pointerenter"));
+      await vi.advanceTimersByTimeAsync(400);
+      document.getElementById("box")!.dispatchEvent(new MouseEvent("pointerdown", { bubbles: true }));
+      window.dispatchEvent(new Event("dragstart"));
+      window.dispatchEvent(new Event("pointercancel"));
+      surface.dispatchEvent(new Event("pointerleave"));
+      shellLeft();
+      await vi.advanceTimersByTimeAsync(3000);
+      expect(isOpen()).toBe(true);
+      window.dispatchEvent(new Event("dragend"));
       await vi.advanceTimersByTimeAsync(2000);
       expect(isOpen()).toBe(false);
       // A press that ends without its release being told here does not leave the box stuck open, and another button never holds it.

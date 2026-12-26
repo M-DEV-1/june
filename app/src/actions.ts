@@ -7,7 +7,7 @@ export type MustFix = { breaks: string; where?: string; fix?: string; checked?: 
 export type Review = { id: number; number: number; url: string; author?: string; verdict: { verdict: string; why: string; must_fix?: MustFix[] | null; note?: string } };
 
 /** The part of an item that decides what can be pressed on it. `say` means an answer can be sent into the session from here. */
-export type Actable = { id: string; source?: string; question?: string; asks?: boolean; say?: boolean; review?: Review | null };
+export type Actable = { id: string; source?: string; question?: string; asks?: boolean; say?: boolean; review?: Review | null; /** The daemon refused to approve this review as it stands, so approving is not offered. */ refused?: boolean };
 
 /** One button: the key its press carries, its words, and whether it is the filled one, a plain one, or the quiet way to put the item off. */
 export type Action = { key: string; label: string; look: "yes" | "" | "later" };
@@ -30,7 +30,7 @@ export function actionsFor(item: Actable, replies: string[] = []): { actions: Ac
   const row = (list: [string, string][]): Action[] => [...list.map(([key, label], i): Action => ({ key, label, look: i === 0 ? "yes" : "" })), { key: "", label: "Not now", look: "later" }];
   const said = replies.map((r): [string, string] => [REPLY + r, r]);
   if (item.review) {
-    const ready = item.review.verdict.verdict === "ready";
+    const ready = item.review.verdict.verdict === "ready" && !item.refused;
     const note = ready ? "" : (item.review.verdict.note ?? "").trim();
     // Without a note there is nothing to copy, and the pull request itself is the thing to open.
     const first: [string, string][] = ready ? [["approve", `Approve #${item.review.number}`]] : note ? [["copy", "Copy note"]] : [];
