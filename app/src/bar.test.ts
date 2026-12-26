@@ -64,7 +64,7 @@ describe("the bar", () => {
       ["", "The rename can go on", "Carry on?", ["Open it", "Not now"]],
       ["Nothing needs you.", undefined, undefined, undefined],
     ]);
-    expect([boxes[1].answers, boxes[2].answers, boxes[3].step]).toEqual([true, false, { item: "job:a", stage: { at: "offer", label: "Draft it" } }]);
+    expect([boxes[1].answers, boxes[2].answers, boxes[3].step]).toEqual([true, false, { item: "job:a", stage: { at: "offer", label: "Draft it", goal: "draft" } }]);
   });
 
   it("can be stopped on the pill while a voice session is live", () => {

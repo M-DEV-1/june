@@ -10,7 +10,7 @@ export type Ready = { label: string; text: string; note: string; at: string };
 export type StepPart = { item: string; offer?: Offer | null; step_state?: string; step_note?: string; ready?: Ready | null };
 
 /** Where a step stands, as a surface shows it: offered with its button, running with June's dots and the step's words, failed with one sentence and a way to try again, or ready with what it made. A running step's label is the one that was pressed here, or "" after a reload. */
-export type Stage = { at: "offer" | "running"; label: string } | { at: "failed"; label: string; says: string } | { at: "ready"; ready: Ready };
+export type Stage = { at: "offer"; label: string; goal: string } | { at: "running"; label: string } | { at: "failed"; label: string; says: string } | { at: "ready"; ready: Ready };
 
 /** The label of each step pressed in this window, by item, until the page says it is ready or failed. The page gives a running step no label of its own. */
 const pressed = new Map<string, string>();
@@ -26,15 +26,14 @@ export function stepStage(part: StepPart): Stage | undefined {
   if (part.ready) return { at: "ready", ready: part.ready };
   if (part.step_state === "failed") return { at: "failed", label: part.offer?.label ?? "", says: part.step_note || "June could not do that." };
   if (running) return { at: "running", label };
-  return part.offer ? { at: "offer", label } : undefined;
+  return part.offer ? { at: "offer", label, goal: part.offer.goal } : undefined;
 }
 
-/** What a press on a step does: asks the daemon to start the item's step, once however often it is pressed. Input: the item's id, the label that was pressed, and the surface's way to POST a path, which gives the status it got or 0 when nothing answered. Output: true when the step runs, which is a 202 or the 409 of one that runs already or is done, and false otherwise, when the button stands again. */
-export async function stepPress(item: string, label: string, post: (path: string) => Promise<number>): Promise<boolean> {
+/** What a press on a step does: asks the daemon to start the item's step, naming the label the owner saw, once however often it is pressed. Input: the item's id, the label that was pressed, and the surface's way to POST a path with a body, which gives the status it got or 0 when nothing answered. Output: true when there is nothing to complain of, which is a 202, or a 409 from a step that runs already, is done or has changed since, after which the surface reads the list again and shows what is there; false otherwise, when the button stands again. */
+export async function stepPress(item: string, label: string, post: (path: string, body: { label: string }) => Promise<number>): Promise<boolean> {
   if (pressed.has(item)) return true;
   pressed.set(item, label);
-  const status = await post(`/work/${encodeURIComponent(item)}/step`).catch(() => 0);
-  if (status === 202 || status === 409) return true;
-  pressed.delete(item);
-  return false;
+  const status = await post(`/work/${encodeURIComponent(item)}/step`, { label }).catch(() => 0);
+  if (status !== 202) pressed.delete(item);
+  return status === 202 || status === 409;
 }

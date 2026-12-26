@@ -7,7 +7,7 @@ let n = 0;
 const part = (over: Partial<StepPart> = {}): StepPart => ({ item: `job:${n++}`, offer, ...over });
 
 test("a part's step is offered, running, failed with its sentence, or ready, and a part without one has none", () => {
-  expect(stepStage(part())).toEqual({ at: "offer", label: "Draft the note" });
+  expect(stepStage(part())).toEqual({ at: "offer", label: "Draft the note", goal: "g" });
   expect(stepStage(part({ offer: null, step_state: "running" }))).toEqual({ at: "running", label: "" });
   expect(stepStage(part({ step_state: "failed", step_note: "The model did not answer." }))).toEqual({ at: "failed", label: "Draft the note", says: "The model did not answer." });
   const ready = { label: "Note to Olu", text: "Hello", note: "Short.", at: "" };
@@ -20,15 +20,17 @@ test("two presses start one step, which counts as running until the page speaks"
   const post = vi.fn(async () => 202);
   expect(await Promise.all([stepPress(p.item, "Draft the note", post), stepPress(p.item, "Draft the note", post)])).toEqual([true, true]);
   expect(post).toHaveBeenCalledTimes(1);
-  expect(post).toHaveBeenCalledWith(`/work/${encodeURIComponent(p.item)}/step`);
+  expect(post).toHaveBeenCalledWith(`/work/${encodeURIComponent(p.item)}/step`, { label: "Draft the note" });
   expect(stepStage(p)?.at).toBe("running");
   expect(stepStage({ ...p, offer: null, step_state: "running" })).toEqual({ at: "running", label: "Draft the note" });
   expect(stepStage({ ...p, step_state: "failed" })?.at).toBe("failed");
   expect(stepStage(p)?.at).toBe("offer");
 });
 
-test("a step that runs already counts as started, and one that could not start is offered again", async () => {
-  expect(await stepPress(part().item, "x", async () => 409)).toBe(true);
+test("a step that runs already or has changed is no failure and shows what the page says, and one that could not start is offered again", async () => {
+  const changed = part();
+  expect(await stepPress(changed.item, "x", async () => 409)).toBe(true);
+  expect(stepStage(changed)?.at).toBe("offer");
   for (const post of [async () => 404, async () => 500, async () => Promise.reject(new Error("down"))]) {
     const p = part();
     expect(await stepPress(p.item, "x", post)).toBe(false);

@@ -46,7 +46,7 @@ export function Step({ part, beside, onDone }: { part: PagePart; beside?: React.
   const failed = stage.at === "failed";
   const go = () => {
     setRefused(false);
-    void stepPress(part.item, stage.label, (path) => post(path).unwrap().then(() => 202, (e) => errorStatus(e) ?? 0)).then((ok) => (ok ? setPressed((n) => n + 1) : setRefused(true)));
+    void stepPress(part.item, stage.label, (path, body) => post({ path, body }).unwrap().then(() => 202, (e) => errorStatus(e) ?? 0)).then((ok) => (ok ? setPressed((n) => n + 1) : setRefused(true)));
     setPressed((n) => n + 1);
   };
   return (
@@ -62,6 +62,8 @@ export function Step({ part, beside, onDone }: { part: PagePart; beside?: React.
         </Button>
         {beside}
       </div>
+      {/* What the press starts, small, so the label can stay short. */}
+      {stage.at === "offer" ? <p className="max-w-[52ch] text-ui text-pretty text-muted-foreground">{stage.goal}</p> : null}
     </div>
   );
 }

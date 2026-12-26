@@ -747,9 +747,9 @@ export const juneApi = createApi({
       transformResponse: (r: Partial<Work>) => ({ items: r.items ?? [], page: { at: "", lead: "", ...r.page, parts: r.page?.parts ?? [], needs: r.page?.needs ?? [] }, writing: r.writing ?? false, day: r.day }),
       providesTags: ["Work"],
     }),
-    /** Starts the step June offers on an item, by its path. The daemon answers 202 when it runs, 409 when it runs already or is done, and 404 when the item has none. */
-    stepWork: build.mutation<unknown, string>({
-      query: (path) => ({ url: path, method: "POST", responseHandler: "content-type" }),
+    /** Starts the step June offers on an item, by its path, naming the label the owner saw. The daemon answers 202 when it runs, 409 when it runs already, is done or has changed since, and 404 when the item has none. The list is read again either way. */
+    stepWork: build.mutation<unknown, { path: string; body: { label: string } }>({
+      query: ({ path, body }) => ({ url: path, method: "POST", body, responseHandler: "content-type" }),
       invalidatesTags: ["Work"],
     }),
     /** Gives a goal the owner's name for it; an empty name gives the naming back to June. */

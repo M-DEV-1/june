@@ -36,7 +36,7 @@ function stepHtml(stage: Stage, button: (data: string, label: string) => string)
   }
   if (stage.at === "failed") return `<p class="about" role="alert" dir="auto">${esc(stage.says)}</p><div class="acts">${button(`data-step="go"`, "Try again")}</div>`;
   if (stage.at === "running") return `<p class="about step-runs" role="status">${esc(stage.label || AT_WORK)}</p>`;
-  return `<div class="acts">${button(`class="yes" data-step="go"`, stage.label)}</div>`;
+  return `<div class="acts">${button(`class="yes" data-step="go"`, stage.label)}</div><small dir="auto">${esc(stage.goal)}</small>`;
 }
 
 export function boxHtml({ lead, question, step, quiet, answers, recording, talk, waiting, voice, hint: says, canTalk }: Box): string {

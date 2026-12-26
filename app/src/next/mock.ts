@@ -740,10 +740,10 @@ const evening: Pick<WorkPage, "lead" | "ahead" | "goals"> = {
 /** How long a pressed step runs in the mock, in milliseconds. */
 const STEP_MS = 2500;
 
-/** The steps June offers in the invented moments, by moment and by the part's place on the page. */
-const STEPS: Record<number, Record<number, PagePart["offer"]>> = {
-  2: { 0: { kind: "ask", label: "Draft the note to Olu", goal: "Write a short note to Olu on where the Node 24 upgrade stands and what is left.", dir: "" } },
-  3: { 0: { kind: "ask", label: "Draft the note to Ravi", goal: "Write a short note to Ravi saying whether signup is ready for the 16:00 call.", dir: "" } },
+/** The steps June offers in the invented moments, by moment and by item. */
+const STEPS: Record<number, Record<string, PagePart["offer"]>> = {
+  2: { "session:3": { kind: "ask", label: "Draft the note to Olu", goal: "Write a short note to Olu on where the Node 24 upgrade stands and what is left.", dir: "" } },
+  3: { "session:3": { kind: "ask", label: "Draft the note to Ravi", goal: "Write a short note to Ravi saying whether signup is ready for the 16:00 call.", dir: "" } },
 };
 
 function moment(n: number): { work: WorkItem[]; page?: WorkPage; day?: Day[] } {
@@ -752,7 +752,7 @@ function moment(n: number): { work: WorkItem[]; page?: WorkPage; day?: Day[] } {
   const dirs = [...new Set(items.flatMap((i) => (i.dir ? [i.dir] : [])))];
   const name = (dir: string) => dir.split("/").pop()!;
   const said = n === 2 ? evening : { goals: dirs.map((d, n) => ({ id: `g${n + 1}`, name: name(d), items: items.filter((i) => i.dir === d).map((i) => i.id) })) };
-  return { day: dayOf(said.goals!.map((g) => g.id)), work: items.map((i) => ({ ...i, ...(i.id.startsWith("session:") ? { source: "session" as const, resume: `claude --resume ${i.id.slice(8)}` } : {}), last_at: moved(i.last_at) })), page: n > 0 ? { ...page, ...said, at: moved(page.at), parts: page.parts.map((p, at) => ({ ...p, when: p.when && moved(p.when), offer: STEPS[n]?.[at] ?? p.offer })) } : undefined };
+  return { day: dayOf(said.goals!.map((g) => g.id)), work: items.map((i) => ({ ...i, ...(i.id.startsWith("session:") ? { source: "session" as const, resume: `claude --resume ${i.id.slice(8)}` } : {}), last_at: moved(i.last_at) })), page: n > 0 ? { ...page, ...said, at: moved(page.at), parts: page.parts.map((p) => ({ ...p, when: p.when && moved(p.when), offer: STEPS[n]?.[p.item] ?? p.offer })) } : undefined };
 }
 
 export const demo: Canned = {
