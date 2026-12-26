@@ -16,7 +16,7 @@ import (
 // TestHabitRoutes checks each press, and that a habit's routine run by hand uses the ask that can only read.
 func TestHabitRoutes(t *testing.T) {
 	store := dbtest.Open(t)
-	if err := store.OfferHabit(t.Context(), db.Habit{App: "Ledger", Says: "What is unpaid", Goal: "List what is unpaid", Schedule: "weekdays at 9:00"}, time.Now()); err != nil {
+	if err := store.OfferHabit(t.Context(), db.Habit{Place: "ledger.example", Says: "List what is unpaid.", Schedule: "weekdays at 9:00"}); err != nil {
 		t.Fatal(err)
 	}
 	mux := http.NewServeMux()
@@ -43,14 +43,17 @@ func TestHabitRoutes(t *testing.T) {
 		t.Fatalf("routines = %+v, %v, want one", routines, err)
 	}
 	s, routineSrv := newRoutinesServer(t, &fakeAsker{}, store)
-	prepared := make(chan string, 1)
-	s.Prepare = func(_ context.Context, question string, _ []string) (agent.TurnTrace, error) {
-		prepared <- question
+	prepared := make(chan []string, 1)
+	s.Prepare = func(_ context.Context, _ string, links []string) (agent.TurnTrace, error) {
+		prepared <- links
 		return agent.TurnTrace{Answer: db.RoutineNothing}, nil
 	}
 	postJSON(t, routineSrv, "/routines/"+strconv.FormatInt(routines[0].ID, 10)+"/run", `{}`, nil)
 	select {
-	case <-prepared:
+	case links := <-prepared:
+		if len(links) != 1 || links[0] != "https://ledger.example" {
+			t.Errorf("the ask may open %v, want only the habit's page", links)
+		}
 	case <-time.After(5 * time.Second):
 		t.Fatal("the habit's routine did not go to the ask that can only read")
 	}

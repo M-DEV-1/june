@@ -26,7 +26,7 @@ type Schedule struct {
 // The four forms ParseSchedule accepts. Anything else is an error.
 var (
 	dailyRe    = regexp.MustCompile(`(?i)^every day at (.+)$`)
-	weekdaysRe = regexp.MustCompile(`(?i)^weekdays at (.+)$`)
+	weekdaysRe = regexp.MustCompile(`(?i)^(?:on )?weekdays at (.+)$`)
 	intervalRe = regexp.MustCompile(`(?i)^every (\d+) hours?$`)
 	whenRe     = regexp.MustCompile(`(?i)^when (.+)$`)
 )
@@ -34,7 +34,7 @@ var (
 // maxIntervalHours is the largest "every N hours" a routine may ask for: a year. Past this the number is a typo or a model's invention rather than a schedule, and large enough values overflow the time.Duration multiplication in Due.
 const maxIntervalHours = 24 * 366
 
-// ParseSchedule reads a routine's schedule text. Input: "every day at H[:MM][am/pm]", "weekdays at H[:MM][am/pm]", "every N hours", or "when <condition>" (the condition kept verbatim, for the model to judge). Output: the parsed Schedule, or an error naming what could not be read.
+// ParseSchedule reads a routine's schedule text. Input: "every day at H[:MM][am/pm]", "weekdays at H[:MM][am/pm]" with or without "on" before it, "every N hours", or "when <condition>" (the condition kept verbatim, for the model to judge). Output: the parsed Schedule, or an error naming what could not be read.
 func ParseSchedule(s string) (Schedule, error) {
 	s = strings.TrimSpace(s)
 	if m := dailyRe.FindStringSubmatch(s); m != nil {
@@ -135,14 +135,9 @@ func sameLocalDay(a, b time.Time) bool {
 	return a.Local().Format(time.DateOnly) == b.Local().Format(time.DateOnly)
 }
 
-// SetRoutineAsk wires the daemon's own ask path — the same one POST /ask answers through, tools included — that a due routine's instruction is put to. Unset, routines are never checked; cmd/daemon.go is the only production caller, wired once the ask agent exists.
-func (s *Scheduler) SetRoutineAsk(fn func(ctx context.Context, question string) (string, error)) {
+// SetRoutineAsk wires the daemon's own ask path — the same one POST /ask answers through, tools included — that a due routine is put to. Unset, routines are never checked; cmd/daemon.go is the only production caller, wired once the ask agent exists.
+func (s *Scheduler) SetRoutineAsk(fn func(ctx context.Context, r db.Routine) (string, error)) {
 	s.routineAsk = fn
-}
-
-// SetHabitAsk wires the ask a habit's routine is put to, which must change nothing: a model wrote the instruction from page titles other people wrote. Unset, habits are not run.
-func (s *Scheduler) SetHabitAsk(fn func(ctx context.Context, question string, links []string) (string, error)) {
-	s.habitAsk = fn
 }
 
 const (
@@ -160,23 +155,33 @@ func (s *Scheduler) maybeOffer(ctx context.Context) {
 	if err != nil || last.IsZero() || s.now().Sub(last) > activityWindow {
 		return
 	}
-	h, ok, err := s.store.TakeUntoldOffer(ctx, s.now())
+	h, ok, err := s.store.UntoldOffer(ctx)
 	if err != nil {
 		slog.Warn("habits: reading the offer failed", "error", err)
 	}
 	if !ok {
 		return
 	}
-	s.say(Notice{
-		Title:   "Shall I prepare this for you?",
-		Body:    fmt.Sprintf("%s\nYou often open %s. I would prepare it %s.", sentence(h.Says), h.Where(), h.Schedule),
-		ID:      strconv.FormatInt(h.ID, 10),
-		Kind:    habitKind,
-		Actions: []Action{{actionYes, "Yes"}, {actionNo, "No"}},
-	})
+	if h.ID != s.offerShown {
+		n := Notice{
+			Title:   fmt.Sprintf("You use %s often. I could do this for you:", h.Where()),
+			Body:    fmt.Sprintf("%s\nShall I do it %s?", h.Says, h.Schedule),
+			ID:      strconv.FormatInt(h.ID, 10),
+			Kind:    habitKind,
+			Actions: []Action{{actionYes, "Yes"}, {actionNo, "No"}},
+		}
+		// Not through say, whose last resort has no buttons and whose rules could mute an offer.
+		if !sendNotice(n) && !s.banner(n) {
+			return
+		}
+		s.offerShown = h.ID
+	}
+	if err := s.store.MarkOfferTold(ctx, h.ID, s.now()); err != nil {
+		slog.Warn("habits: could not record that the offer was told", "error", err)
+	}
 }
 
-// pressHabit applies a button of the offer from the stored habit, so it works hours later and after a restart.
+// pressHabit applies a button of the offer from the stored habit, so it works hours later and after a restart, for as long as the offer stands.
 func (s *Scheduler) pressHabit(ctx context.Context, id, action string) error {
 	switch action {
 	case actionYes, actionNo:
@@ -184,7 +189,7 @@ func (s *Scheduler) pressHabit(ctx context.Context, id, action string) error {
 		if err != nil {
 			return ErrBadNoticeAction
 		}
-		return s.store.SetHabit(ctx, n, action == actionYes)
+		return s.store.AnswerOffer(ctx, n, action == actionYes)
 	case actionOpen:
 		if s.openWindow != nil {
 			s.openWindow()
@@ -209,7 +214,7 @@ func (s *Scheduler) maybeRoutines(ctx context.Context) {
 	now := s.now()
 	for _, r := range routines {
 		// A habit's routine that waits for a call to end stays due.
-		if !r.Enabled || r.Habit && (s.habitAsk == nil || s.inCall()) {
+		if !r.Enabled || r.Habit && s.inCall() {
 			continue
 		}
 		sched, err := ParseSchedule(r.Schedule)
@@ -261,14 +266,7 @@ func (s *Scheduler) runRoutine(ctx context.Context, r db.Routine) error {
 		return nil
 	}
 	defer s.store.Finish(r.ID)
-	var answer string
-	var err error
-	if r.Habit {
-		question, links := r.HabitQuestion()
-		answer, err = s.habitAsk(ctx, question, links)
-	} else {
-		answer, err = s.routineAsk(ctx, r.Text+db.RoutineSuffix)
-	}
+	answer, err := s.routineAsk(ctx, r)
 	if err != nil {
 		return err
 	}

@@ -281,20 +281,27 @@ func (s *Scheduler) SetTaskDone(fn func(ctx context.Context, id string) error) {
 //
 // ponytail: the press is applied on a background context, because it arrives long after the tick that posted the notice has returned and there is no longer a request to be cancelled with.
 func (s *Scheduler) post(n Notice) {
-	if s.notifier != nil {
-		actions := n.Actions
-		if len(actions) == 0 {
-			actions = noticeActions
-		}
-		if err := s.notifier.Notify(noticeKey(n), n.Title, n.Body, actions, func(key string) {
-			s.chose(context.Background(), n, key)
-		}); err == nil {
-			return
-		} else {
-			slog.Debug("could not post a notification with its buttons", "title", n.Title, "error", err)
-		}
+	if !s.banner(n) {
+		s.notify(n.Title, n.Body)
 	}
-	s.notify(n.Title, n.Body)
+}
+
+// banner is post without the plain notification to fall back on. Output: whether the desktop took it.
+func (s *Scheduler) banner(n Notice) bool {
+	if s.notifier == nil {
+		return false
+	}
+	actions := n.Actions
+	if len(actions) == 0 {
+		actions = noticeActions
+	}
+	err := s.notifier.Notify(noticeKey(n), n.Title, n.Body, actions, func(key string) {
+		s.chose(context.Background(), n, key)
+	})
+	if err != nil {
+		slog.Debug("could not post a notification with its buttons", "title", n.Title, "error", err)
+	}
+	return err == nil
 }
 
 // record tells Press what the owner did with a notice. Any of its buttons, a snooze too, means it was wanted.

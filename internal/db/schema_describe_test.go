@@ -15,7 +15,7 @@ func TestTheSchemaLeavesOutWhatJuneCounts(t *testing.T) {
 	if err := s.AddPress(t.Context(), "session", "/w/orchard", "later", time.Now()); err != nil {
 		t.Fatal(err)
 	}
-	if err := s.OfferHabit(t.Context(), db.Habit{Place: "orchard.example"}, time.Now()); err != nil {
+	if err := s.OfferHabit(t.Context(), db.Habit{Place: "orchard.example"}); err != nil {
 		t.Fatal(err)
 	}
 	got, err := s.DescribeSchema(t.Context())

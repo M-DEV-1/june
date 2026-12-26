@@ -731,7 +731,7 @@ var migrations = []Migration{
 		Up: func(ctx context.Context, tx *sql.Tx) error {
 			// One of app and place is '': a web page is known by its address alone. A habit has a routine exactly while it is on, so deleting the routine anywhere turns the habit off.
 			_, err := tx.ExecContext(ctx, `
-				CREATE TABLE habits (id INTEGER PRIMARY KEY, app TEXT NOT NULL, place TEXT NOT NULL, says TEXT NOT NULL, goal TEXT NOT NULL, schedule TEXT NOT NULL, state TEXT NOT NULL, routine_id INTEGER NOT NULL DEFAULT 0, made_at DATETIME NOT NULL, told_at DATETIME, UNIQUE (app, place));
+				CREATE TABLE habits (id INTEGER PRIMARY KEY AUTOINCREMENT, app TEXT NOT NULL, place TEXT NOT NULL, says TEXT NOT NULL, schedule TEXT NOT NULL, state TEXT NOT NULL, routine_id INTEGER NOT NULL DEFAULT 0, told_at DATETIME, UNIQUE (app, place));
 				CREATE UNIQUE INDEX habits_one_offer ON habits (state) WHERE state = 'offered';
 				CREATE TRIGGER habits_routine_ad AFTER DELETE ON routines BEGIN UPDATE habits SET state = 'off', routine_id = 0 WHERE routine_id = OLD.id; END`)
 			return err

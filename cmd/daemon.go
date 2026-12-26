@@ -947,16 +947,9 @@ func startDaemonServices(ctx context.Context, listener net.Listener) (stop func(
 	}
 
 	// A routine asks through the same tool-calling path the window's /ask uses, so "when Vexil replies about the venue" can look at the screen and the store rather than answer from a bare prompt.
-	scheduler.SetRoutineAsk(func(ctx context.Context, q string) (string, error) {
-		tr, err := askAgent.AskUnattended(ctx, q)
-		ipcServer.RecordTokenUse(tr, "", "routine")
-		return tr.Answer, err
-	})
 	ipcServer.Prepare = askAgent.AskToPrepare
-	scheduler.SetHabitAsk(func(ctx context.Context, q string, links []string) (string, error) {
-		tr, err := askAgent.AskToPrepare(ctx, q, links)
-		ipcServer.RecordTokenUse(tr, "", "routine")
-		return tr.Answer, err
+	scheduler.SetRoutineAsk(func(ctx context.Context, r db.Routine) (string, error) {
+		return ipcServer.AskRoutine(ctx, r, askAgent.AskUnattended)
 	})
 
 	// local http for IPC between the daemon and its clients (window, tray, the june command)

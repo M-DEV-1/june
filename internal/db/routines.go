@@ -24,22 +24,12 @@ type Routine struct {
 	LastRun    time.Time
 	LastAnswer string
 	Created    time.Time
-	// Habit says the instruction was written by a model from a habit of the owner's, so it may only read. Place is the habit's web address without its scheme, or "".
+	// Habit says a model wrote the instruction for a habit of the owner's, so it may only read. Place is the habit's web address without its scheme, or "".
 	Habit bool
 	Place string
 }
 
 const selectRoutines = `SELECT r.id, r.text, r.schedule, r.enabled, r.last_run, r.last_answer, r.created_at, h.id IS NOT NULL, COALESCE(h.place, '') FROM routines r LEFT JOIN habits h ON h.routine_id = r.id `
-
-// HabitQuestion is what a habit's routine asks, and the only links the ask may open.
-func (r Routine) HabitQuestion() (question string, links []string) {
-	question = r.Text
-	if r.Place != "" {
-		links = []string{"https://" + r.Place}
-		question += "\n\nThe page this is about: " + links[0]
-	}
-	return question + RoutineSuffix, links
-}
 
 // AddRoutine stores a new routine, enabled from the moment it is created. Input: the instruction and its schedule, both required. Output: the new routine's id.
 func (s *Store) AddRoutine(ctx context.Context, text, schedule string) (int64, error) {

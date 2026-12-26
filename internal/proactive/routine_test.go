@@ -20,6 +20,7 @@ func TestParseScheduleAcceptedForms(t *testing.T) {
 		{"every day at 8:30pm", Schedule{Kind: "daily", Hour: 20, Minute: 30}},
 		{"every day at 12am", Schedule{Kind: "daily", Hour: 0, Minute: 0}},
 		{"weekdays at 9am", Schedule{Kind: "daily", Hour: 9, Minute: 0, Weekdays: true}},
+		{"on weekdays at 9:15", Schedule{Kind: "daily", Hour: 9, Minute: 15, Weekdays: true}},
 		{"every 3 hours", Schedule{Kind: "interval", IntervalHours: 3}},
 		{" WHEN the PR merges ", Schedule{Kind: "when", Condition: "the PR merges"}},
 	}
@@ -115,8 +116,8 @@ func TestSchedulerRunsDueRoutineAndNotifies(t *testing.T) {
 	var asked []string
 	s := New(store, func(context.Context, string) (string, error) { return "", nil },
 		func(string, string) {}, config.ProactiveConfig{BriefHour: -1, CloseHour: -1})
-	s.SetRoutineAsk(func(ctx context.Context, q string) (string, error) {
-		asked = append(asked, q)
+	s.SetRoutineAsk(func(_ context.Context, r db.Routine) (string, error) {
+		asked = append(asked, r.Text)
 		return "Ship the report — it's due today.", nil
 	})
 
@@ -126,8 +127,8 @@ func TestSchedulerRunsDueRoutineAndNotifies(t *testing.T) {
 	if len(asked) != 1 {
 		t.Fatalf("routine asked %d times, want 1", len(asked))
 	}
-	if got := asked[0]; got != "tell me the one thing I must do today"+db.RoutineSuffix {
-		t.Errorf("prompt asked = %q, want the instruction plus the suffix", got)
+	if got := asked[0]; got != "tell me the one thing I must do today" {
+		t.Errorf("prompt asked = %q, want the instruction", got)
 	}
 	if len(sent) != 1 || sent[0].Body != "Ship the report — it's due today." || sent[0].Place != "routine" {
 		t.Errorf("notices = %+v, want one carrying the answer under place \"routine\"", sent)
@@ -157,7 +158,7 @@ func TestSchedulerSkipsNothingAnswerAndDisabledRoutine(t *testing.T) {
 
 	s := New(store, func(context.Context, string) (string, error) { return "", nil },
 		func(string, string) {}, config.ProactiveConfig{BriefHour: -1, CloseHour: -1})
-	s.SetRoutineAsk(func(context.Context, string) (string, error) { return "NOTHING", nil })
+	s.SetRoutineAsk(func(context.Context, db.Routine) (string, error) { return "NOTHING", nil })
 
 	s.tick(ctx)
 	s.waitRoutines()
@@ -171,37 +172,30 @@ func TestSchedulerSkipsNothingAnswerAndDisabledRoutine(t *testing.T) {
 	}
 }
 
-// TestAHabitIsToldOnceAndRunsReadOnlyAfterYes checks the offer's one notice, that nothing runs before Yes or during a call, and that the run goes to the ask that can only read.
-func TestAHabitIsToldOnceAndRunsReadOnlyAfterYes(t *testing.T) {
+// TestAHabitIsToldOnceAndRunsAfterYes checks the offer's one notice, that a muted kind does not hold it back, that one nobody could be shown is not marked told, and that nothing runs before Yes or during a call.
+func TestAHabitIsToldOnceAndRunsAfterYes(t *testing.T) {
 	ctx, store := t.Context(), dbtest.Open(t)
 	now := time.Now()
-	if err := store.OfferHabit(ctx, db.Habit{Place: "orders.example/today", Says: "the new orders", Goal: "List the new orders", Schedule: "every day at 0:00"}, now); err != nil {
+	if err := store.OfferHabit(ctx, db.Habit{Place: "orders.example/today", Says: "List the new orders.", Schedule: "every day at 0:00"}); err != nil {
 		t.Fatal(err)
 	}
 	if _, err := store.DB().Exec(`INSERT INTO episodes (created_at, app, title) VALUES (?, 'x', 'x')`, now.UTC().Format(time.DateTime)); err != nil {
 		t.Fatal(err)
 	}
 	var told []Notice
+	inCall, window := true, false
 	SetNoticeSender(func(n Notice) bool {
-		if n.Action == "" {
+		if window && n.Action == "" {
 			told = append(told, n)
 		}
-		return true
+		return window
 	})
 	t.Cleanup(func() { SetNoticeSender(nil) })
-	inCall := true
-	var links []string
 	s := New(store, nil, func(string, string) {}, config.ProactiveConfig{})
 	s.now = func() time.Time { return now }
 	s.InCall = func() bool { return inCall }
-	s.SetRoutineAsk(func(context.Context, string) (string, error) {
-		t.Error("a habit was put to the ask that can act")
-		return "", nil
-	})
-	s.SetHabitAsk(func(_ context.Context, _ string, l []string) (string, error) {
-		links = l
-		return "Two new orders.", nil
-	})
+	s.Less = func(kind, _ string) bool { return kind == habitKind }
+	s.SetRoutineAsk(func(_ context.Context, r db.Routine) (string, error) { return "Did: " + r.Text, nil })
 	check := func(want int) {
 		t.Helper()
 		s.maybeOffer(ctx)
@@ -211,23 +205,36 @@ func TestAHabitIsToldOnceAndRunsReadOnlyAfterYes(t *testing.T) {
 			t.Fatalf("%d notices, want %d: %+v", len(told), want, told)
 		}
 	}
+	inCall = false
+	check(0)
+	if _, untold, err := store.UntoldOffer(ctx); err != nil || !untold {
+		t.Fatalf("an offer no window or desktop showed counts as told: %v", err)
+	}
+	window, inCall = true, true
 	check(0)
 	inCall = false
 	check(1)
 	check(1)
-	if err := s.Act(ctx, told[0].Kind, told[0].ID, told[0].Title, told[0].Body, "yes"); err != nil {
+	if n := told[0]; n.Title != "You use orders.example/today often. I could do this for you:" || n.Body != "List the new orders.\nShall I do it every day at 0:00?" {
+		t.Errorf("the offer reads %q, %q", n.Title, n.Body)
+	}
+	press := func(action string) error { return s.Act(ctx, told[0].Kind, told[0].ID, "", "", action) }
+	if err := press("dismissed"); err != nil {
+		t.Fatal(err)
+	}
+	if err := press("yes"); err != nil {
 		t.Fatal(err)
 	}
 	inCall = true
 	check(1)
 	inCall = false
 	check(2)
-	if told[1].Body != "Two new orders." || len(links) != 1 || links[0] != "https://orders.example/today" {
-		t.Errorf("notice %+v, links %v", told[1], links)
+	if told[1].Body != "Did: List the new orders." {
+		t.Errorf("the run said %q", told[1].Body)
+	}
+	if err := press("no"); err == nil {
+		t.Error("a press on an answered offer counted")
 	}
 	now = now.AddDate(0, 0, 1)
-	if err := s.Act(ctx, told[0].Kind, told[0].ID, "", "", "no"); err != nil {
-		t.Fatal(err)
-	}
-	check(2)
+	check(3)
 }

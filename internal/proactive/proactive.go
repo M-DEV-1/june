@@ -76,8 +76,9 @@ type Store interface {
 	Finish(id int64)
 
 	// The offer to prepare for a place the owner often goes to, told once, and what the owner answers. See routine.go.
-	TakeUntoldOffer(ctx context.Context, now time.Time) (db.Habit, bool, error)
-	SetHabit(ctx context.Context, id int64, on bool) error
+	UntoldOffer(ctx context.Context) (db.Habit, bool, error)
+	MarkOfferTold(ctx context.Context, id int64, now time.Time) error
+	AnswerOffer(ctx context.Context, id int64, on bool) error
 
 	// The notices the user pushed to later from a notification's own buttons, and the per-minute check that brings the due ones back. See notify.go.
 	AddSnooze(ctx context.Context, kind, noticeID, title, body string, due time.Time) (int64, error)
@@ -105,10 +106,10 @@ type Scheduler struct {
 	now func() time.Time
 	// weeklyStudy runs the Sunday-only weekly system log + distillation study pass; unset (the zero value) disables the trigger entirely. See SetWeeklyStudy.
 	weeklyStudy func(ctx context.Context, now time.Time) error
-	// routineAsk puts a due routine's instruction to the daemon's own ask path; unset disables the routine runner entirely. See SetRoutineAsk.
-	routineAsk func(ctx context.Context, question string) (string, error)
-	// habitAsk is routineAsk for a habit's routine: it can only read, and opens only the given links. See SetHabitAsk.
-	habitAsk func(ctx context.Context, question string, links []string) (string, error)
+	// offerShown is the last offer shown, so that a store that will not record it does not have it shown every minute. Tick goroutine only.
+	offerShown int64
+	// routineAsk puts a due routine to the daemon's own ask path; unset disables the routine runner entirely. See SetRoutineAsk.
+	routineAsk func(ctx context.Context, r db.Routine) (string, error)
 	// notifier posts a notice as a desktop notification carrying the Open/Done/snooze buttons, and calls back with whichever the user pressed; unset falls back to notify, which has none. See SetNotifier and notify.go.
 	notifier Notifier
 	// openWindow is what "Open in June" and a click on the notification body do; unset, they do nothing. See SetOpenWindow.

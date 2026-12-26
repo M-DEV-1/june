@@ -120,7 +120,7 @@ type Store interface {
 	// The places the owner goes to on many days, and the one offer to prepare for one of them.
 	Places(ctx context.Context, now time.Time, leaveOut func(string) bool) ([]db.Place, error)
 	OfferStands(ctx context.Context, now time.Time) (bool, error)
-	OfferHabit(ctx context.Context, h db.Habit, now time.Time) error
+	OfferHabit(ctx context.Context, h db.Habit) error
 
 	// The two retention passes the pruning stage runs, and the counts of what each one's policy held back, so the night can log what it kept as well as what it took.
 	ProtectedConversations(ctx context.Context, olderThan time.Duration) (int64, error)
@@ -140,7 +140,7 @@ type Store interface {
 type Runner struct {
 	// OnNight, when set, is told when a night's run begins (true) and when it ends however it ends (false), so a window can show that June is dreaming.
 	OnNight func(running bool)
-	// Blocked, when set, says which app or web address the owner has kept June out of. No habit is made of one.
+	// Blocked says which app or web address the owner keeps June out of. No habit is made of one.
 	Blocked func(name string) bool
 	store   Store
 	brain   brain.Brain
@@ -183,7 +183,7 @@ type Runner struct {
 
 // New builds a Runner from the store, a one-shot brain, the machine probes, and the two local hours that bound the window.
 func New(store Store, b brain.Brain, probes Probes, dreamHour, briefHour int) *Runner {
-	return &Runner{store: store, brain: b, probes: probes, dreamHour: dreamHour, briefHour: briefHour, now: time.Now, watchEvery: defaultWatchEvery, retention: configRetention}
+	return &Runner{store: store, brain: b, probes: probes, dreamHour: dreamHour, briefHour: briefHour, now: time.Now, watchEvery: defaultWatchEvery, retention: configRetention, Blocked: func(string) bool { return false }}
 }
 
 // nightKey returns the night a moment belongs to: the current local day once the dream hour has passed, otherwise the day before — so 23:30 and 02:00 the next morning are the same night.
