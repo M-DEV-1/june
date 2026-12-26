@@ -48,12 +48,27 @@ func TestIsPrivateWindow(t *testing.T) {
 func TestPrivateWindowIsLeftAloneByEveryReader(t *testing.T) {
 	const app, plain, private = "Google-chrome", "Test page - Google Chrome", "Test page - Google Chrome (Incognito)"
 	d := NewDaemon(nil, 0, 0, nil, nil)
+	up := accessibilityUp
+	accessibilityUp = nil
+	defer func() { accessibilityUp = up }()
 	d.noteWindow(Activity{App: app, Title: private})
 	if d.skipReason(Activity{App: app, Title: private}) == "" || d.lastReal.Load() != nil {
 		t.Error("the private window was taken for the user's activity")
 	}
 	if !d.movedOn(Activity{App: app, Title: plain}) {
 		t.Error("text read while a private window of the same browser came to the front was kept")
+	}
+	d.noteWindow(Activity{App: app, Title: plain + cannotTell})
+	if d.skipReason(*d.lastSeen.Load()) == "" || d.sightTrouble() == "" {
+		t.Error("a window that may be private was taken for the user's activity, or the owner was not told")
+	}
+	d.noteWindow(Activity{App: "Code", Title: "notes"})
+	if d.sightTrouble() == "" {
+		t.Error("the trouble was forgotten when another application came to the front")
+	}
+	d.noteWindow(Activity{App: app, Title: plain})
+	if got := d.sightTrouble(); got != "" {
+		t.Errorf("the browser answers again, and the owner is still told %q", got)
 	}
 	window := deskWindow{id: 1, app: app, name: private, rect: image.Rect(0, 0, 500, 500)}
 	under := deskWindow{id: 2, app: "Code", name: "notes", rect: image.Rect(100, 100, 900, 900)}

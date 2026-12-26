@@ -22,6 +22,9 @@ func (d *Daemon) sightTrouble() string {
 		if blind {
 			return "I can't tell which window you are in, so I'm not remembering your screen. Logging out and back in connects me again."
 		}
+		if app := d.untold.Load(); app != nil {
+			return untoldErr(*app).Error()
+		}
 		return ""
 	case blind:
 		return "I can't tell which window you are in, so I'm not remembering your screen." + accessibilityAdvice

@@ -83,6 +83,8 @@ type Daemon struct {
 	lastReal atomic.Pointer[Activity]
 	// windowUnread is true while the reader of the window in front fails.
 	windowUnread atomic.Bool
+	// untold is the browser whose private windows June cannot tell from the others, nil for none.
+	untold atomic.Pointer[string]
 
 	// seenAgain is told of a window that was read again and had not changed.
 	seenAgain func(app, title string)
@@ -193,7 +195,7 @@ func normalizeAppIdentifier(s string) string {
 	return s
 }
 
-// skipReason names why the window just polled is not the user's activity, or "" when it is one to record. The cases: a window nothing could identify, which carries zero information and would pollute every later summary with "Unknown | Unknown" lines; a surface of the Windows shell (see windowsShell), which the user passes through on the way to a window; June's own window, because recording the hover files the assistant as an episode and pushes the window the user came from out of the live buffer, so /context answers with June itself; an application on the blocklist; and a private browser window.
+// skipReason names why the window just polled is not the user's activity, or "" when it is one to record. The cases: a window nothing could identify, which carries zero information and would pollute every later summary with "Unknown | Unknown" lines; a surface of the Windows shell (see windowsShell), which the user passes through on the way to a window; June's own window, because recording the hover files the assistant as an episode and pushes the window the user came from out of the live buffer, so /context answers with June itself; an application on the blocklist; and a browser window that is private or may be.
 // screenLocked reports whether the session's lock screen is up, giving the probe d.bounds.lock to answer. Input: none. Output: true only when the probe answered and said locked; a probe that has not answered in time reads as unlocked, because wrongly refusing to capture is the harmful direction to fail in.
 func (d *Daemon) screenLocked() bool {
 	if sessionLocked == nil {
@@ -415,6 +417,11 @@ func (d *Daemon) movedOn(ev Activity) bool {
 // noteWindow records the window the tick loop just polled, whether or not it is one worth recording. Input: the polled activity, empty when the poll failed. Output: none. A window that is about to be skipped is exactly the one a capture in flight needs to know about, so this runs before skipReason.
 func (d *Daemon) noteWindow(a Activity) {
 	d.lastSeen.Store(&a)
+	if strings.HasSuffix(a.Title, cannotTell) {
+		d.untold.Store(&a.App)
+	} else if app := d.untold.Load(); app != nil && *app == a.App {
+		d.untold.Store(nil)
+	}
 	if passedOver(a) {
 		return
 	}

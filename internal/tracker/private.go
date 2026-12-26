@@ -4,6 +4,7 @@ import (
 	"errors"
 	"fmt"
 	"regexp"
+	"strings"
 )
 
 var (
@@ -20,10 +21,18 @@ var (
 // x11Frames is the GNOME process that draws the frame of an X11 window on Wayland, and is named on the accessibility bus in place of the window's own application.
 const x11Frames = "mutter-x11-frames"
 
-// IsPrivateWindow reports whether a window is a private browser window, which June never reads. Input: the application, and its title as accessibility gives it, since a Chromium window's own title does not tell (see accessibleTitle).
+// cannotTell ends the title of a browser window that may be private because the browser is not there to ask. Its first character is invisible and no title ends this way.
+const cannotTell = "\u2063(?)"
+
+// untoldErr is the refusal of such a window, in the words the owner is told once (see sightTrouble).
+func untoldErr(app string) error {
+	return fmt.Errorf("I can't tell which windows of your browser (%s) are private, so I'm not looking at any of them. Closing it completely and opening it again fixes that.", app) //nolint:staticcheck // shown to the owner as it is
+}
+
+// IsPrivateWindow reports whether a window is a private browser window, or may be one, which June never reads. Input: the application, and its title as accessibility gives it, since a Chromium window's own title does not tell (see accessibleTitle).
 func IsPrivateWindow(app, title string) bool {
 	frame := app == x11Frames
-	return (frame || chromiumApp.MatchString(app)) && chromiumMark.MatchString(title) ||
+	return strings.HasSuffix(title, cannotTell) || (frame || chromiumApp.MatchString(app)) && chromiumMark.MatchString(title) ||
 		(frame || firefoxApp.MatchString(app)) && firefoxNamed.MatchString(title) && !firefoxPlain.MatchString(title)
 }
 
@@ -43,6 +52,8 @@ func blockedErr(app, title string) error {
 	switch {
 	case Blocklisted(app):
 		return fmt.Errorf("%s is on this machine's blocklist, so its windows are not read or pictured", app)
+	case strings.HasSuffix(title, cannotTell):
+		return untoldErr(app)
 	case IsPrivateWindow(app, title):
 		return errors.New("a private browser window is in front, and I don't read or picture those")
 	}
