@@ -630,17 +630,25 @@ func (a *Agent) redeliverBranchNotes(session liveSession) {
 	}
 }
 
-// spokenWords is something the user said and when they said the last of it. missed marks speech that was lost before any of it was transcribed, so text is empty.
+// spokenWords is something the user said and when they said the last of it. missed marks speech that was lost before any of it was transcribed, so text is empty. begun marks words June has started to answer, and reply is what she has said so far.
 type spokenWords struct {
 	text   string
 	at     time.Time
 	missed bool
+	begun  bool
+	reply  string
 }
+
+// briefReply is how many words of an answer, about three seconds of speech, June may have said and still give it again after a drop. Past that the user has heard the point of it.
+const briefReply = 8
+
+// lookupTools are the tools that only read, so a question that ran one can be answered again without doing anything twice.
+var lookupTools = map[string]bool{"query_memory": true, "recall": true, "query_store": true, "action_items": true}
 
 // lostQuestionWindow is how long after it was spoken a question is still worth answering in a new session. Words June stayed silent on, such as ones said to someone else, are past it by the next drop.
 const lostQuestionWindow = 30 * time.Second
 
-// lostQuestion returns what the user said just before the last session was lost, or the zero value when there is nothing, June had begun on it or it is older than lostQuestionWindow. Input: now.
+// lostQuestion returns what the user said just before the last session was lost, or the zero value when there is nothing, June had answered it (see briefReply and lookupTools) or it is older than lostQuestionWindow. Input: now.
 func (a *Agent) lostQuestion(now time.Time) spokenWords {
 	words, _ := a.unanswered.Load().(spokenWords)
 	if now.Sub(words.at) > lostQuestionWindow {
@@ -656,7 +664,10 @@ func (a *Agent) redeliverQuestion(session liveSession, lost spokenWords) {
 	}
 	text := "(The connection dropped while the user was speaking, and none of it reached you. Tell them in a few words that you missed it and ask them to say it again.)"
 	if !lost.missed {
-		text = fmt.Sprintf("(The connection dropped before you answered. The user had just said, as far as it was heard: %q. Answer it now. If it sounds cut off, say you missed the end and ask them to say it again.)", lost.text)
+		text = fmt.Sprintf("(The connection dropped before you had answered. The user had just said, as far as it was heard: %q. Answer it now. If it sounds cut off, say you missed the end and ask them to say it again.)", lost.text)
+		if lost.reply != "" {
+			text += fmt.Sprintf(" (They heard you begin with %q before it cut out.)", lost.reply)
+		}
 	}
 	if err := a.sendUserText(session, text); err != nil {
 		slog.Error("failed to re-deliver the user's question to the new session", "error", err)
@@ -739,8 +750,13 @@ func (a *Agent) receiveLoop(ctx context.Context, session liveSession, model stri
 	var replied, talkedOver bool
 	beginReply := func() {
 		replied = true
-		a.unanswered.Store(spokenWords{})
 		a.unheard.markHeard()
+		words, _ := a.unanswered.Load().(spokenWords)
+		words.begun, words.reply = true, strings.TrimSpace(outputTranscriptBuf.String())
+		if words.text == "" || len(strings.Fields(words.reply)) > briefReply {
+			words = spokenWords{}
+		}
+		a.unanswered.Store(words)
 	}
 
 	// stopClosing cancels closeAfterGoodbye, nil when it is not running. keepOpen calls off an ending, for a user who speaks again.
@@ -893,8 +909,8 @@ func (a *Agent) receiveLoop(ctx context.Context, session liveSession, model stri
 			flushInputTranscript()
 			// Strip control-token artifacts here, before the text reaches either consumer below — the log line and the voice channel both read from this one spot, so cleaning it once here is enough for both. A chunk that was nothing but artifacts comes back empty and is dropped rather than logged or spoken as if it were real content.
 			if text := stripControlTokens(msg.ServerContent.OutputTranscription.Text); text != "" {
-				beginReply()
 				outputTranscriptBuf.WriteString(text)
+				beginReply()
 				select {
 				case a.TextResponseChan <- ResponseChunk{Text: text}:
 				default:
@@ -1004,6 +1020,10 @@ func (a *Agent) receiveLoop(ctx context.Context, session liveSession, model stri
 			if msg.ServerContent.TurnComplete {
 				lastUserSaid = ""
 			}
+			// The reply is whole, so the words it answers are owed nothing more. Words spoken over it are flushed after this.
+			if words, _ := a.unanswered.Load().(spokenWords); words.begun {
+				a.unanswered.Store(spokenWords{})
+			}
 			flushInputTranscript()
 			if msg.ServerContent.TurnComplete {
 				// The next turn answers the user when they spoke over this one, or when it gives the answer a tool was called for.
@@ -1026,11 +1046,18 @@ func (a *Agent) receiveLoop(ctx context.Context, session liveSession, model stri
 		// One goroutine per MESSAGE, not per call: the calls of one model turn are steps of one plan and run in the order the model gave them. Measured 2026-09-09: click(tab) and press_key Ctrl+W arrived together, the key landed after 62 ms and the click after 666 ms, so the wrong tab closed; click(search box) and type_text arrived together three times and the typing finished before the click landed, so the box stayed empty. Receive() is still never blocked, which is what the goroutine is for.
 		if msg.ToolCall != nil {
 			flushInputTranscript()
-			beginReply()
-			ranTool = true
+			replied, ranTool = true, true
+			a.unheard.markHeard()
 			calls := msg.ToolCall.FunctionCalls
 			for _, fc := range calls {
 				slog.Info("tool call received", "tool", fc.Name, "args", fc.Args)
+				// What June said before a lookup was not the answer, which is still to come.
+				words, _ := a.unanswered.Load().(spokenWords)
+				words.begun, words.reply = false, ""
+				if !lookupTools[fc.Name] {
+					words = spokenWords{}
+				}
+				a.unanswered.Store(words)
 				// The close waits on the speaker rather than on TurnComplete, which may never follow this call.
 				if fc.Name == endConversationTool && userSpoke && !a.ending.Swap(true) {
 					closeCtx, cancel := context.WithCancel(recvCtx)
