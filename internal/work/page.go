@@ -164,10 +164,10 @@ func news(items []Item, known map[string]fact) bool {
 	return slices.ContainsFunc(items, func(it Item) bool { return it.acts() && known[it.ID] != it.fact() })
 }
 
-// stale reports whether there is news since the last page or it is from another day, and these items have not just failed to give one. The caller holds mu.
+// stale reports whether there is news since the last page, it is from another day or it was written with another instruction, as after an update, and these items have not just failed to give one. The caller holds mu.
 func (s *Service) stale(items []Item, now time.Time) bool {
 	failed := s.failed != nil && !news(items, s.failed) && now.Sub(s.tried) < retryAfter
-	return !failed && (s.cache.Page == nil || news(items, s.cache.Written) || now.YearDay() != s.cache.Page.At.YearDay())
+	return !failed && (s.cache.Page == nil || s.cache.Rules != pageRules || news(items, s.cache.Written) || now.YearDay() != s.cache.Page.At.YearDay())
 }
 
 // served returns the page for the owner to read, put in order by how the items are now, and whether June is writing the next. For the default list it starts a new page when this one is out of date.
@@ -231,7 +231,7 @@ func (s *Service) write() {
 	}
 	s.drafting = false
 	if err == nil {
-		s.cache.GoalSeq = page.goalSeq
+		s.cache.GoalSeq, s.cache.Rules = page.goalSeq, pageRules
 		s.cache.Page, s.cache.Written, s.cache.Dues, s.failed = page, facts, page.dues, nil
 	} else {
 		slog.Warn("work page: no new page", "error", err)
@@ -418,6 +418,9 @@ func check(answer string, list List, now time.Time, current []Goal, threads []Th
 	}
 	return page, nil
 }
+
+// pageRules is a number for the instruction, which changes when its text does.
+var pageRules = crc32.ChecksumIEEE([]byte(pageInstruction))
 
 const pageInstruction = `You are June. You live on one person's computer and keep an eye on their work: their sessions with a coding agent ("session"), the jobs you do for them ("job"), what others asked them for in a chat and you have prepared a reply to, which goes out if they press send ("draft"), their own tasks ("task") and what they promised in meetings ("meeting"). The quoted lines above are everything on their plate. They have just looked up at you, possibly tired, and will give you ten seconds. Write what you would say.
 
