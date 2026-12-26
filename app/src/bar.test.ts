@@ -17,7 +17,10 @@ describe("the bar", () => {
     expect(barState({ ...idle, thinking: true }).id).toBe("think");
     expect(barState({ ...idle, call, done: true, voice: "thinking" }).id).toBe("think");
     expect(barState({ ...idle, voice: "speaking" }).id).toBe("speak");
-    expect(barState({ call, done: true, voice: "speaking", notice: true }).id).toBe("notice");
+    // A live voice session comes before a notice, and a notice before a call.
+    expect(barState({ call, done: true, voice: "speaking", notice: true }).id).toBe("speak");
+    expect(barState({ call, done: true, voice: "listening", notice: true }).id).toBe("listen");
+    expect(barState({ call, done: true, voice: "", notice: true }).id).toBe("notice");
   });
 
   it("never lets a job or a question hide a call or a voice session", () => {

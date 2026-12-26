@@ -50,12 +50,12 @@ export interface BarState {
 
 const said = (i: BarInput) => i.words ?? "";
 
-/** Every state of the bar, most important first: the bar shows the first one whose `when` holds. */
+/** Every state of the bar, most important first: the bar shows the first one whose `when` holds. A live voice session comes before a notice. */
 export const STATES: BarState[] = [
-  { id: "notice", when: (i) => i.notice, px: "wait", fps: 20, moves: 8000, words: said },
   { id: "speak", when: (i) => i.voice === "speaking", px: "speak", fps: 24, words: (i) => latestWords(said(i)) },
   { id: "think", when: (i) => i.thinking === true || i.voice === "thinking", px: "think", fps: 24, words: said },
   { id: "listen", when: (i) => i.voice !== "", px: "listen", fps: 24, words: (i) => latestWords(said(i)) },
+  { id: "notice", when: (i) => i.notice, px: "wait", fps: 20, moves: 8000, words: said },
   { id: "record", when: (i) => i.call !== undefined, px: "rec", fps: 20, words: ({ call }) => call?.name ?? "" },
   { id: "fail", when: (i) => i.failed === true, px: "fail", fps: 20 },
   { id: "done", when: (i) => i.done, px: "done", fps: 20 },
