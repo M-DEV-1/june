@@ -50,7 +50,7 @@ var voiceReconnectDelay = 500 * time.Millisecond
 var voiceMaxReconnectDelay = 30 * time.Second
 
 // voiceMaxConsecutiveFailures is how many times in a row dial will redial a run that keeps failing before it gives up on the session rather than trying again. Past this many failures the cause is almost certainly not transient — an expired or revoked API key, say (a missing one is refused by Start before the microphone opens) — and retrying for ever would just hold the microphone open and fill the log with the same error. A variable only so a test can shrink it.
-var voiceMaxConsecutiveFailures = 8
+var voiceMaxConsecutiveFailures = 10
 
 // voiceHealthyRun is how long a run must have lasted before it ends in a drop for the failure count and the backoff to start over. A run that cannot work, such as a bad key or a refused handshake, dies within seconds, and a working one ends on the server's own limit about every ten minutes, so two minutes tells the two apart. A variable only so a test can shrink it.
 var voiceHealthyRun = 2 * time.Minute
