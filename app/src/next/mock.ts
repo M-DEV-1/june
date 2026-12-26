@@ -12,6 +12,7 @@ import type {
   Feature,
   LiveModel,
   Meeting,
+  TranscriptLine,
   MicTest,
   Notice,
   Routine,
@@ -48,6 +49,8 @@ export type Canned = {
   /** One entry per date, the answer to GET /days/{date}. */
   pages?: Record<string, DayView>;
   meetings?: Meeting[];
+  /** What GET /recordings/{name}/transcript answers, by recording. */
+  transcripts?: Record<string, TranscriptLine[]>;
   brains?: Brain[];
   /** Whether GET /brains starts out saying no brain is pinned and the router picks per question. */
   automatic?: boolean;
@@ -498,6 +501,9 @@ export function daemonFetch(canned: Canned = {}, calls: Call[] = [], emit?: (ev:
       return { status: 200, body: { ...page, tasks: raised } };
     }
     if (method === "GET" && path === "/meetings") return { status: 200, body: { meetings: canned.meetings ?? [] } };
+    const words = /^\/recordings\/([^/]+)\/transcript$/.exec(path);
+    if (words) return { status: 200, body: { lines: canned.transcripts?.[words[1]] ?? [] } };
+    if (method === "POST" && /^\/recordings\/[^/]+\/retry$/.test(path)) return { status: 202, body: null };
     if (method === "GET" && path === "/brains") return { status: 200, body: { brains, automatic } };
     // Picking "auto" hands the choice back to the router and any brain pins it again, the same way round the real route has it, so the picker's Automatic row lights and unlights against the mock too.
     if (method === "POST" && path === "/brains") {
@@ -849,7 +855,7 @@ export const demo: Canned = {
             { title: "Meridian statement pattern analysis", meta: "meeting · yesterday", body: "the deadline is Friday, close of business — not midnight, please" },
             { title: "A note you wrote", meta: "note · 2 days ago", body: "flights can wait until sign-off" },
           ],
-          tools: ["search_memory", "read_meeting"],
+          tools: ["query_memory", "recall"],
           when: ago(0, 15, 11),
           reason: "",
         },
@@ -860,7 +866,7 @@ export const demo: Canned = {
           text: "Both are refundable until the 12th. After that the LX flight keeps half the fare and the BA one keeps all of it.",
           kind: "ask",
           evidence: [{ title: "Browser · Skyscanner", meta: "seen · 3 days ago", body: "Refundable until 12 Sep · after that 50% retained" }],
-          tools: ["search_memory"],
+          tools: ["query_memory"],
           when: ago(0, 15, 13),
           reason: "",
         },
@@ -914,8 +920,20 @@ export const demo: Canned = {
     { id: "16", title: "Re-run the source data once the directory is updated", source: "noticed", when: ago(0, 11, 40), done: false, conversation_id: "", detail: `Meridian statement pattern analysis, ${day(0)}`, owner: "them" },
     { id: "17", title: "Write up what the cap was costing", source: "noticed", when: ago(1, 9, 45), done: false, conversation_id: "", detail: `Daily standup, ${day(1)}`, owner: "unclear" },
   ],
+  transcripts: {
+    r1: Array.from({ length: 240 }, (_, i) => ({
+      at_s: i * 11,
+      speaker: i === 5 ? "unheard" : ["call:S1", "me", "call:S2", "me"][i % 4],
+      text: ["Legal will not sign anything before Friday, so what we show them this week has to hold up by itself.", "Then I will list the ones that do not fit separately, and leave the template as it is.", "And table 4 stays until the source is run again?", "Yes. I will send the whole file at once."][i % 4],
+    })),
+  },
   meetings: [
+    { id: "r5", title: "", when: ago(0, 14, 5), duration_s: 1260, attendees: [], minutes: "", recording: "r5", state: "writing", has_transcript: false, has_sound: true, can_retry: false },
+    { id: "r4", title: "", when: ago(0, 12, 30), duration_s: 960, attendees: [], minutes: "", recording: "r1", state: "no_minutes", why: "The model's allowance is used up for now.", has_transcript: true, has_sound: true, can_retry: true },
     {
+      recording: "r1",
+      has_transcript: true,
+      has_sound: true,
       id: "m1",
       title: "Meridian statement pattern analysis",
       when: ago(0, 11, 0),
@@ -943,6 +961,7 @@ export const demo: Canned = {
         "Whether the two future plans belong in this paper at all. Nobody had the template to hand and it was left for the next call.",
       ].join("\n"),
     },
+    { id: "r3", title: "", when: ago(1, 16, 0), duration_s: 45, attendees: [], minutes: "", recording: "r3", state: "silent", has_transcript: false, has_sound: true, can_retry: true },
     {
       id: "m2",
       title: "Daily standup",

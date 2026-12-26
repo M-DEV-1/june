@@ -62,6 +62,13 @@ export const keyRefused = createAction<boolean>("june/keyRefused");
 /** What keyRefused last said, so it is dispatched on a change rather than after every request. */
 let refusedLast = false;
 
+/** A few seconds of a recording's sound as a WAV. Input: the recording and the second to start from. Output: the bytes, or undefined past its end. It is fetched outside the store, which holds only what can be written as JSON. */
+export async function recordingSound(recording: string, from: number): Promise<ArrayBuffer | undefined> {
+  const res = await fetch(`${base}/recordings/${recording}/sound?from=${from}`, { headers: { [TOKEN_HEADER]: (await ensureToken()) ?? "" } });
+  if (!res.ok) throw new Error(`the sound was refused: ${res.status}`);
+  return res.status === 204 ? undefined : res.arrayBuffer();
+}
+
 /** The query every endpoint below runs through: the plain one, plus a single retry with a freshly read token when the daemon answers 401. Input and output are RTK Query's own — the endpoint's arguments in, the parsed body or an error out. A 401 means the daemon restarted and wrote a new token since this window read one, which is the ordinary case after the daemon relaunches the window, so it is worth exactly one silent retry and not an error on screen. */
 const baseQueryWithFreshToken: BaseQueryFn<string | FetchArgs, unknown, FetchBaseQueryError> = async (args, api, extra) => {
   const used = await ensureToken();
@@ -165,7 +172,13 @@ export type Routine = {
   last_answer: string;
 };
 
-/** One recording on GET /meetings. Mirrors ipc.Meeting; duration_s is 0 when the recording never reported a length. */
+/** Why a recording has no minutes, "" when it has them. Mirrors the states in internal/recorder/library.go. */
+export type RecordingState = "" | "writing" | "soon" | "charger" | "setup" | "no_minutes" | "no_transcript" | "silent";
+
+/** One turn of a recording's transcript. speaker is the side as the recorder labels it: "me", "call", "call:S2", "room", "room:S1" or "unheard". */
+export type TranscriptLine = { at_s: number; speaker: string; text: string };
+
+/** One recording on GET /meetings. Mirrors ipc.Meeting; duration_s is 0 when the recording never reported a length. recording names what is kept of it on disk, "" when nothing is. */
 export type Meeting = {
   id: string;
   title: string;
@@ -173,6 +186,13 @@ export type Meeting = {
   duration_s: number;
   minutes: string;
   attendees: { name: string; heard_only: boolean }[];
+  recording?: string;
+  state?: RecordingState;
+  has_transcript?: boolean;
+  has_sound?: boolean;
+  can_retry?: boolean;
+  /** What went wrong in one sentence, when June knows. */
+  why?: string;
 };
 
 /** SettingsView's "first_run" field on GET /settings. Mirrors ipc.FirstRunView: which of the four ways June can answer text are set up on this machine, and the plain one-line steps to fix that — which the daemon fills in only while none of the four works, so an empty steps list means there is nothing left to set up and the window shows no panel. */
@@ -671,8 +691,27 @@ export const juneApi = createApi({
     }),
     meetings: build.query<Meeting[], void>({
       query: () => "/meetings",
-      transformResponse: (r: { meetings: Meeting[] }) => r.meetings ?? [],
+      transformResponse: (r: { meetings: Meeting[] }) => (r.meetings ?? []).map((m) => ({ ...m, title: m.title || "Recording" })),
       providesTags: ["Meeting"],
+    }),
+    /** Who said what in one recording, in order. */
+    transcript: build.query<TranscriptLine[], string>({
+      query: (recording) => `/recordings/${recording}/transcript`,
+      transformResponse: (r: { lines: TranscriptLine[] }) => r.lines,
+      providesTags: ["Meeting"],
+    }),
+    /** Has June write a recording up again now. The daemon answers 202 at once and says on the event stream when the write-up ends, and 409 when there is nothing to try. */
+    retryRecording: build.mutation<void, string>({
+      query: (recording) => ({ url: `/recordings/${recording}/retry`, method: "POST" }),
+      async onQueryStarted(recording, { dispatch, queryFulfilled }) {
+        const shown = dispatch(
+          juneApi.util.updateQueryData("meetings", undefined, (list) => {
+            const m = list.find((x) => x.recording === recording);
+            if (m) Object.assign(m, { state: "writing", can_retry: false, why: "" });
+          }),
+        );
+        await queryFulfilled.catch(shown.undo);
+      },
     }),
     /** The daemon's configuration and how much disk it is using. */
     settings: build.query<SettingsView, void>({
@@ -986,6 +1025,8 @@ export const {
   useDayQuery,
   useDeleteMeetingMutation,
   useMeetingsQuery,
+  useRetryRecordingMutation,
+  useTranscriptQuery,
   useSettingsQuery,
   useSaveSettingsMutation,
   useBrainsQuery,

@@ -4,7 +4,7 @@
  */
 
 import { useState } from "react";
-import { Trash2 } from "lucide-react";
+import { MessagesSquare, ScrollText, Trash2 } from "lucide-react";
 
 import { Button } from "@/components/ui/button";
 import {
@@ -23,6 +23,7 @@ import { Blank, HEAD, Outline, PageHeader, Picker, Rail, RailBlock, Reading, Scr
 import { ui, useAppDispatch, useAppSelector } from "./store";
 import { Owed } from "./meeting-owed";
 import { Minutes } from "./meeting-minutes";
+import { Transcript, Unwritten } from "./meeting-transcript";
 
 /** The question asked before a recording's write-up is removed, the same as deleting a chat: minutes are written once from audio that may since have been cleared, and there is no undo. Input: the recording, the one to open in its place, and whether the question is being asked. Output: the dialog. */
 function DeleteMeeting({ meeting, next, open, onOpenChange }: { meeting?: Meeting; next: string; open: boolean; onOpenChange: (open: boolean) => void }) {
@@ -87,12 +88,13 @@ function MeetingRail({ meeting, when, ran, owed, blocks }: { meeting: Meeting; w
   );
 }
 
-/** One recording as it reads on the page: its title, the minutes typeset as a document, and in a wide pane the rail beside them. Input: the recording, every task the daemon has (the ones it raised are picked out here), whether the pane is wide, and the moment the dates are read against. Output: the document and its rail. */
+/** One recording as it reads on the page: its title, the minutes typeset as a document or what was said in their place, and in a wide pane the rail beside them. Input: the recording, every task the daemon has (the ones it raised are picked out here), whether the pane is wide, and the moment the dates are read against. Output: the document and its rail. */
 function MeetingView({ meeting, tasks, wide, now }: { meeting: Meeting; tasks: Task[]; wide: boolean; now: Date }) {
   const blocks = minutesBlocks(minutesLines(meeting.minutes ?? "", meeting.title ?? ""));
   const owed = meetingTasks(tasks, meeting);
   const when = [dayHeading(meeting.when, now), hhmm(meeting.when)].filter(Boolean).join(" · ");
   const ran = meetingLength(meeting.duration_s);
+  const [words, setWords] = useState(false);
   return (
     <Reading wide={wide} rail={wide ? <MeetingRail meeting={meeting} when={when} ran={ran} owed={owed} blocks={blocks} /> : undefined}>
       <article>
@@ -100,9 +102,26 @@ function MeetingView({ meeting, tasks, wide, now }: { meeting: Meeting; tasks: T
         {/* In a wide pane the rail already says when it ran and who was on it, so the line under the title is not printed twice. */}
         {wide ? null : <p className="mt-2 text-meta text-muted-foreground">{[when, ran, meetingWho(meeting.attendees)].filter(Boolean).join(" · ")}</p>}
         {wide ? null : <Owed tasks={owed} />}
-        <div className="mt-8">
-          <Minutes blocks={blocks} />
-        </div>
+        {meeting.state ? (
+          <div className="mt-6">
+            <Unwritten meeting={meeting} />
+          </div>
+        ) : null}
+        {meeting.has_transcript && meeting.recording ? (
+          <Button variant="ghost" size="sm" className="-ml-2.5 mt-4 text-muted-foreground" onClick={() => setWords(!words)}>
+            {words ? <ScrollText /> : <MessagesSquare />}
+            {!words ? "What was said" : meeting.state ? "Close what was said" : "Back to the minutes"}
+          </Button>
+        ) : null}
+        {words && meeting.recording ? (
+          <div className="mt-3">
+            <Transcript recording={meeting.recording} sound={Boolean(meeting.has_sound)} />
+          </div>
+        ) : meeting.state ? null : (
+          <div className="mt-6">
+            <Minutes blocks={blocks} />
+          </div>
+        )}
       </article>
     </Reading>
   );
@@ -124,10 +143,11 @@ export function MeetingsScreen() {
   const none = recording ? "June is recording a call." : recording === false ? "The call is recorded and is being written down." : "No meetings recorded yet.";
   const now = new Date();
   const shown = meetingsShown(meetings, query.meetings);
-  const selected = meetings.find((m) => m.id === meetingId) ?? shown[0];
+  // A recording opened before it was written up keeps its place once its minutes give it another id.
+  const selected = meetings.find((m) => m.id === meetingId || (meetingId && m.recording === meetingId)) ?? shown[0];
 
   const options = groupMeetings(shown, now).flatMap((g) =>
-    g.items.map((m) => ({ id: m.id, label: m.title, hint: [hhmm(m.when), meetingLength(m.duration_s)].filter(Boolean).join(" · "), group: g.label })),
+    g.items.map((m) => ({ id: m.id, label: m.title, hint: [hhmm(m.when), meetingLength(m.duration_s), m.state === "writing" ? "being written" : m.state ? "no minutes" : ""].filter(Boolean).join(" · "), group: g.label })),
   );
 
   return (
@@ -143,8 +163,8 @@ export function MeetingsScreen() {
           empty={meetings.length ? `Nothing matches “${query.meetings}”.` : none}
           onPick={(id) => dispatch(ui.meetingOpened(id))}
         />
-        {/* Only offered while a recording is open, because it is that recording it deletes. Named for the meeting so it is not a bare bin icon beside a picker holding thirty of them. */}
-        {selected ? (
+        {/* Only offered while minutes are open, because it is their write-up it deletes. Named for the meeting so it is not a bare bin icon beside a picker holding thirty of them. */}
+        {selected && !selected.state ? (
           <Button variant="ghost" size="icon" className="shrink-0 text-muted-foreground hover:text-destructive" aria-label={`Delete ${selected.title}`} onClick={() => setAsking(true)}>
             <Trash2 />
           </Button>
@@ -152,7 +172,7 @@ export function MeetingsScreen() {
       </PageHeader>
       <Scroller bodyClassName={selected ? `${HEAD} ${TAIL}` : "flex"}>
         {selected ? (
-          <MeetingView meeting={selected} tasks={tasks} wide={wide} now={now} />
+          <MeetingView key={selected.recording || selected.id} meeting={selected} tasks={tasks} wide={wide} now={now} />
         ) : (
           <Blank
             up={!isError}
