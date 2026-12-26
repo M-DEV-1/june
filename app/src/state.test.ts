@@ -19,7 +19,6 @@ function view(partial: Partial<View> = {}): View {
   return {
     matters: [matter()],
     current: 0,
-    evidenceOpen: false,
     input: "",
     state: "empty",
     contextChip: "",
@@ -73,35 +72,6 @@ describe("submit", () => {
     expect(next.matters[0].turns[0].job?.question).toBeUndefined();
     expect(next.input).toBe("");
   });
-});
-
-describe("escape", () => {
-  it("closes evidence first and only then signals close", () => {
-    const v = view({ evidenceOpen: true });
-    const { view: v1, effect: e1 } = step(v, { kind: "escape" });
-    expect(v1.evidenceOpen).toBe(false);
-    expect(e1).toBeUndefined();
-
-    const { view: v2, effect: e2 } = step(v1, { kind: "escape" });
-    expect(v2.evidenceOpen).toBe(false);
-    expect(e2).toEqual({ kind: "close" });
-  });
-
-  it("asks for confirmation instead of closing while a job is live, then stops it on the next escape", () => {
-    const job: JobMeta = { id: "act-1", state: "stepping", startedAt: 0 };
-    const v = view({
-      matters: [matter({ turns: [{ q: "reload the page", a: "", job }] })],
-    });
-
-    const { view: v1, effect: e1 } = step(v, { kind: "escape" });
-    expect(v1.confirmStopJob).toBe(true);
-    expect(e1).toBeUndefined();
-
-    const { view: v2, effect: e2 } = step(v1, { kind: "escape" });
-    expect(v2.confirmStopJob).toBe(false);
-    expect(e2).toEqual({ kind: "stopJob", id: "act-1" });
-  });
-
 });
 
 describe("enter", () => {
@@ -452,14 +422,6 @@ describe("voice", () => {
     expect(v.voiceLevel).toEqual({ mic: 0, speaker: 0 });
   });
 
-  // The session outlives the window: hiding it is not a way to end it, because the user hides the window to get on with what they were doing while June is still listening.
-  it("escape hides the window and leaves the session running", () => {
-    const { view: next, effect } = step(live(), { kind: "escape" });
-    expect(effect).toEqual({ kind: "close" });
-    expect(next.voice).toBe("voice-1");
-    expect(next.voiceState).toBe("listening");
-  });
-
   // The daemon ends the session itself when the user says "stop", and this event is the only thing that tells the window about it.
   it("an idle state event ends the session", () => {
     const v = say(live(), "state", "idle");
@@ -686,17 +648,6 @@ describe("the conversation the hover asks in", () => {
       conversation: undefined,
     });
     expect(next.conversationId).toBeUndefined();
-  });
-
-  it("drops the thread when Tab moves to another matter, because that is another subject", () => {
-    const v = view({
-      matters: [matter({ id: "m1" }), matter({ id: "m2" })],
-      conversationId: "70",
-      conversationAt: T,
-    });
-    expect(
-      step(v, { kind: "tab" }, T + 1000).view.conversationId,
-    ).toBeUndefined();
   });
 
 });

@@ -46,7 +46,6 @@ export function initialView(): View {
   return {
     matters: initialMatters(),
     current: 0,
-    evidenceOpen: false,
     input: "",
     state: "empty",
     contextChip: "",

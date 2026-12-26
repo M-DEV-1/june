@@ -331,7 +331,6 @@ function emptyView(): View {
   return {
     matters: [placeholderMatter()],
     current: 0,
-    evidenceOpen: false,
     input: "",
     state: "empty",
     contextChip: "",
@@ -609,7 +608,6 @@ export function dispatch(event: Parameters<typeof step>[1]): void {
   if (result.effect?.kind === "noticeAct") actOnNotice(result.effect.notice, result.effect.act);
   if (result.effect?.kind === "ask") startAsk(result.effect.question, result.effect.conversation);
   if (result.effect?.kind === "startJob") startJob(result.effect.goal);
-  if (result.effect?.kind === "stopJob") void jobStop(result.effect.id);
   if (result.effect?.kind === "answerJob") void jobAnswer(result.effect.id, result.effect.text);
   if (before.state !== "answered" && view.state === "answered") askNextDevQuestion();
 }

@@ -1,9 +1,7 @@
 /** Pure state model for the window. No DOM here — main.ts renders View, this file only computes it. */
 
 import { truncateAtWord } from "./shared/errorline";
-import { clockTime } from "./shared/clock";
 import { nameOf, noticeActionSuffix } from "./shared/notice";
-import {type JuneState} from "./shared/faces";
 import { isJobLive, jobGoal, parseActDetail } from "./shared/job";
 import { THEME_KEY, themeChoice, type Theme } from "./shared/theme";
 import type { DaemonEvent, Evidence, Notice, Spend } from "./shared/wire";
@@ -67,9 +65,6 @@ export const RESTING_PLACEHOLDER = `${ASK_PLACEHOLDER} Space to dictate · Shift
 export type View = {
   matters: Matter[];
   current: number;
-  evidenceOpen: boolean;
-  /** Whether the collapsed step-list summary ("4 steps · 6.2 s") is expanded back into the full list. Only meaningful once a turn has answered — see stepsHtml. */
-  stepsOpen?: boolean;
   input: string;
   state: ViewState;
   /** Context chip text ("app · title") from the last contextLoaded event; empty until the daemon answers. */
@@ -97,8 +92,6 @@ export type View = {
   conversationId?: string;
   /** When that conversation was last used, as a millisecond clock reading. The thread lapses CONVERSATION_MS after this, counted from the last question or answer rather than from when the window was dismissed. */
   conversationAt?: number;
-  /** True after Escape has been pressed once while a job is live: the next Escape stops it instead of just asking. Set by the first escape, cleared by any other event (including a second escape, which fires the stop instead) — see the escape case below. */
-  confirmStopJob?: boolean;
 };
 
 export type Event =
@@ -110,10 +103,6 @@ export type Event =
   | { kind: "asked"; conversationId: string }
   /** The daemon's reply to POST /act: the job id, attached to the turn "do:" opened so later "act" events can be matched to it. */
   | { kind: "jobStarted"; id: string }
-  | { kind: "escape" }
-  | { kind: "tab" }
-  | { kind: "toggleEvidence" }
-  | { kind: "toggleSteps" }
   | { kind: "answered"; patch: Partial<Matter> }
   | { kind: "daemonEvent"; ev: DaemonEvent }
   | { kind: "mattersLoaded"; rows: MatterRow[] }
@@ -151,7 +140,6 @@ type Effect =
   /** Starts a computer-use job for a goal (POST /act), opened by a "do:" question. */
   | { kind: "startJob"; goal: string }
   /** Ends a live job now (POST /jobs/{id}/stop), from the second Escape's confirmation. */
-  | { kind: "stopJob"; id: string }
   /** Answers the one question a stuck job asked (POST /jobs/{id}/answer). */
   | { kind: "answerJob"; id: string; text: string };
 
@@ -167,18 +155,6 @@ export function askConversation(v: View, now: number): string | undefined {
   return now - v.conversationAt <= CONVERSATION_MS
     ? v.conversationId
     : undefined;
-}
-
-/** Whether the thread should draw a separator above the turn at index i of a matter's turns — the point where one conversation lapsed and the next began. Input: the matter's turns and an index into them. Output: undefined for the first turn (nothing came before it to separate it from) and for a turn on either side with no timestamp (a voice exchange, or one already sitting in a matter before this window read it, carries none — see Turn.at); otherwise, once the gap between the two turns' timestamps runs longer than CONVERSATION_MS, the clock time the later one opened, for the separator to show. This reads the gap between the two turns' own moments rather than the view's conversationAt, so it still works once those turns are long past and nothing about the conversation they were in is left in the live view — the two agree in the ordinary case (a turn opens a conversation, is answered, and the next one either follows soon after or waits out the same five minutes) and can disagree only when a single turn takes longer than CONVERSATION_MS to answer and the very next question follows within a heartbeat of that answer, which the daemon still counts as the same conversation but this draws as a break anyway. */
-export function conversationSeparator(
-  turns: Matter["turns"],
-  i: number,
-): string | undefined {
-  if (i <= 0) return undefined;
-  const prev = turns[i - 1].at;
-  const at = turns[i].at;
-  if (prev === undefined || at === undefined) return undefined;
-  return at - prev > CONVERSATION_MS ? clockTime(new Date(at)) : undefined;
 }
 
 /** What a storage event means for the theme. Input: the event's key and new value; a key of null is the whole store being cleared. Output: the choice to apply now, or undefined when the event was about some other key and the theme has not changed. */
@@ -316,15 +292,6 @@ function capChip(s: string): string {
   return runes.length > 34 ? runes.slice(0, 33).join("") + "…" : s;
 }
 
-/** The one line that names an evidence item. The daemon sends meta as "kind · when" and uses the kind as the title when the row had none, so a part that just repeats the title is dropped and a timestamp is shortened. Input: the item's title and meta. Output: the parts to show after the title, which may be empty. */
-export function sourceMeta(title: string, meta: string): string[] {
-  return meta
-    .split(" · ")
-    .map((p) => p.trim())
-    .filter((p) => p !== "" && p !== title)
-    .map(shortDate);
-}
-
 /** What the input's placeholder should say. Input: the view. Output: the listening line while a dictation is open, the one-second hint after a dictation gave nothing back (or after a live voice session's first start), the way out of a live voice session while one runs, the resting line naming both voice keys when the input is empty and nothing is happening, and otherwise the standing invitation to ask. Space alone starts dictation and Shift+Space starts a live voice session — a slipped modifier opens the wrong one silently — so the live line is worded to say plainly that voice is on and how to stop it, not just that something is on. */
 export function placeholder(v: View): string {
   if (v.dictating) return "Listening… Space or Enter to stop";
@@ -333,24 +300,6 @@ export function placeholder(v: View): string {
   // Only at rest: with half a question typed Space is a space rather than a dictation, and mid-ask the keys are not what the line should be spending its width on.
   if (v.input === "" && v.state === "empty") return RESTING_PLACEHOLDER;
   return ASK_PLACEHOLDER;
-}
-
-/** Which of June's faces the hover window shows beside the input, from the same signals as dotLabel. Input: the view and whether the daemon is reachable. Output: the state, see src/shared/faces.ts. */
-export function faceState(v: View, daemonUp: boolean): JuneState {
-  if (v.dictating) return "listening";
-  if (v.voice) return v.voiceState === "speaking" ? "speaking" : v.voiceState === "thinking" ? "thinking" : "listening";
-  if (v.state === "asking") return "thinking";
-  if (v.state === "answered") return "done";
-  return daemonUp ? "watching" : "asleep";
-}
-
-/** The same status the dot shows, in words, used as its title and aria-label. The dot is a 9px circle whose five states differ only by colour, which tells a screen reader nothing and tells a sighted user only what they happened to learn elsewhere. Input: the view and whether the daemon is reachable. Output: a short phrase naming the current state. */
-export function dotLabel(v: View, daemonUp: boolean): string {
-  if (v.dictating) return "Listening";
-  if (v.voice) return voiceStateWord(v.voiceState);
-  if (v.state === "asking") return "Working";
-  if (v.state === "answered") return "Answered";
-  return daemonUp ? "Ready" : "Not connected";
 }
 
 /** The word for what a live voice session is doing right now, straight off the daemon's "state" events (see internal/ipc/voice.go's setState: "listening", "thinking" or "speaking" while a session runs, "idle" only once it has ended, at which point voiceOff has already taken the whole surface down). Shown above the voice-mode grid and returned by dotLabel for the same session, so the surface and the dot never name the same state two different ways. Input: the view's voiceState. Output: the word, defaulting to "Listening" for "idle" or anything unrecognised — a session with nothing to show yet is still just waiting to hear something. */
@@ -399,16 +348,6 @@ export function failRunningStep(
     ...steps.slice(0, -1),
     { ...running, finishedAt: now, error: errText },
   ];
-}
-
-/** How long a step has been (or was) running. Input: the step and the current time. Output: elapsed seconds, one decimal place — against finishedAt once it has one, otherwise against now, so a still-running row's number can be re-read on every render without the reducer doing anything. */
-export function stepSeconds(s: ToolStep, now: number): number {
-  return Math.round(((s.finishedAt ?? now) - s.startedAt) / 100) / 10;
-}
-
-/** The small icon kind drawn beside a step's label — one of the eight the card knows: look, point, click, type, scroll, note, search, open. Input: a tool's name. Output: its kind, or "step" for a tool with no icon of its own (read_file, list_files, action_items — plain enough that a generic dot reads fine). */
-export function stepIconKind(name: string): string {
-  return TOOL_STEP.get(name)?.icon ?? "step";
 }
 
 /** Strips the double quotes the daemon wraps an argument summary in ("venue" -> venue), for splicing a Detail into a label sentence instead of printing it as a quoted literal. Input: a tool event's Detail. Output: the same text with every double quote removed. */
@@ -525,39 +464,13 @@ export function stepLabel(name: string, detail: string): string {
   return meta.template?.(unquote(detail)) || meta.verb;
 }
 
-/** The collapsed line a finished turn's step list folds down to: "4 steps · 6.2 s". Input: the turn's steps. Output: that line, or "" for a turn with no steps at all (the model answered with no tool calls), so the card has nothing to collapse to. */
-export function stepsSummaryLine(steps: ToolStep[]): string {
-  if (steps.length === 0) return "";
-  const last = steps[steps.length - 1];
-  const end = last.finishedAt ?? last.startedAt;
-  const seconds = Math.round((end - steps[0].startedAt) / 100) / 10;
-  return `${steps.length} step${steps.length === 1 ? "" : "s"} · ${seconds.toFixed(1)} s`;
-}
-
-/** Whether a finished turn's step list should show as the collapsed one-line summary rather than the full list. Input: the turn's steps and whether the user has clicked to expand them back open. Output: true once there is a summary worth showing (at least one step ran), nothing failed, and the user has not expanded it. A step that failed stays expanded instead: its cross and error text are the answer to "what happened", and folding that away into "4 steps · 6.2 s" would hide the one row that matters. Called only once a turn has answered, by which point every step this turns up is already finished (see applyToolEvent) - it does not need to check that itself. */
-export function stepsCollapsed(
-  steps: ToolStep[],
-  stepsOpen: boolean | undefined,
-): boolean {
-  if (steps.length === 0 || stepsOpen) return false;
-  return !steps.some((s) => s.error);
-}
-
-/** The live job on the turn on screen, if there is one. Input: the view. Output: the job, or undefined when the current matter has no turns or its last turn opened no job. */
-function currentJob(view: View): JobMeta | undefined {
-  const m = currentMatter(view);
-  return m?.turns[m.turns.length - 1]?.job;
-}
-
 // now defaults to the real clock so every existing call site (main.ts's dispatch) needs no change; tests pass it explicitly so a step's elapsed time is deterministic instead of racing the test's own wall clock.
 export function step(
   view: View,
   event: Event,
   now: number = Date.now(),
 ): StepResult {
-  // A one-shot confirmation: the first Escape while a job is live sets it, and it takes effect on the very next Escape or lapses on anything else — typing, a daemon event, another key — rather than staying armed indefinitely.
-  if (event.kind !== "escape" && view.confirmStopJob)
-    view = { ...view, confirmStopJob: false };
+
 
   switch (event.kind) {
     case "type":
@@ -639,48 +552,6 @@ export function step(
           }),
         },
       };
-
-    case "escape": {
-      // Escape only hides the window. A live session is not the window's to end — the user hides this and goes back to what they were doing while June keeps listening — so only Shift+Space, the spoken "stop", or a stop from somewhere else finishes it.
-      if (view.evidenceOpen) return { view: { ...view, evidenceOpen: false } };
-      // A live job is not dropped by one stray Escape: the first asks for confirmation, and only the next one actually stops it.
-      const job = currentJob(view);
-      if (job && isJobLive(job.state)) {
-        if (!view.confirmStopJob)
-          return { view: { ...view, confirmStopJob: true } };
-        return {
-          view: { ...view, confirmStopJob: false },
-          effect: { kind: "stopJob", id: job.id },
-        };
-      }
-      return { view, effect: { kind: "close" } };
-    }
-
-    case "tab": {
-      if (view.matters.length === 0) return { view };
-      const current = (view.current + 1) % view.matters.length;
-      const m = view.matters[current];
-      const state: ViewState = m.turns.length > 0 ? "answered" : "empty";
-      // Another matter is another subject, so the thread in hand goes with the card it belonged to and the next question there opens one of its own.
-      return {
-        view: {
-          ...view,
-          current,
-          evidenceOpen: false,
-          stepsOpen: false,
-          input: "",
-          state,
-          conversationId: undefined,
-          conversationAt: undefined,
-        },
-      };
-    }
-
-    case "toggleEvidence":
-      return { view: { ...view, evidenceOpen: !view.evidenceOpen } };
-
-    case "toggleSteps":
-      return { view: { ...view, stepsOpen: !view.stepsOpen } };
 
     case "answered":
       return {
