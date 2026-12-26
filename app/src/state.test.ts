@@ -534,6 +534,13 @@ describe("notice", () => {
     expect(v.noticeHeld).toBe(false);
   });
 
+  it("the follow-up to a press leaves the card that came after it", () => {
+    const next = step(view(), { kind: "notice", notice: close }).view;
+    const pressed = { ...brief, action: "open" };
+    expect(step(next, { kind: "notice", notice: pressed }).view.notice).toEqual(close);
+    expect(step(next, { kind: "notice", notice: { ...close, action: "open" } }).view.notice).toBeUndefined();
+  });
+
   // The time is counted in main.ts, but a timer that fires while the pointer is over the card must not be what takes it away: reading it is the reason it is being held.
   it("noticeGone leaves a held card up", () => {
     let v = step(view(), {
