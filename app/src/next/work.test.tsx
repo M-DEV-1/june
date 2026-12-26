@@ -72,8 +72,13 @@ test("a suggested answer goes to the job, and the one field on the page is where
 test("a step that lacks something takes the words typed on the page as what was missing, and opens no chat", async () => {
   const task = item("task:3", { state: "not_started", source: "task", title: "Reply to Tomas" });
   const lacking = part(task, { tier: "later", ready: { label: "Draft the reply", text: "", note: "I need the date of the walk-through.", at } });
-  const { calls } = renderApp({ work: [task], page: page("A quiet day", lacking) }, { place: "work" });
-  await userEvent.type(await screen.findByPlaceholderText("Tell June what is missing"), "Thursday at ten{Enter}");
+  const app = renderApp({ work: [task], page: page("A quiet day", lacking) }, { place: "work" });
+  const { calls, store } = app;
+  const field = await screen.findByPlaceholderText("Tell June what is missing");
+  await userEvent.type(field, "Thursday at ten");
+  // The page changes under the words: the step is offered afresh. They still go where they were begun.
+  act(() => void store.dispatch(juneApi.util.updateQueryData("work", 7, (w) => void (w.page.parts[0].ready = null))));
+  await userEvent.type(field, "{Enter}");
   await waitFor(() => expect(calls).toContainEqual({ method: "POST", path: "/work/task%3A3/step", body: { label: "Draft the reply", told: "Thursday at ten" } }));
   expect(calls.some((c) => c.path === "/ask")).toBe(false);
 });

@@ -244,30 +244,29 @@ export function WorkScreen() {
   // What was picked in the bar is in front, and otherwise the first that needs the owner.
   // Words being typed stay with the thing they were begun under, unless another is picked.
   const typed = useAppSelector((s) => Boolean(s.ui.ask[DRAFT_CHAT]));
-  const begun = useRef<{ picked?: string; id?: string; said?: Said; answers?: WorkItem }>({});
+  const begun = useRef<{ picked?: string; id?: string; said?: Said; answers?: WorkItem; lacks?: { item: string; label: string } }>({});
   const under = typed && begun.current.picked === picked ? begun.current : undefined;
   const need = waiting.find((n) => n.id === (under?.id ?? picked)) ?? waiting[0];
   const part = shown?.page.parts.find((p) => p.item === need?.id);
   const front = part && items.get(part.item);
   // What is in front, as the box would say it, goes with what is typed.
   const box = shown && boxModel({ needs: front && need ? [need] : [], page: shown.page, running: 0 });
-  // A job's question with no replies to press is answered by the words themselves.
-  if (!under) begun.current = { picked, id: front?.id, said: box && boxSaid(box), answers: box?.answers ? front : undefined };
+  // At rest, a step that came back lacking something takes the words as what was missing and runs again in its place.
+  const resting = !front && shown ? shown.page.parts.find((p) => stepStage(p)) : undefined;
+  const stage = resting && stepStage(resting);
+  // A job's question with no replies to press is answered by the words themselves. What the words are for is settled when they are begun.
+  if (!under) begun.current = { picked, id: front?.id, said: box && boxSaid(box), answers: box?.answers ? front : undefined, lacks: resting && stageLacks(stage) ? { item: resting.item, label: stage.ready.label } : undefined };
   const [answer] = useAnswer(hands);
-  const asked = begun.current.answers;
+  const { answers: asked, lacks } = begun.current;
   // The words are an answer only to the question they were begun under, and only while that one is still in front.
   const toJob = async (words: string) => {
     if (asked && front?.id === asked.id) return answer(asked, words);
     dispatch(ui.noticed({ text: "The question those words were for is no longer in front, so nothing was sent", kind: "error" }));
     return false;
   };
-  // At rest, a step that came back lacking something takes the words as what was missing and runs again in its place.
   const [postStep] = useStepWorkMutation();
-  const resting = !front && shown ? shown.page.parts.find((p) => stepStage(p)) : undefined;
-  const stage = resting && stepStage(resting);
-  const lacking = stageLacks(stage) ? stage : undefined;
   const tell = (words: string) =>
-    stepTell(resting!.item, lacking!.ready.label, words, (path, body) => postStep({ path, body }).unwrap().then(() => ({ status: 202, text: "" }), (e) => ({ status: errorStatus(e) ?? 0, text: typeof e?.data === "string" ? e.data : "" }))).then((says) => {
+    stepTell(lacks!.item, lacks!.label, words, (path, body) => postStep({ path, body }).unwrap().then(() => ({ status: 202, text: "" }), (e) => ({ status: errorStatus(e) ?? 0, text: typeof e?.data === "string" ? e.data : "" }))).then((says) => {
       if (says) dispatch(ui.noticed({ text: says, kind: "error" }));
       return !says;
     });
@@ -392,7 +391,7 @@ export function WorkScreen() {
         </div>
       ) : null}
       {/* The same box as a new chat, always there. Under a job's question with no replies to press it is the answer, sent to the job the words were begun under; anything else typed goes to June with the question in front. */}
-      <Composer draftKey={DRAFT_CHAT} fresh wide={false} railed={false} placeholder={box?.answers ? "Your answer" : lacking ? TELL : undefined} said={begun.current.said} instead={asked ? toJob : lacking ? tell : undefined} />
+      <Composer draftKey={DRAFT_CHAT} fresh wide={false} railed={false} placeholder={box?.answers ? "Your answer" : lacks ? TELL : undefined} said={begun.current.said} instead={asked ? toJob : lacks ? tell : undefined} />
     </div>
   );
 }

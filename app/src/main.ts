@@ -1371,8 +1371,7 @@ export function wireWindow(shell: Shell): void {
     if (!talk && step && stageLacks(step.stage)) {
       return void stepTell(step.item, step.stage.ready.label, text, (path, body) => post(path, body).then(async (r) => ({ status: r?.status ?? 0, text: (await r?.text().catch(() => "")) ?? "" }))).then(async (says) => {
         await tryAgain(says);
-        const field = boxEl.querySelector("input");
-        if (field && says) field.value = text;
+        if (says) giveBack(text);
       });
     }
     if (!talk && answers && question?.need) {
