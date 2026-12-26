@@ -2,7 +2,7 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import type { LogicalSize, PhysicalPosition, PhysicalSize } from "@tauri-apps/api/dpi";
 import type { DaemonEvent } from "./shared/wire";
-import type { Desktop, MonitorLike, WinLike } from "./winplace";
+import type { MonitorLike, WinLike } from "./winplace";
 
 // jsdom does not implement matchMedia at all; main.ts reads prefers-reduced-motion at module load.
 if (!window.matchMedia) {
@@ -119,17 +119,11 @@ function fakeShell(winScale = 1, monitorScale = 1) {
     workArea: { position: { x: 0, y: 32 }, size: { width: 1920, height: 1048 } },
     scaleFactor: monitorScale,
   };
-  const desktop: Desktop = {
-    monitors: async () => [screen],
-    pointer: async () => ({ x: 100, y: 100 }),
-    focused: async () => screen,
-    dock: async () => ({ edge: "bottom", clearance: 0 }),
-  };
   return {
     calls,
+    screen,
     shell: {
       win,
-      desktop,
       raise: async () => {
         calls.push("raise");
       },
@@ -196,10 +190,10 @@ describe("the window the hotkey shows", () => {
   it("places the window once where clicks pass, and ends where the presses say however fast they come", async () => {
     document.body.innerHTML = `<div id="bar"><canvas></canvas><div class="say"></div></div><div id="box"></div>`;
     const { wireWindow } = await import("./main");
-    const { shell, calls, pressHotkey } = fakeShell();
+    const { shell, calls, pressHotkey, screen } = fakeShell();
     let conceal: (hiding: boolean) => void = () => {};
     const release = vi.fn(async () => {});
-    wireWindow({ ...shell, release, onConceal: (run) => (conceal = run), bar: { monitor: async () => (await shell.desktop.monitors())[0], clickable: async () => true } });
+    wireWindow({ ...shell, release, onConceal: (run) => (conceal = run), bar: { monitor: async () => screen, clickable: async () => true } });
     // Centred on the 1920 wide screen, right under its 32px top bar, as tall as the work area.
     const once = ["setSize(720x1048)", "setPosition(600,32)", "show"];
     await vi.waitFor(() => expect(calls).toEqual(once));

@@ -42,93 +42,6 @@ fn ipc_token() -> Result<String, String> {
     Ok(contents.trim().to_string())
 }
 
-/// Where the desktop's dock sits and how much room the hover has to leave for it. `edge` is "bottom", "left", "right" or "top"; `clearance` is in logical pixels and is 0 when the dock reserves screen space, because a dock that reserves space is already cut out of the monitor's work area and the hover only has to keep clear of the work area's edge.
-#[derive(serde::Serialize)]
-struct DockAnchor {
-    edge: String,
-    clearance: f64,
-}
-
-/// Reads one gsettings key. Input: the schema and key names. Output: the value with gsettings' quoting stripped, or None when gsettings is missing, the schema is not installed, or the key does not exist.
-#[cfg(target_os = "linux")]
-fn gsetting(schema: &str, key: &str) -> Option<String> {
-    let out = std::process::Command::new("gsettings")
-        .args(["get", schema, key])
-        .output()
-        .ok()?;
-    if !out.status.success() {
-        return None;
-    }
-    Some(
-        String::from_utf8_lossy(&out.stdout)
-            .trim()
-            .trim_matches('\'')
-            .to_string(),
-    )
-}
-
-/// How long a dock reading is reused before gsettings is asked again. Reading the dock takes two schemas and three keys, which is up to six forked processes, and it runs at the front of every show and every notice; a dock does not move between one keypress and the next, so the answer is held for this long.
-const DOCK_CACHE_FOR: std::time::Duration = std::time::Duration::from_secs(30);
-
-/// The last dock reading and when it was taken, or None before the first one.
-static DOCK_CACHE: std::sync::Mutex<Option<(std::time::Instant, String, f64)>> =
-    std::sync::Mutex::new(None);
-
-/// Tauri command: the dock anchor, read from gsettings at most once every DOCK_CACHE_FOR. Input: none. Output: as read_dock_anchor, from the cache when the last reading is still fresh. A poisoned lock simply reads gsettings again, because a stale-cache miss costs a few forks and nothing else.
-#[tauri::command]
-fn dock_anchor() -> DockAnchor {
-    let now = std::time::Instant::now();
-    if let Ok(cache) = DOCK_CACHE.lock() {
-        if let Some((at, edge, clearance)) = cache.as_ref() {
-            if now.duration_since(*at) < DOCK_CACHE_FOR {
-                return DockAnchor {
-                    edge: edge.clone(),
-                    clearance: *clearance,
-                };
-            }
-        }
-    }
-    let fresh = read_dock_anchor();
-    if let Ok(mut cache) = DOCK_CACHE.lock() {
-        *cache = Some((now, fresh.edge.clone(), fresh.clearance));
-    }
-    fresh
-}
-
-/// Works out which edge the dock is on so the hover can be anchored against it instead of floating in the middle of the screen. Off Linux there are no dock settings to read, and the answer is always the fallback below, which on Windows puts the hover along the bottom of the work area, above the taskbar. Input: none; it reads the dash-to-dock and ubuntu-dock GNOME extension settings, which are where a GNOME desktop keeps the dock's position. Output: the edge and the clearance to leave. An auto-hiding dock reserves no screen space, so its own thickness is reported as clearance and estimated from the configured icon size plus the padding dash-to-dock draws around it. When no dock extension answers — a plain GNOME session, a different desktop, or no gsettings at all — this falls back to a bottom edge with no clearance, which puts the hover along the bottom of the work area, clear of whatever panel the desktop did reserve space for.
-fn read_dock_anchor() -> DockAnchor {
-    #[cfg(target_os = "linux")]
-    for schema in [
-        "org.gnome.shell.extensions.dash-to-dock",
-        "org.gnome.shell.extensions.ubuntu-dock",
-    ] {
-        let Some(position) = gsetting(schema, "dock-position") else {
-            continue;
-        };
-        let edge = match position.to_ascii_lowercase().as_str() {
-            "left" => "left",
-            "right" => "right",
-            "top" => "top",
-            _ => "bottom",
-        };
-        let fixed = gsetting(schema, "dock-fixed")
-            .map(|v| v == "true")
-            .unwrap_or(false);
-        let icon = gsetting(schema, "dash-max-icon-size")
-            .and_then(|v| v.parse::<f64>().ok())
-            .unwrap_or(48.0);
-        let clearance = if fixed { 0.0 } else { icon + 16.0 };
-        return DockAnchor {
-            edge: edge.to_string(),
-            clearance,
-        };
-    }
-    DockAnchor {
-        edge: "bottom".to_string(),
-        clearance: 0.0,
-    }
-}
-
 /// Tauri command: reads GNOME's dark-mode preference so the webview can match the desktop theme, because WebKitGTK's own prefers-color-scheme media query does not follow the desktop's gsettings value. Input: none. Output: on Linux, "dark" or "light", read from `gsettings get org.gnome.desktop.interface color-scheme` when that subprocess succeeds, otherwise from the GTK gtk-application-prefer-dark-theme setting, otherwise "light". Elsewhere an error, which sends the page to its prefers-color-scheme fallback (systemTheme in app/src/shared/theme.ts); WebView2 on Windows answers that query from the Windows app theme.
 #[tauri::command]
 fn system_theme() -> Result<String, String> {
@@ -799,7 +712,6 @@ pub fn run() {
             raise,
             release,
             chime,
-            dock_anchor,
             input_region,
             overlay_layout,
             hotkey_status
