@@ -6,7 +6,7 @@ import type { Notice } from "./shared/wire";
 export interface Page {
   lead: string;
   bar: string;
-  parts: { item: string; text: string; replies: string[] | null; offer: { label: string; goal: string; dir: string } | null }[] | null;
+  parts: { item: string; tier: string; text: string; replies: string[] | null; offer: { label: string; goal: string; dir: string } | null }[] | null;
 }
 
 export interface Facts {
@@ -39,18 +39,24 @@ export interface Box {
   answers: boolean;
 }
 
-const count = (n: number, one: string, many: string) => `${n} ${n === 1 ? one : many}`;
+const COUNTED = ["Nothing urgent", "One needs you", "Two need you", "Three need you"];
+
+/** How much needs the owner, in the same words in the bar and the app: the page's parts for now, or the waiting items while there is no page. */
+export function needsYou(page: { parts: { tier: string }[] | null } | null | undefined, waiting = 0): string {
+  const n = page ? (page.parts ?? []).filter((p) => p.tier === "now").length : waiting;
+  return COUNTED[n] ?? `${n} need you`;
+}
 
 export function boxModel({ notice, pressed, needs, page, running, recording }: Facts): Box {
   const place = (n: Need) => page?.parts?.findIndex((p) => p.item === n.id) ?? -1;
   // The page's order decides what comes first, after a question so new that the page does not have it.
   const need = [...needs].sort((a, b) => place(a) - place(b))[0];
   const about = need && page?.parts?.[place(need)];
-  const counted = need ? count(needs.length, "thing needs you", "things need you") : "Nothing needs you";
-  // June's sentence is about the first thing on her page, so it stands only while that is shown; otherwise the count is of what can be shown.
+  const counted = need || page?.parts?.some((p) => p.tier === "now") ? needsYou(page, needs.length) : "Nothing needs you";
+  // June's sentence is about the first thing on her page, so it stands only while that is shown; otherwise the count stands.
   const fromPage = need && place(need) === 0 ? page?.lead : undefined;
   // The page's sentence already speaks of the running jobs.
-  const box: Box = { lead: notice || pressed ? "" : fromPage || `${counted}.`, quiet: running && !fromPage ? count(running, "job is running.", "jobs are running.") : "", answers: false, recording };
+  const box: Box = { lead: notice || pressed ? "" : fromPage || `${counted}.`, quiet: running && !fromPage ? `${running} ${running === 1 ? "job is" : "jobs are"} running.` : "", answers: false, recording };
   const later: Reply = { key: "", label: "Not now", look: "later" };
   if (pressed) box.question = { text: pressed, where: "", replies: [] };
   else if (notice) {

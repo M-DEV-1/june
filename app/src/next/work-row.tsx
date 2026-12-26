@@ -118,7 +118,7 @@ function Draft({ item, hands }: { item: WorkItem; hands: Hands }) {
   const [act, { isLoading }] = useActDraftMutation();
   const id = item.id.split(":")[1];
   const text = hands.drafts[item.id] ?? item.draft ?? "";
-  const press = async (action: "send" | "dismiss" | "yes" | "no", words: string) => {
+  const press = async (action: "send" | "yes" | "no", words: string) => {
     try {
       // The daemon sends only the reply it holds, on one line, so a changed one is stored first. What it stored differently is shown and waits for another press.
       if (action === "send" && text !== item.draft) {
@@ -144,7 +144,7 @@ function Draft({ item, hands }: { item: WorkItem; hands: Hands }) {
         <Button className={`${PILL} ${MAIN}`} disabled={isLoading || (!chat && !text.trim())} onClick={() => void (chat ? press("yes", `Yes: ${item.title}`) : press("send", `Sent: ${text}`))}>
           {chat ? "Yes" : "Send"}
         </Button>
-        <Button variant="secondary" className={PILL} disabled={isLoading} onClick={() => void (chat ? press("no", `No: ${item.title}`) : press("dismiss", `Not now: ${item.title}`))}>
+        <Button variant="secondary" className={PILL} disabled={isLoading} onClick={() => void (chat ? press("no", `No: ${item.title}`) : hands.mark(item, "hidden"))}>
           {chat ? "No" : "Not now"}
         </Button>
       </div>
@@ -159,7 +159,7 @@ const own = (item: WorkItem) => item.source === "task" || item.source === "meeti
 
 /** The one thing to do about an item, or nothing when it asks for nothing. */
 export function Act({ item, replies = [], hands }: { item: WorkItem; replies?: string[]; hands: Hands }) {
-  if (prepared(item)) return item.state === "needs_you" ? <Draft item={item} hands={hands} /> : null;
+  if (prepared(item)) return item.state === "needs_you" || item.state === "set_aside" ? <Draft item={item} hands={hands} /> : null;
   if (own(item) && item.state !== "done")
     return (
       <Button className={`my-1 ${PILL} ${MAIN}`} onClick={() => hands.mark(item, "done")}>

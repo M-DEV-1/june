@@ -187,7 +187,7 @@ export async function codeStart(goal: string, dir: string): Promise<boolean> {
 }
 
 /** One press on a drafted reply or a chat June asks to look after (POST /drafts/{n}/{action}). Input: the work item's id, "draft:N" or "chat:N", and for send and reply the text. Output: undefined when the daemon refused it, as it does a send when the reply changed; after reply, the text as it is stored. */
-export async function draftPress(id: string, action: "send" | "reply" | "dismiss" | "yes" | "no", reply = ""): Promise<string | undefined> {
+export async function draftPress(id: string, action: "send" | "reply" | "yes" | "no", reply = ""): Promise<string | undefined> {
   const res = await post(`/drafts/${encodeURIComponent(id.slice(id.indexOf(":") + 1))}/${action}`, { reply });
   if (!res?.ok) return undefined;
   return action === "reply" ? ((await res.json()) as { reply: string }).reply : reply;

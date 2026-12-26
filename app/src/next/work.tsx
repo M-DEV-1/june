@@ -77,9 +77,8 @@ export function WorkScreen() {
   const { shown, hand, letGo } = useCalmWork(data);
   const [markWork] = useMarkWorkMutation();
   const [cleared, setCleared] = useState<Cleared[]>([]);
-  const [picked, setPicked] = useState<string>();
   const [drafts, setDrafts] = useState<Hands["drafts"]>({});
-  const { notice, liveNotice } = useAppSelector((s) => s.ui);
+  const { notice, liveNotice, workId: picked } = useAppSelector((s) => s.ui);
   const jobs = useAppSelector((s) => s.progress.jobs);
   // A desktop job that asks something is in GET /work with its question.
   const deskJobs = Object.values(jobs)
@@ -100,7 +99,7 @@ export function WorkScreen() {
       });
   const clear = (c: Cleared) => {
     setCleared((all) => [...all.filter((o) => o.item.id !== c.item.id), c]);
-    setPicked(undefined);
+    dispatch(ui.workPicked(undefined));
   };
   const restore = (item: WorkItem) => void send(item.id, "").then((ok) => ok && setCleared((all) => all.filter((c) => c.item.id !== item.id)));
   const hands: Hands = {
@@ -116,8 +115,8 @@ export function WorkScreen() {
 
   const parts = [...(shown?.page.parts ?? []), ...deskJobs.map((i): PagePart => ({ text: i.title, item: i.id, tier: "mine", why: ["june", "June is on it"] }))];
   const items = new Map([...(shown?.items ?? []), ...deskJobs].map((i) => [i.id, i]));
-  // A half typed answer keeps its question in front, then what was picked, then the first that needs the owner.
-  const front = parts.find((p) => drafts[p.item] && (p.tier === "now" || p.tier === "next")) ?? parts.find((p) => p.item === picked) ?? parts.find((p) => p.tier === "now" || p.tier === "next");
+  // What was picked is in front, then a half typed answer's question, then the first that needs the owner.
+  const front = parts.find((p) => p.item === picked) ?? parts.find((p) => drafts[p.item] && (p.tier === "now" || p.tier === "next")) ?? parts.find((p) => p.tier === "now" || p.tier === "next");
 
   return (
     <div data-pane className="relative flex h-full min-h-0 flex-col" {...hand}>
@@ -140,7 +139,7 @@ export function WorkScreen() {
           </div>
         ) : (
           <>
-            <Pile page={{ ...shown.page, parts }} items={items} front={front} onPick={(id) => setPicked(id === picked ? undefined : id)} cleared={cleared} hands={hands} />
+            <Pile page={{ ...shown.page, parts }} items={items} front={front} onPick={(id) => dispatch(ui.workPicked(id === picked ? undefined : id))} cleared={cleared} hands={hands} />
             <Everything
               items={[...items.values()]}
               days={days}
@@ -153,14 +152,12 @@ export function WorkScreen() {
           </>
         )}
       </Scroller>
-      <div className="pointer-events-none absolute inset-x-0 bottom-28 flex flex-col items-center gap-2 px-4">
-        {/* The rail says these itself while it is open. */}
-        {!menuOpen && (liveNotice || notice) ? (
-          <div className="pointer-events-auto max-w-sm rounded-lg bg-popover p-2 shadow-md">
-            <SidebarNotice live={liveNotice} notice={notice} now={new Date()} />
-          </div>
-        ) : null}
-      </div>
+      {/* The rail says these itself while it is open. */}
+      {!menuOpen && (liveNotice || notice) ? (
+        <div className="mx-auto w-full max-w-sm shrink-0 p-2">
+          <SidebarNotice live={liveNotice} notice={notice} now={new Date()} />
+        </div>
+      ) : null}
       {/* The same box as a new chat: June answers, and starts whatever it is asked to start. */}
       <Composer draftKey={DRAFT_CHAT} fresh wide={false} railed={false} />
     </div>

@@ -22,7 +22,6 @@ export interface BarInput {
   failed?: boolean;
   /** The queued, running and just finished coding jobs. */
   jobs?: Job[];
-  needsYou?: number;
   /** The newest question the owner has not closed. */
   ask?: Ask;
 }
@@ -56,7 +55,7 @@ export const STATES: BarState[] = [
   { id: "think", when: (i) => i.thinking === true || i.voice === "thinking", px: "think", fps: 24, words: said },
   { id: "listen", when: (i) => i.voice !== "", px: "listen", fps: 24, words: (i) => latestWords(said(i)) },
   { id: "record", when: (i) => i.call !== undefined, px: "rec", fps: 20, words: ({ call }) => call?.name ?? "" },
-  { id: "fail", when: (i) => i.failed === true, px: "fail", fps: 20, words: said },
+  { id: "fail", when: (i) => i.failed === true, px: "fail", fps: 20 },
   { id: "done", when: (i) => i.done, px: "done", fps: 20 },
   { id: "ask", when: (i) => i.ask !== undefined, px: "wait", fps: 20, moves: 8000, words: (i) => i.words || (i.ask?.question ?? "") },
   { id: "act", when: (i) => i.acting === true, px: "act", fps: 20, words: said },

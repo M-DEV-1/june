@@ -1,19 +1,15 @@
 import { describe, expect, it } from "vitest";
 import { LogicalSize, PhysicalPosition, PhysicalSize } from "@tauri-apps/api/dpi";
 import {
-  dockedArea,
-  edgeInset,
   fitWindow,
   hoverPlacement,
   barPlacement,
   monitorForPoint,
   placementFor,
   resolveContext,
-  storedHoverPosition,
   toggleWindow,
   usableArea,
   type Desktop,
-  type HoverPosition,
   type MonitorLike,
   type PlaceContext,
   type WinLike,
@@ -67,47 +63,24 @@ const bottomDock = { edge: "bottom" as const, clearance: 64 };
 
 describe("hoverPlacement", () => {
   const win = { width: 720, height: 520 };
-  // What edgeInset gives for this screen once the dock's strip is off it: 984 of usable height, a twelfth of which is 82.
-  const inset = edgeInset(dockedArea(laptopWork, bottomDock).height, 1);
 
   it("places on a monitor whose origin is not zero rather than on the first screen", () => {
     // A second 1600x900 monitor to the right of the laptop starts at x = 1920, so every coordinate carries that offset.
     const second = monitor(1920, 0, 1600, 900);
     const work = usableArea(second);
     expect(work).toEqual({ x: 1920, y: 32, width: 1600, height: 868 });
-    const smaller = edgeInset(dockedArea(work, bottomDock).height, 1);
-    expect(smaller).toBe(67);
-    // x: 1920 + (1600 - 720) / 2. y: the usable area ends at 32 + 804 = 836, minus the 520 window and 67 of inset.
-    expect(hoverPlacement(work, win, bottomDock, "bottom", smaller)).toEqual({ x: 2360, y: 249 });
-    expect(hoverPlacement(work, win, bottomDock, "top", smaller)).toEqual({ x: 2360, y: 99 });
+    // x: 1920 + (1600 - 720) / 2. y: 32 + (804 - 520) / 2.
+    expect(hoverPlacement(work, win, bottomDock)).toEqual({ x: 2360, y: 174 });
   });
 
-  it("keeps a hover taller than the screen on screen at every position", () => {
+  it("keeps a hover taller than the screen on screen", () => {
     const tall = { width: 720, height: 1200 };
-    for (const position of ["top", "center", "bottom"] as HoverPosition[]) {
-      expect(hoverPlacement(laptopWork, tall, bottomDock, position, inset)).toEqual({ x: 600, y: 32 });
-    }
+    expect(hoverPlacement(laptopWork, tall, bottomDock)).toEqual({ x: 600, y: 32 });
   });
 
   it("steps around a side dock by centring in what is left of the width", () => {
-    // A 64px left dock that hides itself: the window is centred in the remaining 1856, so its left edge is 64 + (1856 - 720) / 2, and the full 1048 of height is still there below it.
-    expect(hoverPlacement(laptopWork, win, { edge: "left", clearance: 64 }, "bottom", inset)).toEqual({ x: 632, y: 478 });
-  });
-});
-
-describe("storedHoverPosition", () => {
-  /** A localStorage stand-in holding one value. Input: what getItem should answer, or the string "throw" to act like storage that is blocked. Output: the fake store. */
-  const store = (value: string | null) => ({
-    getItem: () => {
-      if (value === "throw") throw new Error("blocked");
-      return value;
-    },
-  });
-
-  it("falls back to the default when nothing valid is stored or storage is blocked", () => {
-    expect(storedHoverPosition(store(null))).toBe("center");
-    expect(storedHoverPosition(store("sideways"))).toBe("center");
-    expect(storedHoverPosition(store("throw"))).toBe("center");
+    // A 64px left dock that hides itself: the window is centred in the remaining 1856, so its left edge is 64 + (1856 - 720) / 2, and it has the full 1048 of height.
+    expect(hoverPlacement(laptopWork, win, { edge: "left", clearance: 64 })).toEqual({ x: 632, y: 296 });
   });
 });
 
@@ -121,11 +94,11 @@ describe("monitorForPoint", () => {
 });
 
 describe("placementFor", () => {
-  it("scales the window, the dock's clearance and the inset by the monitor's scale factor", () => {
+  it("scales the window and the dock's clearance by the monitor's scale factor", () => {
     // A 2x monitor, 3840x2160 physical with a 64px physical panel: the 720x520 logical window is 1440x1040 physical and the 64 of dock is 128.
-    const ctx: PlaceContext = { work: { x: 0, y: 64, width: 3840, height: 2096 }, scale: 2, dock: { edge: "bottom", clearance: 64 }, position: "bottom" };
-    // The usable height is 2096 - 128 = 1968, so the inset is 164. The usable area ends at 64 + 1968 = 2032, minus 1040 of window and 164 of inset.
-    expect(placementFor(ctx, { width: 720, height: 520 })).toEqual({ x: 1200, y: 828 });
+    const ctx: PlaceContext = { work: { x: 0, y: 64, width: 3840, height: 2096 }, scale: 2, dock: { edge: "bottom", clearance: 64 } };
+    // The usable height is 2096 - 128 = 1968, so the window starts at 64 + (1968 - 1040) / 2.
+    expect(placementFor(ctx, { width: 720, height: 520 })).toEqual({ x: 1200, y: 528 });
   });
 });
 
@@ -144,12 +117,12 @@ describe("resolveContext", () => {
   const secondWork = { x: 1920, y: 32, width: 1600, height: 868 };
 
   it("falls back to the focused monitor when the pointer cannot be read", async () => {
-    const ctx = await resolveContext(fakeDesktop([laptop, second], null, second), "bottom");
+    const ctx = await resolveContext(fakeDesktop([laptop, second], null, second));
     expect(ctx?.work).toEqual(secondWork);
   });
 });
 
-const ctx: PlaceContext = { work: laptopWork, scale: 1, dock: bottomDock, position: "bottom" };
+const ctx: PlaceContext = { work: laptopWork, scale: 1, dock: bottomDock };
 
 describe("toggleWindow", () => {
   /** The options a show needs, all of them recording themselves on the window's call log. Input: the fake window and the context the open should resolve to. Output: the options and a count of focus requests. */
@@ -175,12 +148,12 @@ describe("toggleWindow", () => {
       "beforeShow",
       "openContext",
       "sizeToContent",
-      "setPosition(600,414)",
+      "setPosition(600,264)",
       "show",
       "raise",
       "focusInput",
     ]);
-    expect(win.calls.indexOf("setPosition(600,414)")).toBeLessThan(win.calls.indexOf("show"));
+    expect(win.calls.indexOf("setPosition(600,264)")).toBeLessThan(win.calls.indexOf("show"));
     expect(o.raise.count).toBe(1);
     expect(win.calls.filter((c) => c === "setFocus")).toHaveLength(0);
   });
@@ -205,11 +178,11 @@ describe("toggleWindow", () => {
 });
 
 describe("fitWindow", () => {
-  it("moves a growing bottom-positioned window up so its bottom edge stays put", async () => {
+  it("keeps a growing window centred", async () => {
     const win = fakeWin(true);
     await fitWindow(win, { width: 720, height: 700 }, true, ctx);
-    // The usable area still ends at 1016 and the inset is still 82, so a window 180 taller starts 180 higher: 414 - 180.
-    expect(win.calls).toEqual(["setSize(720x700)", "setPosition(600,234)"]);
+    // A window 180 taller starts 90 higher: 264 - 90.
+    expect(win.calls).toEqual(["setSize(720x700)", "setPosition(600,174)"]);
   });
 
   // A LogicalSize is converted by Tauri with the window's own scale factor while the position is worked out with the pointer monitor's, so on a 1x + 2x desk the window was sized against one screen and placed against the other. Both numbers now come from the one scale factor in the context.
@@ -220,11 +193,11 @@ describe("fitWindow", () => {
     expect([oneX.sizes[0].width, oneX.sizes[0].height]).toEqual([720, 520]);
 
     const twoX = fakeWin(true);
-    const hidpi: PlaceContext = { work: { x: 0, y: 64, width: 3840, height: 2096 }, scale: 2, dock: bottomDock, position: "bottom" };
+    const hidpi: PlaceContext = { work: { x: 0, y: 64, width: 3840, height: 2096 }, scale: 2, dock: bottomDock };
     await fitWindow(twoX, { width: 720, height: 520 }, true, hidpi);
     expect([twoX.sizes[0].width, twoX.sizes[0].height]).toEqual([1440, 1040]);
     // The physical size the window is given and the physical position it is moved to are now both in the 2x monitor's own pixels.
-    expect(twoX.calls[1]).toBe("setPosition(1200,828)");
+    expect(twoX.calls[1]).toBe("setPosition(1200,528)");
   });
 });
 

@@ -39,6 +39,8 @@ type UiState = {
   newTask: string;
   /** The ids of the turns whose sources are unfolded; every other reply shows the one closed line. */
   openRails: string[];
+  /** The item picked on the Work page. */
+  workId?: string;
   /** The conversation opened for a task that had none of its own, by task id. A task June noticed in a meeting is a note, not a row the daemon can hang a conversation off, and there is no route that ties the two together, so the window remembers the pairing for as long as it is open and reuses it rather than opening a second conversation on the next question. */
   taskChats: Record<string, string>;
   paletteOpen: boolean;
@@ -97,6 +99,10 @@ const uiSlice = createSlice({
       }
       s.chatDraft = true;
       s.paletteOpen = false;
+    },
+    /** Puts one item in front on the Work page, or lets go of it. */
+    workPicked(s, a: PayloadAction<string | undefined>) {
+      s.workId = a.payload;
     },
     /** Selects one task, which is the one the composer at the foot of the page talks to. */
     taskOpened(s, a: PayloadAction<string>) {

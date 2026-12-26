@@ -13,3 +13,27 @@ export function noticeActionSuffix(
   const sameDay = until.toDateString() === now.toDateString();
   return `Snoozed until ${sameDay ? clockTime(until) : `tomorrow ${clockTime(until)}`}`;
 }
+
+/** The localStorage key one window leaves a closed notice under for the other. */
+const CLOSED_KEY = "june-notice-closed";
+
+type Named = { kind: string; id: string; title: string };
+const nameOf = (n: Named) => [n.kind, n.id, n.title].join(" ");
+
+/** Tells June's other window that the owner closed this notice. The time makes the same notice news again another day. */
+export function closeNotice(n: Named): void {
+  try {
+    localStorage.setItem(CLOSED_KEY, JSON.stringify([nameOf(n), Date.now()]));
+  } catch {
+    /* storage blocked */
+  }
+}
+
+/** Runs `run` whenever the other window closed a notice, with a check for whether a notice is that one. Output: what stops it. */
+export function onNoticeClosed(run: (closed: (n: Named) => boolean) => void): () => void {
+  const heard = (e: StorageEvent) => {
+    if (e.key === CLOSED_KEY && e.newValue) run((n) => nameOf(n) === JSON.parse(e.newValue!)[0]);
+  };
+  window.addEventListener("storage", heard);
+  return () => window.removeEventListener("storage", heard);
+}

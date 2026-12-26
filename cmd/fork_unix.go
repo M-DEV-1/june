@@ -161,5 +161,5 @@ func portRefused(err error) bool { return errors.Is(err, syscall.EACCES) }
 
 // portRefusedHint is what to do about a refused port. Input: the port. Output: the advice, as a sentence.
 func portRefusedHint(string) string {
-	return "Ports below 1024 need root; JUNE_PORT picks another, but the desktop window only talks to 6942."
+	return "Ports below 1024 need root; JUNE_PORT picks another."
 }

@@ -22,6 +22,7 @@ import {
   SidebarMenuItem,
   useSidebar,
 } from "@/components/ui/sidebar";
+import { closeNotice } from "../shared/notice";
 import { useActOnNoticeMutation, useConversationsQuery, type ConversationSummary } from "./api";
 import { chatsShown, groupConversations, noticeAge, shortWhen } from "./format";
 import { useFollowSelection } from "./parts";
@@ -165,7 +166,10 @@ function NoticeCard({ notice, now }: { notice: LiveNotice; now: Date }) {
           <button
             type="button"
             aria-label={noticeLabel("Close", notice.title)}
-            onClick={() => dispatch(ui.liveNoticeSet(undefined))}
+            onClick={() => {
+              dispatch(ui.liveNoticeSet(undefined));
+              closeNotice(notice);
+            }}
             className="-mr-0.5 flex size-4 shrink-0 items-center justify-center rounded text-muted-foreground opacity-50 transition-opacity hover:bg-hover hover:opacity-100 focus-visible:opacity-100 focus-visible:ring-2 focus-visible:ring-ring focus-visible:outline-none"
           >
             <X className="size-3" />

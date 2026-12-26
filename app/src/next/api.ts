@@ -368,9 +368,6 @@ export type WorkPage = { at: string; lead: string; parts: PagePart[] };
 /** What GET /work answers. writing is true while June is writing the next page. */
 export type Work = { items: WorkItem[]; page: WorkPage; writing: boolean };
 
-/** A code job's record from GET /code/{id}, as far as the window reads it; last is its latest step. Mirrors codejob.CodeJob. */
-export type CodeJob = { id: string; goal: string; state: string; question?: string; say?: string; err?: string; last?: string };
-
 /** GET /setup: whether first-run setup is finished, and what its screens say. Mirrors ipc.SetupView. brain_ready is true once anything can answer (a key or a signed-in login); restart_pending says a change is waiting on a restart; hotkey is spelled the way a person reads it ("Ctrl+Alt+Space"). */
 export type SetupView = {
   done: boolean;
@@ -742,17 +739,13 @@ export const juneApi = createApi({
       query: (body) => ({ url: "/code", method: "POST", body }),
       invalidatesTags: ["Work"],
     }),
-    codeJob: build.query<CodeJob, string>({
-      query: (id) => `/code/${encodeURIComponent(id)}`,
-      providesTags: ["Work"],
-    }),
     /** Answers a job's question. The question the owner saw goes along, so the daemon can refuse an answer to one that has changed. */
     answerCode: build.mutation<unknown, { id: string; text: string; question: string }>({
       query: ({ id, ...body }) => ({ url: `/jobs/${encodeURIComponent(id)}/answer`, method: "POST", body, responseHandler: "content-type" }),
       invalidatesTags: ["Work"],
     }),
     /** Does one thing with a reply June wrote. The reply goes along, and the daemon answers 409 when it holds another one. The answer to "reply" is the draft as it is stored. */
-    actDraft: build.mutation<{ reply: string } | null, { id: string; action: "reply" | "send" | "dismiss" | "yes" | "no"; reply: string }>({
+    actDraft: build.mutation<{ reply: string } | null, { id: string; action: "reply" | "send" | "yes" | "no"; reply: string }>({
       query: ({ id, action, reply }) => ({ url: `/drafts/${id}/${action}`, method: "POST", body: { reply }, responseHandler: "content-type" }),
       invalidatesTags: ["Work"],
     }),
@@ -875,7 +868,6 @@ export const {
   useWorkQuery,
   useMarkWorkMutation,
   useStartCodeMutation,
-  useCodeJobQuery,
   useActDraftMutation,
   useAnswerCodeMutation,
   useStopCodeMutation,

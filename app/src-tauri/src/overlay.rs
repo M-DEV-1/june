@@ -11,9 +11,16 @@ use std::sync::mpsc;
 use std::time::{Duration, Instant};
 use tauri::{AppHandle, Emitter, Manager};
 
-/// Where the daemon listens. The same address every other June client uses.
+/// Where the daemon listens.
 const DAEMON_HOST: &str = "127.0.0.1";
-const DAEMON_PORT: u16 = 6942;
+
+/// The port the daemon listens on: JUNE_PORT, which the daemon reads too and hands on to this window (DaemonPort in cmd/daemon.go), or 6942.
+pub fn daemon_port() -> u16 {
+    std::env::var("JUNE_PORT")
+        .ok()
+        .and_then(|port| port.parse().ok())
+        .unwrap_or(6942)
+}
 
 /// The Tauri event the overlay page and the hover listen for. Its payload is the text of one event off the daemon's stream, exactly as the daemon wrote it.
 pub const PAGE_EVENT: &str = "june://daemon-event";
@@ -179,7 +186,7 @@ fn read_token() -> Option<String> {
 
 /// Opens the daemon's /events stream and reads it until it ends, handing every event to the pages. Input: the app handle and the IPC token. Output: Ok when the stream closed cleanly, an error when it could not be opened or the connection broke; either way the caller dials again.
 fn read_stream(app: &AppHandle, token: &str) -> std::io::Result<()> {
-    let address = format!("{DAEMON_HOST}:{DAEMON_PORT}");
+    let address = format!("{DAEMON_HOST}:{}", daemon_port());
     let target = address
         .parse()
         .map_err(|_| std::io::Error::new(std::io::ErrorKind::InvalidInput, "bad daemon address"))?;

@@ -31,6 +31,7 @@ vi.mock("./daemon", () => ({
   meetingStop: vi.fn(),
   workList: vi.fn().mockResolvedValue(null),
   codeStart: vi.fn(),
+  startDictation: vi.fn(),
   draftPress: vi.fn(),
   jobAnswer: vi.fn(),
   jobStop: vi.fn(),
@@ -279,6 +280,78 @@ describe("the window the hotkey shows", () => {
     press("yes");
     expect(draftPress).toHaveBeenLastCalledWith("chat:2", "yes", "");
     vi.mocked(workList).mockResolvedValue(null);
+    document.body.className = "";
+  });
+
+  it("keeps what it shows while the owner is at it, and takes the keys typed into its fields", async () => {
+    document.body.innerHTML = `<div id="surface"><div id="bar"><canvas></canvas><div class="say"></div></div><div id="box"></div></div><div class="W" id="w"></div>`;
+    localStorage.clear();
+    vi.stubGlobal("ResizeObserver", class { observe() {} });
+    const { workList, draftPress, startDictation } = await import("./daemon");
+    vi.mocked(draftPress).mockClear();
+    const row = (n: number, asks = false) => ({ id: `draft:${n}`, state: "needs_you", source: "draft", title: "Asha", question: `Lunch ${n}?`, draft: "Yes.", asks });
+    const list = (...items: ReturnType<typeof row>[]) => vi.mocked(workList).mockResolvedValue({ headline: { needs_you: items.length, ask: null }, items });
+    list(row(1));
+    const { wireWindow } = await import("./main");
+    const { shell } = fakeShell();
+    let emit: (ev: DaemonEvent) => void = () => {};
+    wireWindow({ ...shell, onDaemonEvent: (run) => (emit = run), bar: { monitor: async () => null, clickable: async () => true } });
+    const surface = document.getElementById("surface") as HTMLElement;
+    const box = document.getElementById("box") as HTMLElement;
+    const says = () => box.querySelector(".need p")?.textContent;
+    const news = async () => {
+      emit({ id: "work", type: "work", detail: JSON.stringify({ needs_you: 1, ask: null }) } as DaemonEvent);
+      await new Promise((r) => setTimeout(r, 0));
+    };
+    const notice = (title: string) => emit({ id: "notice", type: "notice", notice: { title, body: "", place: "", id: "", kind: "brief", action: "", until: "" } } as unknown as DaemonEvent);
+    await new Promise((r) => setTimeout(r, 0));
+    surface.dispatchEvent(new Event("pointerenter"));
+    document.getElementById("bar")!.click();
+    await vi.waitFor(() => expect(says()).toBe("Lunch 1?"));
+    await new Promise((r) => setTimeout(r, 0));
+
+    // Work, a question June can be answered on and a notice all wait for the pointer.
+    list(row(2, true), row(1));
+    await news();
+    notice("Brief");
+    expect(says()).toBe("Lunch 1?");
+    for (const field of box.querySelectorAll("textarea, input")) {
+      const space = new KeyboardEvent("keydown", { code: "Space", key: " ", bubbles: true, cancelable: true });
+      field.dispatchEvent(space);
+      expect(space.defaultPrevented).toBe(false);
+    }
+    expect(startDictation).not.toHaveBeenCalled();
+
+    // Putting it off is the owner's own press, so the box goes on, and nothing is deleted.
+    box.querySelector<HTMLButtonElement>('button[data-act=""]')!.click();
+    expect(says()).toBe("Brief");
+    expect(draftPress).not.toHaveBeenCalled();
+    notice("Second");
+    expect(says()).toBe("Brief");
+    surface.dispatchEvent(new Event("pointerleave"));
+    expect(says()).toBe("Second");
+
+    // Closing it in the app closes it here too.
+    localStorage.clear();
+    const { closeNotice } = await import("./shared/notice");
+    closeNotice({ kind: "brief", id: "", title: "Second" });
+    window.dispatchEvent(new StorageEvent("storage", { key: localStorage.key(0), newValue: localStorage.getItem(localStorage.key(0)!) }));
+    expect(says()).toBe("Lunch 2?");
+
+    // Half typed words keep it too, until they are gone.
+    const reply = box.querySelector("textarea")!;
+    const type = (text: string) => {
+      reply.value = text;
+      reply.dispatchEvent(new Event("input", { bubbles: true }));
+    };
+    type("No.");
+    list(row(3));
+    await news();
+    expect(says()).toBe("Lunch 2?");
+    type("Yes.");
+    expect(says()).toBe("Lunch 3?");
+    vi.mocked(workList).mockResolvedValue(null);
+    vi.unstubAllGlobals();
     document.body.className = "";
   });
 

@@ -1,13 +1,12 @@
-/** The Settings screen: how the window looks, where the hover opens, the hotkey that opens it, what the daemon is allowed to watch, which brain answers and on which model and the Gemini key, the local features downloaded onto this machine, what the daemon is running on it, which version of June this is, and the token ledger. Every value is read off GET /settings, GET /setup, GET /brains, GET /status, GET /components, GET /update and GET /usage, and every control writes through the route that owns the setting, except the theme and the hover position, which the window and the hover share through localStorage rather than through the daemon (see HOVER_POSITION_KEY in src/winplace.ts). The page is a stack of grouped cards, the way a desktop settings pane is built, rather than a run of rows under grey capitals. */
+/** The Settings screen: how the window looks, the hotkey that opens it, what the daemon is allowed to watch, which brain answers and on which model and the Gemini key, the local features downloaded onto this machine, what the daemon is running on it, which version of June this is, and the token ledger. Every value is read off GET /settings, GET /setup, GET /brains, GET /status, GET /components, GET /update and GET /usage, and every control writes through the route that owns the setting, except the theme and the hover position, which the window and the hover share through localStorage rather than through the daemon (see HOVER_POSITION_KEY in src/winplace.ts). The page is a stack of grouped cards, the way a desktop settings pane is built, rather than a run of rows under grey capitals. */
 
-import { Fragment, useState } from "react";
+import { Fragment } from "react";
 import { Check, ChevronDown, Loader2, Play } from "lucide-react";
 
 import { Button } from "@/components/ui/button";
 import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigger } from "@/components/ui/dropdown-menu";
 import { Tabs, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import { Switch } from "@/components/ui/switch";
-import { HOVER_POSITION_KEY, storedHoverPosition, type HoverPosition } from "../winplace";
 import {
   errorMessage,
   errorStatus,
@@ -503,18 +502,6 @@ export function SettingsScreen() {
   const [saveSettings] = useSaveSettingsMutation();
   const hotkeyGone = useHotkeyUnavailable();
   const [wide, pane] = useWide();
-  // Where the hover opens, kept in the localStorage key both windows share rather than on the daemon; read once on mount, same as the hover itself re-reads it on every open.
-  const [hoverPosition, setHoverPosition] = useState<HoverPosition>(() => storedHoverPosition());
-
-  const pickPosition = (v: HoverPosition) => {
-    setHoverPosition(v);
-    try {
-      localStorage.setItem(HOVER_POSITION_KEY, v);
-    } catch {
-      /* storage blocked */
-    }
-  };
-
   // The daemon reads the accelerator live off gsettings; the keys the installer registers are the fallback for a daemon that reports none.
   const live = hotkeyKeys(daemon?.hotkey ?? "");
   const keys = live.length ? live : INSTALLED_HOTKEY;
@@ -573,15 +560,6 @@ export function SettingsScreen() {
                       <TabsTrigger value="light">Light</TabsTrigger>
                       <TabsTrigger value="dark">Dark</TabsTrigger>
                       <TabsTrigger value="system">System</TabsTrigger>
-                    </TabsList>
-                  </Tabs>
-                </Row>
-                <Row label="Position" hint="where the hover opens on screen">
-                  <Tabs value={hoverPosition} activationMode="manual" onValueChange={(v) => pickPosition(v as HoverPosition)}>
-                    <TabsList aria-label="Position">
-                      <TabsTrigger value="top">Top</TabsTrigger>
-                      <TabsTrigger value="center">Center</TabsTrigger>
-                      <TabsTrigger value="bottom">Bottom</TabsTrigger>
                     </TabsList>
                   </Tabs>
                 </Row>

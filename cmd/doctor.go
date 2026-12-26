@@ -136,7 +136,7 @@ func daemonCheck() (doctorCheck, bool) {
 		case known && isJune:
 			fix = stopDaemonHint + ", then run june"
 		case known:
-			fix = "close " + who + ", then run june; JUNE_PORT starts June on another port, but the desktop window only talks to 6942"
+			fix = "close " + who + ", then run june; JUNE_PORT starts June on another port"
 		}
 		if who == "" {
 			who = "a stuck June daemon or another program"

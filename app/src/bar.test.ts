@@ -40,7 +40,7 @@ describe("the bar", () => {
     expect(wave(3, 0, 17, 7, 1, 0)).toBeCloseTo(0.1);
   });
 
-  it("puts the notice before the work list, and counts only what it can show", () => {
+  it("puts the notice before the work list, and counts what the page has for now", () => {
     localStorage.clear();
     const rows = [
       { id: "session:b", state: "needs_you", source: "claude", title: "Parser", question: "Remove it?" },
@@ -48,7 +48,7 @@ describe("the bar", () => {
       { id: "job:c", state: "done", source: "job" },
     ];
     const offer = { label: "Draft it", goal: "draft", dir: "/x" };
-    const page = { lead: "Two things.", bar: "", parts: [{ text: "", item: "job:a", replies: ["Ship"], offer }, { text: "", item: "session:b", replies: null, offer: null }] };
+    const page = { lead: "Two things.", bar: "", parts: [{ text: "", tier: "now", item: "job:a", replies: ["Ship"], offer }, { text: "", tier: "next", item: "session:b", replies: null, offer: null }] };
     const notice = { title: "Brief", body: "", place: "", id: "", kind: "brief", actions: [{ key: "default", label: "Open" }] };
     const facts = { running: 0, page, needs: needs(rows) };
     expect(boxModel({ ...facts, notice }).question?.need).toBeUndefined();
@@ -56,10 +56,10 @@ describe("the bar", () => {
     expect([first.lead, first.question?.text, first.question?.replies.map((r) => r.label)]).toEqual(["Two things.", "Ship it?", ["Ship", "Not now"]]);
     close(needs(rows)[0]);
     const next = boxModel({ ...facts, needs: needs(rows) });
-    expect([next.lead, next.question?.text, next.question?.replies.map((r) => r.label)]).toEqual(["1 thing needs you.", "Remove it?", ["Open", "Not now"]]);
+    expect([next.lead, next.question?.text, next.question?.replies.map((r) => r.label)]).toEqual(["One needs you.", "Remove it?", ["Open", "Not now"]]);
     close(needs(rows)[0]);
     const none = boxModel({ ...facts, needs: needs(rows) });
-    expect([none.lead, none.question, none.offer]).toEqual(["Nothing needs you.", undefined, offer]);
+    expect([none.lead, none.question, none.offer]).toEqual(["One needs you.", undefined, offer]);
   });
 
   it("books no frame for a failed job alone", () => {

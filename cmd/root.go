@@ -369,7 +369,7 @@ func awaitDaemon() bool {
 				_, holder, holderIsJune, known = describePortHolder(DaemonPort)
 				// A program that is plainly not June will never answer as June, so there is nothing to wait ten seconds for.
 				if known && !holderIsJune {
-					reportFailure(fmt.Sprintf("June could not start its daemon: port %s is held by %s, which is not June. Close it and run june again; JUNE_PORT starts June on another port, but the desktop window only talks to 6942.", DaemonPort, holder))
+					reportFailure(fmt.Sprintf("June could not start its daemon: port %s is held by %s, which is not June. Close it and run june again; JUNE_PORT starts June on another port.", DaemonPort, holder))
 					return false
 				}
 			}
@@ -450,7 +450,7 @@ func otherAccountProblem(port string, answeredAsJune func() bool) (string, bool)
 }
 
 // otherAccountMessage says that June's port is held by another account signed in to this computer, and what to do about it. Input: the port; that account's name, "" when the system would not say; the program's file name, "" when it cannot be read; and whether that program is known to be June. Output: the sentences for the user.
-// Every June listens on the one port, which every account on the computer shares, so the first June to start has it and another account's June cannot; the window only talks to that port. The usual advice, to quit June from the tray or end it from a terminal, cannot reach a program running for someone else.
+// Every June listens on the one port, which every account on the computer shares, so the first June to start has it and another account's June cannot. The usual advice, to quit June from the tray or end it from a terminal, cannot reach a program running for someone else.
 func otherAccountMessage(port, account, program string, isJune bool) string {
 	who, where, them := "another account signed in to this computer", "that account", "that account"
 	if account != "" {
