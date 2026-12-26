@@ -140,6 +140,62 @@ func (s *Scheduler) SetRoutineAsk(fn func(ctx context.Context, question string) 
 	s.routineAsk = fn
 }
 
+// SetHabitAsk wires the ask a habit's routine is put to, which must change nothing: a model wrote the instruction from page titles other people wrote. Unset, habits are not run.
+func (s *Scheduler) SetHabitAsk(fn func(ctx context.Context, question string, links []string) (string, error)) {
+	s.habitAsk = fn
+}
+
+const (
+	habitKind = "habit"
+	actionYes = "yes"
+	actionNo  = "no"
+)
+
+// maybeOffer tells the owner once of a habit June found overnight, when they are at the computer and not in a call.
+func (s *Scheduler) maybeOffer(ctx context.Context) {
+	if s.inCall() {
+		return
+	}
+	last, err := s.store.MemoryAsOf(ctx, "episode:recent")
+	if err != nil || last.IsZero() || s.now().Sub(last) > activityWindow {
+		return
+	}
+	h, ok, err := s.store.TakeUntoldOffer(ctx, s.now())
+	if err != nil {
+		slog.Warn("habits: reading the offer failed", "error", err)
+	}
+	if !ok {
+		return
+	}
+	s.say(Notice{
+		Title:   "Shall I prepare this for you?",
+		Body:    fmt.Sprintf("%s\nYou often open %s. I would prepare it %s.", sentence(h.Says), h.Where(), h.Schedule),
+		ID:      strconv.FormatInt(h.ID, 10),
+		Kind:    habitKind,
+		Actions: []Action{{actionYes, "Yes"}, {actionNo, "No"}},
+	})
+}
+
+// pressHabit applies a button of the offer from the stored habit, so it works hours later and after a restart.
+func (s *Scheduler) pressHabit(ctx context.Context, id, action string) error {
+	switch action {
+	case actionYes, actionNo:
+		n, err := strconv.ParseInt(id, 10, 64)
+		if err != nil {
+			return ErrBadNoticeAction
+		}
+		return s.store.SetHabit(ctx, n, action == actionYes)
+	case actionOpen:
+		if s.openWindow != nil {
+			s.openWindow()
+		}
+		return nil
+	}
+	return ErrBadNoticeAction
+}
+
+func (s *Scheduler) inCall() bool { return s.InCall != nil && s.InCall() }
+
 // maybeRoutines checks every enabled routine and runs the ones whose schedule says they are due. A routine whose schedule fails to parse is skipped and logged, not treated as due.
 func (s *Scheduler) maybeRoutines(ctx context.Context) {
 	if s.routineAsk == nil {
@@ -152,7 +208,8 @@ func (s *Scheduler) maybeRoutines(ctx context.Context) {
 	}
 	now := s.now()
 	for _, r := range routines {
-		if !r.Enabled {
+		// A habit's routine that waits for a call to end stays due.
+		if !r.Enabled || r.Habit && (s.habitAsk == nil || s.inCall()) {
 			continue
 		}
 		sched, err := ParseSchedule(r.Schedule)
@@ -204,7 +261,14 @@ func (s *Scheduler) runRoutine(ctx context.Context, r db.Routine) error {
 		return nil
 	}
 	defer s.store.Finish(r.ID)
-	answer, err := s.routineAsk(ctx, r.Text+db.RoutineSuffix)
+	var answer string
+	var err error
+	if r.Habit {
+		question, links := r.HabitQuestion()
+		answer, err = s.habitAsk(ctx, question, links)
+	} else {
+		answer, err = s.routineAsk(ctx, r.Text+db.RoutineSuffix)
+	}
 	if err != nil {
 		return err
 	}

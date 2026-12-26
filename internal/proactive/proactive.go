@@ -75,6 +75,10 @@ type Store interface {
 	TryStart(id int64) bool
 	Finish(id int64)
 
+	// The offer to prepare for a place the owner often goes to, told once, and what the owner answers. See routine.go.
+	TakeUntoldOffer(ctx context.Context, now time.Time) (db.Habit, bool, error)
+	SetHabit(ctx context.Context, id int64, on bool) error
+
 	// The notices the user pushed to later from a notification's own buttons, and the per-minute check that brings the due ones back. See notify.go.
 	AddSnooze(ctx context.Context, kind, noticeID, title, body string, due time.Time) (int64, error)
 	DueSnoozes(ctx context.Context, now time.Time) ([]db.Snooze, error)
@@ -86,6 +90,8 @@ type Store interface {
 type Scheduler struct {
 	// Paused reports whether June may start nothing of her own. Reminders and task notices still come.
 	Paused func() bool
+	// InCall reports whether a call is on, when no habit is offered or run; nil means never.
+	InCall func() bool
 	// Press is told what the owner did with a notice, and Less reports whether June should show no more of its kind; nil records nothing and leaves nothing out.
 	Press  func(kind, key, press string)
 	Less   func(kind, key string) bool
@@ -101,6 +107,8 @@ type Scheduler struct {
 	weeklyStudy func(ctx context.Context, now time.Time) error
 	// routineAsk puts a due routine's instruction to the daemon's own ask path; unset disables the routine runner entirely. See SetRoutineAsk.
 	routineAsk func(ctx context.Context, question string) (string, error)
+	// habitAsk is routineAsk for a habit's routine: it can only read, and opens only the given links. See SetHabitAsk.
+	habitAsk func(ctx context.Context, question string, links []string) (string, error)
 	// notifier posts a notice as a desktop notification carrying the Open/Done/snooze buttons, and calls back with whichever the user pressed; unset falls back to notify, which has none. See SetNotifier and notify.go.
 	notifier Notifier
 	// openWindow is what "Open in June" and a click on the notification body do; unset, they do nothing. See SetOpenWindow.
@@ -176,6 +184,7 @@ func (s *Scheduler) tick(ctx context.Context) {
 	s.maybeClose(ctx)
 	s.duty(ctx, s.maybeBrief)
 	s.duty(ctx, s.maybeWeeklyStudy)
+	s.duty(ctx, s.maybeOffer)
 	// Not wrapped in duty: maybeRoutines runs each due routine on its own goroutine, which outlives this call and so must not be handed a context that is cancelled when it returns. It gives each run its own routineTimeout instead.
 	s.maybeRoutines(ctx)
 }

@@ -170,3 +170,64 @@ func TestSchedulerSkipsNothingAnswerAndDisabledRoutine(t *testing.T) {
 		t.Errorf("routine after a NOTHING answer = %+v, %v, want the run still recorded", r, err)
 	}
 }
+
+// TestAHabitIsToldOnceAndRunsReadOnlyAfterYes checks the offer's one notice, that nothing runs before Yes or during a call, and that the run goes to the ask that can only read.
+func TestAHabitIsToldOnceAndRunsReadOnlyAfterYes(t *testing.T) {
+	ctx, store := t.Context(), dbtest.Open(t)
+	now := time.Now()
+	if err := store.OfferHabit(ctx, db.Habit{Place: "orders.example/today", Says: "the new orders", Goal: "List the new orders", Schedule: "every day at 0:00"}, now); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := store.DB().Exec(`INSERT INTO episodes (created_at, app, title) VALUES (?, 'x', 'x')`, now.UTC().Format(time.DateTime)); err != nil {
+		t.Fatal(err)
+	}
+	var told []Notice
+	SetNoticeSender(func(n Notice) bool {
+		if n.Action == "" {
+			told = append(told, n)
+		}
+		return true
+	})
+	t.Cleanup(func() { SetNoticeSender(nil) })
+	inCall := true
+	var links []string
+	s := New(store, nil, func(string, string) {}, config.ProactiveConfig{})
+	s.now = func() time.Time { return now }
+	s.InCall = func() bool { return inCall }
+	s.SetRoutineAsk(func(context.Context, string) (string, error) {
+		t.Error("a habit was put to the ask that can act")
+		return "", nil
+	})
+	s.SetHabitAsk(func(_ context.Context, _ string, l []string) (string, error) {
+		links = l
+		return "Two new orders.", nil
+	})
+	check := func(want int) {
+		t.Helper()
+		s.maybeOffer(ctx)
+		s.maybeRoutines(ctx)
+		s.running.Wait()
+		if len(told) != want {
+			t.Fatalf("%d notices, want %d: %+v", len(told), want, told)
+		}
+	}
+	check(0)
+	inCall = false
+	check(1)
+	check(1)
+	if err := s.Act(ctx, told[0].Kind, told[0].ID, told[0].Title, told[0].Body, "yes"); err != nil {
+		t.Fatal(err)
+	}
+	inCall = true
+	check(1)
+	inCall = false
+	check(2)
+	if told[1].Body != "Two new orders." || len(links) != 1 || links[0] != "https://orders.example/today" {
+		t.Errorf("notice %+v, links %v", told[1], links)
+	}
+	now = now.AddDate(0, 0, 1)
+	if err := s.Act(ctx, told[0].Kind, told[0].ID, "", "", "no"); err != nil {
+		t.Fatal(err)
+	}
+	check(2)
+}

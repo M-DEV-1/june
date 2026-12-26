@@ -10,6 +10,7 @@ import (
 	"strings"
 	"time"
 
+	"june/internal/agent"
 	"june/internal/db"
 	"june/internal/proactive"
 	"june/internal/util"
@@ -148,16 +149,22 @@ func (s *Server) RoutineRun(w http.ResponseWriter, r *http.Request) {
 	w.WriteHeader(http.StatusAccepted)
 	json.NewEncoder(w).Encode(map[string]string{"id": strconv.FormatInt(id, 10)})
 
-	go s.runRoutine(id, routine.Text)
+	go s.runRoutine(routine)
 }
 
-// runRoutine asks one routine's instruction and files what it said, on its own goroutine and its own askTimeout-bounded context. Input: the routine's row id and its instruction. Output: none — the answer is recorded as the routine's last run and, unless it was exactly "NOTHING", delivered as a notice. A failure is logged rather than returned: the caller has already been answered, and the in-flight claim is released either way.
-func (s *Server) runRoutine(id int64, text string) {
+// runRoutine asks one routine's instruction and files what it said, on its own goroutine and its own askTimeout-bounded context. Input: the routine. Output: none — the answer is recorded as the routine's last run and, unless it was exactly "NOTHING", delivered as a notice. A failure is logged rather than returned: the caller has already been answered, and the in-flight claim is released either way.
+func (s *Server) runRoutine(r db.Routine) {
+	id := r.ID
 	defer s.store.Finish(id)
 
 	ctx, cancel := context.WithTimeout(context.Background(), askTimeout)
 	defer cancel()
-	trace, err := s.asker.AskText(ctx, text+db.RoutineSuffix)
+	ask := func() (agent.TurnTrace, error) { return s.asker.AskText(ctx, r.Text+db.RoutineSuffix) }
+	if r.Habit {
+		question, links := r.HabitQuestion()
+		ask = func() (agent.TurnTrace, error) { return s.Prepare(ctx, question, links) }
+	}
+	trace, err := ask()
 	s.RecordTokenUse(trace, "", "routine")
 	if err != nil {
 		slog.Error("routine: the run-now ask failed", "id", id, "error", err)

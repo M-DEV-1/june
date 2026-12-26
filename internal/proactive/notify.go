@@ -307,11 +307,11 @@ func (s *Scheduler) record(kind, press string) {
 // chose applies the button the user pressed on a notice. Input: the notice it was posted for, and the pressed button's key — "" for a notification dismissed without pressing anything, which deliberately leaves nothing behind and lets the moment come round again on its own. Output: nothing; a failure is logged, since the notification it would be reported on is already gone.
 // Done and the three snooze buttons go through Act — the exact path POST /notices/{kind}/{id}/action answers through — so a task closed or snoozed from the banner takes the same code, with the same banner-closing side effect, as one closed or snoozed from the window's own rail line. Open has no equivalent on the window's rail line (the window is already open) and a dismissal changes nothing, since clearing the desktop's whole list dismisses every banner, so both stay here.
 func (s *Scheduler) chose(ctx context.Context, n Notice, key string) {
-	if n.Kind == cardKind && key != "" || strings.HasPrefix(key, actionStep) {
+	if (n.Kind == cardKind || n.Kind == habitKind) && key != "" || strings.HasPrefix(key, actionStep) {
 		if err := s.Act(ctx, n.Kind, n.ID, n.Title, n.Body, key); err != nil {
 			slog.Warn("could not apply a notice's own button", "kind", n.Kind, "id", n.ID, "error", err)
 			// The banner is gone by now, so a step refused there is said in a new notice.
-			if n.Kind != cardKind {
+			if strings.HasPrefix(key, actionStep) {
 				s.say(Notice{Title: "That suggestion was taken or has changed", Body: n.Body, Place: "work", ID: taskItem(n.ID), Kind: "note", Actions: OpenOnly})
 			}
 		}
@@ -440,6 +440,9 @@ func (s *Scheduler) apply(ctx context.Context, n *Notice, action string) error {
 	n.Action = action
 	if n.Kind == cardKind {
 		return s.pressCard(ctx, n.ID, action)
+	}
+	if n.Kind == habitKind {
+		return s.pressHabit(ctx, n.ID, action)
 	}
 	if label, ok := strings.CutPrefix(action, actionStep); ok {
 		return s.takeStep(*n, label)

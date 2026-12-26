@@ -259,7 +259,9 @@ type Server struct {
 	Waiting func(ctx context.Context) string
 	// CodeJobs is handed to each voice session's agent; the daemon sets it before serving.
 	CodeJobs *codejob.Runner
-	asker    Asker
+	// Prepare asks a habit's question with nothing but reading allowed; the daemon sets it before serving.
+	Prepare func(ctx context.Context, question string, links []string) (agent.TurnTrace, error)
+	asker   Asker
 	// brains are the askers a POST /ask can name in its "brain" field (codex, for one); a name not here is refused, and an empty name uses asker.
 	brains  map[string]Asker
 	store   *db.Store

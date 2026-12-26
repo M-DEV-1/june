@@ -594,7 +594,7 @@ func startDaemonServices(ctx context.Context, listener net.Listener) (stop func(
 		}
 		return nil
 	})
-	scheduler.Paused = daemon.IsPaused
+	scheduler.Paused, scheduler.InCall = daemon.IsPaused, meetingRecorder.Active
 	learned := rules.New(store, func(says string) {
 		scheduler.Say(proactive.Notice{Title: "June learned something (see Settings)", Body: says, Place: "settings", Kind: "note", Actions: proactive.OpenOnly})
 	})
@@ -612,6 +612,7 @@ func startDaemonServices(ctx context.Context, listener net.Listener) (stop func(
 	}, appConfig.Dream.DreamHour(), dreamBriefHour)
 	// Touching this file makes the next tick dream immediately, gates bypassed — the way to watch a run without leaving the machine.
 	dreamer.ForceMarker = filepath.Join(config.DataDir(), "dream-now")
+	dreamer.Blocked = tracker.Blocklisted
 	// Night traces: every dream brain call's raw reply lands in <data>/dreams/<night>.jsonl as raw material for a later distillation pass.
 	dreamer.DataDir = config.DataDir()
 	// A dream brain of its own (grok, agy) frees the night from the Claude window curfew, since it spends none of the user's Claude usage.
@@ -948,6 +949,12 @@ func startDaemonServices(ctx context.Context, listener net.Listener) (stop func(
 	// A routine asks through the same tool-calling path the window's /ask uses, so "when Vexil replies about the venue" can look at the screen and the store rather than answer from a bare prompt.
 	scheduler.SetRoutineAsk(func(ctx context.Context, q string) (string, error) {
 		tr, err := askAgent.AskUnattended(ctx, q)
+		ipcServer.RecordTokenUse(tr, "", "routine")
+		return tr.Answer, err
+	})
+	ipcServer.Prepare = askAgent.AskToPrepare
+	scheduler.SetHabitAsk(func(ctx context.Context, q string, links []string) (string, error) {
+		tr, err := askAgent.AskToPrepare(ctx, q, links)
 		ipcServer.RecordTokenUse(tr, "", "routine")
 		return tr.Answer, err
 	})

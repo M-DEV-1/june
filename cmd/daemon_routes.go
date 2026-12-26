@@ -231,6 +231,7 @@ func registerDaemonRoutes(mux *http.ServeMux, d routeDependencies) {
 	mux.HandleFunc("GET /reviews/{id}", reviews)
 	mux.HandleFunc("POST /reviews/{id}/{action}", reviews)
 	registerRoutes(mux, auth, ipc.Rules(d.rules))
+	registerRoutes(mux, auth, ipc.Habits(d.store))
 	mux.HandleFunc("/tasks", auth(ipcServer.Tasks))
 	mux.HandleFunc("/tasks/{id}/done", auth(ipcServer.TaskDone))
 	mux.HandleFunc("/tasks/{id}", auth(ipcServer.TaskOwner)) // PATCH corrects whose task it is, by hand
