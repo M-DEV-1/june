@@ -165,6 +165,13 @@ export function boxModel({ notice, pressed, needs, page, running, jobs = [], rec
     // A review shows its verdict and what must be fixed where another item shows what it is about and its question.
     const verdict = need.review ? verdictOf(need.review) : undefined;
     box.question = { need, text: need.line, about: verdict?.says ?? need.about, points: verdict?.points, asked: verdict ? "" : asked, rest: verdict ? verdict.rest : rest, where: [whereOf(need.dir, need.pr), need.review?.author].filter(Boolean).join(" · "), replies: actions, draft: need.draft || note || undefined };
+    // A failed job has no answer to press, so the step on it is what can be done, with its own way to put it off.
+    const stage = need.source === "job" && !need.asks && about ? stepStage(about) : undefined;
+    if (stage) {
+      box.question.replies = [];
+      // What it will do is said once, by the head when that says it already.
+      box.step = { item: need.id, stage: stage.at === "offer" ? { ...stage, goal: askedParts(stage.goal, need.line)[0] && stage.goal } : stage };
+    }
   } else {
     for (const p of page?.parts ?? []) {
       const stage = stepStage(p);

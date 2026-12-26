@@ -147,3 +147,23 @@ describe("what the pill's lit dot is for, in the box", () => {
     expect(boxShowsToRead(boxModel({ needs: [], running: 0 }))).toBe(false);
   });
 });
+
+describe("a job of June's that ended", () => {
+  const failed = { ...need, question: "This job stopped before it was finished.", about: "", asks: false, source: "job" };
+  const part = { item: "job:k4", tier: "now", text: need.line, offer: { kind: "job", label: "Try again", goal: need.line, dir: "/w/ledger" } };
+
+  it("shows why it failed with one way to try again and one to put it off, and never says that nothing needs the owner", () => {
+    const html = boxHtml(boxModel({ needs: [failed], page: { lead: "", parts: [part] }, running: 0 }));
+    expect([...html.matchAll(/<button type="button" [^>]*>([^<]+)<\/button>/g)].map((m) => m[1])).toEqual(["Try again", "Not now", "→"]);
+    expect(html).toContain(`<h1 dir="auto">${esc(need.line)}</h1>`);
+    expect(html).toContain(failed.question);
+    expect(html).not.toContain("Nothing needs you");
+    expect(html.split(esc(need.line))).toHaveLength(2);
+  });
+
+  it("shows what a finished one did under its own name", () => {
+    const ready = { label: "Finished", text: "Dropped the column. All tests pass.", note: "It left its work on the branch june/code-4.", at: "2026-01-01T10:00:00Z" };
+    const html = boxHtml(boxModel({ needs: [], page: { lead: "", parts: [{ ...part, tier: "later", offer: null, ready }] }, running: 0 }));
+    for (const words of [`<h1 dir="auto">${esc(need.line)}</h1>`, ready.text, ready.note]) expect(html).toContain(words);
+  });
+});
