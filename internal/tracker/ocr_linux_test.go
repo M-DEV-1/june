@@ -33,14 +33,14 @@ func fakeTesseract(t *testing.T, body string) {
 	t.Setenv("PATH", dir+":/usr/bin:/bin")
 }
 
-// The OCR function pipes the picture to tesseract's stdin, reads the answer from its stdout, and leaves no process behind: here the fake program echoes how many bytes it was sent and the thread limit it was started with.
+// The OCR function pipes the picture to tesseract's stdin, reads the answer from its stdout, and leaves no process behind: here the fake program echoes how many bytes it was sent, the thread limit it was started with, and its CPU priority once that was lowered.
 func TestNewOCR_RunsTesseractOnStdin(t *testing.T) {
-	fakeTesseract(t, `echo "read $(wc -c) bytes with $OMP_THREAD_LIMIT thread"`)
+	fakeTesseract(t, `sleep 0.2; echo "read $(wc -c) bytes with $OMP_THREAD_LIMIT thread at $(nice)"`)
 	ocr := NewOCR()
 	if ocr == nil {
 		t.Fatal("NewOCR() = nil with tesseract on PATH")
 	}
-	if got, want := ocr(context.Background(), []byte("12345")), "read 5 bytes with 1 thread"; got != want {
+	if got, want := ocr(context.Background(), []byte("12345")), "read 5 bytes with 1 thread at 19"; got != want {
 		t.Fatalf("ocr = %q, want %q", got, want)
 	}
 }

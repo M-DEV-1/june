@@ -88,7 +88,9 @@ func TestPictures_OneRule(t *testing.T) {
 					t.Fatalf("%s: got %v, %v; want the front window's own size", user, img, err)
 				}
 				for _, at := range []image.Point{img.Bounds().Min, img.Bounds().Max.Sub(image.Pt(1, 1))} {
-					if r, _, b, _ := img.At(at.X, at.Y).RGBA(); r > 0x4000 || b < 0xc000 {
+					// OCR gets shades of grey with light and dark swapped, in which the blue window is lighter than the red around it.
+					r, _, b, _ := img.At(at.X, at.Y).RGBA()
+					if user == "look" && (r > 0x4000 || b < 0xc000) || user == "OCR" && b < 0xd000 {
 						t.Errorf("%s shows something besides the front window at %v", user, at)
 					}
 				}
@@ -146,6 +148,19 @@ func TestTieredCapture_OCRReadsOnlyAChangedWindow(t *testing.T) {
 		}
 		if again := first(); again != changes {
 			t.Errorf("OCR ran again = %v on a window whose pixels changed = %v", again, changes)
+		}
+	}
+}
+
+// TestForOCR checks that OCR gets dark text on a light ground whichever way round the window has it.
+func TestForOCR(t *testing.T) {
+	for name, colours := range map[string][2]color.Color{"dark window": {color.Black, color.White}, "light window": {color.White, color.Black}} {
+		img := image.NewRGBA(image.Rect(0, 0, 40, 40))
+		draw.Draw(img, img.Bounds(), image.NewUniform(colours[0]), image.Point{}, draw.Src)
+		img.Set(12, 13, colours[1])
+		got := forOCR(img, image.Rect(10, 10, 30, 30))
+		if got.Bounds().Size() != image.Pt(20, 20) || got.GrayAt(2, 3).Y != 0 || got.GrayAt(5, 5).Y != 255 {
+			t.Errorf("%s: %v, text %d, ground %d; want 20x20 with black on white", name, got.Bounds(), got.GrayAt(2, 3).Y, got.GrayAt(5, 5).Y)
 		}
 	}
 }
