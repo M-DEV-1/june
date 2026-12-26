@@ -144,7 +144,7 @@ function showBar(): void {
   // An answer that came while the box was closed waits on the pill, under its question, until it is read.
   const answer = talking && !seen && !boxed && !thinking && !!turn?.a;
   // A live voice session's own words stay on the pill, ahead of a notice.
-  const words = (voice ? said : (!sending && sent) || view.notice?.title) ?? (sending ? sending.need.line : thinking || voice === "thinking" ? turn?.q : ask ? needsNow()[0]?.line : answer || acting ? turn?.q : jobs.find((j) => j.state === "running")?.title);
+  const words = (voice ? said : (!sending && sent) || view.notice?.title) ?? (sending ? sending.need.line : thinking || voice === "thinking" ? turn?.q : ask ? needsNow()[0]?.line : answer || acting ? turn?.q : (jobs.find((j) => j.state === "running") ?? jobs.find((j) => j.state === "failed") ?? jobs.find((j) => j.state === "done"))?.title);
   const size = bar.show({ notice: view.notice !== undefined, voice, call, done, failed, words, jobs, ask, thinking, acting, answer, sending: sending !== undefined, told: sent !== "" && !voice, back: backTimer !== undefined, ready: barwork.toRead(items, page, pageSeen()) })
   // The open box showing what the lit dot is for means it has been seen. Words or a box that appear while June takes her picture leave at once.
   if (boxed && boxShowsToRead(boxNow())) markPageSeen();
