@@ -21,25 +21,6 @@ import (
 	"june/internal/window"
 )
 
-// codexFallbackBrain holds the hand-over brain the unattended jobs use when Gemini answers 429 or 503. It is published once the daemon has built the ask agent, which happens after those jobs are wired, so it is read through an atomic rather than captured directly.
-var codexFallbackBrain atomic.Pointer[brain.Brain]
-
-// publishCodexFallback makes b the brain every unattended job hands over to on a quota or overload failure. Input: the Codex-backed brain; called once during startup.
-func publishCodexFallback(b brain.Brain) {
-	codexFallbackBrain.Store(&b)
-}
-
-// backgroundFallbackBrain returns the hand-over brain the unattended jobs should use, resolved at call time. Output: a Brain that answers through Codex once one has been published, and fails with a clear message before that.
-func backgroundFallbackBrain() brain.Brain {
-	return func(ctx context.Context, prompt string) (string, error) {
-		b := codexFallbackBrain.Load()
-		if b == nil {
-			return "", fmt.Errorf("codex fallback is not wired yet")
-		}
-		return (*b)(ctx, prompt)
-	}
-}
-
 // geminiRequestGate adapts brain.WithDailyQuota's Brain-shaped daily quota check into the Allow(model string) error shape memory.GeminiSummarizer's request gate expects, so its direct genai calls are metered against the same shared daily count as every Brain-wrapped call site above. The wrapped primary is a no-op: WithDailyQuota calls it only once its own quota check has already passed, so by the time it runs the count has already advanced and there is nothing left to do.
 type geminiRequestGate struct {
 	state *brain.QuotaState
@@ -80,14 +61,12 @@ func (e *embedderAdapter) Embed(ctx context.Context, task string, text string) (
 	return e.inner.Embed(ctx, embed.TaskType(task), text)
 }
 
-// brainProviderName names a configured brain for the tally counters (see internal/tally.Wrap): the config's own provider constant when it's one of the recognised providers, "gemini" for the default/empty/explicit-Gemini-API case. Codex and Ollama belong here as much as the CLIs do — left out, a machine configured for either filed every counter it kept under gemini.
+// brainProviderName names a configured brain for the tally counters (see internal/tally.Wrap): "gemini" for the Gemini API, and otherwise the provider as the config spells it.
 func brainProviderName(cfg config.BrainConfig) string {
-	switch cfg.Provider {
-	case config.BrainClaudeCLI, config.BrainAgyCLI, config.BrainGrokCLI, config.BrainCodex, config.BrainOllama:
-		return cfg.Provider
-	default:
+	if cfg.Provider == "" || cfg.Provider == config.BrainGeminiAPI {
 		return "gemini"
 	}
+	return cfg.Provider
 }
 
 // drainEpisodes writes every activity the tracker publishes to the store and hands the same activity to the compiler, until events is closed. Input: the daemon's root context (its cancellation is dropped here), the tracker's channel, the store's episode writer, and the compiler's Ingest or nil when no compiler was built. Output: none — a failed write is logged and the next activity is still read.
@@ -362,16 +341,6 @@ func halfOfBudget(ctx context.Context) (context.Context, context.CancelFunc) {
 		return ctx, func() {}
 	}
 	return context.WithTimeout(ctx, time.Until(deadline)/2)
-}
-
-// whenUsable asks b only while the router would offer provider id at all, so a fallback asked directly rather than through the router does not spend a run on a login the router already knows is dead or an allowance it knows is spent. Input: the router id and the brain. Output: the brain, failing at once with a sentence saying why when the provider is not usable.
-func whenUsable(id string, b brain.Brain) brain.Brain {
-	return func(ctx context.Context, prompt string) (string, error) {
-		if !agent.ProviderUsable(id) {
-			return "", fmt.Errorf("%s is signed out, out of allowance or not installed on this machine, so it was not asked", id)
-		}
-		return b(ctx, prompt)
-	}
 }
 
 // answererKey carries, on one job round's context, the record of which provider answered it.

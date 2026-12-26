@@ -366,6 +366,9 @@ export type SetupView = {
   window_frames?: boolean;
   /** The daemon's rule for what a Gemini key looks like, as a regular expression; absent from a daemon that predates it. */
   key_pattern?: string;
+  /** The owner's own model server, "" for none, and whether a key is kept for it. */
+  model_server?: string;
+  model_server_key?: boolean;
 };
 
 /** What POST and DELETE /setup/gemini-key answer once the key is written: the daemon restarts itself straight after, because the key is read once at start and threaded into everything built then. Both refuse 409 with "recording", "processing" or "downloading" as the error word while that restart would cut a meeting or a download short, with nothing changed. */
@@ -755,6 +758,11 @@ export const juneApi = createApi({
     saveGeminiKey: build.mutation<KeySaved, { key: string; force?: boolean }>({
       query: (body) => ({ url: "/setup/gemini-key", method: "POST", body, responseHandler: "content-type" }),
     }),
+    /** Tries a model server, or with save keeps it. An empty key means the one already kept for that address. */
+    modelServer: build.mutation<{ models?: string[] }, { address: string; model: string; key: string; save: boolean }>({
+      query: (body) => ({ url: "/setup/model-server", method: "POST", body, responseHandler: "content-type" }),
+      invalidatesTags: (_r, _e, { save }) => (save ? ["Setup", "Brain", "Settings"] : []),
+    }),
     /** Takes the Gemini key back out of June's env file, which restarts the daemon the same way saving one does. */
     removeGeminiKey: build.mutation<KeySaved, void>({
       query: () => ({ url: "/setup/gemini-key", method: "DELETE", responseHandler: "content-type" }),
@@ -890,6 +898,7 @@ export const {
   useFreshBrainsQuery,
   useSaveGeminiKeyMutation,
   useRemoveGeminiKeyMutation,
+  useModelServerMutation,
   useMicTestMutation,
   useOpenMicSettingsMutation,
   useComponentsQuery,

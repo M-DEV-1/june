@@ -48,7 +48,7 @@ func TestWithDailyQuota_BackgroundReservesShareForAsks(t *testing.T) {
 	}
 }
 
-// TestGeminiModelFor checks that every provider FromConfig does not send to the Gemini API is reported as not-Gemini, and that an explicit or empty Gemini provider resolves to its own model or config.TextModel. Codex and Ollama are in the first group now that FromConfig fails them with ErrNoBackend rather than answering on Gemini, so a refused call must not spend a slot in a Gemini model's daily count.
+// TestGeminiModelFor checks that every provider FromConfig does not send to the Gemini API is reported as not-Gemini, and that an explicit or empty Gemini provider resolves to its own model or config.TextModel. Codex is in the first group, as FromConfig without an asker fails it with ErrNoBackend, so a refused call must not spend a slot in a Gemini model's daily count.
 func TestGeminiModelFor(t *testing.T) {
 	cases := []struct {
 		name      string
@@ -59,8 +59,7 @@ func TestGeminiModelFor(t *testing.T) {
 		{"codex is not metered as gemini", config.BrainConfig{Provider: config.BrainCodex, Model: "gpt-5.5"}, "", false},
 		{"empty provider defaults to TextModel", config.BrainConfig{}, config.TextModel, true},
 		{"explicit gemini model", config.BrainConfig{Provider: config.BrainGeminiAPI, Model: "gemini-3.5-flash-lite"}, "gemini-3.5-flash-lite", true},
-		// The 2026-09-05 config named a non-Gemini model; the fallback passed that model name to the Gemini SDK and every retry came back "models/gpt-5.5 is not found for API version v1beta".
-		{"an unknown provider's model name never becomes a gemini model name", config.BrainConfig{Provider: "made-up", Model: "gpt-5.5"}, config.TextModel, true},
+		{"an unknown provider is not Gemini", config.BrainConfig{Provider: "made-up", Model: "gpt-5.5"}, "", false},
 	}
 	for _, c := range cases {
 		t.Run(c.name, func(t *testing.T) {

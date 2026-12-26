@@ -5,7 +5,7 @@
 // The order is settled by three filters, in this order:
 //  1. Capability. A question that needs the web is offered only to providers that have a web search. Everything else is offered to all of them.
 //  2. Health. A provider this machine cannot run at all is dropped, and so is one that failed recently in a way that will repeat — a spent daily allowance, a rate limit — until its breaker closes.
-//  3. Rank. What is left is ordered by the user's own preference: Gemini first because it is cheapest, Claude last because it is also their daily coding workhorse.
+//  3. Rank. The brain the user picked comes first, then their own model server when one is set, then the rest by rank. Nothing is asked after the user's own server.
 package agent
 
 import (
@@ -46,6 +46,7 @@ type card struct {
 
 // cards is every provider an ask can be routed to, in rank order.
 var cards = []card{
+	{id: ProviderServer, web: false, rank: -1, asks: true, ready: func() bool { return routerState.server.Address != "" }},
 	{id: ProviderGemini, web: false, rank: 0, asks: true, ready: geminiKeySet},
 	{id: ProviderCodex, web: false, rank: 1, asks: true, ready: codexLoggedIn},
 	{id: ProviderAgy, web: false, rank: 2, asks: true, ready: agyReady},
@@ -80,15 +81,46 @@ var routerState struct {
 	openUntil map[string]time.Time
 	// readyOverride pins a provider's readiness, set by the tests so they do not depend on which CLIs this machine happens to have.
 	readyOverride map[string]bool
-	// preferred is the provider the user picked as their brain, which goes first whatever its rank; "" when none is picked or the pick names no card.
-	preferred string
+	// picked is the brain the user picked as the config spells it, and preferred its card's id, which goes first whatever its rank; both are "" when none is picked.
+	picked, preferred string
+	// server is the owner's own model server.
+	server ModelServer
 }
 
-// SetPreferredProvider records the brain the user picked, by its config provider name (config.BrainClaudeCLI and the rest), so Route offers it first. Input: the provider as the config spells it. Output: none; a name no card answers to clears the preference rather than setting one nothing can honour.
+// UseConfig takes the picked brain and the owner's model server from the config. The daemon calls it as it starts and after every saved change, so each call from then on follows the new choice.
+func UseConfig(cfg config.JuneConfig) {
+	server := ModelServer{Model: cfg.BrainModels[ProviderServer], Key: os.Getenv(config.ModelServerKeyVar)}
+	if server.Model == "" && cfg.Brain.Provider == config.BrainServer {
+		server.Model = cfg.Brain.Model
+	}
+	address, err := ServerAddress(cfg.ModelServer, server.Key)
+	if err != nil {
+		slog.Error("the model server in june-config.json cannot be used", "error", err)
+	}
+	server.Address = address
+	SetPreferredProvider(cfg.Brain.Provider)
+	routerState.mu.Lock()
+	defer routerState.mu.Unlock()
+	routerState.server = server
+}
+
+// ConfiguredServer is the owner's model server. Address is "" when none is set.
+func ConfiguredServer() ModelServer {
+	routerState.mu.Lock()
+	defer routerState.mu.Unlock()
+	return routerState.server
+}
+
+// ServerChosen reports whether June answers on the owner's own server: it is picked, or it is set and nothing is picked. Then asks and background work go to it alone.
+func ServerChosen() bool {
+	return slices.Equal(route(Need{}, false, false), []string{ProviderServer})
+}
+
+// SetPreferredProvider records the brain the user picked, by its config provider name (config.BrainClaudeCLI and the rest), so Route offers it first. Input: the provider as the config spells it. Output: none; with a name no card answers to nothing is asked at all, so a misspelt brain is never answered by another.
 func SetPreferredProvider(provider string) {
 	routerState.mu.Lock()
 	defer routerState.mu.Unlock()
-	routerState.preferred = providerCard(provider)
+	routerState.picked, routerState.preferred = provider, providerCard(provider)
 }
 
 // RouterID is providerCard for callers outside this package: internal/brain needs it to put a duty's own configured provider at the front of the order.
@@ -104,6 +136,8 @@ func PreferredProvider() string {
 // providerCard maps a config provider name to the router's own id for it. Input: the config spelling. Output: the card id, or "" when the router has no card for that provider.
 func providerCard(provider string) string {
 	switch provider {
+	case config.BrainServer:
+		return ProviderServer
 	case config.BrainGeminiAPI:
 		return ProviderGemini
 	case config.BrainCodex:
@@ -121,6 +155,8 @@ func providerCard(provider string) string {
 // ConfigProvider is providerCard's inverse: the config spelling of a router provider id, which is what internal/brain builds a backend from. Input: a router id. Output: the config.Brain* name, or "" when the router has no such id.
 func ConfigProvider(id string) string {
 	switch id {
+	case ProviderServer:
+		return config.BrainServer
 	case ProviderGemini:
 		return config.BrainGeminiAPI
 	case ProviderCodex:
@@ -146,7 +182,11 @@ func SetProviderReady(id string, ready bool) {
 }
 
 // ProviderFailed records that a provider failed in a way that will repeat, so the router skips it until the window passes. Input: the provider id and how long to skip it — BreakerWindow for a spent allowance or a rate limit. Output: none.
+// The owner's server is never skipped: nothing is asked after it, so skipping it would leave nobody.
 func ProviderFailed(id string, window time.Duration) {
+	if id == ProviderServer {
+		return
+	}
 	routerState.mu.Lock()
 	defer routerState.mu.Unlock()
 	if routerState.openUntil == nil {
@@ -175,7 +215,7 @@ func ResetRouter() {
 	defer routerState.mu.Unlock()
 	routerState.openUntil = nil
 	routerState.readyOverride = nil
-	routerState.preferred = ""
+	routerState.picked, routerState.preferred, routerState.server = "", "", ModelServer{}
 }
 
 // Route returns the providers that can answer a question needing need, best first. Input: what the question requires. Output: the provider ids to try in order, empty when none of them can serve it — which is a real answer, not an error: it means every provider is either unusable on this machine or known to be refusing.
@@ -187,6 +227,22 @@ func RouteDuty(need Need) []string { return route(need, false, true) }
 // RouteDutyIgnoringBreakers is RouteDuty as it would be with no breaker open. internal/brain reads its first entry as background work's own brain when the user has picked none and turned fallback off: RouteDuty's first moves to the next plan down for an hour after one 429, and that plan is one the user never chose (see brain.dutyOrder). Input: what the duty requires. Output: the provider ids this machine can run, in the router's order.
 func RouteDutyIgnoringBreakers(need Need) []string { return route(need, false, false) }
 
+// usable reports whether this machine can run the provider. The caller holds the lock.
+func (c card) usable() bool {
+	if ready, pinned := routerState.readyOverride[c.id]; pinned {
+		return ready
+	}
+	return c.ready()
+}
+
+// UpToServer cuts a provider order after the owner's own server, so what was meant for it is never handed on to a hosted service.
+func UpToServer(order []string) []string {
+	if i := slices.Index(order, ProviderServer); i >= 0 {
+		return order[:i+1]
+	}
+	return order
+}
+
 // route is the body of all three. onlyAsks drops the providers no ask can be routed to, and skipOpen drops the ones whose breaker is open.
 func route(need Need, onlyAsks, skipOpen bool) []string {
 	reviveRenewedLogins()
@@ -195,6 +251,16 @@ func route(need Need, onlyAsks, skipOpen bool) []string {
 
 	now := time.Now()
 	out := make([]string, 0, len(cards))
+	if routerState.picked != "" && routerState.preferred == "" {
+		return nil
+	}
+	// Once the owner has chosen their own server, by picking it or by setting it and picking nothing, it is the only one offered.
+	if routerState.preferred == ProviderServer || routerState.preferred == "" && cards[0].usable() {
+		if need.Web {
+			return nil
+		}
+		return []string{ProviderServer}
+	}
 	// The picked provider is offered first and the rest keep their rank behind it.
 	ordered := slices.Clone(cards)
 	slices.SortStableFunc(ordered, func(a, b card) int {
@@ -210,20 +276,19 @@ func route(need Need, onlyAsks, skipOpen bool) []string {
 		if onlyAsks && !c.asks {
 			continue
 		}
-		if need.Web && !c.web {
-			continue
-		}
-		if ready, pinned := routerState.readyOverride[c.id]; pinned {
-			if !ready {
-				continue
-			}
-		} else if c.ready != nil && !c.ready() {
+		if !c.usable() {
 			continue
 		}
 		if until, open := routerState.openUntil[c.id]; skipOpen && open && now.Before(until) {
 			continue
 		}
-		out = append(out, c.id)
+		if !need.Web || c.web {
+			out = append(out, c.id)
+		}
+		// An ask stops at the owner's own server (see UpToServer), a web lookup it cannot do included.
+		if onlyAsks && c.id == ProviderServer {
+			break
+		}
 	}
 	return out
 }
@@ -259,25 +324,6 @@ func ProviderSpent(err error) bool {
 
 // ErrNoAnswer is what a command-line asker returns when its run ended cleanly with nothing said: agy does this when the model reached for one of its own tools June does not grant, and asking it once more in the same session had not helped either. It is a third kind of failure another provider can fix, but unlike the other two it says nothing about the provider's next question, so it hands this one on without opening the provider's breaker.
 var ErrNoAnswer = errors.New("no answer")
-
-// ProviderUsable reports whether a provider is worth asking right now: this machine can run it and no breaker is open on it. Input: the provider id. Output: true when the router would offer it. For a caller that asks one provider directly rather than through Route, such as the job's Claude fallback, so it does not spend a call on a login the router already knows is dead.
-func ProviderUsable(id string) bool {
-	reviveRenewedLogins()
-	routerState.mu.Lock()
-	defer routerState.mu.Unlock()
-	if until, open := routerState.openUntil[id]; open && time.Now().Before(until) {
-		return false
-	}
-	if ready, pinned := routerState.readyOverride[id]; pinned {
-		return ready
-	}
-	for _, c := range cards {
-		if c.id == id {
-			return c.ready == nil || c.ready()
-		}
-	}
-	return false
-}
 
 // ErrNoProvider is what askInOrder returns when the router offered nobody to ask. It is its own error because it means something different from a failure: every provider is either unusable on this machine or known to be refusing, and the caller should say so rather than report the last provider's error. Exported so the window can say that in its own sentence: a machine with no Gemini key and no CLI signed in now gets this, where it used to get Gemini's missing-key error.
 var ErrNoProvider = errors.New("no provider can answer this right now: every one is either unavailable on this machine or out of allowance")

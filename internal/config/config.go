@@ -2,6 +2,7 @@ package config
 
 import (
 	"bytes"
+	"cmp"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -52,8 +53,10 @@ type JuneConfig struct {
 	Dream DreamConfig `json:"dream"`
 	// Meetings sets what June does when it notices a call. Zero value means it offers to record and never records on its own.
 	Meetings MeetingsConfig `json:"meetings"`
-	// BrainModels remembers the model last picked for each brain from POST /brains (see internal/ipc/brains.go), keyed by brain id ("claude", "codex", "gemini", "grok", "ollama"). It lives here rather than inside BrainConfig because BrainConfig is compared with == in tests, which a map field would break.
+	// BrainModels remembers the model last picked for each brain from POST /brains (see internal/ipc/brains.go), keyed by brain id ("claude", "codex", "gemini", "grok", "server"). It lives here rather than inside BrainConfig because BrainConfig is compared with == in tests, which a map field would break.
 	BrainModels map[string]string `json:"brain_models,omitempty"`
+	// ModelServer is the address of the owner's own chat-completions server, such as "http://127.0.0.1:11434/v1" for Ollama, "" for none. Its model is BrainModels["server"] and its key is ModelServerKeyVar in <data>/env.
+	ModelServer string `json:"model_server,omitempty"`
 	// BackgroundModels pins a Gemini model per unattended job, keyed by the Job* names in gemini.go ("working_state", "meeting_minutes", ...). A job with no entry runs on DefaultBackgroundModel. It exists so the model each background duty spends the free tier's per-day request allowance on is named in the config rather than buried in code; the daemon installs it with SetBackgroundModels at startup.
 	BackgroundModels map[string]string `json:"background_models,omitempty"`
 	// BackgroundBrains names which provider answers each unattended job, keyed by the same Job* names as BackgroundModels. A job with no entry stays on the Gemini API, which is what every job did before this existed, so a config file written without this block behaves exactly as it did. It is what lets the memory duties run on a CLI login — the user's own Antigravity or Claude plan — and spend no metered request at all.
@@ -196,7 +199,7 @@ type TranscribeConfig struct {
 type BrainConfig struct {
 	// AllowFallback lets a background duty (minutes, briefs, summaries) go to another signed-in brain when the one it was meant for fails. nil means allowed, which is how June always behaved; the window and the privacy notice let the user turn it off so nothing goes to a service they did not pick.
 	AllowFallback *bool `json:"allow_fallback,omitempty"`
-	// Provider is BrainGeminiAPI (the default) or BrainClaudeCLI to run `claude -p` under whatever Claude Code login the machine already has. Anything else falls back to the Gemini API.
+	// Provider is BrainGeminiAPI (the default) or BrainClaudeCLI to run `claude -p` under whatever Claude Code login the machine already has. A name June does not know is an error.
 	Provider string `json:"provider"`
 	// Model names the model each provider should use: a Gemini model name (defaulting to TextModel), or for claude-cli a model alias passed as --model ("sonnet", "opus"); empty means the login's default.
 	Model string `json:"model"`
@@ -220,11 +223,14 @@ const (
 	BrainClaudeCLI = "claude-cli"
 	BrainAgyCLI    = "agy-cli"
 	BrainGrokCLI   = "grok-cli"
-	// BrainCodex answers through the Codex Responses backend under the user's ChatGPT login, the way internal/agent.CodexBrain calls it; internal/brain.FromConfig only reaches that backend when its caller supplies an asker, and falls back to the Gemini API otherwise.
+	// BrainCodex answers through the Codex Responses backend under the user's ChatGPT login, the way internal/agent.CodexBrain calls it; internal/brain.FromConfig only reaches that backend when its caller supplies an asker.
 	BrainCodex = "codex-direct"
-	// BrainOllama names the Ollama brain in a persisted config; internal/brain has no chat backend for it yet, so internal/brain.FromConfig falls back to the Gemini API whenever this is configured.
-	BrainOllama = "ollama-cli"
+	// BrainServer answers on the server JuneConfig.ModelServer names.
+	BrainServer = "server"
 )
+
+// ModelServerKeyVar is the variable the model server's key is kept under in <data>/env, beside the Gemini key.
+const ModelServerKeyVar = "JUNE_MODEL_SERVER_KEY"
 
 // DefaultBrainTimeoutSeconds caps one CLI run. Measured on this machine: `claude -p` answered a trivial prompt in 3.6 seconds, and a meeting transcript is a far bigger input than that. A CLI with no terminal attached can also sit forever, so the cap is generous but finite: five minutes.
 const DefaultBrainTimeoutSeconds = 300
@@ -645,8 +651,21 @@ func readConfig() (cfg JuneConfig, decided bool, err error) {
 	return cfg, decided, nil
 }
 
+// readOllama reads the "ollama-cli" an earlier June could save, which never had a backend, as the owner's own server at Ollama's address. Input: the config and one of its brain blocks. Output: the block to use.
+func readOllama(cfg *JuneConfig, b BrainConfig) BrainConfig {
+	if b.Provider == "ollama-cli" {
+		b.Provider = BrainServer
+		cfg.ModelServer = cmp.Or(cfg.ModelServer, "http://127.0.0.1:11434/v1")
+	}
+	return b
+}
+
 // repair puts back the defaults a file may have zeroed or spoiled, for every config read from disk, a recovered one included.
 func repair(cfg *JuneConfig) {
+	cfg.Brain, cfg.Dream.Brain = readOllama(cfg, cfg.Brain), readOllama(cfg, cfg.Dream.Brain)
+	for job, b := range cfg.BackgroundBrains {
+		cfg.BackgroundBrains[job] = readOllama(cfg, b)
+	}
 	// configs written before /voice existed (or with a bad value) fall back to default
 	if _, ok := NormalizeVoice(cfg.Voice); cfg.Voice == "" || !ok {
 		cfg.Voice = DefaultVoice

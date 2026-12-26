@@ -38,6 +38,7 @@ import {
   type MicTest,
   type SetupView,
 } from "./api";
+import { ModelServer } from "./model-server";
 import { Face } from "./face";
 import { backgroundFeatures, bytes, hotkeyKeys, keyOnClipboard } from "./format";
 import { FeatureList, restartBlockedLine, useFeaturesUnderWay, useRestartBlocker, type UnderWay } from "./onboarding-features";
@@ -57,8 +58,9 @@ const STEPS: Step[] = ["welcome", "brain", "mic", "features", "done"];
 /** The localStorage key the screen showing is kept under. */
 const STEP_KEY = "june.setup.step";
 
-/** The logins June can answer questions through, under the names a person knows them by: Codex is how ChatGPT's plan is reached, and nobody outside a terminal calls it Codex. In the order the router tries them while none is picked (automaticRank in internal/ipc/brains.go), so the first one signed in is the one that answers. Grok is not here: the router sends it no questions (internal/agent/router.go), and a "Signed in" row for it read as a brain June could answer with. app is where a lapsed login is signed back into, which for ChatGPT's plan is the Codex app and not chatgpt.com: a browser sign-in gives June nothing. */
+/** The brains besides Gemini June can answer questions through, under the names a person knows them by: Codex is how ChatGPT's plan is reached, and nobody outside a terminal calls it Codex. The one GET /brains marks default is the one that answers. Grok is not here: the router sends it no questions (internal/agent/router.go), and a "Signed in" row for it read as a brain June could answer with. app is where a lapsed login is signed back into, which for ChatGPT's plan is the Codex app and not chatgpt.com: a browser sign-in gives June nothing. */
 const LOGINS: { id: string; name: string; app: string }[] = [
+  { id: "server", name: "Your own model server", app: "it" },
   { id: "codex", name: "ChatGPT", app: "Codex" },
   { id: "antigravity", name: "Antigravity", app: "Antigravity" },
   { id: "claude", name: "Claude", app: "Claude Code" },
@@ -330,6 +332,7 @@ export function GeminiKey({ saved, manage = false }: { saved: boolean; manage?: 
 /** Every way June can be given a brain on this machine: the logins it found, and a Gemini key. Input: whether a key is saved. Output: the block. Shared by the setup screen and the panels Settings and Chats draw while nothing can answer, so there is one set of instructions, and none of them sends a person to a terminal or a config file. */
 export function BrainChoices({ geminiKey }: { geminiKey: boolean }) {
   const { data, isFetching, refetch } = useFreshBrainsQuery();
+  const { data: setup } = useSetupQuery();
   const openLink = useOpenLink();
   const logins = loginsFound(data?.brains ?? []);
   return (
@@ -374,6 +377,13 @@ export function BrainChoices({ geminiKey }: { geminiKey: boolean }) {
           <TextLink onClick={() => openLink(GEMINI_TERMS_URL)}>Google's terms</TextLink>
         </p>
       </section>
+      {setup ? (
+        <Group>
+          <div className="px-4 py-3.5">
+            <ModelServer setup={setup} />
+          </div>
+        </Group>
+      ) : null}
       {/* Only the command-line logins count — signing in to claude.ai or chatgpt.com in a browser gives June nothing — so with no row to fix, the line names the apps rather than inviting a sign-in June cannot see. */}
       <p className="text-meta text-muted-foreground">
         {logins.length ? "Fixed a login, or signed in to another? " : "Use Claude Code, Codex or Antigravity on this PC? Sign in to it there, then "}

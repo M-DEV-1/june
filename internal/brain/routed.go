@@ -29,7 +29,7 @@ func Routed(build func(provider string) Brain) Brain { return RoutedFor("", buil
 func RoutedFor(preferred string, build func(provider string) Brain) Brain {
 	return func(ctx context.Context, prompt string) (string, error) {
 		fallback := dutyFallbackAllowed()
-		order := dutyOrder(preferred, fallback)
+		order := agent.UpToServer(dutyOrder(preferred, fallback))
 		var err error
 		reached := 0
 		for _, id := range order {
@@ -83,7 +83,14 @@ func callProvider(ctx context.Context, provider string, b Brain, prompt string) 
 // Grok is asked only when it is the chosen brain, the duty's own or the one picked in Settings: the window offers no way to pick it, so a duty that reached it went to a service the user never chose just because its command line was on PATH. With fallback off the order is cut to the chosen brains alone, and with none chosen to the router's first, so background work never spends a plan the user did not pick. Input: the duty's config provider ("" for none) and whether fallback is allowed. Output: the router ids to ask, in order.
 func dutyOrder(preferred string, fallback bool) []string {
 	order := agent.RouteDuty(agent.Need{})
+	if agent.ServerChosen() {
+		return order
+	}
 	pinned := agent.RouterID(preferred)
+	if pinned == "" && preferred != "" {
+		// A misspelt brain is an error, never a reason to ask another.
+		return nil
+	}
 	picked := agent.PreferredProvider()
 	chosen := func(id string) bool { return id != "" && (id == pinned || id == picked) }
 	unchosenGrok := func(id string) bool { return id == agent.ProviderGrok && !chosen(id) }
