@@ -96,7 +96,7 @@ let failed = false;
 let done = false;
 let doneTimer: ReturnType<typeof setTimeout> | undefined;
 /** How long the tick stays up. */
-const DONE_MS = 2400;
+const DONE_MS = 4000;
 
 /** How loud a recording or a dictation is right now, which the view does not carry. */
 let heard: LevelDetail | undefined;
