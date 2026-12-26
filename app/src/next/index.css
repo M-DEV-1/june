@@ -49,9 +49,8 @@
     --text-base--line-height: 1.62;
 
     --font-heading: var(--font-sans);
-    /* Geist first, then the desktop's own face, then Inter for a machine that has it. */
-    --font-sans: "Geist Variable", system-ui, "Inter", "Cantarell", "Noto Sans", sans-serif;
-    --font-mono: ui-monospace, "Source Code Pro", "DejaVu Sans Mono", monospace;
+    --font-sans: var(--face-sans);
+    --font-mono: var(--face-mono);
 
     /* Work in flight, and what waits for the owner. */
     --color-work: var(--work);

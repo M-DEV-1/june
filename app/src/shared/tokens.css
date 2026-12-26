@@ -1,5 +1,11 @@
 /* The raw colour and shadow tokens, shared by src/next/index.css (the main window, Tailwind) and src/styles.css (the hover, plain CSS), so the two windows are built from one ramp rather than two copies that can drift apart. DESIGN.md documents what each token is for and where its numbers came from; nothing outside this file names a colour. */
 
+/* Each family named here that is not installed costs the first drawing up to 20 ms for every size and weight, so there is one of ours and the system's own behind it. */
+:root {
+    --face-sans: "Geist Variable", sans-serif;
+    --face-mono: "DejaVu Sans Mono", monospace;
+}
+
 :root {
     --background: #ffffff;
     --foreground: #17181c;

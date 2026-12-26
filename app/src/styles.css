@@ -3,8 +3,8 @@
 @import "@fontsource-variable/geist";
 @import "./shared/tokens.css";
 :root {
-  --body: "Geist Variable", system-ui, "Inter", "Cantarell", "Noto Sans", sans-serif;
-  --mono: ui-monospace, "Source Code Pro", "DejaVu Sans Mono", monospace;
+  --body: var(--face-sans);
+  --mono: var(--face-mono);
   /* bg/fg/mute/line/well are short aliases onto tokens.css's raised/text/muted text/hairline/sunken, so this file keeps its own short names without keeping its own colours. */
   --bg: var(--popover); --fg: var(--foreground); --mute: var(--muted-foreground); --line: var(--border); --well: var(--sunken);
   /* busy/bad are DESIGN.md's "work in flight" and "something wrong", aliased the same way; ok and mark are outside DESIGN.md's covered palette (a connection dot and a search highlight) and keep their own colour, one per theme since tokens.css has no equivalent to alias onto. */
