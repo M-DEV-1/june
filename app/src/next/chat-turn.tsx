@@ -21,7 +21,7 @@ import { ReplyMarkdown } from "./chat-markdown";
 import { ReplyMeta } from "./chat-reply";
 import { ThreadRail } from "./chat-rail";
 import { JobTurn } from "./chat-job";
-import { WorkingGrid } from "./working-grid";
+import { WorkingDots } from "./working-dots";
 import { Face } from "./face";
 
 /** What the question in flight shows while it runs: the tools called so far as a list of steps down a rule, and under them the dot grid — the one shape that means June is busy, whether nothing has arrived yet or the answer is still streaming in. Input: the run. Output: the block. A tool step already says what it did, so the run's status words are left off when they only repeat the last one. */
@@ -56,7 +56,7 @@ function Working({ run }: { run: Run }) {
             <p className="whitespace-pre-wrap">{run.answer}</p>
           </div>
           <div className="mt-1.5">
-            <WorkingGrid />
+            <WorkingDots />
           </div>
         </div>
       ) : (
@@ -64,7 +64,7 @@ function Working({ run }: { run: Run }) {
           <Face state="thinking" className="text-micro" />
           <div className="flex flex-col gap-1.5">
             {line ? <p className="text-muted-foreground">{line}</p> : null}
-            <WorkingGrid />
+            <WorkingDots />
           </div>
         </div>
       )}

@@ -676,7 +676,7 @@ function featuresFixture(gpu: boolean, states: Record<string, Feature["state"]> 
 /** What ?mock=1 shows: enough of every screen to see the design working — a conversation with an answer, its sources and a failed ask; work of both kinds; a recording with real minutes; a day's page; brains signed in and not; and a week of token use. This is the only fixture the browser mode has, because its whole job is to make one page look at. */
 /** Work and a page June really wrote about it from an invented list, moved to four minutes ago. 0 is the first one's work without its page. */
 /** An invented yesterday and today: stretches of ten minutes from half past eight, yesterday until six and today until now, in blocks of uneven weight with breaks between them, each block for one of the goals. With thin today is only its first twenty minutes. */
-function dayOf(goals: number, thin = false): DaySpan[] {
+function dayOf(goals: string[], thin = false): DaySpan[] {
   const spans: DaySpan[] = [];
   for (const back of [1, 0]) {
     const start = new Date().setHours(8, 30, 0, 0) - back * 86_400_000;
@@ -686,7 +686,7 @@ function dayOf(goals: number, thin = false): DaySpan[] {
       // The end of every block and the hour after one is a break.
       if (n % 8 > 5 || new Date(t).getHours() === 13) continue;
       const weight = 0.25 + 0.75 * Math.abs(Math.sin(block * 2.3 + 0.6));
-      spans.push({ at: new Date(t).toISOString(), mins: 10, seen: Math.max(1, Math.round(9 * weight * (0.7 + 0.3 * Math.abs(Math.sin(n * 1.7))))), goal: goals ? (block * 2 + (block >> 1)) % goals : -1 });
+      spans.push({ at: new Date(t).toISOString(), mins: 10, seen: Math.max(1, Math.round(9 * weight * (0.7 + 0.3 * Math.abs(Math.sin(n * 1.7))))), goal: goals[(block * 2 + (block >> 1)) % (goals.length || 1)] ?? "" });
     }
   }
   return spans;
@@ -697,8 +697,8 @@ const evening: Pick<WorkPage, "lead" | "ahead" | "goals"> = {
   lead: "Lantern reads nested quotes now. Ledgerly is halfway to Node 24.",
   ahead: "I have listed the three packages that hold the upgrade back, with the versions that fix them.",
   goals: [
-    { name: "Lantern", items: ["session:1", "job:2"] },
-    { name: "Ledgerly", items: ["session:3"] },
+    { id: "g1", name: "Lantern", items: ["session:1", "job:2"] },
+    { id: "g2", name: "Ledgerly", named_by_owner: true, items: ["session:3"] },
   ],
 };
 
@@ -707,8 +707,8 @@ function moment(n: number): { work: WorkItem[]; page?: WorkPage; day?: DaySpan[]
   const moved = (at: string) => new Date(Date.parse(at) + Date.now() - 4 * 60_000 - Date.parse(page.at)).toISOString();
   const dirs = [...new Set(items.flatMap((i) => (i.dir ? [i.dir] : [])))];
   const name = (dir: string) => dir.split("/").pop()!;
-  const said = n === 2 ? evening : { goals: dirs.map((d) => ({ name: name(d), items: items.filter((i) => i.dir === d).map((i) => i.id) })) };
-  return { day: dayOf(said.goals!.length), work: items.map((i) => ({ ...i, ...(i.id.startsWith("session:") ? { source: "session" as const, resume: `claude --resume ${i.id.slice(8)}` } : {}), last_at: moved(i.last_at) })), page: n > 0 ? { ...page, ...said, at: moved(page.at), parts: page.parts.map((p) => ({ ...p, when: p.when && moved(p.when) })) } : undefined };
+  const said = n === 2 ? evening : { goals: dirs.map((d, n) => ({ id: `g${n + 1}`, name: name(d), items: items.filter((i) => i.dir === d).map((i) => i.id) })) };
+  return { day: dayOf(said.goals!.map((g) => g.id)), work: items.map((i) => ({ ...i, ...(i.id.startsWith("session:") ? { source: "session" as const, resume: `claude --resume ${i.id.slice(8)}` } : {}), last_at: moved(i.last_at) })), page: n > 0 ? { ...page, ...said, at: moved(page.at), parts: page.parts.map((p) => ({ ...p, when: p.when && moved(p.when) })) } : undefined };
 }
 
 export const demo: Canned = {
@@ -1098,7 +1098,7 @@ function fixtureFor(search: string): Canned {
   const q = new URLSearchParams(search);
   let canned: Canned = demo;
   canned = { ...canned, page: undefined, ...moment(Number(q.get("moment") ?? 1)) };
-  if (q.get("empty") === "1") canned = { ...canned, work: [], page: undefined, day: dayOf(0, true) };
+  if (q.get("empty") === "1") canned = { ...canned, work: [], page: undefined, day: dayOf([], true) };
   if (q.get("firstrun") === "1") canned = { ...demo, brains: demo.brains?.map((b) => ({ ...b, signed_in: false })), settings: { ...demo.settings, first_run: firstRunSteps } };
   if (q.get("onboarding") === "1") {
     const nobrain = q.get("nobrain") === "1";

@@ -367,10 +367,10 @@ export type PagePart = {
 export type WorkPage = { at: string; lead: string; parts: PagePart[]; needs: string[]; ahead?: string; goals?: PageGoal[] };
 
 /** One thing the owner is trying to get done: the name June or the owner gave it, as it stands in June's sentence, and the items under it. */
-export type PageGoal = { name: string; items: string[] };
+export type PageGoal = { id: string; name: string; named_by_owner?: boolean; items: string[] };
 
-/** One stretch of the owner's day: when it began, how many minutes it ran, how many times June saw the screen change in it, and which of the page's goals it was for, counted from 0, or -1 for none. */
-export type DaySpan = { at: string; mins: number; seen: number; goal: number };
+/** One stretch of the owner's day: when it began, how many minutes it ran, how many times June saw the screen change in it, and the id of the goal it was for, or "" for none. */
+export type DaySpan = { at: string; mins: number; seen: number; goal: string };
 
 /** What GET /work answers. writing is true while June is writing the next page. */
 export type Work = { items: WorkItem[]; page: WorkPage; writing: boolean; day?: DaySpan[] };

@@ -10,7 +10,7 @@ import { errorStatus, useActDraftMutation, useAnswerCodeMutation, useOpenWorkMut
 import { waited } from "./format";
 import { useOpenLink } from "./parts";
 import { ui, useAppDispatch } from "./store";
-import { WorkingGrid } from "./working-grid";
+import { WorkingDots } from "./working-dots";
 
 /** What an item can do to the page: put a mark on itself, keep the answer being typed for it, and say that one was sent. */
 export type Hands = { mark: (item: WorkItem, mark: "done" | "hidden") => void; answered: (item: WorkItem, words: string) => void; drafts: Record<string, string | undefined>; draft: (id: string, text?: string) => void };
@@ -27,7 +27,7 @@ export function Press({ open, onPress, className = "", running, children }: { op
   return (
     <button type="button" aria-expanded={open} onClick={onPress} className={`-mx-3 flex w-[calc(100%+1.5rem)] items-center gap-3 rounded-md px-3 py-2 text-left outline-none hover:bg-hover focus-visible:ring-2 focus-visible:ring-ring ${className}`}>
       {children}
-      {running ? <WorkingGrid width={4} label="Running" /> : null}
+      {running ? <WorkingDots label="Running" /> : null}
       <ChevronRight className={`size-4 shrink-0 text-muted-foreground transition-transform duration-200 ${open ? "rotate-90" : ""}`} />
     </button>
   );

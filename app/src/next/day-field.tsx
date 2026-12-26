@@ -17,15 +17,35 @@ type Hill = { goal: number; tops: number[]; near: number };
 /** A fixed number from 0 to 1 for each dot, the same every time, for the stars. */
 const scatter = (c: number, r: number) => (((Math.sin(c * 127.1 + r * 311.7) * 43758.5) % 1) + 1) % 1;
 
-/** Draws the day. Input: the stretches of today and yesterday, the name of each goal, the times something began to wait for the owner, the goal that is open, and what to do when a goal's hill is pressed. Output: a canvas that fills its parent and a small line of words that follows the pointer. */
-export function DayField({ day, names, waits, open, onPick, className = "" }: { day: DaySpan[]; names: string[]; waits: string[]; open?: number; onPick: (goal: number) => void; className?: string }) {
+/** Something that waits for the owner: its item, when it began to wait, and its subject in a few words. */
+export type Wait = { id: string; at: string; subject: string };
+
+/** Draws the day. Input: the stretches of today and yesterday, the goals, what waits for the owner and which of those is in front, the goal that is open, whether the page's words need room so the hills stand lower, and what to do when a goal's hill or a waiting thing's lamp is pressed. Output: a canvas that fills its parent, a lamp to press for each waiting thing, and a small line of words that follows the pointer. */
+export function DayField({ day, goals, waits, front, open, low = false, onPick, onFront, className = "" }: { day: DaySpan[]; goals: { id: string; name: string }[]; waits: Wait[]; front?: string; open?: string; low?: boolean; onPick: (goal: string) => void; onFront: (item: string) => void; className?: string }) {
   const canvas = useRef<HTMLCanvasElement>(null);
   const words = useRef<HTMLParagraphElement>(null);
-  const live = useRef({ names, open, onPick });
-  live.current = { names, open, onPick };
+  const lamps = useRef<(HTMLButtonElement | null)[]>([]);
+  const live = useRef({ goals, open, low, front, onPick });
+  live.current = { goals, open, low, front, onPick };
   const repaint = useRef<() => void>(undefined);
-  useEffect(() => repaint.current?.(), [open]);
-  const key = JSON.stringify([day, waits]);
+  useEffect(() => repaint.current?.(), [open, low, front]);
+  const key = JSON.stringify([day, waits, goals.map((g) => g.id)]);
+  /** Says a waiting thing's subject beside its lamp. */
+  const peek = (n: number, on: boolean) => {
+    const [said, lamp] = [words.current, lamps.current[n]];
+    if (!said || !lamp) return;
+    said.style.opacity = on ? "1" : "0";
+    said.textContent = waits[n].subject;
+    said.style.transform = `translate(${Math.max(8, lamp.offsetLeft - 20)}px, ${lamp.offsetTop - 34}px)`;
+  };
+  /** Brings the lamp before or after this one to the front, with the left and right arrow keys. */
+  const step = (e: React.KeyboardEvent, n: number) => {
+    const next = e.key === "ArrowRight" ? n + 1 : e.key === "ArrowLeft" ? n - 1 : -1;
+    if (!waits[next]) return;
+    e.preventDefault();
+    lamps.current[next]?.focus();
+    onFront(waits[next].id);
+  };
   useEffect(() => {
     const cv = canvas.current!;
     const still = typeof matchMedia === "function" && matchMedia("(prefers-reduced-motion: reduce)").matches;
@@ -40,7 +60,7 @@ export function DayField({ day, names, waits, open, onPick, className = "" }: { 
     /** Whether a pointer event is over the picture itself and not over the page's words or something that can be pressed. */
     const free = (e: Event) => !(e.target as Element).closest?.("button, a, input, textarea, summary, article, h1, p, [role=dialog]");
     /** How high the hill stands at a column while the land is still rising. */
-    const top = (h: Hill, c: number) => (h.goal === -1 ? h.tops[c] : land + (h.tops[c] - land) * grow);
+    const top = (h: Hill, c: number) => (h.goal === -1 ? h.tops[c] : land + (h.tops[c] - land) * grow * (live.current.low ? 0.45 : 1));
     /** The nearest hill that covers a dot, and how far under its ridge the dot is. */
     const hillAt = (c: number, r: number): [Hill, number] | undefined => {
       for (let i = hills.length - 1; i >= 0; i--) if (rows - r <= top(hills[i], c)) return [hills[i], top(hills[i], c) - (rows - r)];
@@ -56,10 +76,10 @@ export function DayField({ day, names, waits, open, onPick, className = "" }: { 
       cv.style.height = `${rows * PITCH}px`;
       theme = document.documentElement.dataset.theme ?? "";
       const style = getComputedStyle(document.documentElement);
-      ink = Object.fromEntries(["v", "a", "dot"].map((q) => [q, style.getPropertyValue(`--px-${q}`)]));
+      ink = Object.fromEntries(["v", "a", "s", "dot"].map((q) => [q, style.getPropertyValue(`--px-${q}`)]));
       const now = new Date();
       const midnight = new Date(now).setHours(0, 0, 0, 0);
-      const today = day.filter((s) => Date.parse(s.at) >= midnight);
+      const today = day.filter((s) => Date.parse(s.at) >= midnight).map((s) => ({ ...s, n: goals.findIndex((g) => g.id === s.goal) }));
       first = new Date(now).setHours(Math.min(FIRST_HOUR, ...today.map((s) => new Date(s.at).getHours())), 0, 0, 0);
       each = (midnight + 86_400_000 - first) / cols;
       const colOf = (at: number) => Math.floor((at - first) / each);
@@ -77,40 +97,53 @@ export function DayField({ day, names, waits, open, onPick, className = "" }: { 
         });
       };
       // The goals in the order they were last worked on, so the latest stands nearest.
-      const order = [...new Set(today.map((s) => s.goal))].sort((a, b) => Math.max(...today.filter((s) => s.goal === a).map((s) => Date.parse(s.at))) - Math.max(...today.filter((s) => s.goal === b).map((s) => Date.parse(s.at))));
+      const order = [...new Set(today.map((s) => s.n))].sort((a, b) => Math.max(...today.filter((s) => s.n === a).map((s) => Date.parse(s.at))) - Math.max(...today.filter((s) => s.n === b).map((s) => Date.parse(s.at))));
       const hill = (goal: number, soft: number[], back: number, near: number): Hill => ({ goal, near, tops: soft.map((s, c) => land + rise * s ** 0.8 + (back + 0.7 * Math.sin(c * 0.55 + goal * 2.1) + 0.5 * Math.sin(c * 1.3 + back)) * Math.min(1, s * 5)) });
-      hills = order.map((g, n) => hill(g, shape(today.filter((s) => s.goal === g)), (order.length - 1 - n) * 1.7, order.length > 1 ? n / (order.length - 1) : 1));
+      hills = order.map((g, n) => hill(g, shape(today.filter((s) => s.n === g)), (order.length - 1 - n) * 1.7, order.length > 1 ? n / (order.length - 1) : 1));
       // Before noon yesterday's hills stand far behind, faint.
       const before = day.filter((s) => Date.parse(s.at) < midnight);
       if (now.getHours() < 12 && before.length > 0) hills.unshift(hill(-2, shape(before, 86_400_000), order.length * 1.7 + 2, 0));
       // The ground in front runs the whole width and is never quite flat.
       hills.push({ goal: -1, near: 1, tops: Array.from({ length: cols }, (_, c) => land - 1 + 0.9 * Math.sin(c * 0.11 + 1) + 0.5 * Math.sin(c * 0.31)) });
-      beacons = waits.map((at) => Math.min(cols - 2, Math.max(1, colOf(Date.parse(at)))));
+      beacons = waits.map((w) => Math.min(cols - 2, Math.max(1, colOf(Date.parse(w.at)))));
       // The sun climbs until early afternoon and is down by eight, and then it is the moon.
       const hour = now.getHours() + now.getMinutes() / 60;
       const night = hour >= 20 || hour < FIRST_HOUR;
       const height = night ? 0.7 : Math.sin((Math.PI * (hour - FIRST_HOUR)) / 14);
       const ridge = Math.max(...hills.map((h) => h.tops[nowCol]));
       sun = { c: nowCol, r: Math.round(rows - ridge - 4 - height * rows * 0.08), low: night ? 0 : 1 - height, night };
+      place();
+    };
+    /** How many dots above the lower edge a waiting thing's lamp stands. */
+    const lampAt = (b: number) => Math.round(Math.max(...hills.map((h) => top(h, b))) + 3);
+    /** Puts each lamp's button over its dots. */
+    const place = () => beacons.forEach((b, n) => lamps.current[n] && (lamps.current[n]!.style.transform = `translate(${(b + 0.5) * PITCH - 16}px, ${(rows - lampAt(b) + 0.5) * PITCH - 16}px)`));
+    /** The first and last column where a goal's hill stands above the ground. */
+    const span = (goal: number) => {
+      const tops = hills.find((h) => h.goal === goal)?.tops ?? [];
+      const over = tops.flatMap((t, c) => (t > land + 0.3 ? [c] : []));
+      return [over[0] ?? 0, over[over.length - 1] ?? -1];
     };
     /** How bright one dot is, in which colour and how big: the sun or moon and their light, a beacon, a hill, or the sky. */
     const scene = (c: number, r: number): [number, string, number] => {
       const near = point ? Math.max(0, 1 - Math.hypot(c - point.c, r - point.r) / REACH) ** 1.5 : 0;
       const sunR = sun.r + (1 - grow) * 5;
       const away = Math.hypot(c - sun.c, r - sunR);
-      const lamp = sun.night ? "dot" : "a";
+      const lamp = "s";
       const hit = hillAt(c, r);
       if (hit) {
         const [h, under] = hit;
         const light = (sun.night ? 0.62 : 0.72) + (sun.night ? 0.3 : 0.5) * Math.exp(-(((c - sun.c) / (cols * 0.16)) ** 2));
-        let a = (h.goal === -2 ? 0.13 : h.goal === -1 ? 0.4 : 0.3 + 0.42 * h.near) * (0.4 + 0.6 * Math.exp(-under / 3.5)) * light * (c > nowCol ? 0.6 : 1);
-        if (h.goal >= 0 && h.goal === (hover >= 0 ? hover : (live.current.open ?? -1))) a = a * 1.5 + 0.15;
+        let a = (h.goal === -2 ? 0.13 : h.goal === -1 ? 0.4 : 0.38 + 0.34 * h.near) * (0.4 + 0.6 * Math.exp(-under / 3.5)) * light * (c > nowCol ? 0.6 : 1);
+        if (h.goal >= 0 && h.goal === (hover >= 0 ? hover : live.current.goals.findIndex((g) => g.id === live.current.open))) a = a * 1.5 + 0.15;
         return [a + 0.3 * near, "v", 0.34 + 0.1 * near];
       }
       if (sun.night ? away <= 2.6 && Math.hypot(c - sun.c - 1.4, r - sunR + 0.8) > 2.1 : away <= 2.3) return [1, lamp, 0.43];
-      for (const b of beacons) {
-        const d = Math.abs(c - b) + Math.abs(rows - r - Math.round(Math.max(...hills.map((h) => top(h, b))) + 3));
-        if (d <= 1) return [d ? 0.45 : 1, "a", 0.36];
+      // The lamp of the thing in front is the brightest and breathes, and amber is only ever a lamp.
+      for (const [n, b] of beacons.entries()) {
+        const d = Math.abs(c - b) + Math.abs(rows - r - lampAt(b));
+        const first = waits[n].id === live.current.front;
+        if (d <= 1) return [(d ? 0.45 : 1) * (first ? 0.85 + 0.15 * pulse : 0.6), "a", first ? 0.4 : 0.34];
       }
       const over = rows - r - land;
       const glow = Math.max(0, 1 - away / (6 + 5 * sun.low)) ** 2 * (0.5 + 0.1 * pulse);
@@ -156,6 +189,7 @@ export function DayField({ day, names, waits, open, onPick, className = "" }: { 
       } else if (!still) {
         pulse = Math.sin(Date.now() / 1500);
         around(sun, 11);
+        beacons.forEach((b, n) => waits[n].id === live.current.front && around({ c: b, r: rows - lampAt(b) }, 1));
       }
       if (!still) timer = setTimeout(tick, u < 1 ? MOVING_MS : RESTING_MS);
     };
@@ -180,17 +214,18 @@ export function DayField({ day, names, waits, open, onPick, className = "" }: { 
       said.style.opacity = near ? "1" : "0";
       document.body.style.cursor = hover >= 0 ? "pointer" : "";
       if (near) {
-        said.textContent = [new Date(first + c * each).toLocaleTimeString([], { hour: "numeric", minute: "2-digit" }), hover >= 0 ? live.current.names[hover] : goal === -2 ? "yesterday" : ""].filter(Boolean).join(" · ");
+        said.textContent = [new Date(first + c * each).toLocaleTimeString([], { hour: "numeric", minute: "2-digit" }), hover >= 0 ? live.current.goals[hover]?.name : goal === -2 ? "yesterday" : ""].filter(Boolean).join(" · ");
         said.style.transform = `translate(${Math.min(box.width - 260, Math.max(8, e.clientX - box.left + 14))}px, ${e.clientY - box.top - 34}px)`;
       }
-      if (hover !== wasOver) return paint();
+      // A hill lights up by drawing only the part of the land it stands on again.
+      if (hover !== wasOver) for (const g of [wasOver, hover]) if (g >= 0) paint(span(g)[0], rows - Math.ceil(land + rows * 0.2 + goals.length * 1.7 + 3), span(g)[1], rows - 1);
       if (was) around(was, REACH);
       if (point) around(point, REACH);
     };
     const press = (e: MouseEvent) => {
-      if (hover >= 0 && free(e)) live.current.onPick(hover);
+      if (hover >= 0 && free(e) && live.current.goals[hover]) live.current.onPick(live.current.goals[hover].id);
     };
-    repaint.current = () => paint();
+    repaint.current = () => (place(), paint());
     build();
     tick();
     document.addEventListener("visibilitychange", wake);
@@ -208,9 +243,12 @@ export function DayField({ day, names, waits, open, onPick, className = "" }: { 
     };
   }, [key]);
   return (
-    <div aria-hidden="true" className={`absolute inset-0 overflow-hidden transition-opacity duration-500 ${className}`}>
-      <canvas ref={canvas} />
-      <p ref={words} className="pointer-events-none absolute top-0 left-0 max-w-[250px] truncate rounded-md bg-background/90 px-2 py-1 text-base text-foreground opacity-0 shadow-sm transition-opacity duration-150" />
+    <div className={`absolute inset-0 overflow-hidden transition-opacity duration-500 ${className}`}>
+      <canvas ref={canvas} aria-hidden="true" />
+      {waits.map((w, n) => (
+        <button key={w.id} ref={(el) => void (lamps.current[n] = el)} type="button" aria-label={`Waits for you: ${w.subject}`} aria-current={w.id === front} className="absolute top-0 left-0 z-10 size-8 rounded-full outline-none focus-visible:ring-2 focus-visible:ring-ring" onClick={() => onFront(w.id)} onKeyDown={(e) => step(e, n)} onPointerEnter={() => peek(n, true)} onPointerLeave={() => peek(n, false)} onFocus={() => peek(n, true)} onBlur={() => peek(n, false)} />
+      ))}
+      <p ref={words} aria-hidden="true" className="pointer-events-none absolute top-0 left-0 max-w-[250px] truncate rounded-md bg-background/90 px-2 py-1 text-base text-foreground opacity-0 shadow-sm transition-opacity duration-150" />
     </div>
   );
 }

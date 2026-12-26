@@ -10,11 +10,12 @@ import { Blank, Scroller, MEASURE, useOpenLink } from "./parts";
 import { needs as needing } from "../barwork";
 import { askedParts, needsYou, pullNumber } from "../box";
 import { DayField } from "./day-field";
+import { Face, useJuneState } from "./face";
 import { isJobLive } from "../shared/job";
 import { SidebarNotice } from "./sidebar";
 import { DRAFT_CHAT, ui, useAppDispatch, useAppSelector } from "./store";
 import { Act, folder, QUIET, Row, type Hands } from "./work-row";
-import { WorkingGrid } from "./working-grid";
+import { WorkingDots } from "./working-dots";
 
 /** How far back the page looks at first and when asked for more, in days. */
 const WEEK = 7;
@@ -58,17 +59,17 @@ const COLUMN = "w-full max-w-[1040px] px-[clamp(24px,6vw,96px)]";
 type Cleared = { item: WorkItem; words: string; undo?: () => void };
 
 /** June's sentence with each goal's name in it as something to press, which opens that goal. */
-function Said({ text, goals, open, onOpen }: { text: string; goals: PageGoal[]; open?: number; onOpen: (goal?: number) => void }) {
+function Said({ text, goals, open, onOpen }: { text: string; goals: PageGoal[]; open?: string; onOpen: (goal?: string) => void }) {
   const names = goals.map((g) => g.name.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")).filter(Boolean);
   if (names.length === 0) return <>{text}</>;
   return (
     <>
       {text.split(new RegExp(`(${names.join("|")})`, "gi")).map((piece, at) => {
-        const n = goals.findIndex((g) => g.name.toLowerCase() === piece.toLowerCase());
-        return n < 0 ? (
+        const id = goals.find((g) => g.name.toLowerCase() === piece.toLowerCase())?.id;
+        return id === undefined ? (
           piece
         ) : (
-          <button key={at} type="button" aria-expanded={open === n} className="rounded-sm underline decoration-muted-foreground/50 decoration-dotted decoration-2 underline-offset-[0.2em] outline-none hover:decoration-foreground focus-visible:ring-2 focus-visible:ring-ring aria-expanded:decoration-foreground aria-expanded:decoration-solid" onClick={() => onOpen(open === n ? undefined : n)}>
+          <button key={at} type="button" aria-expanded={open === id} className="rounded-sm underline decoration-muted-foreground/50 decoration-dotted decoration-2 underline-offset-[0.2em] outline-none hover:decoration-foreground focus-visible:ring-2 focus-visible:ring-ring aria-expanded:decoration-foreground aria-expanded:decoration-solid" onClick={() => onOpen(open === id ? undefined : id)}>
             {piece}
           </button>
         );
@@ -78,12 +79,12 @@ function Said({ text, goals, open, onOpen }: { text: string; goals: PageGoal[]; 
 }
 
 /** The page at rest: one sentence from June on what the owner is getting done, one quiet line on what she has ready, and under them the items of the goal that was opened from the sentence or from its hill. */
-function Rest({ work, items, open, onOpen, hands }: { work: Work; items: Map<string, WorkItem>; open?: number; onOpen: (goal?: number) => void; hands: Hands }) {
+function Rest({ work, items, open, onOpen, hands }: { work: Work; items: Map<string, WorkItem>; open?: string; onOpen: (goal?: string) => void; hands: Hands }) {
   const { lead, ahead, goals = [] } = work.page;
-  const goal = open === undefined ? undefined : goals[open];
+  const goal = goals.find((g) => g.id === open);
   return (
     <div className="w-full animate-in duration-500 fade-in">
-      <h1 className="max-w-[30ch] text-[clamp(26px,2.7vw,40px)] leading-[1.18] font-medium tracking-[-0.02em] text-pretty">{lead ? <Said text={lead} goals={goals} open={open} onOpen={onOpen} /> : items.size === 0 ? "Nothing has started yet today." : ""}</h1>
+      <h1 className="max-w-[30ch] text-[clamp(26px,2.7vw,40px)] leading-[1.18] font-medium tracking-[-0.02em] text-pretty">{lead ? <Said text={lead} goals={goals} open={open} onOpen={onOpen} /> : "Nothing needs you."}</h1>
       {ahead ? <p className="mt-3 max-w-[60ch] text-lead text-pretty text-muted-foreground">{ahead}</p> : null}
       {goal ? <div className="mt-5 max-w-[640px] animate-in rounded-xl bg-background/85 px-3 py-1 backdrop-blur-sm duration-200 fade-in">{goal.items.flatMap((id) => (items.has(id) ? [<Row key={id} item={items.get(id)!} hands={hands} />] : []))}</div> : null}
     </div>
@@ -149,8 +150,9 @@ export function WorkScreen() {
   const [markWork] = useMarkWorkMutation();
   const [cleared, setCleared] = useState<Cleared[]>([]);
   const [drafts, setDrafts] = useState<Hands["drafts"]>({});
-  const [goal, setGoal] = useState<number>();
+  const [goal, setGoal] = useState<string>();
   const [all, setAll] = useState(false);
+  const june = useJuneState(!down);
   const { notice, liveNotice, workId: picked } = useAppSelector((s) => s.ui);
   const jobs = useAppSelector((s) => s.progress.jobs);
   // A desktop job that asks something is in GET /work with its question.
@@ -196,7 +198,19 @@ export function WorkScreen() {
 
   return (
     <div data-pane className="group relative flex h-full min-h-0 flex-col" {...hand}>
-      {shown && !down ? <DayField day={shown.day ?? []} names={shown.page.goals?.map((g) => g.name) ?? []} waits={waiting.flatMap((n) => (items.get(n.id) ? [items.get(n.id)!.last_at] : []))} open={front ? undefined : goal} onPick={setGoal} className={`${front?.asks ? "" : "bottom-20"} ${all ? "opacity-30" : ""}`} /> : null}
+      {shown && !down ? (
+        <DayField
+          day={shown.day ?? []}
+          goals={shown.page.goals ?? []}
+          waits={waiting.flatMap((n) => (items.get(n.id) ? [{ id: n.id, at: items.get(n.id)!.last_at, subject: shown.page.parts.find((p) => p.item === n.id)?.text ?? items.get(n.id)!.title }] : [])).sort((a, b) => a.at.localeCompare(b.at))}
+          front={front?.id}
+          open={front ? undefined : goal}
+          low={!!front || goal !== undefined}
+          onPick={setGoal}
+          onFront={(id) => dispatch(ui.workPicked(id))}
+          className={`bottom-20 ${all ? "opacity-30" : ""}`}
+        />
+      ) : null}
       <header className="relative flex h-12 shrink-0 items-center justify-between px-2">
         <span className="flex">
           <Button variant="ghost" className={QUIET} aria-expanded={menuOpen} onClick={toggleSidebar}>
@@ -209,7 +223,7 @@ export function WorkScreen() {
         <span role="status" className="flex items-center gap-2 px-2 text-base text-muted-foreground">
           {data?.writing && !down ? (
             <>
-              June is writing <WorkingGrid width={4} />
+              June is writing <WorkingDots />
             </>
           ) : null}
         </span>
@@ -226,6 +240,8 @@ export function WorkScreen() {
                 {needsYou(waiting.length)}
               </p>
               {/* With something waiting the place turns to that one thing, and otherwise June says where the day stands. */}
+              {/* June's face goes with her own words: noticing when something waits, and otherwise what she is doing. */}
+              {all ? null : <Face state={front ? "noticed" : june} className="text-base" />}
               {all ? (
                 <Everything
                   items={[...items.values()]}
@@ -259,8 +275,8 @@ export function WorkScreen() {
           <SidebarNotice live={liveNotice} notice={notice} now={new Date()} />
         </div>
       ) : null}
-      {/* The same box as a new chat. A job's question in front has its own answer field, which is then the only one. */}
-      {front?.asks ? null : <Composer draftKey={DRAFT_CHAT} fresh wide={false} railed={false} />}
+      {/* The same box as a new chat, always there: what is typed in it goes to June, and the buttons on the thing in front answer it directly. */}
+      <Composer draftKey={DRAFT_CHAT} fresh wide={false} railed={false} />
     </div>
   );
 }
