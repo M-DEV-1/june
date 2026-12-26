@@ -1,7 +1,6 @@
 package proactive
 
 import (
-	"context"
 	"errors"
 	"strings"
 	"sync"
@@ -25,17 +24,27 @@ func TestTaskNoticeLeadsWithItsStepAndSaysHowItEnded(t *testing.T) {
 	count := func() int { mu.Lock(); defer mu.Unlock(); return len(said) }
 	fail := false
 	runs := 0
-	s.SetStep(func(item string) string {
+	s.SetStep(func(item string) (string, string) {
 		if item == "owed:7" {
-			return "Draft the message"
+			return "Draft the message", "Write Mira a short message."
 		}
-		return ""
-	}, func(_ context.Context, item string) (string, error) {
-		if runs++; fail {
-			return "", errors.New("no model")
+		return "", ""
+	}, func(item, label string, done func(string, error)) error {
+		if runs++; label != "Draft the message" {
+			return errors.New("not the step the owner read")
 		}
-		return "Hi Mira, the numbers are attached.", nil
+		go func() {
+			if fail {
+				done("", errors.New("no model"))
+				return
+			}
+			done("Hi Mira, the numbers are attached.", nil)
+		}()
+		return nil
 	})
+	if s.stepGoal("7") != "\nWrite Mira a short message." || s.stepGoal("8") != "" {
+		t.Fatalf("goal under the text: %q", s.stepGoal("7"))
+	}
 	if got := s.taskActions("7"); len(got) != 3 || got[0] != (Action{actionStep, "Draft the message"}) || got[1].Key != actionDone {
 		t.Fatalf("actions = %+v", got)
 	}
@@ -61,7 +70,7 @@ func TestTaskNoticeLeadsWithItsStepAndSaysHowItEnded(t *testing.T) {
 		t.Fatalf("said %+v", said)
 	}
 	// With the rule wired, a task worth no notice is not one of June's to announce.
-	s.SetTaskWorth(func(item string) bool { return item == "owed:7" })
+	s.SetTaskWorth(func(string) bool { return true }, func(item string) bool { return item == "owed:7" })
 	if !s.taskWorth(taskItem("7")) || s.taskWorth(taskItem("8")) {
 		t.Fatal("the rule does not go by the work item")
 	}

@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
+	"math"
 	"runtime"
 	"slices"
 	"strconv"
@@ -17,6 +18,7 @@ import (
 
 	"june/internal/db"
 	"june/internal/memory"
+	"june/internal/util"
 )
 
 // The keys the desktop reports back when a button is pressed. "default" is the one the notification body itself carries: clicking the banner rather than a button sends it.
@@ -526,14 +528,21 @@ func (s *Scheduler) maybeTaskNotices(ctx context.Context) {
 		return
 	}
 
+	// A task the page has not been written with yet is held, with every newer one, until it has: only then is it known whether it has a time or a step.
+	wait := int64(math.MaxInt64)
+	for _, a := range items {
+		if s.taskKnown != nil && !seeding && a.NoteID > watermark && a.Status == memory.StatusOpen && a.NoteID < wait && !s.taskKnown(taskItem(strconv.FormatInt(a.NoteID, 10))) {
+			wait = a.NoteID
+		}
+	}
 	max := watermark
 	var order []string
 	byMeeting := map[string][]memory.ActionItem{}
 	for _, a := range items {
-		if a.NoteID > max {
+		if a.NoteID > max && a.NoteID < wait {
 			max = a.NoteID
 		}
-		if seeding || a.NoteID <= watermark || a.Status != memory.StatusOpen {
+		if seeding || a.NoteID <= watermark || a.Status != memory.StatusOpen || a.NoteID >= wait {
 			continue
 		}
 		if _, ok := byMeeting[a.Source]; !ok {
@@ -559,6 +568,12 @@ func (s *Scheduler) maybeTaskNotices(ctx context.Context) {
 	// Every item held back this tick, by either cap, is counted once and named once, on the last notice posted, so nothing is dropped without the user being told how much waited.
 	var out []Notice
 	held := 0
+	// Only a task with a time the owner set or a step June can take is announced; the rest wait on the page and are not counted as held back.
+	if s.taskWorth != nil {
+		for meeting, group := range byMeeting {
+			byMeeting[meeting] = slices.DeleteFunc(group, func(a memory.ActionItem) bool { return !s.taskWorth(taskItem(strconv.FormatInt(a.NoteID, 10))) })
+		}
+	}
 	for _, meeting := range order {
 		whole := byMeeting[meeting]
 		group := whole
@@ -570,12 +585,8 @@ func (s *Scheduler) maybeTaskNotices(ctx context.Context) {
 		}
 		held += len(whole) - len(group)
 		for _, a := range group {
-			// A task with no time the owner set and no step June can take waits on the page and is not announced.
-			if s.taskWorth != nil && !s.taskWorth(taskItem(strconv.FormatInt(a.NoteID, 10))) {
-				continue
-			}
 			// A task is the one notice that can be completed or pushed to later, so it names the full set of buttons; the window draws what the notice names rather than assuming every notice can answer them.
-			out = append(out, Notice{Title: "New task from " + meeting, Body: a.Text, Place: "tasks", ID: strconv.FormatInt(a.NoteID, 10), Kind: "task", Actions: s.taskActions(strconv.FormatInt(a.NoteID, 10))})
+			out = append(out, Notice{Title: "New task from " + meeting, Body: a.Text + s.stepGoal(strconv.FormatInt(a.NoteID, 10)), Place: "tasks", ID: strconv.FormatInt(a.NoteID, 10), Kind: "task", Actions: s.taskActions(strconv.FormatInt(a.NoteID, 10))})
 		}
 	}
 	if held > 0 && len(out) > 0 {
@@ -635,49 +646,51 @@ func noticeActionFor(kind, action string) func() error {
 // taskItem is the work list's id for the task a task notice is about.
 func taskItem(noticeID string) string { return "owed:" + noticeID }
 
-// SetStep wires the step June can take on a task by herself. label returns what the page calls that step for a work item, "" when it has none; run takes it once and returns the text she made. Unset, task notices carry their usual buttons.
-func (s *Scheduler) SetStep(label func(item string) string, run func(ctx context.Context, item string) (string, error)) {
-	s.stepLabel, s.stepRun = label, run
+// SetStep wires the step June can take on a task by herself. step returns what the page calls that step for a work item and its goal, "" when it has none; take starts it once for the label the owner saw and calls done with the text she made or why it failed. Unset, task notices carry their usual buttons.
+func (s *Scheduler) SetStep(step func(item string) (label, goal string), take func(item, label string, done func(text string, err error)) error) {
+	s.step, s.take = step, take
 }
 
-// SetTaskWorth wires the rule for which tasks are announced. worth reports whether a work item has a time the owner set or a step June can take; unset, every new task is announced.
-func (s *Scheduler) SetTaskWorth(worth func(item string) bool) { s.taskWorth = worth }
+// SetTaskWorth wires the rule for which tasks are announced. known reports whether the page has been written with a work item, and worth whether the item has a time the owner set or a step June can take; unset, every new task is announced at once.
+func (s *Scheduler) SetTaskWorth(known, worth func(item string) bool) {
+	s.taskKnown, s.taskWorth = known, worth
+}
 
 // taskActions are the buttons of a task notice: the step the page names for that task first when there is one, then Done and one way to put it off, and the usual five otherwise.
 func (s *Scheduler) taskActions(noticeID string) []Action {
-	if s.stepLabel == nil {
+	if s.step == nil {
 		return noticeActions
 	}
-	label := s.stepLabel(taskItem(noticeID))
+	label, _ := s.step(taskItem(noticeID))
 	if label == "" {
 		return noticeActions
 	}
 	return []Action{{actionStep, label}, {actionDone, "Done"}, {actionHour, "In an hour"}}
 }
 
-// takeStep has June take the step of a task notice in the background, with no window opening, and says once how it ended: that the text is ready, with Open to read it, or that it failed. Input: the notice. Output: an error when no step is wired; a second press while it runs, or after it is done, is told by the run itself.
+// takeStep has June take the step of a task notice in the background, with no window opening, and says once how it ended: that the text is ready, with Open to read it, or that it failed. Input: the notice. Output: an error when no step is wired, or when the step runs already, is done, or is no longer the one the notice named.
 func (s *Scheduler) takeStep(n Notice) error {
-	if s.stepRun == nil {
+	if s.take == nil {
 		return ErrBadNoticeAction
 	}
 	item := taskItem(n.ID)
-	label := s.stepLabel(item)
-	go func() {
-		text, err := s.stepRun(context.Background(), item)
+	label, _ := s.step(item)
+	return s.take(item, label, func(text string, err error) {
 		if err != nil {
 			s.say(Notice{Title: "Could not do that", Body: n.Body + "\n" + err.Error(), Place: "work", ID: item, Kind: "note", Actions: openOnlyActions})
 			return
 		}
-		s.say(Notice{Title: "Ready to read: " + label, Body: firstLines(text), Place: "work", ID: item, Kind: "note", Actions: openOnlyActions})
-	}()
-	return nil
+		s.say(Notice{Title: "Ready to read: " + label, Body: util.RunesEllipsis(strings.TrimSpace(text), 200), Place: "work", ID: item, Kind: "note", Actions: openOnlyActions})
+	})
 }
 
-// firstLines is the start of a text for a notice's body, at most 200 characters.
-func firstLines(text string) string {
-	r := []rune(strings.TrimSpace(text))
-	if len(r) > 200 {
-		return string(r[:200]) + "…"
+// stepGoal is the goal of a task's step on a line of its own under the notice's text, so the owner reads what a press does, or "" when there is no step.
+func (s *Scheduler) stepGoal(noticeID string) string {
+	if s.step == nil {
+		return ""
 	}
-	return string(r)
+	if _, goal := s.step(taskItem(noticeID)); goal != "" {
+		return "\n" + goal
+	}
+	return ""
 }
