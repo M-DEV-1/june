@@ -62,8 +62,8 @@ const levelTickInterval = 50 * time.Millisecond
 // levelChangeThreshold is how far a reading has to move from the last one broadcast, on either channel, before levels sends again. A session sitting in silence reads the same near-zero amplitude tick after tick, so without this it would still cost a "level" event twenty times a second for nothing on screen.
 const levelChangeThreshold = 0.005
 
-// levels samples mic's and speaker's amplitude every levelTickInterval and broadcasts a "level" event carrying both as JSON in Detail — {"mic":0.0-1.0,"speaker":0.0-1.0} — so the window can drive its waveform from the two CurrentAmplitude() calls (see internal/audio/capture_linux.go and player_linux.go). Input: the session's context (levels returns once it is cancelled, so the ticker starts and stops with the session itself), the session's id to stamp the event with, and the mic and speaker the session opened. Output: none. A reading within levelChangeThreshold of the last one sent on both channels is skipped, so a silent session emits nothing.
-func (v *VoiceSession) levels(ctx context.Context, id string, mic audio.Microphone, speaker audio.Speaker) {
+// levels samples mic's and speaker's amplitude every levelTickInterval and broadcasts a "level" event carrying both as JSON in Detail — {"mic":0.0-1.0,"speaker":0.0-1.0} — so the window can drive its waveform from the two CurrentAmplitude() calls (see internal/audio/capture_linux.go and player_linux.go). Input: the session's context (levels returns once it is cancelled, so the ticker starts and stops with the session itself), the session's id to stamp the event with, the mic and speaker the session opened, and the channel watch reads each speaker reading from. Output: none. A reading within levelChangeThreshold of the last one sent on both channels is skipped, so a silent session emits nothing.
+func (v *VoiceSession) levels(ctx context.Context, id string, mic audio.Microphone, speaker audio.Speaker, playing chan<- float64) {
 	ticker := time.NewTicker(levelTickInterval)
 	defer ticker.Stop()
 	lastMic, lastSpeaker := -1.0, -1.0 // unreachable by a real amplitude, so the first sample always sends even if it happens to be silence.
@@ -73,6 +73,10 @@ func (v *VoiceSession) levels(ctx context.Context, id string, mic audio.Micropho
 			return
 		case <-ticker.C:
 			m, s := mic.CurrentAmplitude(), speaker.CurrentAmplitude()
+			select {
+			case playing <- s:
+			default: // watch is busy filing something and takes the next one.
+			}
 			if math.Abs(m-lastMic) < levelChangeThreshold && math.Abs(s-lastSpeaker) < levelChangeThreshold {
 				continue
 			}
@@ -246,9 +250,10 @@ func (v *VoiceSession) Start(w http.ResponseWriter, r *http.Request) {
 	slog.Info("voice session started", "id", id)
 	v.emit(id, "state", "listening")
 	v.touched()
-	go v.watch(ctx, id, run)
+	playing := make(chan float64)
+	go v.watch(ctx, id, run, playing)
 	go v.dial(ctx, id, run, micChan, done)
-	go v.levels(ctx, id, mic, speaker)
+	go v.levels(ctx, id, mic, speaker, playing)
 
 	w.Header().Set("Content-Type", "application/json")
 	w.WriteHeader(http.StatusAccepted)
@@ -405,19 +410,44 @@ func (t *voiceTranscript) file(role string, held *strings.Builder) {
 	}
 }
 
+// voiceQuietAfter is how long the speaker must be silent before the session is shown as listening, so a pause between two sentences does not count.
+const voiceQuietAfter = 700 * time.Millisecond
+
 // watch turns the agent's own channels into events on the hub for as long as the session runs: what the user said becomes "heard", what June said becomes "said", each tool call becomes "tool", and the session's state changes become "state". It also files the conversation as voice turns, and files what is left when the session ends.
-func (v *VoiceSession) watch(ctx context.Context, id string, run voiceRunner) {
+func (v *VoiceSession) watch(ctx context.Context, id string, run voiceRunner, playing <-chan float64) {
 	transcript := &voiceTranscript{store: v.store}
 	defer transcript.flush()
+	// June's words are generated seconds before they have all been played, so the speaker says whether she is still speaking. thinking is what she is doing once it is silent.
+	thinking, lastAudible := false, time.Now()
+	// replyOver is whether the last thing June said is finished or cut off, so what she says next needs a space before it.
+	replyOver := false
+	settle := func() {
+		if time.Since(lastAudible) < voiceQuietAfter {
+			return
+		}
+		if thinking {
+			v.setState(id, "thinking")
+		} else {
+			v.setState(id, "listening")
+		}
+	}
 	for {
 		select {
 		case <-ctx.Done():
 			return
+		case level := <-playing:
+			if level > agent.SpeakerAudible {
+				lastAudible = time.Now()
+				v.setState(id, "speaking")
+			} else {
+				settle()
+			}
 		case chunk := <-run.Text():
 			switch {
 			case chunk.TurnBoundary:
 				transcript.flush()
-				v.setState(id, "listening")
+				replyOver = true
+				thinking, lastAudible = false, time.Now()
 				// The end-of-turn marker is the one thing the live session sends per turn, so it is where the turn's token count is read and filed.
 				v.recordTurnUsage(run.Usage())
 			case chunk.Sender == agent.SenderYou:
@@ -428,18 +458,27 @@ func (v *VoiceSession) watch(ctx context.Context, id string, run voiceRunner) {
 					go v.end()
 				}
 			case chunk.Sender == agent.SenderSystem:
-				// Connection notices and "[june stopped]" are the terminal transcript's business, not the window's.
+				// Connection notices and "[june stopped]" are the terminal transcript's business, not the window's. Both cut off what June was saying.
+				replyOver = true
 			case chunk.IsThought:
-				v.setState(id, "thinking")
+				thinking = true
+				settle()
 			case chunk.Text != "":
+				thinking, lastAudible = false, time.Now()
 				// The first transcribed word of a reply is the closest thing to the first sound the agent reports outside its logs, so it is what marks the session as speaking.
 				v.setState(id, "speaking")
-				transcript.said(chunk.Text)
-				v.emit(id, "said", chunk.Text)
+				said := chunk.Text
+				if replyOver && !strings.HasPrefix(said, " ") {
+					said = " " + said
+				}
+				replyOver = false
+				transcript.said(said)
+				v.emit(id, "said", said)
 			}
 		case tool := <-run.Tools():
 			if tool.Phase == agent.ToolStarted {
-				v.setState(id, "thinking")
+				thinking = true
+				settle()
 				v.emit(id, "tool", tool.Name)
 			} else if tool.Phase == agent.ToolFinished {
 				v.hub.broadcast(Event{ID: id, Type: "tool", Text: tool.Name, Failed: tool.Err, Evidence: []EvidenceItem{}, Actions: []ActionItem{}})

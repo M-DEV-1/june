@@ -1191,6 +1191,8 @@ func TestReceiveLoop_EndConversation(t *testing.T) {
 	farewell := content(genai.LiveServerContent{OutputTranscription: &genai.Transcription{Text: "Goodbye!"}})
 	echo := heard("Goodnight")
 	end := &genai.LiveServerMessage{ToolCall: &genai.LiveServerToolCall{FunctionCalls: []*genai.FunctionCall{{ID: "1", Name: endConversationTool}}}}
+	lookup := &genai.LiveServerMessage{ToolCall: &genai.LiveServerToolCall{FunctionCalls: []*genai.FunctionCall{{ID: "2", Name: "query_memory"}}}}
+	branch := &genai.LiveServerMessage{ToolCall: &genai.LiveServerToolCall{FunctionCalls: []*genai.FunctionCall{{ID: "3", Name: "branch"}}}}
 	interrupted := content(genai.LiveServerContent{Interrupted: true})
 	generated := content(genai.LiveServerContent{GenerationComplete: true})
 	done := content(genai.LiveServerContent{TurnComplete: true})
@@ -1205,6 +1207,10 @@ func TestReceiveLoop_EndConversation(t *testing.T) {
 		{"only punctuation heard", []*genai.LiveServerMessage{bye, goodbye, end, heard("."), done, heard("...")}, true},
 		{"words after the goodbye is heard back", []*genai.LiveServerMessage{bye, farewell, end, heard("Good bye."), heard(" wait, one more thing"), done}, false},
 		{"goodbye that cut off an answer", []*genai.LiveServerMessage{heard("tell me a story"), goodbye, bye, interrupted, done, goodbye, end, done}, true},
+		{"question and goodbye in one breath, looked up first", []*genai.LiveServerMessage{heard("when does it land, and goodbye june"), lookup, generated, done, goodbye, end}, true},
+		{"turn after the one that answered a lookup", []*genai.LiveServerMessage{heard("when does it land"), lookup, done, goodbye, done, goodbye, end}, false},
+		{"background work folded in after the user's turn", []*genai.LiveServerMessage{heard("find me a train"), branch, done, goodbye, end}, false},
+		{"lookup in a turn without the user", []*genai.LiveServerMessage{bye, goodbye, done, lookup, done, goodbye, end}, false},
 		{"turn never marked complete", []*genai.LiveServerMessage{bye, goodbye, end}, true},
 		{"interrupted turn completes before the call", []*genai.LiveServerMessage{heard("tell me a story"), goodbye, generated, bye, done, goodbye, end}, true},
 		{"words June stayed silent on, then a turn without any", []*genai.LiveServerMessage{heard("see you at lunch"), done, goodbye, end, done}, false},
@@ -1219,7 +1225,7 @@ func TestReceiveLoop_EndConversation(t *testing.T) {
 			speaker := &fakeSpeaker{}
 			speaker.setAmplitude(0.5)
 			a := NewAgent(nil, speaker, nil, nil, "")
-			fs := &fakeLiveSession{msgCh: make(chan *genai.LiveServerMessage), responses: make(chan genai.LiveSendToolResponseParameters, 1)}
+			fs := &fakeLiveSession{msgCh: make(chan *genai.LiveServerMessage), responses: make(chan genai.LiveSendToolResponseParameters, 2)}
 			ctx, cancel := context.WithCancel(context.Background())
 			defer cancel()
 			errChan := make(chan error, 3)
@@ -1279,7 +1285,7 @@ func TestSessionOver_LostDuringTheGoodbye_EndsTheConversation(t *testing.T) {
 	}
 }
 
-// TestReceiveLoop_LostSession_KeepsOnlyAnUntouchedQuestion verifies the words the user said just before a session was lost are told to the next one, including words still arriving, but not once June had begun to reply or run a tool, and not when they were spoken too long ago.
+// TestReceiveLoop_LostSession_KeepsOnlyAnUntouchedQuestion verifies the words the user said just before a session was lost are told to the next one, including words still arriving and ones she had only begun to answer, but not once she had said more than a few words, finished, or run a tool that changes something, and not when they were spoken too long ago.
 func TestReceiveLoop_LostSession_KeepsOnlyAnUntouchedQuestion(t *testing.T) {
 	content := func(c genai.LiveServerContent) *genai.LiveServerMessage {
 		return &genai.LiveServerMessage{ServerContent: &c}
@@ -1292,6 +1298,9 @@ func TestReceiveLoop_LostSession_KeepsOnlyAnUntouchedQuestion(t *testing.T) {
 	tool := &genai.LiveServerMessage{ToolCall: &genai.LiveServerToolCall{FunctionCalls: []*genai.FunctionCall{{ID: "1", Name: "no_such_tool"}}}}
 	interrupted := content(genai.LiveServerContent{Interrupted: true})
 	done := content(genai.LiveServerContent{TurnComplete: true})
+	long := content(genai.LiveServerContent{OutputTranscription: &genai.Transcription{Text: " It comes on the eighth of January, by van."}})
+	lookup := &genai.LiveServerMessage{ToolCall: &genai.LiveServerToolCall{FunctionCalls: []*genai.FunctionCall{{ID: "2", Name: "query_memory"}}}}
+	generated := content(genai.LiveServerContent{GenerationComplete: true})
 	goAway := &genai.LiveServerMessage{GoAway: &genai.LiveServerGoAway{}}
 	for _, tc := range []struct {
 		name  string
@@ -1301,9 +1310,13 @@ func TestReceiveLoop_LostSession_KeepsOnlyAnUntouchedQuestion(t *testing.T) {
 	}{
 		{"cut off while speaking", []*genai.LiveServerMessage{heard("when does "), heard("the parcel")}, 0, "when does the parcel"},
 		{"spoken over the last answer", []*genai.LiveServerMessage{replying, heard("and the parcel"), interrupted, done}, 0, "and the parcel"},
-		{"reply playing", []*genai.LiveServerMessage{heard("when does it land"), audible}, 0, ""},
-		{"reply transcribed", []*genai.LiveServerMessage{heard("when does it land"), replying}, 0, ""},
-		{"server going away mid-reply", []*genai.LiveServerMessage{heard("when does it land"), replying, goAway}, 0, ""},
+		{"reply just audible", []*genai.LiveServerMessage{heard("when does it land"), audible}, 0, "when does it land"},
+		{"a few words into the reply", []*genai.LiveServerMessage{heard("when does it land"), audible, replying}, 0, "when does it land"},
+		{"a few words into the reply after a lookup", []*genai.LiveServerMessage{heard("what is on my list"), lookup, done, replying}, 0, "what is on my list"},
+		{"looked up after a holding line", []*genai.LiveServerMessage{heard("what is on my list"), replying, lookup, done}, 0, "what is on my list"},
+		{"well into the reply", []*genai.LiveServerMessage{heard("when does it land"), replying, long}, 0, ""},
+		{"short reply finished", []*genai.LiveServerMessage{heard("when does it land"), replying, generated}, 0, ""},
+		{"server going away well into the reply", []*genai.LiveServerMessage{heard("when does it land"), long, goAway}, 0, ""},
 		{"tool already run", []*genai.LiveServerMessage{heard("add milk to my list"), tool}, 0, ""},
 		{"spoken too long ago", []*genai.LiveServerMessage{heard("see you at lunch")}, lostQuestionWindow, ""},
 		{"nothing but noise", []*genai.LiveServerMessage{heard("<noise>")}, 0, ""},
@@ -1318,8 +1331,8 @@ func TestReceiveLoop_LostSession_KeepsOnlyAnUntouchedQuestion(t *testing.T) {
 			a.receiveLoop(context.Background(), fs, "test-model", make(chan error, 1))
 
 			lost := a.lostQuestion(time.Now().Add(tc.later))
-			if lost != tc.want {
-				t.Fatalf("lost question = %q, want %q", lost, tc.want)
+			if lost.text != tc.want {
+				t.Fatalf("lost question = %q, want %q", lost.text, tc.want)
 			}
 			a.redeliverQuestion(fs, lost)
 			if tc.want == "" {

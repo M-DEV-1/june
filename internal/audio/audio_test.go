@@ -2,15 +2,18 @@ package audio_test
 
 import (
 	"context"
-	"june/internal/audio"
+	"os"
 	"testing"
 	"time"
+
+	"june/internal/audio"
+	_ "june/internal/util" // keeps the tests off the real desktop
 )
 
 // Needs a real input device: the mic must deliver PCM on the channel and the channel must close when the context is cancelled.
 func TestMicrophone_Capture(t *testing.T) {
-	if testing.Short() {
-		t.Skip("needs a real input device; CI runs -short")
+	if os.Getenv("JUNE_REAL_DESKTOP") != "1" {
+		t.Skip("set JUNE_REAL_DESKTOP=1 to record from the real microphone")
 	}
 	mic, err := audio.NewMic()
 	if err != nil {
