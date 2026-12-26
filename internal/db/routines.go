@@ -29,6 +29,14 @@ type Routine struct {
 	Place string
 }
 
+// Heading is what a notice with the routine's answer is headed: a habit's own instruction, since the owner did not write it and has to know what this is.
+func (r Routine) Heading() string {
+	if r.Habit {
+		return r.Text
+	}
+	return "Routine"
+}
+
 const selectRoutines = `SELECT r.id, r.text, r.schedule, r.enabled, r.last_run, r.last_answer, r.created_at, h.id IS NOT NULL, COALESCE(h.place, '') FROM routines r LEFT JOIN habits h ON h.routine_id = r.id `
 
 // AddRoutine stores a new routine, enabled from the moment it is created. Input: the instruction and its schedule, both required. Output: the new routine's id.

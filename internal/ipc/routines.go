@@ -170,7 +170,7 @@ func (s *Server) runRoutine(r db.Routine) {
 		return
 	}
 	if answer != db.RoutineNothing {
-		s.sayNotice(Notice{Title: "Routine", Body: answer, Place: "routine", ID: strconv.FormatInt(id, 10), Kind: "routine"})
+		s.sayNotice(Notice{Title: r.Heading(), Body: answer, Place: "routine", ID: strconv.FormatInt(id, 10), Kind: "routine"})
 	}
 }
 

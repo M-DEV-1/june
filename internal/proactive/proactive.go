@@ -129,7 +129,9 @@ type Scheduler struct {
 	// taskMark is the last task-notice watermark this process computed, kept so a SetDiaryEntry that failed does not make the same items be announced again on the next tick. Tick goroutine only.
 	taskMark int64
 	// lastRun remembers when each routine actually last ran, so a store that will not record the run does not make the routine re-ask every minute. Guarded by lastRunMu, since a routine finishes on its own goroutine while a later tick reads this.
-	lastRun   map[int64]time.Time
+	lastRun map[int64]time.Time
+	// failedRun is when each habit last failed, so that it goes behind the others and is not asked again at once. Guarded by lastRunMu.
+	failedRun map[int64]time.Time
 	lastRunMu sync.Mutex
 	// running counts the routine runs a tick has started and not yet finished, so tests can wait for them. Nothing in production waits on it.
 	running sync.WaitGroup
@@ -145,6 +147,7 @@ func New(store Store, b brain.Brain, notify func(title, body string), cfg config
 		retryAfter:  map[string]time.Time{},
 		retries:     map[string]int{},
 		lastRun:     map[int64]time.Time{},
+		failedRun:   map[int64]time.Time{},
 	}
 }
 

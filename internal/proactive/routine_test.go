@@ -2,6 +2,7 @@ package proactive
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"strings"
 	"testing"
@@ -241,16 +242,20 @@ func TestAHabitIsToldOnceAndRunsAfterYes(t *testing.T) {
 	check(3)
 }
 
-// TestThreeHabitsRunADayTheLongestWaitingFirst checks that a fourth habit takes its turn the next day, though it is due last.
+// TestThreeHabitsRunADayTheLongestWaitingFirst checks that a fourth habit takes its turn the next day, though it is due last, and that one that fails stands in nobody's way.
 func TestThreeHabitsRunADayTheLongestWaitingFirst(t *testing.T) {
 	ctx, store := t.Context(), dbtest.Open(t)
 	morning := db.DayStart(time.Now()).AddDate(0, 0, 1)
 	now := morning
 	var ran []string
+	broken := ""
 	s := New(store, nil, func(string, string) {}, config.ProactiveConfig{})
 	s.now = func() time.Time { return now }
 	s.SetRoutineAsk(func(_ context.Context, r db.Routine) (string, error) {
 		ran = append(ran, r.Text)
+		if r.Text == broken {
+			return "", errors.New("no answer")
+		}
 		return db.RoutineNothing, nil
 	})
 	for i, name := range []string{"a", "b", "c", "d"} {
@@ -261,8 +266,12 @@ func TestThreeHabitsRunADayTheLongestWaitingFirst(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	for day, want := range []string{"abc", "abd", "abc"} {
+	// From the third day on b fails, which keeps no place from the others.
+	for day, want := range []string{"abc", "abd", "abcd", "abcd"} {
 		ran = nil
+		if day >= 2 {
+			broken = "b"
+		}
 		for hour := range 24 {
 			now = morning.AddDate(0, 0, day).Add(time.Duration(hour) * time.Hour)
 			s.maybeRoutines(ctx)

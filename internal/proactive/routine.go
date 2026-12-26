@@ -148,6 +148,8 @@ const (
 	actionNo  = "no"
 	// maxHabitsADay caps the habits that run in a day, since each is a full ask.
 	maxHabitsADay = 3
+	// habitRetry is how long a habit that failed waits before it is asked again.
+	habitRetry = time.Hour
 )
 
 // maybeOffer tells the owner once of a habit June found overnight, when they are at the computer and not in a call.
@@ -201,10 +203,7 @@ func (s *Scheduler) habitsToday(routines []db.Routine, now time.Time) map[int64]
 		}
 	}
 	since := func(r db.Routine) time.Time {
-		if ran := s.lastRunOf(r); !ran.IsZero() {
-			return ran
-		}
-		return r.Created
+		return slices.MaxFunc([]time.Time{r.Created, s.lastRunOf(r), s.failedAt(r.ID)}, time.Time.Compare)
 	}
 	slices.SortFunc(waiting, func(a, b db.Routine) int { return cmp.Or(since(a).Compare(since(b)), cmp.Compare(a.ID, b.ID)) })
 	for _, r := range waiting[:min(len(waiting), max(0, maxHabitsADay-len(today)))] {
@@ -255,7 +254,7 @@ func (s *Scheduler) maybeRoutines(ctx context.Context) {
 			slog.Warn("routines: schedule does not parse, skipping", "id", r.ID, "schedule", r.Schedule, "error", err)
 			continue
 		}
-		if !sched.Due(now, s.lastRunOf(r)) {
+		if !sched.Due(now, s.lastRunOf(r)) || now.Sub(s.failedAt(r.ID)) < habitRetry {
 			continue
 		}
 		// One run goes through the whole tool loop, which the tick must not wait for: several due routines used to run one after another and hold up every duty on the next tick. TryStart inside runRoutine is what stops two runs of the same routine overlapping.
@@ -281,6 +280,13 @@ func (s *Scheduler) lastRunOf(r db.Routine) time.Time {
 	return r.LastRun
 }
 
+// failedAt is when a habit last failed, zero when it has not.
+func (s *Scheduler) failedAt(id int64) time.Time {
+	s.lastRunMu.Lock()
+	defer s.lastRunMu.Unlock()
+	return s.failedRun[id]
+}
+
 // markRun records in memory that a routine ran at the given moment. Input: the routine's id and when its ask returned. Output: nothing.
 func (s *Scheduler) markRun(id int64, at time.Time) {
 	s.lastRunMu.Lock()
@@ -301,6 +307,11 @@ func (s *Scheduler) runRoutine(ctx context.Context, r db.Routine) error {
 	defer s.store.Finish(r.ID)
 	answer, err := s.routineAsk(ctx, r)
 	if err != nil {
+		if r.Habit {
+			s.lastRunMu.Lock()
+			s.failedRun[r.ID] = s.now()
+			s.lastRunMu.Unlock()
+		}
 		return err
 	}
 	answer = strings.TrimSpace(answer)
@@ -310,7 +321,7 @@ func (s *Scheduler) runRoutine(ctx context.Context, r db.Routine) error {
 		slog.Warn("routines: could not record a routine's run, posting its answer anyway", "id", r.ID, "error", err)
 	}
 	if answer != db.RoutineNothing {
-		s.say(Notice{Title: "Routine", Body: answer, Place: "routine", ID: strconv.FormatInt(r.ID, 10), Kind: "routine"})
+		s.say(Notice{Title: r.Heading(), Body: answer, Place: "routine", ID: strconv.FormatInt(r.ID, 10), Kind: "routine"})
 	}
 	return nil
 }
