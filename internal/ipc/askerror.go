@@ -29,7 +29,7 @@ const (
 	askStopped              = "That question was stopped before it was answered."
 	askLocalDown            = "The model server on this computer is not answering. Start it, then ask again."
 	stepNoTool              = "No coding tool is installed that June can use for this."
-	stepNoSandbox           = "This computer needs one setting changed before June can start coding jobs. How: code.claude.com/docs/en/sandbox-troubleshooting"
+	stepNoSandbox           = "This computer blocks June's coding jobs. To fix it: code.claude.com/docs/en/sandbox-troubleshooting"
 	stepNoRepo              = "That project's folder is not a repository June can work in."
 	askNoNetwork            = "June cannot reach the model: this computer has no internet, or the model's service is not answering. Check the connection, then ask again."
 	askLoggedOut            = "This brain's login has expired. Open its app and sign in again, or pick another brain."
