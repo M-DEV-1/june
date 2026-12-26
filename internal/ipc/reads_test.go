@@ -49,10 +49,8 @@ const sampleMinutes = `# Lodestone sync
 - Sorrek — owns the TDL task
 `
 
-// TestContext_OnlyTheWindowInFront covers what a question is told about the screen: the window in front with its own recent text, or nothing.
-func TestContext_OnlyTheWindowInFront(t *testing.T) {
-	tracker.SetBlocklist([]string{"1password"})
-	t.Cleanup(func() { tracker.SetBlocklist(nil) })
+// TestContext_WindowInFrontWithItsOwnText covers what a question is told about the screen: the window in front with that window's text and its age, or nothing at all.
+func TestContext_WindowInFrontWithItsOwnText(t *testing.T) {
 	store := dbtest.Open(t)
 	for _, e := range []db.EpisodeWrite{
 		{App: "Ghostty", Title: "logs", ScreenText: strings.Repeat("x", 900)},
@@ -63,35 +61,32 @@ func TestContext_OnlyTheWindowInFront(t *testing.T) {
 			t.Fatalf("seed episode: %v", err)
 		}
 	}
-	docs := tracker.Activity{App: "Brave", Title: "docs"}
-	none := ContextView{}
-
 	cases := []struct {
-		name       string
-		live, last *tracker.Activity
-		want       ContextView
+		name  string
+		front *tracker.Activity
+		want  ContextView
 	}{
-		{"its own text goes along, trimmed", &tracker.Activity{App: "Ghostty", Title: "logs"}, &docs, ContextView{App: "Ghostty", Title: "logs", Text: strings.Repeat("x", 600)}},
-		{"a window nothing captured goes without text", &tracker.Activity{App: "Ghostty", Title: "new"}, &docs, ContextView{App: "Ghostty", Title: "new"}},
-		{"behind June is the window the user was in", &tracker.Activity{App: "june", Title: "June"}, &docs, ContextView{App: "Brave", Title: "docs", Text: "doc text"}},
-		{"a blocked window in front hides the one before it", &tracker.Activity{App: "1Password", Title: "Vault"}, &docs, none},
-		{"a failed read uses the loop's window", nil, &docs, ContextView{App: "Brave", Title: "docs", Text: "doc text"}},
-		{"nothing known sends nothing, whatever is stored", nil, nil, none},
+		{"its own text goes along, trimmed", &tracker.Activity{App: "Ghostty", Title: "logs"}, ContextView{App: "Ghostty", Title: "logs", Text: strings.Repeat("x", 600)}},
+		{"a window nothing captured goes without text", &tracker.Activity{App: "Ghostty", Title: "new"}, ContextView{App: "Ghostty", Title: "new"}},
+		{"no window known sends nothing, whatever is stored", nil, ContextView{}},
 	}
 	for _, c := range cases {
 		t.Run(c.name, func(t *testing.T) {
-			read := func(a *tracker.Activity) (tracker.Activity, bool) {
-				if a == nil {
+			srv := newTestServer(t, &fakeAsker{}, store, nil, func(context.Context) (tracker.Activity, bool) {
+				if c.front == nil {
 					return tracker.Activity{}, false
 				}
-				return *a, true
-			}
-			s := New(&fakeAsker{}, store, nil, func(context.Context) (tracker.Activity, bool) { return read(c.live) })
-			s.SetLastWindow(func() (tracker.Activity, bool) { return read(c.last) })
-			srv := httptest.NewServer(http.HandlerFunc(s.Context))
-			defer srv.Close()
+				return *c.front, true
+			})
 			var got ContextView
 			getJSON(t, srv, "/context", &got)
+			if c.want.Text != "" {
+				age, text, _ := strings.Cut(got.Text, "\n")
+				if !strings.HasPrefix(age, "(read ") || !strings.HasSuffix(age, " seconds ago)") {
+					t.Errorf("first line = %q, want how long ago the text was read", age)
+				}
+				got.Text = text
+			}
 			if got != c.want {
 				t.Errorf("got %+v, want %+v", got, c.want)
 			}

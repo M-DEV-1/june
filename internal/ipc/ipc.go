@@ -252,7 +252,7 @@ func (h *hub) clientCounts(role string) (all, named int) {
 	return len(h.clients), named
 }
 
-// Server holds the state every route shares: the asker that answers questions, the hub that broadcasts their progress, the store the read-only screens are drawn from, the tracker's live activity buffer, and a synchronous read of the window in focus right now.
+// Server holds the state every route shares: the asker that answers questions, the hub that broadcasts their progress, the store the read-only screens are drawn from, the tracker's live activity buffer, and a read of the window the user is in right now.
 type Server struct {
 	// CodeJobs is handed to each voice session's agent; the daemon sets it before serving.
 	CodeJobs *codejob.Runner
@@ -262,10 +262,8 @@ type Server struct {
 	store   *db.Store
 	screen  func() []tracker.Activity
 	focused func(context.Context) (tracker.Activity, bool)
-	// lastWindow is the tracker's own record of the last window the user was in that is theirs, nil until the daemon wires it (see SetLastWindow). It is what /context names while June or the shell has the focus.
-	lastWindow func() (tracker.Activity, bool)
-	hub        *hub
-	nextID     atomic.Uint64
+	hub     *hub
+	nextID  atomic.Uint64
 	// askMu guards asking.
 	askMu sync.Mutex
 	// say delivers a notice the way the scheduler's own moments go out: the window's card when a window is reading the event stream, and the desktop notification when none is. Nil until the daemon wires it (see SetSay), which is why sayNotice falls back to the plain broadcast.
@@ -276,13 +274,10 @@ type Server struct {
 	use lastUse
 }
 
-// New builds a Server for every route this package serves. Input: the asker that answers /ask, the store the read routes query, screen, which returns the tracker's live activity buffer (the same one /buffer serves) and may be nil when no tracker is wired, and focused, which reads the window in focus at the moment it is called (rather than the last sampled one), takes the request's context so a caller that has given up stops waiting on it, and may also be nil. Output: the server; register its methods on a mux (see cmd/daemon.go for the route names). /context tries focused first and falls back to the tracker's last window when one is wired (see SetLastWindow).
+// New builds a Server for every route this package serves. Input: the asker that answers /ask, the store the read routes query, screen, which returns the tracker's live activity buffer (the same one /buffer serves) and may be nil when no tracker is wired, and focused, which names the window the user is in at the moment it is called for /context (tracker.Daemon.WindowInFront), and may also be nil. Output: the server; register its methods on a mux (see cmd/daemon.go for the route names).
 func New(asker Asker, store *db.Store, screen func() []tracker.Activity, focused func(context.Context) (tracker.Activity, bool)) *Server {
 	return &Server{asker: asker, store: store, screen: screen, focused: focused, hub: newHub(), brains: map[string]Asker{}, asking: map[string]struct{}{}}
 }
-
-// SetLastWindow wires the read /context falls back to when June's own window or the Windows shell has the focus, or the live read fails. Input: a function answering the window the user was in just before, and false when that is not known (tracker.Daemon.LastWindow). Output: none. Left unset, /context names nothing then.
-func (s *Server) SetLastWindow(last func() (tracker.Activity, bool)) { s.lastWindow = last }
 
 // SetSay wires the one surface a notice this package raises should go to. Input: a function that delivers one notice, which the daemon fills in with the scheduler's own say (see proactive.Scheduler.Say) so a moment falls back to a desktop notification when no window is listening. Output: none. Left unset, sayNotice broadcasts on the event stream and a notice raised while no window is there is simply lost.
 func (s *Server) SetSay(say func(Notice)) { s.say = say }

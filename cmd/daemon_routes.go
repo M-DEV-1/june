@@ -188,8 +188,6 @@ func registerDaemonRoutes(mux *http.ServeMux, d routeDependencies) {
 	mux.HandleFunc("POST /dictate/stop", auth(dictateStop))
 
 	// The window's read-only screens: what is on screen now, what is outstanding, what happened today, the meetings, a memory search and the people. Route bodies are in internal/ipc/reads.go.
-	// While June's own window or the shell has the focus, /context names the window the tracker last saw the user in rather than the last one it captured, which is only filed after the dwell.
-	ipcServer.SetLastWindow(daemon.LastWindow)
 	mux.HandleFunc("/context", auth(ipcServer.Context))
 	mux.HandleFunc("/matters", auth(ipcServer.Matters))
 	mux.HandleFunc("/today", auth(ipcServer.Today))

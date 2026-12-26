@@ -77,6 +77,7 @@ func New() (Tracker, error) {
 		return t, nil
 	case backendX11:
 		t.getActive = func() (*Activity, error) { return xActivity(false) }
+		windowBehindJune = func() (*Activity, error) { return xActivity(true) }
 		return t, nil
 	}
 

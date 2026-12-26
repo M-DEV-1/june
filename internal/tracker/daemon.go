@@ -81,10 +81,13 @@ type Daemon struct {
 	lastCapture atomic.Int64
 	// lastSeen is the window the tick loop most recently polled, including one it went on to skip. It is atomic because a capture goroutine reads it while the loop writes it, and it is what a finished capture checks the text it just read against.
 	lastSeen atomic.Pointer[Activity]
-	// lastReal is the window the user is in, or was in just before June or the shell took the focus, and nil when the tick loop cannot say or may not. It is atomic because /context reads it from a request goroutine (see LastWindow).
+	// lastReal is the window the user is in, or was in just before June or the shell took the focus, and nil when the tick loop cannot say or may not. It is atomic because /context reads it from a request goroutine (see WindowInFront).
 	lastReal atomic.Pointer[Activity]
 	// windowUnread is true while the reader of the window in front fails.
 	windowUnread atomic.Bool
+
+	// behindJune is the package's windowBehindJune.
+	behindJune func() (*Activity, error)
 }
 
 // withBudget runs work and returns what it produced, or the zero value once ctx's deadline passes, whichever happens first. Input: a context carrying the deadline and a function doing the work. Output: the work's value, or the zero value when the deadline won.
@@ -122,6 +125,9 @@ var sessionLocked func() bool
 
 // accessibilityUp reports whether the desktop's accessibility bus can be reached; the Linux file sets it. Nil means window text does not depend on such a bus.
 var accessibilityUp func() bool
+
+// windowBehindJune names the window in front, passing over June's own; the X11 file sets it. Nil where only the tick loop's last poll can say.
+var windowBehindJune func() (*Activity, error)
 
 // SessionLocked is the exported read of the lock probe for other packages (the overnight dreaming loop uses it as its idle signal). False when the platform gives no way to know.
 func SessionLocked() bool { return sessionLocked != nil && sessionLocked() }
@@ -212,7 +218,7 @@ func NewDaemon(eye Tracker, interval time.Duration, dwellTime time.Duration, blo
 	return &Daemon{
 		eye: eye, interval: interval, dwellTime: dwellTime, blocklist: blocklist, eventChan: eventChan,
 		text: extractText, media: mediaPlaying, screenshot: grabScreen, ocr: NewOCR(),
-		meeting: extractMeetingWindow, meetingEvery: meetingCaptureInterval,
+		behindJune: windowBehindJune, meeting: extractMeetingWindow, meetingEvery: meetingCaptureInterval,
 		bounds: captureBounds{text: textReadTimeout, media: mediaProbeTimeout, screenshot: screenshotTimeout, vision: visionTimeout, ocr: ocrTimeout, lock: lockProbeTimeout},
 	}
 }
@@ -383,7 +389,7 @@ func (d *Daemon) movedOn(ev Activity) bool {
 // noteWindow records the window the tick loop just polled, whether or not it is one worth recording. Input: the polled activity, empty when the poll failed. Output: none. A window that is about to be skipped is exactly the one a capture in flight needs to know about, so this runs before skipReason.
 func (d *Daemon) noteWindow(a Activity) {
 	d.lastSeen.Store(&a)
-	if IsShell(a.App) || IsJuneWindow(a.App, a.Title) {
+	if passedOver(a) {
 		return
 	}
 	if a.App == "" || d.skipReason(a) != "" {
@@ -393,14 +399,41 @@ func (d *Daemon) noteWindow(a Activity) {
 	d.lastReal.Store(&Activity{App: a.App, Title: a.Title})
 }
 
-// LastWindow is the window the user is in, or was in just before June's own window or the shell took the focus, for /context to name. Input: none. Output: its app and title, with no text, and false when the loop has seen none, cannot read the window in front, is paused or locked, or last saw a blocked application. The compiler's buffer only learns of a window once the dwell has passed and the capture has run, so a window left a few seconds before the hotkey was pressed is in here and nowhere else.
-func (d *Daemon) LastWindow() (Activity, bool) {
-	a := d.lastReal.Load()
-	if a == nil {
+// windowInFrontWait bounds WindowInFront, which a question waits for.
+const windowInFrontWait = 300 * time.Millisecond
+
+// WindowInFront names the window the user is in right now, passing over June's own and the Windows shell. Input: a context. Output: its app and title, with no text, and false when observation is paused, the screen is locked, a blocked application is in front, or nothing can tell. Where the window behind June cannot be read live, it is the one the tick loop last polled, which the loop forgets as soon as it cannot see.
+func (d *Daemon) WindowInFront(ctx context.Context) (Activity, bool) {
+	if d.paused.Load() || d.screenLocked() {
 		return Activity{}, false
 	}
-	return *a, true
+	ctx, cancel := context.WithTimeout(ctx, windowInFrontWait)
+	defer cancel()
+	read := func(reader func() (*Activity, error)) *Activity {
+		return withBudget(ctx, func() *Activity {
+			a, err := reader()
+			if err != nil {
+				return nil
+			}
+			return a
+		})
+	}
+	a := read(d.eye.GetActiveWindow)
+	if a == nil || passedOver(*a) {
+		if d.behindJune != nil {
+			a = read(d.behindJune)
+		} else {
+			a = d.lastReal.Load()
+		}
+	}
+	if a == nil || d.skipReason(*a) != "" {
+		return Activity{}, false
+	}
+	return Activity{App: a.App, Title: a.Title}, true
 }
+
+// passedOver reports whether a window is June's own or the Windows shell's, which the user goes through on the way to the window they mean.
+func passedOver(a Activity) bool { return IsShell(a.App) || IsJuneWindow(a.App, a.Title) }
 
 // watchMeetingWindow reads the window of a call in progress once a minute, whether or not it has focus, and emits it as an activity of its own.
 // The focused window is the wrong window during a meeting: on 2026-08-31 a thirty-nine minute standup produced twenty-seven episodes and not one was the call, because the user spent it in ClickUp and a terminal. Participant tiles and presenter labels are the only things on the machine that name who is talking, and none of them were ever captured.

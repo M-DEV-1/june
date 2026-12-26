@@ -681,22 +681,15 @@ func startDaemonServices(ctx context.Context, listener net.Listener) (stop func(
 		})
 	}
 
-	// The window's read routes draw on the same store the daemon writes, on the compiler's live activity buffer for what is on screen this second, and on the tracker's own active-window read for what has focus right now: the buffer only updates on the tracker's sampling interval, so a hotkey pressed between samples would otherwise name a window the user has already left.
+	// The window's read routes draw on the same store the daemon writes, on the compiler's buffer for what the user has been working on, and on the tracker's own read for the window in front right now.
 	// What the user is in the middle of, which restartBlocker reads (see busyState): every asker is counted, so an answer being written holds off a restart nobody asked for.
 	busy := &busyState{}
 	ipcServer := ipc.New(countedAsker{inner: askAgent, busy: busy}, store, func() []tracker.Activity {
-		if compiler == nil {
+		if daemon.IsPaused() {
 			return nil
 		}
 		return compiler.GetCurrentBuffer()
-	}, func(context.Context) (tracker.Activity, bool) {
-		// The tracker's own read has no cancellable form, so a context here can only bound how long the caller waits on it (see ipc.readFocused), not interrupt the call itself.
-		a, err := trackerImpl.GetActiveWindow()
-		if err != nil || a == nil || (a.App == "Unknown" && a.Title == "Unknown") || tracker.SessionLocked() {
-			return tracker.Activity{}, false
-		}
-		return *a, true
-	})
+	}, daemon.WindowInFront)
 	eventServer.Store(ipcServer)
 	// June's own hover is drawn over whatever the user was looking at, so a picture of the screen taken while it is up has June's card sitting in the middle of the thing the question was about. The window takes itself off the screen for the moment the picture is taken and puts itself back exactly as it was — a window already hidden stays hidden, so this costs nothing when the hover is not up.
 	// ponytail: a fixed settle wait rather than an acknowledgement from the window. The instruction reaches it over the event stream in a millisecond or two and the compositor needs a frame to redraw; if that ever proves too short the window should answer that it is hidden and this should wait for that instead.
