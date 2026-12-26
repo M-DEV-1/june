@@ -53,8 +53,8 @@ func TestWorkStep(t *testing.T) {
 	defer store.Close()
 	svc := work.New(store, filepath.Join(dir, "projects"), dir)
 	svc.Changed = func(work.Headline, bool) {}
-	hold := make(chan struct{})
-	svc.Asker = func(context.Context, string) (string, error) { <-hold; return `{"text":"Hi.","note":""}`, nil }
+	// The step never ends, so nothing is written while the test's folder is taken away.
+	svc.Asker = func(context.Context, string) (string, error) { select {} }
 	mux := http.NewServeMux()
 	mux.HandleFunc("POST /work/{id}/step", WorkStep(svc))
 	post := func(id string) int {
@@ -65,5 +65,4 @@ func TestWorkStep(t *testing.T) {
 	if a, b, c := post("owed:7"), post("owed:7"), post("owed:9"); a != http.StatusAccepted || b != http.StatusConflict || c != http.StatusNotFound {
 		t.Fatalf("statuses %d %d %d", a, b, c)
 	}
-	close(hold)
 }
