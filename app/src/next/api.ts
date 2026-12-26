@@ -320,9 +320,9 @@ export type ActJob = {
 };
 
 /** Where a piece of work stands on the Work page. Mirrors work.State. */
-export type WorkState = "needs_you" | "in_progress" | "done" | "not_started";
+export type WorkState = "needs_you" | "in_progress" | "done" | "not_started" | "set_aside";
 
-/** One row of GET /work. Mirrors work.Item; id is "session:<uuid>", "job:<id>", "task:<n>" or "owed:<n>", question is set only while it needs the owner, and link is the pull request where there is one. */
+/** One row of GET /work. Mirrors work.Item; id is "session:<uuid>", "job:<id>", "task:<n>" or "owed:<n>", question is what it last asked the owner, if anything, and link is the pull request where there is one. */
 export type WorkItem = {
   id: string;
   state: WorkState;
@@ -338,6 +338,18 @@ export type WorkItem = {
   pr?: string;
   last_at: string;
 };
+
+/** One sentence June writes on the Work page: the ids of the items it is about, whether they show at once, up to three short answers for a waiting question, and something she offers to start. */
+export type PagePart = { text: string; items: string[]; open?: boolean; replies?: string[]; offer?: { label: string; goal: string; dir: string } | null };
+
+/** The Work page as June wrote it at one moment: what she says first, and up to three parts in the order that matters. */
+export type WorkPage = { at: string; lead: string; parts: PagePart[] };
+
+/** What GET /work answers. page is null when nothing can write one, and writing is true while June is writing the next. */
+export type Work = { items: WorkItem[]; page: WorkPage | null; writing: boolean };
+
+/** Where the daemon keeps a job: one it does on the desktop under /act, and a coding job under /code. */
+const jobUrl = (id: string) => `/${id.startsWith("act-") ? "act" : "code"}/${encodeURIComponent(id)}`;
 
 /** A code job's record from GET /code/{id}, as far as the window reads it; last is its latest step. Mirrors codejob.CodeJob. */
 export type CodeJob = { id: string; goal: string; state: string; question?: string; say?: string; err?: string; last?: string };
@@ -695,10 +707,10 @@ export const juneApi = createApi({
     openUrl: build.mutation<void, string>({
       query: (href) => ({ url: "/open", method: "POST", body: { url: href } }),
     }),
-    /** The work list, the last seven days of it. */
-    work: build.query<WorkItem[], void>({
-      query: () => "/work?days=7",
-      transformResponse: (r: { items?: WorkItem[] }) => r.items ?? [],
+    /** The work list and June's page about it, as many days back as asked for. */
+    work: build.query<Work, number>({
+      query: (days) => `/work?days=${days}`,
+      transformResponse: (r: Partial<Work>) => ({ items: r.items ?? [], page: r.page ?? null, writing: r.writing ?? false }),
       providesTags: ["Work"],
     }),
     /** Marks a row done or hidden; an empty mark takes the mark back. */
@@ -706,7 +718,7 @@ export const juneApi = createApi({
       query: ({ id, mark }) => ({ url: `/work/${encodeURIComponent(id)}/mark`, method: "POST", body: { mark }, responseHandler: "content-type" }),
       invalidatesTags: ["Work"],
     }),
-    startCode: build.mutation<{ id: string }, { goal: string; dir: string; cli: string }>({
+    startCode: build.mutation<{ id: string }, { goal: string; dir: string }>({
       query: (body) => ({ url: "/code", method: "POST", body }),
       invalidatesTags: ["Work"],
     }),
@@ -714,12 +726,13 @@ export const juneApi = createApi({
       query: (id) => `/code/${encodeURIComponent(id)}`,
       providesTags: ["Work"],
     }),
-    answerCode: build.mutation<unknown, { id: string; text: string }>({
-      query: ({ id, text }) => ({ url: `/${id.startsWith("act-") ? "act" : "code"}/${encodeURIComponent(id)}/answer`, method: "POST", body: { text }, responseHandler: "content-type" }),
+    /** Answers a job's question. The question the owner saw goes along, so the daemon can refuse an answer to one that has changed. */
+    answerCode: build.mutation<unknown, { id: string; text: string; question: string }>({
+      query: ({ id, ...body }) => ({ url: `${jobUrl(id)}/answer`, method: "POST", body, responseHandler: "content-type" }),
       invalidatesTags: ["Work"],
     }),
     stopCode: build.mutation<unknown, string>({
-      query: (id) => ({ url: `/code/${encodeURIComponent(id)}/stop`, method: "POST", responseHandler: "content-type" }),
+      query: (id) => ({ url: `${jobUrl(id)}/stop`, method: "POST", responseHandler: "content-type" }),
       invalidatesTags: ["Work"],
     }),
     /** Whether first-run setup is finished, which is what decides whether the window opens on its setup screens or on Chats. */

@@ -20,6 +20,7 @@ import {
   SidebarMenuAction,
   SidebarMenuButton,
   SidebarMenuItem,
+  useSidebar,
 } from "@/components/ui/sidebar";
 import { useActOnNoticeMutation, useConversationsQuery, type ConversationSummary } from "./api";
 import { chatsShown, groupConversations, noticeAge, shortWhen } from "./format";
@@ -194,7 +195,7 @@ function NoticeCard({ notice, now }: { notice: LiveNotice; now: Date }) {
 }
 
 /** What the rail says between the search field and the chats: the live notice on its card while there is one, or the one-line status otherwise. Input: the live notice, the status line, and the moment the ages are read against. Output: whichever of the two there is, or nothing. */
-function SidebarNotice({ live, notice, now }: { live?: LiveNotice; notice?: { text: string; kind: "info" | "error" }; now: Date }) {
+export function SidebarNotice({ live, notice, now }: { live?: LiveNotice; notice?: { text: string; kind: "info" | "error" }; now: Date }) {
   if (live) return <NoticeCard key={`${live.kind}-${live.id}`} notice={live} now={now} />;
   if (!notice) return null;
   // ui.notice carries its own kind now, so a failure reads red (text-destructive) and plain status reads the same muted foreground as the rest of the sidebar's secondary text. The face sits outside the role="status" paragraph so the line's own textContent — what other screens assert against — still reads as the notice's words alone.
@@ -240,6 +241,7 @@ function SidebarNav({ place }: { place: Place }) {
 
 export function AppSidebar() {
   const dispatch = useAppDispatch();
+  const { open, isMobile } = useSidebar();
   const { place, conversationId: lastOpen, chatDraft, query, notice, liveNotice } = useAppSelector((s) => s.ui);
   // A chat draft keeps the conversation it was opened over in the store (see chatDraft in store.ts), but nothing in the list is open while it shows, so no row is lit for it.
   const conversationId = chatDraft ? undefined : lastOpen;
@@ -256,6 +258,8 @@ export function AppSidebar() {
   /** Opens an unsaved draft rather than a conversation the daemon has to be told to make: nothing is posted and nothing appears in the list until the draft's own first message opens a real one, the same way a noticed task's first question does. */
   const newChat = () => dispatch(ui.chatDraftOpened());
 
+  // On the Work page a closed rail is gone altogether, and that page's Menu button brings it back.
+  if (place === "work" && !open && !isMobile) return null;
   return (
     <Sidebar collapsible="icon">
       <SidebarHeader className="gap-2 p-2">

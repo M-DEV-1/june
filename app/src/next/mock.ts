@@ -22,9 +22,11 @@ import type {
   Usage,
   Voice,
   WorkItem,
+  WorkPage,
   CodeJob,
 } from "./api";
 import type { DaemonEvent } from "../shared/wire";
+import pages from "./mock-pages.json";
 import { isoDay } from "./format";
 
 /** What the fake daemon holds. Anything left out answers as an empty list or an empty object, which is what a daemon with nothing recorded would say. */
@@ -32,6 +34,8 @@ export type Canned = {
   conversations?: ConversationSummary[];
   /** The rows of GET /work, and the records of GET /code/{id} by job id. */
   work?: WorkItem[];
+  /** The page June wrote about that work, left out for a daemon with nothing to write one. */
+  page?: WorkPage;
   codeJobs?: Record<string, CodeJob>;
   /** One entry per conversation id, the answer to GET /conversations/{id}. */
   turns?: Record<string, ConversationView>;
@@ -301,11 +305,25 @@ export function daemonFetch(canned: Canned = {}, calls: Call[] = [], emit?: (ev:
   let work = [...(canned.work ?? [])];
   const marks = new Map<string, string>();
   const codeJobs: Record<string, CodeJob> = { ...(canned.codeJobs ?? {}) };
+  let page = canned.page ?? null;
+  let writing = false;
   const changed = () => emit?.({ id: "work", type: "work", text: "" });
+  /** June writes the page again a few seconds after an item changes, without the parts about it. */
+  const rewrite = (id: string) => {
+    if (!page) return;
+    writing = true;
+    setTimeout(() => {
+      const [next, ...parts] = page?.parts.filter((p) => !p.items.includes(id)) ?? [];
+      page = next ? { ...page!, at: new Date().toISOString(), lead: next.text, parts } : null;
+      writing = false;
+      changed();
+    }, 4000);
+  };
   /** Moves a job's row and record on, as the daemon does when a job changes. */
   const moveJob = (id: string, state: WorkItem["state"], running: boolean, last: string) => {
     work = work.map((i) => (i.id === `job:${id}` ? { ...i, state, running, question: undefined, last_at: new Date().toISOString() } : i));
     codeJobs[id] = { ...codeJobs[id], state: running ? "running" : "stopped", last };
+    rewrite(`job:${id}`);
     changed();
   };
 
@@ -326,8 +344,8 @@ export function daemonFetch(canned: Canned = {}, calls: Call[] = [], emit?: (ev:
     const mark = /^\/work\/([^/]+)\/mark$/.exec(path);
     const code = /^\/code\/([^/]+?)(\/answer|\/stop)?$/.exec(path);
     if (method === "GET" && path === "/work") {
-      const items = work.filter((i) => marks.get(i.id) !== "hidden").map((i) => (marks.get(i.id) === "done" ? { ...i, state: "done", running: false, question: undefined, last_at: new Date().toISOString() } : i));
-      return { status: 200, body: { items } };
+      const items = work.map((i) => (marks.get(i.id) === "hidden" ? { ...i, state: "set_aside" } : marks.get(i.id) === "done" ? { ...i, state: "done", running: false, asks: false, question: undefined } : i));
+      return { status: 200, body: { items, page, writing } };
     }
     if (method === "POST" && mark) {
       marks.set(decodeURIComponent(mark[1]), (body as { mark: string }).mark);
@@ -642,26 +660,15 @@ function featuresFixture(gpu: boolean, states: Record<string, Feature["state"]> 
 }
 
 /** What ?mock=1 shows: enough of every screen to see the design working — a conversation with an answer, its sources and a failed ask; work of both kinds; a recording with real minutes; a day's page; brains signed in and not; and a week of token use. This is the only fixture the browser mode has, because its whole job is to make one page look at. */
-const minutesAgo = (n: number) => new Date(Date.now() - n * 60_000).toISOString();
-
-/** Invented work for the Work page. */
-const demoWork: WorkItem[] = [
-  { id: "session:7f3a1c2e-0b4d-4e8a-9a51-2c6d8e9f1a20", state: "needs_you", source: "claude", title: "Offline sync for field notes", question: "Two notes edited offline can collide. Should the newer one win, or should I keep both and flag it?", dir: "/home/you/code/lantern", last_at: minutesAgo(190) },
-  { id: "job:j1", state: "needs_you", source: "job", title: "Add CSV export to the tide tables", question: "The harbour names contain commas. Quote them, or switch the file to tabs?", asks: true, dir: "/home/you/code/tidepool", last_at: minutesAgo(12) },
-  { id: "job:j2", state: "in_progress", running: true, source: "job", title: "Cut the cold start of the reader app", dir: "/home/you/code/paper-kite", last_at: minutesAgo(1) },
-  { id: "session:1b9e4d70-5c2a-4f13-8e6b-7a0c3d5f9b11", state: "in_progress", running: true, source: "claude", title: "Rewrite the importer's date parsing", dir: "/home/you/code/lantern", last_at: minutesAgo(3) },
-  { id: "session:c4d2a8f1-93b7-4a60-bf2d-15e8c7a0d642", state: "in_progress", source: "claude", title: "Dark theme for the print stylesheet", dir: "/home/you/code/paper-kite", pr: "open", link: "https://example.com/paper-kite/pull/41", last_at: minutesAgo(140) },
-  { id: "session:e5f60718-2a3b-4c5d-8e9f-001122334455", state: "in_progress", source: "claude", title: "Flaky upload test on slow disks", dir: "/home/you/code/tidepool", last_at: minutesAgo(400) },
-  { id: "session:a1b2c3d4-e5f6-4a5b-9c8d-7e6f5a4b3c2d", state: "in_progress", source: "claude", title: "Spike: search inside scanned pages", dir: "/home/you/code/paper-kite", last_at: minutesAgo(1500) },
-  { id: "session:0f1e2d3c-4b5a-4968-8776-655443322110", state: "in_progress", source: "claude", title: "Tidy the settings screen copy", dir: "/home/you/code/lantern", last_at: minutesAgo(1700) },
-  { id: "session:99887766-5544-4332-9110-aabbccddeeff", state: "done", source: "claude", title: "Retry uploads after a dropped connection", dir: "/home/you/code/lantern", pr: "merged", link: "https://example.com/lantern/pull/212", last_at: minutesAgo(5) },
-  { id: "job:j3", state: "done", source: "job", title: "Remove the unused map tiles", dir: "/home/you/code/tidepool", branch: "june/j3", last_at: minutesAgo(9) },
-  { id: "task:4", state: "not_started", source: "task", title: "Write the release note for 1.4", last_at: minutesAgo(600) },
-  { id: "owed:88", state: "not_started", source: "meeting", title: "Send Noor the sensor calibration numbers", last_at: minutesAgo(1600) },
-];
+/** Work and a page June really wrote about it from an invented list, moved to four minutes ago. 0 is the first one's work without its page. */
+function moment(n: number): { work: WorkItem[]; page?: WorkPage } {
+  const { items, page } = pages[Math.max(0, n - 1)] as { items: WorkItem[]; page: WorkPage };
+  const moved = (at: string) => new Date(Date.parse(at) + Date.now() - 4 * 60_000 - Date.parse(page.at)).toISOString();
+  return { work: items.map((i) => ({ ...i, last_at: moved(i.last_at) })), page: n > 0 ? { ...page, at: moved(page.at) } : undefined };
+}
 
 export const demo: Canned = {
-  work: demoWork,
+  ...moment(1),
   codeJobs: {
     j1: { id: "j1", goal: "Add CSV export to the tide tables", state: "stuck" },
     j2: { id: "j2", goal: "Cut the cold start of the reader app", state: "running", last: "Measuring the start before changing anything" },
@@ -1039,6 +1046,7 @@ const newerRelease: UpdateView = {
 
 /** What the page's query string asks the fake daemon to be, on top of the demo. Input: the query string. Output: the fixture.
  *
+ * ?moment=1, 2 or 3 is a busy morning, a quiet evening or a failed job on the Work page, ?moment=0 is the busy morning with nothing to write the page, and ?empty=1 has no work at all.
  * ?firstrun=1 answers /settings and /brains as a daemon that cannot answer yet, so the panels Settings and the chat page only draw in that state can be screenshotted.
  * ?onboarding=1 is a fresh install on Windows: setup not done, Claude signed in, an expired ChatGPT login, no Gemini key, an NVIDIA laptop with no local features yet. On top of it, nobrain=1 signs everything out, chatgpt=1 keeps ChatGPT signed in (and so answering, ahead of Claude), grok=1 adds a signed-in Grok, mic=blocked or mic=silent fails the microphone test the two ways it can (mic=denied is blocked with the microphone also refusing to open), gpu=none is a machine without an NVIDIA card, and done=fail has finishing setup fail to save.
  * ?update=1 offers a newer June (update=fail has its download fail the checksum, update=linux is a machine June cannot replace itself on, update=later has the daily check find it a few seconds after the page opens).
@@ -1048,7 +1056,8 @@ const newerRelease: UpdateView = {
 function fixtureFor(search: string): Canned {
   const q = new URLSearchParams(search);
   let canned: Canned = demo;
-  if (q.get("empty") === "1") canned = { ...canned, work: [] };
+  canned = { ...canned, page: undefined, ...moment(Number(q.get("moment") ?? 1)) };
+  if (q.get("empty") === "1") canned = { ...canned, work: [], page: undefined };
   if (q.get("firstrun") === "1") canned = { ...demo, brains: demo.brains?.map((b) => ({ ...b, signed_in: false })), settings: { ...demo.settings, first_run: firstRunSteps } };
   if (q.get("onboarding") === "1") {
     const nobrain = q.get("nobrain") === "1";

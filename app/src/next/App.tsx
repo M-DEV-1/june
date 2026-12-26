@@ -242,7 +242,7 @@ export default function App() {
     <TooltipProvider delayDuration={300}>
       {/* The window is exactly as tall as the desktop gives it and never grows past that: every screen inside scrolls its own reading region, and a long page must not push the composer or the header off the bottom. */}
       {/* 248px: wide enough for a chat title and the line under it, narrow enough that the reading column keeps the middle of the window. */}
-      <SidebarProvider className="h-svh overflow-hidden" style={{ "--sidebar-width": "15.5rem" } as React.CSSProperties}>
+      <SidebarProvider defaultOpen={place !== "work"} className="h-svh overflow-hidden" style={{ "--sidebar-width": "15.5rem" } as React.CSSProperties}>
         <AppSidebar />
         <SidebarInset className="flex min-h-0 min-w-0 flex-col">
           <UpdateBanner />
