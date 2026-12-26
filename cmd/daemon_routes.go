@@ -17,6 +17,7 @@ import (
 	"june/internal/components"
 	"june/internal/config"
 	"june/internal/db"
+	"june/internal/inbox"
 	"june/internal/ipc"
 	"june/internal/proactive"
 	"june/internal/recorder"
@@ -36,6 +37,7 @@ type routeDependencies struct {
 	ipcServer       *ipc.Server
 	actJobs         *ipc.ActJobs
 	work            *work.Service
+	inbox           *inbox.Service
 	store           *db.Store
 	apiKey          string
 	meetingRecorder *recorder.Recorder
@@ -214,8 +216,11 @@ func registerDaemonRoutes(mux *http.ServeMux, d routeDependencies) {
 	mux.HandleFunc("/conversations/{id}", auth(ipcServer.Conversation)) // GET reads it, DELETE removes it
 	mux.HandleFunc("/conversations/{id}/title", auth(ipcServer.ConversationTitle))
 	mux.HandleFunc("GET /work", auth(ipc.Work(d.work)))
-	mux.HandleFunc("POST /tabs", tabsRoute(func(site string) bool { return daemon.IsPaused() || tracker.Blocklisted(site) }, func(tabs.News) {}))
+	mux.HandleFunc("POST /tabs", tabsRoute(func(site string) bool { return daemon.IsPaused() || tracker.Blocklisted(site) }, func(n tabs.News) { d.inbox.Add(d.ctx, n) }))
 	mux.HandleFunc("POST /work/{id}/mark", auth(ipc.WorkMark(d.work)))
+	drafts := auth(ipc.Drafts(d.inbox))
+	mux.HandleFunc("GET /drafts/{id}", drafts)
+	mux.HandleFunc("POST /drafts/{id}/{action}", drafts)
 	mux.HandleFunc("/tasks", auth(ipcServer.Tasks))
 	mux.HandleFunc("/tasks/{id}/done", auth(ipcServer.TaskDone))
 	mux.HandleFunc("/tasks/{id}", auth(ipcServer.TaskOwner)) // PATCH corrects whose task it is, by hand

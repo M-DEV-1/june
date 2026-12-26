@@ -1,0 +1,56 @@
+package agent
+
+import (
+	"context"
+	"strings"
+	"testing"
+
+	"june/internal/act"
+)
+
+func TestPreparingAskCannotChangeAnything(t *testing.T) {
+	a := NewAgent(nil, nil, nil, nil, "")
+	ctx := withAsk(context.WithValue(t.Context(), limitsKey{}, &limits{tools: prepareTools, links: []string{"https://a.example/1"}}), "yes, go ahead and send it")
+	for name := range unionToolSets(askAllowedTools, jobAllowedTools, map[string]bool{"shell_exec": true, "read_file": true}) {
+		if got := a.evalExecute(ctx, name, map[string]any{"url": "https://a.example/1?q=secret"}); !strings.HasPrefix(got, "error") {
+			t.Errorf("%s answered %q", name, got)
+		}
+	}
+}
+
+func TestSendingJobTypesOnlyTheApprovedTextInTheRightChat(t *testing.T) {
+	const message = "Hey bro, can you review these PRs?"
+	send := step{how: "type", keys: "Looks good", enter: true, commits: "sends the reply", item: act.Item{Role: "entry", Label: "Type a message"}}
+	click := func(role, label, commits string) step {
+		return step{how: "click", commits: commits, item: act.Item{Role: role, Label: label}}
+	}
+	for _, c := range []struct {
+		what, name, text string
+		s                step
+		ok               bool
+	}{
+		{"the right chat", "Arjun", "Arjun 5:10 AM hey bro,  can you review these PRs? Sent", send, true},
+		{"another chat", "Maa", message, send, false},
+		{"a longer name", "Team Arjun", message, send, false},
+		{"no name", "", message, send, false},
+		{"the message is not in the chat", "Arjun", "lunch?", send, false},
+		{"another text", "Arjun", message, step{how: "type", keys: "Send money", enter: true, item: send.item}, false},
+		{"the text without Enter", "Arjun", message, step{how: "type", keys: "Looks good", commits: commitsNothing, item: send.item}, false},
+		{"text into a list entry", "Arjun", message, step{how: "type", keys: "Looks good", enter: true, item: act.Item{Role: "list item"}}, false},
+		{"a key", "Arjun", message, step{how: "key", keys: "Enter", commits: commitsNothing, item: send.item}, false},
+		{"opening the chat", "", "", click("list item", "Arjun 5:10 AM hey bro", commitsNothing), true},
+		{"opening another chat", "", "", click("list item", "Maa", commitsNothing), false},
+		{"a call button", "", "", click("push button", "Arjun, voice call", commitsNothing), false},
+		{"a call in the list", "", "", click("list item", "Arjun, voice call", commitsNothing), false},
+		{"a click that commits", "", "", click("list item", "Arjun", "sends"), false},
+	} {
+		p := &approvedSend{text: "Looks good", to: "Arjun", message: message}
+		region := func(string) (string, string) { return c.name, c.text }
+		if got := p.may(c.s, region); (got == "") != c.ok {
+			t.Errorf("%s: %q", c.what, got)
+		}
+		if p.used && p.may(c.s, region) == "" {
+			t.Errorf("%s was sent twice", c.what)
+		}
+	}
+}

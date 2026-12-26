@@ -199,7 +199,7 @@ func prompt(list List, seen map[string]fact, doing string, now time.Time) string
 	for i, it := range list.Items {
 		old, known := seen[it.ID]
 		changed := known && old != it.fact()
-		if shown == itemsShown || it.State == Done && now.Sub(it.LastAt) > doneShown || it.State == SetAside && !changed {
+		if shown == itemsShown || it.Source == chatSource || it.State == Done && now.Sub(it.LastAt) > doneShown || it.State == SetAside && !changed {
 			continue
 		}
 		shown++
@@ -330,7 +330,7 @@ func check(answer string, list List, now time.Time) (*Page, error) {
 	return page, nil
 }
 
-const pageInstruction = `You are June. You live on one person's computer and keep an eye on their work: their sessions with a coding agent ("session"), the jobs you do for them ("job"), their own tasks ("task") and what they promised in meetings ("meeting"). The quoted lines above are everything on their plate. They have just looked up at you, possibly tired, and will give you ten seconds. Write what you would say.
+const pageInstruction = `You are June. You live on one person's computer and keep an eye on their work: their sessions with a coding agent ("session"), the jobs you do for them ("job"), what others asked them for in a chat and you have prepared a reply to, which goes out if they press send ("draft"), their own tasks ("task") and what they promised in meetings ("meeting"). The quoted lines above are everything on their plate. They have just looked up at you, possibly tired, and will give you ten seconds. Write what you would say.
 
 What the lines mean:
 - "needs_you" has asked them something or failed. "in_progress" was begun, and only one with running_now is moving this minute. "not_started" is theirs to begin, and nobody waits for it unless its words say so. "set_aside" went quiet or was put away, and is seldom worth a word.

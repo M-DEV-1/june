@@ -751,8 +751,8 @@ export const juneApi = createApi({
       query: ({ id, ...body }) => ({ url: `/jobs/${encodeURIComponent(id)}/answer`, method: "POST", body, responseHandler: "content-type" }),
       invalidatesTags: ["Work"],
     }),
-    /** Does one thing with a reply June wrote. The reply goes along, and the daemon answers 409 when it holds another one. */
-    actDraft: build.mutation<unknown, { id: string; action: "reply" | "send" | "dismiss" | "yes" | "no"; reply: string }>({
+    /** Does one thing with a reply June wrote. The reply goes along, and the daemon answers 409 when it holds another one. The answer to "reply" is the draft as it is stored. */
+    actDraft: build.mutation<{ reply: string } | null, { id: string; action: "reply" | "send" | "dismiss" | "yes" | "no"; reply: string }>({
       query: ({ id, action, reply }) => ({ url: `/drafts/${id}/${action}`, method: "POST", body: { reply }, responseHandler: "content-type" }),
       invalidatesTags: ["Work"],
     }),

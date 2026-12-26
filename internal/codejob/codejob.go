@@ -54,7 +54,9 @@ type CodeJob struct {
 	PID       int    `json:"pid"`
 	Commits   int    `json:"commits"`
 	// Arrived says that the commits of an ended job are in the owner's repository.
-	Arrived   bool      `json:"arrived"`
+	Arrived bool `json:"arrived"`
+	// Review marks a job that only reads somebody else's change: nothing comes back from its folder, which goes when it ends.
+	Review    bool      `json:"review,omitempty"`
 	StartedAt time.Time `json:"started_at"`
 
 	// shown is when progress was last announced.
@@ -140,6 +142,13 @@ func (r *Runner) load() error {
 			continue
 		}
 		r.jobs[j.ID] = &j
+		if j.Review {
+			// Whoever asked for the account is gone, and asks again.
+			sweep(r.jobDir(j.ID))
+			j.State = Stopped
+			r.bringBack(&j)
+			r.save(&j)
+		}
 		if j.State == Running {
 			sweep(r.jobDir(j.ID))
 			j.State, j.PID = Queued, 0
@@ -188,8 +197,8 @@ func (r *Runner) removeOld() {
 
 func (r *Runner) jobDir(id string) string { return filepath.Join(r.dir, id) }
 
-// Start clones the repository and queues a job for it. Input: the goal, a directory inside a git repository, and a tool from Names, or "" for the owner's usual one. Output: the new job.
-func (r *Runner) Start(ctx context.Context, goal, dir, cli string) (_ CodeJob, failed error) {
+// Start clones the repository and queues a job for it. Input: the goal, a directory inside a git repository, a tool from Names or "" for the owner's usual one, and for a review one ref of the repository, which the copy gets as the branch "pr". Output: the new job.
+func (r *Runner) Start(ctx context.Context, goal, dir, cli string, refs ...string) (_ CodeJob, failed error) {
 	if cli == "" {
 		cli = r.usual()
 	}
@@ -217,7 +226,7 @@ func (r *Runner) Start(ctx context.Context, goal, dir, cli string) (_ CodeJob, f
 	r.next++
 	id := db.CodeJobPrefix + strconv.FormatUint(r.next, 10)
 	r.mu.Unlock()
-	j := &CodeJob{ID: id, Goal: goal, CLI: cli, Repo: repo, Copy: filepath.Join(r.jobDir(id), "copy"), Branch: "june/" + id, Base: base, State: Queued, Next: goal, StartedAt: time.Now()}
+	j := &CodeJob{ID: id, Goal: goal, CLI: cli, Repo: repo, Copy: filepath.Join(r.jobDir(id), "copy"), Branch: "june/" + id, Base: base, State: Queued, Next: goal, StartedAt: time.Now(), Review: len(refs) > 0}
 	if changes != "" {
 		j.Last = dirtyNote
 	}
@@ -229,7 +238,12 @@ func (r *Runner) Start(ctx context.Context, goal, dir, cli string) (_ CodeJob, f
 			os.RemoveAll(r.jobDir(id))
 		}
 	}()
-	for _, args := range [][]string{{"clone", "--local", "--dissociate", "--quiet", repo, j.Copy}, {"-C", j.Copy, "remote", "remove", "origin"}, {"-C", j.Copy, "switch", "--quiet", "-c", j.Branch}} {
+	steps := [][]string{{"clone", "--local", "--dissociate", "--quiet", repo, j.Copy}}
+	for _, ref := range refs {
+		steps = [][]string{{"-c", "filter.lfs.smudge=", "-c", "filter.lfs.process=", "-c", "filter.lfs.required=false", "clone", "--dissociate", "--quiet", repo, j.Copy},
+			{"-C", j.Copy, "fetch", "--quiet", "--no-tags", "--update-shallow", "origin", ref + ":refs/heads/pr"}}
+	}
+	for _, args := range append(steps, []string{"-C", j.Copy, "remote", "remove", "origin"}, []string{"-C", j.Copy, "switch", "--quiet", "-c", j.Branch}) {
 		if _, err := git(ctx, repo, args...); err != nil {
 			return CodeJob{}, err
 		}
@@ -525,8 +539,14 @@ func (r *Runner) bringBack(j *CodeJob) {
 	r.fetching.Lock()
 	defer r.fetching.Unlock()
 	r.mu.Lock()
+	j.Arrived = j.Arrived || j.Review
 	arrived := j.Arrived
 	r.mu.Unlock()
+	if j.Review {
+		if err := os.RemoveAll(r.jobDir(j.ID)); err != nil {
+			slog.Warn("code job: could not remove a review's copy", "job", j.ID, "error", err)
+		}
+	}
 	if arrived {
 		return
 	}

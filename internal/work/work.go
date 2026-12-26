@@ -54,24 +54,29 @@ const (
 	watchEvery    = 30 * time.Second
 	saveEvery     = 200
 	cacheFileName = "work-sessions.json"
+	chatsAsked    = 3
+	// chatSource marks a question about a chat that may be private, which is never shown to the brain.
+	chatSource = "chat"
 )
 
 // Item is one line of the list. Asks means one of June's jobs is waiting for an answer to Question, which can be sent from here. Tool is the coding tool it runs in, and Resume the shell command that reopens a session.
 type Item struct {
-	ID       string    `json:"id"`
-	State    State     `json:"state"`
-	Title    string    `json:"title"`
-	Question string    `json:"question"`
-	Asks     bool      `json:"asks"`
-	Running  bool      `json:"running"`
-	Source   string    `json:"source"`
-	Link     string    `json:"link"`
-	Dir      string    `json:"dir"`
-	Branch   string    `json:"branch"`
-	PR       string    `json:"pr"`
-	Tool     string    `json:"tool"`
-	Resume   string    `json:"resume"`
-	LastAt   time.Time `json:"last_at"`
+	ID       string `json:"id"`
+	State    State  `json:"state"`
+	Title    string `json:"title"`
+	Question string `json:"question"`
+	// Draft is the whole stored reply of a ready draft, which a press on send gives back.
+	Draft   string    `json:"draft"`
+	Asks    bool      `json:"asks"`
+	Running bool      `json:"running"`
+	Source  string    `json:"source"`
+	Link    string    `json:"link"`
+	Dir     string    `json:"dir"`
+	Branch  string    `json:"branch"`
+	PR      string    `json:"pr"`
+	Tool    string    `json:"tool"`
+	Resume  string    `json:"resume"`
+	LastAt  time.Time `json:"last_at"`
 
 	// pull is the state of the pull request, as gh names it.
 	pull string
@@ -243,6 +248,19 @@ func (s *Service) files() map[string]fs.FileInfo {
 		}
 	}
 	return out
+}
+
+// Dirs returns the folders the sessions ran in.
+func (s *Service) Dirs() []string {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	var dirs []string
+	for _, f := range s.cache.Files {
+		if f.Dir != "" && !slices.Contains(dirs, f.Dir) {
+			dirs = append(dirs, f.Dir)
+		}
+	}
+	return dirs
 }
 
 // Scan reads what was added to the session files and reports whether anything changed. It does nothing while another scan is running.
@@ -507,6 +525,32 @@ func (s *Service) build(ctx context.Context, days int) (List, error) {
 		for _, j := range s.Waiting() {
 			items = append(items, Item{ID: "job:" + j.ID, State: NeedsYou, Title: j.Goal, Question: j.Question, Asks: true, Source: "job", LastAt: j.StartedAt})
 		}
+	}
+
+	drafts, err := s.store.Drafts(ctx, "updated_at > ? OR state = ?", since.UTC(), db.ChatAsked)
+	if err != nil {
+		return List{}, err
+	}
+	asked := 0
+	for _, d := range drafts {
+		it := Item{ID: fmt.Sprintf("draft:%d", d.ID), Title: d.Name() + ": " + d.Want, Source: "draft", LastAt: d.Updated}
+		switch d.State {
+		case db.DraftReady:
+			it.State, it.Question, it.Draft = NeedsYou, strings.TrimSpace(d.Want+" "+d.Note), d.Reply
+		case db.DraftQueued, db.DraftSending:
+			it.State, it.Running = InProgress, true
+		case db.DraftSent:
+			it.State = Done
+		case db.ChatAsked:
+			if asked++; asked > chatsAsked {
+				continue
+			}
+			it.ID, it.State, it.Source = fmt.Sprintf("chat:%d", d.ID), NeedsYou, chatSource
+			it.Title, it.Question = d.Chat+" in "+d.Place, "Should I look after messages from this chat?"
+		default:
+			continue
+		}
+		items = append(items, it)
 	}
 
 	tasks, err := s.store.UserTasks(ctx)

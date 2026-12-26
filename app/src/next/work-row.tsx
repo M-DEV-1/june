@@ -120,8 +120,15 @@ function Draft({ item, hands }: { item: WorkItem; hands: Hands }) {
   const text = hands.drafts[item.id] ?? item.draft ?? "";
   const press = async (action: "send" | "dismiss" | "yes" | "no", words: string) => {
     try {
-      // The daemon sends only the reply it holds, so a changed one is stored first.
-      if (action === "send" && text !== item.draft) await act({ id, action: "reply", reply: text }).unwrap();
+      // The daemon sends only the reply it holds, on one line, so a changed one is stored first. What it stored differently is shown and waits for another press.
+      if (action === "send" && text !== item.draft) {
+        const stored = (await act({ id, action: "reply", reply: text }).unwrap())?.reply ?? text;
+        if (stored !== text) {
+          hands.draft(item.id, stored);
+          dispatch(ui.noticed({ text: "It goes out on one line. Read it once more, then press Send", kind: "info" }));
+          return;
+        }
+      }
       await act({ id, action, reply: action === "send" ? text : "" }).unwrap();
       hands.draft(item.id);
       hands.answered(item, words);

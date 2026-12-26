@@ -2,6 +2,7 @@ package cmd
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"log/slog"
 	"net"
@@ -25,6 +26,7 @@ import (
 	"june/internal/dream"
 	"june/internal/embed"
 	"june/internal/hide"
+	"june/internal/inbox"
 	"june/internal/ipc"
 	"june/internal/ipctoken"
 	"june/internal/memory"
@@ -814,14 +816,37 @@ func startDaemonServices(ctx context.Context, listener net.Listener) (stop func(
 	}
 	workList := work.New(store, filepath.Join(claudeDir, "projects"), config.DataDir())
 	workList.ReadCodex(util.CodexHome())
+	drafts := &inbox.Service{Store: store, Brain: dutyBrain("requests"), Changed: func() { go workList.Refresh(ctx) }}
+	drafts.Review = func(context.Context, string) (string, bool, error) { return "", false, errors.New("code jobs are off") }
+	drafts.Prepare = func(ctx context.Context, question string, links []string) (string, error) {
+		tr, err := askAgent.AskToPrepare(ctx, question, links)
+		ipcServer.RecordTokenUse(tr, "", "requests")
+		return tr.Answer, err
+	}
 	jobEvents := busy.trackJobs(ipc.ActEmitter(ipcServer))
 	actRunner := actjob.New(store, askAgent, actModels, "default", func(ev actjob.Event) {
 		jobEvents(ev)
 		// The work list shows a job only while it waits for the owner, so these are the events that change it.
 		if ev.Kind == "question" || ev.Kind == "answered" || ev.Kind == "done" {
 			go workList.Refresh(ctx)
+			if ev.Kind != "answered" {
+				go drafts.JobMoved(ctx, ev.Job, ev.State == actjob.Done, ev.Text)
+			}
 		}
 	})
+	drafts.Start = func(ctx context.Context, d db.Draft) (string, error) {
+		goal := inbox.SendGoal(d)
+		askAgent.ApproveSend(goal, d.Reply, d.Name(), d.Last())
+		job, err := actRunner.Start(ctx, goal, actjob.Opts{Window: d.Place})
+		if err != nil {
+			askAgent.EndSend(goal)
+		}
+		return job, err
+	}
+	drafts.Stop = func(d db.Draft) bool {
+		_ = actRunner.Stop(d.Job)
+		return askAgent.EndSend(inbox.SendGoal(d))
+	}
 	workList.Waiting = actRunner.Waiting
 	workList.Brain = func(ctx context.Context, prompt string) (string, error) {
 		return dutyBrain("main page")(ctx, agent.RedactBlock(prompt))
@@ -846,7 +871,9 @@ func startDaemonServices(ctx context.Context, listener net.Listener) (stop func(
 	} else {
 		codeJobs.Usual = func() []string { return append([]string{liveConfig.Get().CodeTool}, workList.Tools(ctx)...) }
 		askAgent.CodeJobs, ipcServer.CodeJobs = codeJobs, codeJobs
+		drafts.Review = reviewer(codeJobs, workList.Dirs, filepath.Join(config.DataDir(), "jobs"))
 	}
+	drafts.Run(ctx)
 	// A job the last daemon left in flight is never picked up by itself: resuming one moves things on the user's screen, so it waits to be asked for by name.
 	if unfinished, err := store.UnfinishedActJobs(ctx); err == nil {
 		for _, job := range unfinished {
@@ -885,6 +912,7 @@ func startDaemonServices(ctx context.Context, listener net.Listener) (stop func(
 
 	registerDaemonRoutes(mux, routeDependencies{
 		work:            workList,
+		inbox:           drafts,
 		ctx:             ctx,
 		auth:            auth,
 		authAsking:      authAsking,
