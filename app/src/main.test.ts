@@ -568,13 +568,19 @@ describe("the window the hotkey shows", () => {
     wireWindow({ ...shell, onDaemonEvent: (run) => (emit = run), bar: { monitor: async () => null, clickable: async () => true } });
     for (const id of ["job:old", "job:new"]) {
       const line = `Ship ${id}?`;
-      const list = paged([{ id, title: id, question: line, state: "needs_you", source: "job", asks: true }]);
-      vi.mocked(workList).mockResolvedValue(list);
-      emit({ id: "work", type: "work", detail: JSON.stringify({ needs_you: 1, ask: { id, title: id, question: line, dir: "" }, ping: false }) } as DaemonEvent);
+      const ask = { id, title: id, question: line, dir: "" };
+      vi.mocked(workList).mockResolvedValue({ ...paged([{ ...ask, state: "needs_you", source: "job", asks: true }]), headline: { ask } });
+      emit({ id: "work", type: "work", detail: JSON.stringify({ needs_you: 1, ask, ping: false }) } as DaemonEvent);
       await vi.waitFor(() => expect(document.querySelector("#bar .say")?.textContent).toContain(line));
+      // Opened once, so the box has read a list, and closed again.
+      document.getElementById("bar")!.click();
+      await vi.waitFor(() => expect(document.getElementById("box")?.textContent).toContain(line));
+      document.querySelector("#box input")!.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true }));
+      expect(document.body.classList.contains("boxed")).toBe(false);
     }
     vi.mocked(workList).mockResolvedValue(null);
     emit({ id: "work", type: "work", detail: JSON.stringify({ needs_you: 0, ask: null, ping: false }) } as DaemonEvent);
+    await vi.waitFor(() => expect(document.getElementById("bar")?.dataset.state).toBe("rest"));
     vi.unstubAllGlobals();
   });
 
@@ -738,6 +744,7 @@ describe("the window the hotkey shows", () => {
       await pointer("pointerleave", 400);
       // With a question on the pill, it opens after a deliberate moment.
       emit({ id: "work", type: "work", detail: JSON.stringify({ needs_you: 1, ask: { id: "job:a", title: "Fix login", question: "Ship it?", dir: "" }, ping: false }) } as DaemonEvent);
+      await vi.advanceTimersByTimeAsync(0);
       await pointer("pointerenter", 280);
       expect(isOpen()).toBe(false);
       await vi.advanceTimersByTimeAsync(40);

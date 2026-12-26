@@ -316,13 +316,13 @@ function drawBox(answer = false): void {
 
 /** Takes the newest question off the work list. */
 function workChanged(headline: { ask: barwork.Ask | null }): void {
-  asked = headline.ask ?? undefined;
-  void syncPage();
+  void syncPage(headline.ask ?? null);
 }
 
-/** Reads June's page about the work list. */
-async function syncPage(): Promise<void> {
+/** Reads June's page about the work list. A new question shows together with it, so the pill never puts an old name on it. */
+async function syncPage(ask?: barwork.Ask | null): Promise<void> {
   const list = await workList();
+  if (ask !== undefined) asked = ask ?? undefined;
   if (list) [page, items] = [list.page ?? null, list.items];
   drawBox();
 }
@@ -372,7 +372,7 @@ async function answerAsk(ask: barwork.Need | undefined, text: string): Promise<b
 function closeAsk(need: barwork.Need, later = false): void {
   if (page) page = { ...page, needs: page.needs?.filter((id) => id !== need.id) };
   drawBox(true);
-  void Promise.resolve(later && post(`/work/${encodeURIComponent(need.id)}/mark`, { mark: "hidden" })).then(syncPage);
+  void Promise.resolve(later && post(`/work/${encodeURIComponent(need.id)}/mark`, { mark: "hidden" })).then(() => syncPage());
 }
 
 /** The view before anything has been asked: one placeholder matter. Input: none. Output: the view. */
