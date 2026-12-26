@@ -9,6 +9,7 @@ import (
 	"os"
 	"os/exec"
 	"strings"
+	"syscall"
 	"unicode"
 )
 
@@ -26,12 +27,19 @@ func NewOCR() func(ctx context.Context, png []byte) string {
 		cmd := exec.CommandContext(ctx, path, "stdin", "stdout")
 		cmd.Env = append(os.Environ(), "OMP_THREAD_LIMIT=1")
 		cmd.Stdin = bytes.NewReader(png)
-		out, err := cmd.Output()
+		var out bytes.Buffer
+		cmd.Stdout = &out
+		err := cmd.Start()
+		if err == nil {
+			// Whatever the user is doing goes before this read.
+			_ = syscall.Setpriority(syscall.PRIO_PROCESS, cmd.Process.Pid, 19)
+			err = cmd.Wait()
+		}
 		if err != nil {
 			slog.Debug("tesseract could not read the screenshot", "error", err)
 			return ""
 		}
-		return cleanOCR(string(out))
+		return cleanOCR(out.String())
 	}
 }
 

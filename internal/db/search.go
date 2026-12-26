@@ -26,7 +26,7 @@ type MemoryHit struct {
 	CreatedAt time.Time // zero if unknown
 	App       string    // episode framing; empty for non-episodes
 	Title     string
-	ImagePath string // relative JPEG path when vision captured a frame
+	ImagePath string // relative path of the picture an older version stored, "" for none
 	Query     string // the search this hit answers, which Excerpt centres on; empty for a hit no search found
 }
 

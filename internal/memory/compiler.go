@@ -148,6 +148,10 @@ func (c *Compiler) Ingest(ctx context.Context, act tracker.Activity) {
 		return
 	}
 
+	// A picture of a terminal gives thousands of words, which would fill the buffer and cost an attribution call on every read.
+	if act.FromPicture {
+		act.ScreenText = Closing(act.ScreenText)
+	}
 	incoming := CountWords(act.ScreenText)
 
 	// snapshot-and-reset happens under the lock; processFlush runs after, on the local copy, without holding c.mu — so slow LLM/store calls never block concurrent Ingest/GetCurrentBuffer/ForceFlush.

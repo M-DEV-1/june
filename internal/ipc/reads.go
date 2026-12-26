@@ -168,7 +168,7 @@ func (s *Server) Context(w http.ResponseWriter, r *http.Request) {
 // contextEpisodeScan is how many of an application's newest episodes are searched for one whose title matches the window /context names.
 const contextEpisodeScan = 20
 
-// recentText is what the newest episode of a window says, with how long ago it was read, because the window may show something else by now. Input: the request's context and the window. Output: the text, trimmed to maxContextText runes after its first line, or "" when no episode of the same app and title is younger than tracker.RecentCapture.
+// recentText is what the newest episode of a window says, with how long ago it was read, because the window may show something else by now. Input: the request's context and the window. Output: the text, cut to its first maxContextText runes, or to its last when OCR read it, after a line with its age, or "" when no episode of the same app and title is younger than tracker.RecentCapture.
 func (s *Server) recentText(ctx context.Context, a tracker.Activity) string {
 	// The app filter is a substring match, so the exact app and title are checked again here.
 	eps, err := s.store.ListEpisodes(ctx, db.EpisodeQuery{Since: time.Now().Add(-tracker.RecentCapture), App: a.App, Limit: contextEpisodeScan, NewestFirst: true})
@@ -180,7 +180,11 @@ func (s *Server) recentText(ctx context.Context, a tracker.Activity) string {
 			continue
 		}
 		if text := episodeText(e); text != "" {
-			return fmt.Sprintf("(read %d seconds ago)\n%s", int(time.Since(e.CreatedAt).Seconds()), util.Runes(text, maxContextText))
+			shown := util.Runes(text, maxContextText)
+			if a.FromPicture {
+				shown = util.LastRunes(text, maxContextText)
+			}
+			return fmt.Sprintf("(read %d seconds ago)\n%s", int(time.Since(e.CreatedAt).Seconds()), shown)
 		}
 	}
 	return ""

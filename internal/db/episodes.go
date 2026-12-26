@@ -7,7 +7,6 @@ import (
 	"june/internal/memory"
 	"june/internal/obs"
 	"june/internal/util"
-	"log/slog"
 	"math"
 	"os"
 	"path/filepath"
@@ -67,14 +66,13 @@ func cleanFallback(raw string) string {
 	return util.OneLine(cleaned)
 }
 
-// EpisodeWrite is one capture to persist. LogEpisode fills only App/Title/ScreenText; the daemon uses WriteEpisode when vision produced activity, visible chunks, or a JPEG.
+// EpisodeWrite is one capture to persist. LogEpisode fills only App/Title/ScreenText.
 type EpisodeWrite struct {
 	App, Title, ScreenText string
-	UserActivity           string
-	VisibleText            []string
+	// FromPicture is whether OCR read ScreenText, which is then cut at its start when it is too long.
+	FromPicture bool
 	// URL is the address of the web page the window showed, already stripped of query string and fragment by the tracker, or "".
-	URL       string
-	ImageJPEG []byte
+	URL string
 }
 
 // LogEpisode appends one dwell-confirmed capture to the episodes time series — a plain append, not a dedup: repeat visits to the same app+title MUST create distinct rows because screen_text differs between visits and is the whole point of capturing it.
@@ -82,7 +80,7 @@ func (s *Store) LogEpisode(ctx context.Context, app, title, screenText string) (
 	return s.WriteEpisode(ctx, EpisodeWrite{App: app, Title: title, ScreenText: screenText})
 }
 
-// WriteEpisode is LogEpisode plus structured moment fields and an optional vision JPEG.
+// WriteEpisode is LogEpisode with the page address as well.
 func (s *Store) WriteEpisode(ctx context.Context, w EpisodeWrite) (int64, error) {
 	tracer := obs.GetTracer(ctx, "june.db")
 	ctx, span := tracer.Start(ctx, "DB.LogEpisode")
@@ -94,10 +92,11 @@ func (s *Store) WriteEpisode(ctx context.Context, w EpisodeWrite) (int64, error)
 	if content == "" {
 		content = cleanFallback(w.ScreenText)
 	}
-	if structured := memory.ComposeMoment(w.UserActivity, w.VisibleText, ""); structured != "" {
-		content = structured
+	if w.FromPicture {
+		content = util.LastRunes(content, maxCaptureRunes)
+	} else {
+		content = util.Runes(content, maxCaptureRunes)
 	}
-	content = util.Runes(content, maxCaptureRunes)
 
 	// The title stays off the span: a window title is often the subject line of a mail or the name of a document, and traces are kept in a less guarded place than the store.
 	span.SetAttributes(
@@ -114,9 +113,8 @@ func (s *Store) WriteEpisode(ctx context.Context, w EpisodeWrite) (int64, error)
 	domain := obs.Context.Domain
 
 	res, err := s.db.ExecContext(ctx,
-		`INSERT INTO episodes (app, title, screen_text, importance, domain, user_activity, visible_text, url) VALUES (?, ?, ?, ?, ?, ?, ?, ?)`,
-		obs.Context.App, obs.Context.Title, content, importance, string(domain),
-		strings.TrimSpace(w.UserActivity), memory.VisibleTextJSON(w.VisibleText), strings.TrimSpace(w.URL))
+		`INSERT INTO episodes (app, title, screen_text, importance, domain, url) VALUES (?, ?, ?, ?, ?, ?)`,
+		obs.Context.App, obs.Context.Title, content, importance, string(domain), strings.TrimSpace(w.URL))
 	if err != nil {
 		span.RecordError(err)
 		return 0, fmt.Errorf("insert episode: %w", err)
@@ -132,12 +130,6 @@ func (s *Store) WriteEpisode(ctx context.Context, w EpisodeWrite) (int64, error)
 		attribute.Float64("db.episode_importance", importance),
 		attribute.String("db.episode_domain", string(domain)),
 	)
-
-	if imgPath := s.writeEpisodeJPEG(id, w.ImageJPEG); imgPath != "" {
-		if _, err := s.db.ExecContext(ctx, `UPDATE episodes SET image_path = ? WHERE id = ?`, imgPath, id); err != nil {
-			slog.Error("episode image path update failed", "episode_id", id, "error", err)
-		}
-	}
 
 	return id, nil
 }
@@ -500,7 +492,7 @@ func parseSQLiteTime(s string) time.Time {
 	return time.Time{}
 }
 
-// AgeEpisodeImages deletes vision JPEGs older than keepFor and clears image_path. Descriptions, app/title, and the row stay. This is the storage cap for screenshots — 14 days of thumbnails, not a year of them.
+// AgeEpisodeImages deletes the window pictures older versions stored, those older than keepFor and clears image_path. Descriptions, app/title, and the row stay. This is the storage cap for screenshots — 14 days of thumbnails, not a year of them.
 func (s *Store) AgeEpisodeImages(ctx context.Context, keepFor time.Duration) (int64, error) {
 	tracer := obs.GetTracer(ctx, "june.db")
 	ctx, span := tracer.Start(ctx, "DB.AgeEpisodeImages")
@@ -567,23 +559,6 @@ const maxExtraFrames = 25
 // extraFrameName is the file name for the i-th extra monitor of an episode: 0 -> "{id}-b.jpg", 1 -> "{id}-c.jpg", and so on. The primary monitor stays "{id}.jpg", so the whole set for an episode is derivable from its id alone and needs no column of its own.
 func extraFrameName(id int64, i int) string {
 	return fmt.Sprintf("%d-%c.jpg", id, 'b'+rune(i))
-}
-
-// writeEpisodeJPEG stores an episode's frame under framesDir/{id}.jpg and returns the relative path "frames/{id}.jpg". Empty if there is no image or no frames dir (:memory:).
-func (s *Store) writeEpisodeJPEG(id int64, jpeg []byte) string {
-	if len(jpeg) == 0 || s.framesDir == "" {
-		return ""
-	}
-	if err := os.MkdirAll(s.framesDir, 0700); err != nil {
-		slog.Error("create frames dir failed", "dir", s.framesDir, "error", err)
-		return ""
-	}
-	abs := filepath.Join(s.framesDir, fmt.Sprintf("%d.jpg", id))
-	if err := os.WriteFile(abs, jpeg, 0600); err != nil {
-		slog.Error("write episode jpeg failed", "path", abs, "error", err)
-		return ""
-	}
-	return filepath.ToSlash(filepath.Join("frames", fmt.Sprintf("%d.jpg", id)))
 }
 
 // removeEpisodeJPEG deletes an episode's frame, and the {id}-b.jpg, {id}-c.jpg frames of other monitors that older versions stored beside it. Every path that ages or prunes an episode goes through here, so none of those can outlive it.

@@ -44,7 +44,7 @@ type Store struct {
 	// actRunBackfilling is held for the length of one background pass that embeds act run questions written before they were embedded, so several asks in a row start one pass between them rather than one each. See backfillActRunVectors.
 	actRunBackfilling atomic.Bool
 
-	// framesDir is june-db/frames next to the sqlite file. Empty for :memory: stores — vision JPEGs are skipped.
+	// framesDir is june-db/frames next to the sqlite file. Empty for :memory: stores — there are no pictures to delete.
 	framesDir string
 
 	// path is the sqlite file this store was opened from, "" for :memory:. QueryStore uses it to open a second, read-only connection — see query_store.go.
