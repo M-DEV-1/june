@@ -56,6 +56,20 @@ func sendable(text string) bool {
 	return text != "" && !strings.ContainsAny(text[:1], "/!#") && !strings.Contains(text, "@")
 }
 
+// answerable reports whether an answer to the item's question can be sent from June now, to her job or into the session's terminal.
+func (it Item) answerable() bool { return it.Asks || it.Say }
+
+// suggestion returns an answer the writer suggests for the item as it is shown and sent, or "" when it cannot be one. For a session it is dropped when it cannot be sent, is too long to be shown whole, or holds a number the session did not give.
+func (it Item) suggestion(text string) string {
+	if !it.Say {
+		return plain(text, labelRunes)
+	}
+	if text = said(text, it.Title+" "+it.Question+" "+it.said, 0); !sendable(text) || len([]rune(text)) > labelRunes {
+		return ""
+	}
+	return text
+}
+
 // style matches the codes that set how the text after them looks.
 var style = regexp.MustCompile(`\x1b\[([0-9;]*)m`)
 

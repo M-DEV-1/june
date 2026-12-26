@@ -2,9 +2,11 @@ package work
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -198,5 +200,49 @@ func TestSayableAsksAServerOnce(t *testing.T) {
 	began := time.Now()
 	if p.sayable(t.Context(), []Item{it}); time.Since(began) > 2*paneTimeout {
 		t.Fatalf("a hung herdr held the list up for %v", time.Since(began))
+	}
+}
+
+// A session gets the suggested answers that can be typed into it as they stand, and the page shows them only while it is at its prompt.
+func TestSuggestedAnswersShowOnlyWhileTheyCanBeSent(t *testing.T) {
+	now := time.Now()
+	it := Item{ID: "session:a", State: NeedsYou, Source: "session", Title: "Retries", Question: "Three retries or five?", Say: true, LastAt: now}
+	answer := func(replies ...string) *Page {
+		t.Helper()
+		b, _ := json.Marshal(replies)
+		page, err := check(`{"lead":"It waits.","parts":[{"item":1,"tier":"now","text":"Retries","replies":`+string(b)+`}]}`, List{Items: []Item{it}}, now, nil, nil, 0)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return page
+	}
+	page := answer("Use five", "Use 3")
+	if got := page.Parts[0].Replies; !slices.Equal(got, []string{"Use five", "Use 3"}) {
+		t.Fatalf("kept %q", got)
+	}
+	for _, bad := range []string{"/clear", "!ls", "#note", "Use @db", "Use 40", strings.Repeat("word ", labelRunes), "Which one?"} {
+		if got := answer(bad).Parts[0].Replies; len(got) != 0 {
+			t.Errorf("%q was kept as %q", bad, got)
+		}
+	}
+	for _, say := range []bool{false, true} {
+		it.Say = say
+		if got := arrange(page, factsOf([]Item{it}), []Item{it}, now).Parts[0].Replies; (len(got) > 0) != say || got == nil {
+			t.Errorf("with say %v the page shows %q", say, got)
+		}
+		if told := strings.Contains(prompt(List{Items: []Item{it}}, nil, "", now, nil, nil), `"takes_reply":true`); told != say {
+			t.Errorf("with say %v the writer is told %v", say, told)
+		}
+	}
+}
+
+// The writer is told which sessions can be answered when she writes, not only when the page is read.
+func TestTheWriterKnowsWhichSessionsTakeAnAnswer(t *testing.T) {
+	p, told := paned(t, inHerdr...), ""
+	p.Brain = func(_ context.Context, prompt string) (string, error) { told = prompt; return "{}", nil }
+	p.Changed, p.running = func(Headline, bool) {}, t.Context()
+	p.ready.Store(true)
+	if p.write(); !strings.Contains(told, `"takes_reply":true`) {
+		t.Fatal("the writer was not told")
 	}
 }

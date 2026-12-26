@@ -136,7 +136,11 @@ func arrange(words *Page, written map[string]fact, items []Item, now time.Time) 
 		if n := slices.IndexFunc(words.Parts, func(w Part) bool { return r.known && w.Item == it.ID }); n >= 0 {
 			w := words.Parts[n]
 			holds++
-			if r.order, r.Replies, r.Offer = n, w.Replies, w.Offer; w.Text != "" {
+			// Suggested answers show only while they can be sent. They are kept, so they are back when the tool is at its prompt again.
+			if it.answerable() {
+				r.Replies = w.Replies
+			}
+			if r.order, r.Offer = n, w.Offer; w.Text != "" {
 				r.Text, r.About, r.More, r.needs = w.Text, w.About, plain(strings.TrimPrefix(it.Question, jobFailed), askTailRunes), it.needs(now) && (it.Draft == "" || !w.Unclear)
 			}
 			// June can move up what the owner can act on, behind what the facts put there, and can move nothing down.
