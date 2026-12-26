@@ -254,7 +254,9 @@ export function WorkScreen() {
   const [goal, setGoal] = useState<string>();
   const [all, setAll] = useState(false);
   const june = useJuneState(!down);
-  const { notice, liveNotice, workId: picked } = useAppSelector((s) => s.ui);
+  const notice = useAppSelector((s) => s.ui.notice);
+  const liveNotice = useAppSelector((s) => s.ui.liveNotice);
+  const picked = useAppSelector((s) => s.ui.workId);
   const jobs = useAppSelector((s) => s.progress.jobs);
   // A desktop job that asks something is in GET /work with its question.
   const deskJobs = Object.values(jobs)

@@ -9,7 +9,8 @@ import { Page } from "./day-page";
 /** The Days screen. Input: none. Output: the header with the day picker in it and the chosen day's page under it. Today is in the list before the nightly loop has written its page, so the window opens on the newest day that actually has one. */
 export function DaysScreen() {
   const dispatch = useAppDispatch();
-  const { date, query } = useAppSelector((s) => s.ui);
+  const date = useAppSelector((s) => s.ui.date);
+  const query = useAppSelector((s) => s.ui.query);
   const { data: days = [], isError, isLoading } = useDaysQuery();
   const [wide, pane] = useWide();
 

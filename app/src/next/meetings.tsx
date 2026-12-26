@@ -111,7 +111,8 @@ function MeetingView({ meeting, tasks, wide, now }: { meeting: Meeting; tasks: T
 /** The Meetings screen. Input: none. Output: the header with the recording picker in it, and under it the chosen recording's minutes, with what was around the meeting either beside them or above them depending on how much room the pane has. */
 export function MeetingsScreen() {
   const dispatch = useAppDispatch();
-  const { meetingId, query } = useAppSelector((s) => s.ui);
+  const meetingId = useAppSelector((s) => s.ui.meetingId);
+  const query = useAppSelector((s) => s.ui.query);
   const recording = useAppSelector((s) => s.progress.recording);
   const { data: meetings = [], isError, isLoading } = useMeetingsQuery();
   const { data: tasks = [] } = useTasksQuery();
