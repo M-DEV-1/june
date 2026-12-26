@@ -829,6 +829,7 @@ func startDaemonServices(ctx context.Context, listener net.Listener) (stop func(
 		claudeDir = filepath.Join(home, ".claude")
 	}
 	workList := work.New(store, filepath.Join(claudeDir, "projects"), config.DataDir())
+	ipcServer.Said = workList.Said
 	workList.ReadCodex(util.CodexHome())
 	drafts := &inbox.Service{Store: store, Paused: daemon.IsPaused, Brain: dutyBrain(spend.Requests), Changed: func() { go workList.Refresh(ctx) }}
 	drafts.Review = func(context.Context, string) (string, bool, error) { return "", false, errors.New("code jobs are off") }
@@ -887,6 +888,7 @@ func startDaemonServices(ctx context.Context, listener net.Listener) (stop func(
 		askAgent.CodeJobs, ipcServer.CodeJobs = codeJobs, codeJobs
 		drafts.Review = reviewer(codeJobs, workList.Dirs, filepath.Join(config.DataDir(), "jobs"))
 	}
+	askAgent.AnswerJob = ipc.JobAnswer(actJobs, ipcServer.CodeJobs)
 	drafts.Run(ctx)
 	// A job the last daemon left in flight is never picked up by itself: resuming one moves things on the user's screen, so it waits to be asked for by name.
 	if unfinished, err := store.UnfinishedActJobs(ctx); err == nil {

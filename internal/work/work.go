@@ -468,6 +468,22 @@ func settle(it Item, now time.Time) Item {
 	return it
 }
 
+// Said returns the last exchange of the session behind a work item, for June to explain it when the owner asks. Input: the item's id. Output: the end of the owner's last message and of the reply to it, or "" when the item is not a session or nothing is known.
+func (s *Service) Said(item string) string {
+	id, ok := strings.CutPrefix(item, "session:")
+	if !ok || id == "" {
+		return ""
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	for path, f := range s.cache.Files {
+		if strings.HasSuffix(strings.TrimSuffix(filepath.Base(path), ".jsonl"), id) && f.Asked+f.Reply != "" {
+			return "They last wrote there: " + f.Asked + "\nIt last replied: " + f.Reply
+		}
+	}
+	return ""
+}
+
 func (s *Service) build(ctx context.Context, days int) (List, error) {
 	now := time.Now()
 	since := cutoff(now, days)

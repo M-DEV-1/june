@@ -395,3 +395,32 @@ func TestEvents_OpensWithEnoughBytesToGetPastAClientThatBuffers(t *testing.T) {
 		t.Fatal("no preamble arrived; the first event would be held by a client that buffers")
 	}
 }
+
+// What the box showed is stored ahead of the question as June's turn, with the end of the item's session under it, and is in the history the model gets.
+func TestAsk_StoresWhatTheBoxShowedAheadOfTheQuestion(t *testing.T) {
+	store, err := db.New(":memory:")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer store.Close()
+	asker := &historyAsker{}
+	s := New(asker, store, nil, nil)
+	s.Said = func(item string) string { return "end of " + item }
+
+	rec := httptest.NewRecorder()
+	s.Ask(rec, httptest.NewRequest(http.MethodPost, "/ask", strings.NewReader(`{"question":"which one?","shown":"A line.","item":"session:x"}`)))
+	var out map[string]string
+	json.Unmarshal(rec.Body.Bytes(), &out)
+	id, _ := strconv.ParseInt(out["conversation_id"], 10, 64)
+	waitFor(t, func() bool { asker.mu.Lock(); defer asker.mu.Unlock(); return len(asker.got) == 1 })
+
+	turns, _ := store.ConversationTurns(context.Background(), id)
+	if len(turns) < 2 || turns[0].Kind != db.ShownKind || turns[0].Role != "june" || !strings.HasPrefix(turns[0].Text, "A line.") || !strings.Contains(turns[0].Text, "end of session:x") || turns[1].Text != "which one?" {
+		t.Fatalf("turns = %+v", turns)
+	}
+	asker.mu.Lock()
+	defer asker.mu.Unlock()
+	if h := asker.got[0]; len(h) != 1 || !strings.HasPrefix(h[0].Parts[0].Text, agent.ShownHead) {
+		t.Fatalf("history = %+v", h)
+	}
+}

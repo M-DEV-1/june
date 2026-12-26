@@ -255,6 +255,8 @@ func (h *hub) clientCounts(role string) (all, named int) {
 
 // Server holds the state every route shares: the asker that answers questions, the hub that broadcasts their progress, the store the read-only screens are drawn from, the tracker's live activity buffer, and a synchronous read of the window in focus right now.
 type Server struct {
+	// Said returns the last exchange behind a work item the box showed, "" for none; nil when no work list is wired.
+	Said func(item string) string
 	// CodeJobs is handed to each voice session's agent; the daemon sets it before serving.
 	CodeJobs *codejob.Runner
 	asker    Asker
@@ -371,7 +373,7 @@ func evidenceFor(trace agent.TurnTrace) []EvidenceItem {
 // shownBytes caps what the box said, which is a lead, one question and its choices.
 const shownBytes = 1200
 
-// Ask handles POST /ask. Input: JSON body {"question": string, "context": string, "conversation_id": string, "brain": string, "go": bool, "shown": string}, everything but the question optional. shown is what the box said when the owner wrote, in plain text. go carries the user's explicit go-ahead for the one guarded step (a send, a delete, a purchase — see agent.WithGo) this exact question is asking for; it applies to this turn only. Output: 202 with JSON {"id": string, "conversation_id": string} written immediately; the question then runs in the background and its progress and answer arrive on /events tagged with that id. A conversation_id appends this question and its answer to that conversation; without one a conversation is opened, titled from the question's first eight words, and its id comes back in the body. A body that fails to decode as JSON gets 400, and so does a blank question, and so does one naming a brain this daemon has no asker for — the message names the brains it does have — because a question meant for one model answered by another, under the other's name, is not something the window or an eval can see. An empty brain field is not a name and always means the default asker.
+// Ask handles POST /ask. Input: JSON body {"question": string, "context": string, "conversation_id": string, "brain": string, "go": bool, "shown": string, "item": string}, everything but the question optional. shown is what the box said when the owner wrote, in plain text, and item is the id of the work item its question belongs to. go carries the user's explicit go-ahead for the one guarded step (a send, a delete, a purchase — see agent.WithGo) this exact question is asking for; it applies to this turn only. Output: 202 with JSON {"id": string, "conversation_id": string} written immediately; the question then runs in the background and its progress and answer arrive on /events tagged with that id. A conversation_id appends this question and its answer to that conversation; without one a conversation is opened, titled from the question's first eight words, and its id comes back in the body. A body that fails to decode as JSON gets 400, and so does a blank question, and so does one naming a brain this daemon has no asker for — the message names the brains it does have — because a question meant for one model answered by another, under the other's name, is not something the window or an eval can see. An empty brain field is not a name and always means the default asker.
 func (s *Server) Ask(w http.ResponseWriter, r *http.Request) {
 	var req struct {
 		Question       string `json:"question"`
@@ -380,6 +382,7 @@ func (s *Server) Ask(w http.ResponseWriter, r *http.Request) {
 		Brain          string `json:"brain"`
 		Go             bool   `json:"go"`
 		Shown          string `json:"shown"`
+		Item           string `json:"item"`
 	}
 	if !DecodeJSON(w, r, &req) {
 		return
@@ -409,6 +412,11 @@ func (s *Server) Ask(w http.ResponseWriter, r *http.Request) {
 	}
 	// What the box said when the owner wrote is stored as June's turn ahead of the question, so this ask and the follow-ups after it read it as part of the thread.
 	if shown := util.UTF8Bytes(strings.TrimSpace(req.Shown), shownBytes); shown != "" && convID != 0 {
+		if s.Said != nil && req.Item != "" {
+			if said := s.Said(req.Item); said != "" {
+				shown += "\nThe end of that session, for you to explain it from:\n" + said
+			}
+		}
 		if _, err := s.store.AddTurn(r.Context(), convID, "june", shown, db.ShownKind, nil, nil); err != nil {
 			slog.Error("ask: could not store what the box showed", "conversation_id", convID, "error", err)
 		}

@@ -21,18 +21,21 @@ const (
 
 // session is what is known about one session file after reading it up to Offset.
 type session struct {
-	Offset   int64     `json:"offset"`
-	Entry    string    `json:"entry,omitempty"`
-	Human    bool      `json:"human,omitempty"`
-	Open     bool      `json:"open,omitempty"`
-	Question string    `json:"question,omitempty"`
-	Custom   string    `json:"custom,omitempty"`
-	AITitle  string    `json:"ai_title,omitempty"`
-	Prompt   string    `json:"prompt,omitempty"`
-	Dir      string    `json:"dir,omitempty"`
-	Branch   string    `json:"branch,omitempty"`
-	PR       string    `json:"pr,omitempty"`
-	Last     time.Time `json:"last"`
+	Offset   int64  `json:"offset"`
+	Entry    string `json:"entry,omitempty"`
+	Human    bool   `json:"human,omitempty"`
+	Open     bool   `json:"open,omitempty"`
+	Question string `json:"question,omitempty"`
+	// Asked and Reply are the end of the owner's last message and of the last reply to it.
+	Asked   string    `json:"asked,omitempty"`
+	Reply   string    `json:"reply,omitempty"`
+	Custom  string    `json:"custom,omitempty"`
+	AITitle string    `json:"ai_title,omitempty"`
+	Prompt  string    `json:"prompt,omitempty"`
+	Dir     string    `json:"dir,omitempty"`
+	Branch  string    `json:"branch,omitempty"`
+	PR      string    `json:"pr,omitempty"`
+	Last    time.Time `json:"last"`
 }
 
 type record struct {
@@ -110,6 +113,15 @@ func question(reply string) string {
 	return ""
 }
 
+// saidRunes is how much of a message's end is kept for June to say what a session is about.
+const saidRunes = 500
+
+// tail returns the end of a message on one line, at most saidRunes long.
+func tail(t string) string {
+	r := []rune(strings.Join(strings.Fields(t), " "))
+	return string(r[max(0, len(r)-saidRunes):])
+}
+
 // addClaude reads one record of Claude Code's.
 func addClaude(s *session, line []byte) {
 	var r record
@@ -150,7 +162,7 @@ func addClaude(s *session, line []byte) {
 			s.Open = true
 		}
 		if t := text(r.Message.Content); t != "" {
-			s.Question = question(t)
+			s.Question, s.Reply = question(t), tail(t)
 		}
 	case "user":
 		if r.IsMeta {
@@ -168,7 +180,7 @@ func addClaude(s *session, line []byte) {
 		}
 		s.Open = true
 		if r.Origin.Kind == "human" {
-			s.Human, s.Question = true, ""
+			s.Human, s.Question, s.Asked, s.Reply = true, "", tail(t), ""
 			if s.Prompt == "" {
 				s.Prompt = util.Runes(strings.Join(strings.Fields(t), " "), titleRunes)
 			}
@@ -201,9 +213,9 @@ func addCodex(s *session, line []byte) {
 	case p.Type == "task_started":
 		s.Open, s.Last = true, r.Timestamp
 	case p.Type == "task_complete" || p.Type == "turn_aborted":
-		s.Open, s.Last, s.Question = false, r.Timestamp, question(p.Last)
+		s.Open, s.Last, s.Question, s.Reply = false, r.Timestamp, question(p.Last), tail(p.Last)
 	case p.Item.Type == "UserMessage" && len(p.Item.Content) > 0:
-		s.Human, s.Question = true, ""
+		s.Human, s.Question, s.Asked, s.Reply = true, "", tail(p.Item.Content[0].Text), ""
 		if s.Prompt == "" {
 			s.Prompt = util.Runes(strings.Join(strings.Fields(p.Item.Content[0].Text), " "), titleRunes)
 		}
