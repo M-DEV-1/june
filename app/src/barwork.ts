@@ -44,6 +44,8 @@ export interface WorkRow {
   last_at?: string;
   /** On a session, whether an answer can be sent into it from here. */
   say?: boolean;
+  /** On a session, whether its question is something it was refused, which can be allowed from here. */
+  allow?: boolean;
   resume?: string;
   /** On a "review:N" item, the finished review. */
   review?: Review | null;
@@ -60,6 +62,7 @@ export type Need = Ask & {
   source?: string;
   draft?: string;
   say?: boolean;
+  allow?: boolean;
   /** On a session, the command that reopens it. */
   resume?: string;
   review?: Review | null;
@@ -73,7 +76,7 @@ export function needs(rows: WorkRow[], page?: { needs?: string[] | null; parts: 
     const r = rows.find((row) => row.id === id);
     const part = page?.parts?.find((p) => p.item === id);
     const line = part?.text;
-    return r && line ? [{ id, line, about: part.about ?? "", pr: r.pr, title: r.title ?? "", question: r.question ?? "", dir: r.dir ?? "", draft: r.draft, source: r.source, asks: r.asks ?? false, say: r.say, resume: r.resume, review: r.review }] : [];
+    return r && line ? [{ id, line, about: part.about ?? "", pr: r.pr, title: r.title ?? "", question: r.question ?? "", dir: r.dir ?? "", draft: r.draft, source: r.source, asks: r.asks ?? false, say: r.say, allow: r.allow, resume: r.resume, review: r.review }] : [];
   });
 }
 

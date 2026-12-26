@@ -263,6 +263,29 @@ describe("the window the hotkey shows", () => {
     vi.unstubAllGlobals();
   });
 
+  it("allows what a session was refused with its own press, never as words", async () => {
+    document.body.innerHTML = `<div id="bar"><canvas></canvas><div class="say"></div></div><div id="box"></div>`;
+    localStorage.clear();
+    const sent: [string, unknown][] = [];
+    vi.stubGlobal("fetch", vi.fn(async (url: unknown, init?: RequestInit) => (sent.push([String(url), init?.body]), new Response(null, { status: 204 }))));
+    const { workList } = await import("./daemon");
+    const { wireWindow } = await import("./main");
+    const { shell } = fakeShell();
+    let emit: (ev: DaemonEvent) => void = () => {};
+    wireWindow({ ...shell, onDaemonEvent: (run) => (emit = run), bar: { monitor: async () => null, clickable: async () => true } });
+    const question = "It wants to run this, and needs your yes:\nrm -r labels";
+    vi.mocked(workList).mockResolvedValue(paged([{ id: "session:s", title: "Tide", question, dir: "", state: "needs_you", source: "session", say: true, allow: true }]));
+    emit({ id: "work", type: "work", detail: JSON.stringify({ needs_you: 1, ask: null }) } as DaemonEvent);
+    document.getElementById("bar")!.click();
+    const box = document.getElementById("box") as HTMLElement;
+    await vi.waitFor(() => expect(box.querySelector('[data-act="allow"]')?.textContent).toBe("Allow"));
+    (box.querySelector('[data-act="allow"]') as HTMLElement).click();
+    await vi.waitFor(() => expect(sent.find(([url]) => url.endsWith("/work/session%3As/allow"))?.[1]).toBe(JSON.stringify({ question })));
+    expect(sent.some(([url]) => url.endsWith("/say"))).toBe(false);
+    vi.mocked(workList).mockResolvedValue(null);
+    vi.unstubAllGlobals();
+  });
+
   it("settles at the first key what the words in the box are for", async () => {
     document.body.innerHTML = `<div id="bar"><canvas></canvas><div class="say"></div></div><div id="box"></div>`;
     localStorage.clear();

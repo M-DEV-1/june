@@ -1,5 +1,5 @@
 import { primaryMonitor, getCurrentWindow } from "@tauri-apps/api/window";
-import { approve, NOT_IN_FRONT, replyOf, say, sentTo, type Posted, hold } from "./actions";
+import { allow, approve, NOT_IN_FRONT, replyOf, say, sentTo, type Posted, hold } from "./actions";
 import { stageLacks, stepStage, stepTell } from "./step";
 import { invoke } from "@tauri-apps/api/core";
 import { applyTheme, readTheme, themeChoice } from "./shared/theme";
@@ -1492,13 +1492,14 @@ export function wireWindow(shell: Shell): void {
       void navigator.clipboard.writeText(text).then(() => void (button!.textContent = "Copied"), () => tryAgain("Could not copy."));
     }
     else if (act === "open") void openSession(need);
+    else if (act === "allow") void sayTo(need, "", false, allow(need, posted));
     else if (need.source === "draft") void pressDraft(need, act, boxEl.querySelector("textarea")?.value ?? "");
     else if (words !== undefined && need.source === "session") void sayTo(need, words);
     else if (words !== undefined) void answerAsk(need, words).then((took) => void (took || tryAgain("Could not send. Try again.")));
   });
-  /** Sends an answer into a session. The words go back to the field when nothing was sent, and not when June cannot tell whether they arrived. */
-  const sayTo = async (need: barwork.Need, words: string, typed = false): Promise<void> => {
-    const r = await say(need, words, posted);
+  /** Sends an answer into a session, or follows the one already going. The words go back to the field when nothing was sent, and not when June cannot tell whether they arrived. */
+  const sayTo = async (need: barwork.Need, words: string, typed = false, going = say(need, words, posted)): Promise<void> => {
+    const r = await going;
     if (r.done) {
       closeAsk(need);
       return saySent(r.says);

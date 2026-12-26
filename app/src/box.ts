@@ -107,8 +107,9 @@ const ASKED_MOST = 240;
 /** The letters and digits of a line, for telling whether two lines say the same. */
 const plain = (line: string) => line.toLowerCase().replace(/[^\p{L}\p{N}]+/gu, " ").trim();
 
-/** A question as it is shown: nothing when the subject above it says it already, all of it, or its last sentences that fit in ASKED_MOST with what came before them for a fold. */
-export function askedParts(question: string, subject = ""): [shown: string, rest: string] {
+/** A question as it is shown: nothing when the subject above it says it already, all of it, or its last sentences that fit in ASKED_MOST with what came before them for a fold. What the owner is about to allow is never left out: its start shows, and all of it is in the fold when it is long. */
+export function askedParts(question: string, subject = "", allow = false): [shown: string, rest: string] {
+  if (allow) return question.length <= ASKED_MOST ? [question, ""] : [`${question.slice(0, ASKED_MOST).trim()}…`, question];
   if (plain(subject).includes(plain(question))) return ["", ""];
   if (question.length <= ASKED_MOST) return [question, ""];
   // The question itself stands at the end, so the last sentences show and what led up to them is folded.
@@ -162,7 +163,7 @@ export function boxModel({ notice, pressed, needs, page, running, jobs = [], rec
     // What can be pressed is one rule for the box and the page.
     const { actions, answers, note } = actionsFor(need, about?.replies ?? []);
     box.answers = answers;
-    const [asked, rest] = askedParts(need.question, need.line);
+    const [asked, rest] = askedParts(need.question, need.line, need.allow);
     // A review shows its verdict and what must be fixed where another item shows what it is about and its question.
     const verdict = need.review ? verdictOf(need.review) : undefined;
     box.question = { need, text: need.line, about: verdict?.says ?? need.about, points: verdict?.points, asked: verdict ? "" : asked, rest: verdict ? verdict.rest : rest, where: [whereOf(need.dir, need.pr), need.review?.author].filter(Boolean).join(" · "), replies: actions, draft: need.draft || note || undefined };

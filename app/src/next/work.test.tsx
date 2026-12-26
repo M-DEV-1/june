@@ -186,6 +186,14 @@ test("a finished review is approved or its note copied, and a session that takes
   await waitFor(() => expect(third.calls).toContainEqual({ method: "POST", path: "/work/session%3As1/say", body: { text: "Yes, merge", question: "Merge it?" } }));
   expect(await screen.findByText("Sent to Tide fix: Yes, merge")).toBeTruthy();
   cleanup();
+  // What it was refused is allowed by a press that carries only the question shown.
+  const refused = { ...asks, question: "It wants to run this, and needs your yes:\nrm -r labels", allow: true };
+  const fourth = renderApp({ work: [refused], page: page("", part(refused)) }, { place: "work" });
+  await userEvent.click(await screen.findByRole("button", { name: "Allow" }));
+  await waitFor(() => expect(fourth.calls).toContainEqual({ method: "POST", path: "/work/session%3As1/allow", body: { question: refused.question } }));
+  expect(await screen.findByText("Allowed for Tide fix")).toBeTruthy();
+  expect(fourth.calls.some((c) => c.path.endsWith("/say"))).toBe(false);
+  cleanup();
   // The same session once it no longer takes an answer: only the way to open it, and the field is June's again.
   renderApp({ work: [{ ...asks, say: false }], page: page("", part(asks, { replies: ["Yes, merge"] })) }, { place: "work" });
   expect(await screen.findByRole("button", { name: "Open it" })).toBeTruthy();

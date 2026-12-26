@@ -1,6 +1,6 @@
 /** One item on the Work page: the line that names it, what can be done about it, and what is behind it. */
 
-import { actionsFor, CANNOT_REACH, approve, approving, replyOf, say, sentTo } from "../actions";
+import { actionsFor, allow, CANNOT_REACH, approve, approving, replyOf, say, sentTo } from "../actions";
 import { useState, type ReactNode } from "react";
 import { ChevronRight } from "lucide-react";
 
@@ -41,7 +41,7 @@ function Pressed({ item, replies, hands, field }: { item: WorkItem; replies: str
   const [open] = useOpenWorkMutation();
   const [post, { isLoading }] = useStepWorkMutation();
   const { actions, answers, note } = actionsFor(item, replies);
-  const reply = (to: WorkItem, words: string) => say(to, words, posted).then((r) => (r.done ? hands.answered(to, r.says) : tell(r.says), r));
+  const reply = (to: WorkItem, words: string, going = say(to, words, posted)) => going.then((r) => (r.done ? hands.answered(to, r.says) : tell(r.says), r));
   const [text, setText] = useState(note);
   const [copied, setCopied] = useState(false);
   const posted = (path: string, body?: object) => post({ path, body }).unwrap().then(() => ({ status: 204, text: "" }), (e) => ({ status: errorStatus(e) ?? 0, text: typeof e?.data === "string" ? e.data : "" }));
@@ -57,6 +57,7 @@ function Pressed({ item, replies, hands, field }: { item: WorkItem; replies: str
       return hands.held(item, approving(review), () => void approve(review, posted).then((r) => (r.done ? hands.answered(item, r.says) : (hands.back(item), tell(r.says)))));
     }
     if (words !== undefined) return reply(item, words);
+    if (key === "allow") return reply(item, "", allow(item, posted));
     return open(item.id)
       .unwrap()
       .then(() => dispatch(ui.noticed({ text: "Opened in your terminal", kind: "info" })))

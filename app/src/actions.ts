@@ -6,8 +6,8 @@ export type MustFix = { breaks: string; where?: string; fix?: string; checked?: 
 /** A finished review of a pull request, as GET /work gives it on a "review" item. */
 export type Review = { id: number; number: number; url: string; author?: string; verdict: { verdict: string; why: string; must_fix?: MustFix[] | null; note?: string } };
 
-/** The part of an item that decides what can be pressed on it. `say` means an answer can be sent into the session from here, and `resume` with `dir` that June can open it. A list of only what needs the owner gives no `state`. */
-export type Actable = { id: string; title?: string; source?: string; question?: string; asks?: boolean; say?: boolean; state?: string; resume?: string; dir?: string; review?: Review | null; /** The daemon refused to approve this review as it stands, so approving is not offered. */ refused?: boolean };
+/** The part of an item that decides what can be pressed on it. `say` means an answer can be sent into the session from here, `allow` that its question is something it was refused, which a press can allow once, and `resume` with `dir` that June can open it. A list of only what needs the owner gives no `state`. */
+export type Actable = { id: string; title?: string; source?: string; question?: string; asks?: boolean; say?: boolean; allow?: boolean; state?: string; resume?: string; dir?: string; review?: Review | null; /** The daemon refused to approve this review as it stands, so approving is not offered. */ refused?: boolean };
 
 /** One button: the key its press carries, its words, and whether it is the filled one, a plain one, or the quiet way to put the item off. */
 export type Action = { key: string; label: string; look: "yes" | "" | "later" };
@@ -44,7 +44,7 @@ export function actionsFor(item: Actable, replies: string[] = []): { actions: Ac
     // A session takes an answer from here only while it waits and says it can, and can be opened only when June knows how to resume it and in which folder.
     const takes = item.say === true && (item.state ?? "needs_you") === "needs_you";
     const open: [string, string][] = item.resume && item.dir ? [["open", "Open it"]] : [];
-    return { actions: row(takes ? said : [], ...open), answers: takes, note: "" };
+    return { actions: row(takes ? (item.allow ? [["allow", "Allow"]] : said) : [], ...open), answers: takes, note: "" };
   }
   // A job that asks takes typed words as its answer, with choices to press or without.
   return { actions: row(said), answers: item.asks === true, note: "" };
@@ -99,10 +99,18 @@ export async function approve(review: Review, post: Post): Promise<{ done: boole
   return { done: false, refused: status === 409, says: status === 409 && text.trim() ? text.trim() : status === 404 ? "That review is no longer there." : "It did not work, so nothing was approved." };
 }
 
+/** What a session's answer came to, from the daemon's reply and the sentence for one that went. */
+const wentTo = (answer: Posted, went: string): { done: boolean; says: string; back: boolean } => {
+  if (answer.status === 204) return { done: true, says: went, back: false };
+  if (answer.status === 500) return { done: false, says: "Look at the session before you send it again.", back: false };
+  return { done: false, says: answer.status === 409 && answer.text.trim() ? answer.text.trim() : "Nothing was sent.", back: true };
+};
+
+/** Allows a session what it was refused, for one turn, with the question the owner saw. Output: as say gives it. */
+export const allow = async (item: Actable, post: Post) => wentTo(await post(`/work/${encodeURIComponent(item.id)}/allow`, { question: item.question ?? "" }).catch(() => ({ status: 0, text: "" })), item.title ? `Allowed for ${item.title}` : "Allowed");
+
 /** Sends an answer into a session, with the question the owner saw. Output: whether it was sent, the sentence to say, and whether the words go back to the field. After a failure that leaves it unknown whether they arrived, they do not, so nothing is sent twice. */
 export async function say(item: Actable, text: string, post: Post): Promise<{ done: boolean; says: string; back: boolean }> {
   const answer = await post(`/work/${encodeURIComponent(item.id)}/say`, { text, question: item.question ?? "" }).catch(() => ({ status: 0, text: "" }));
-  if (answer.status === 204) return { done: true, says: sentTo(item, text), back: false };
-  if (answer.status === 500) return { done: false, says: "Look at the session before you send it again.", back: false };
-  return { done: false, says: answer.status === 409 && answer.text.trim() ? answer.text.trim() : "Nothing was sent.", back: true };
+  return wentTo(answer, sentTo(item, text));
 }

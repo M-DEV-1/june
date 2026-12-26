@@ -353,6 +353,8 @@ export type WorkItem = {
   source: "session" | "job" | "task" | "meeting" | "draft" | "chat" | "review";
   /** On a session, whether an answer can be sent into it from here. */
   say?: boolean;
+  /** On a session, whether its question is something it was refused, which can be allowed from here. */
+  allow?: boolean;
   /** On a review item, the finished review of a pull request. */
   review?: Review | null;
   /** The whole reply June wrote, on a draft. */

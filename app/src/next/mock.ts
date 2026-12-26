@@ -427,7 +427,7 @@ export function daemonFetch(canned: Canned = {}, calls: Call[] = [], emit?: (ev:
     // A pressed step runs for a moment, then stands ready with what it made, or failed under ?step=fail.
     // An approval finishes its review, and an answer sent into a session takes its question off the list.
     const approved = /^\/reviews\/(\d+)\/approve$/.exec(path);
-    const said = /^\/work\/([^/]+)\/say$/.exec(path);
+    const said = /^\/work\/([^/]+)\/(?:say|allow)$/.exec(path);
     if (method === "POST" && (approved || said)) {
       const id = approved ? `review:${approved[1]}` : decodeURIComponent(said![1]);
       touched.add(id);

@@ -29,6 +29,10 @@ test("each kind of item has the presses that finish it, the same for the box and
   expect(shown).toContain("Note: Two workers can pick up one job.");
   expect(labels({ ...session, say: true }, ["Yes, merge", "Not yet"])).toEqual([["Yes, merge", "yes"], ["Not yet", ""], ["Not now", "later"], ["Open it", "later"]]);
   expect(actionsFor({ ...session, say: true }).answers).toBe(true);
+  // What a session was refused is allowed by its own button, with no suggested answer beside it, and the field still takes other words.
+  expect(labels({ ...session, say: true, allow: true }, ["Yes"])).toEqual([["Allow", "yes"], ["Not now", "later"], ["Open it", "later"]]);
+  expect(actionsFor({ ...session, say: true, allow: true }).answers).toBe(true);
+  expect(labels({ ...session, say: false, allow: true })).toEqual([["Not now", "later"], ["Open it", "later"]]);
   // A session that no longer takes an answer shows none as pressable, whatever June suggested, and its field is not the answer.
   expect(labels({ ...session, say: false }, ["Yes, merge", "Not yet"])).toEqual([["Not now", "later"], ["Open it", "later"]]);
   expect(actionsFor({ ...session, say: false }, ["Yes, merge"]).answers).toBe(false);
