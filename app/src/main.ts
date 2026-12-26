@@ -184,6 +184,10 @@ let boxed = false;
 let read = false;
 /** Whether the box holds the owner's conversation with June, which stays until they press Done. */
 let talking = false;
+/** Whether the conversation's answer has been on screen in the open box. Closing the box then ends the conversation. */
+let seen = false;
+/** Why June could not do what was asked, said in the box until the next question or the box closing. */
+let refused = "";
 
 /** The conversation's last turn as the box shows it: one line for the step under way, and no sign of a step that failed on the way to an answer. */
 function talkNow(): Talk | undefined {
@@ -215,7 +219,7 @@ let waiting: Notice[] = [];
 const fields = () => [...(boxEl?.querySelectorAll<HTMLInputElement | HTMLTextAreaElement>("input, textarea") ?? [])];
 
 /** Whether the owner is at the box, so that it must stay as it is. */
-const busy = () => boxed && read && (over || fields().some((f) => f.value !== f.defaultValue));
+const busy = () => boxed && (mine() || (read && (over || fields().some((f) => f.value !== f.defaultValue))));
 
 /** Shows the news that waited until the owner was done with the box. */
 function catchUp(): void {
@@ -230,7 +234,7 @@ function catchUp(): void {
 function boxNow(): Box {
   const pressed = view.notice && noticeActionLine(view.notice, new Date());
   const running = jobs.filter((j) => j.state === "running").length;
-  return boxModel({ notice: view.notice, pressed, needs: barwork.needs(items, asked), page, running, recording: call !== undefined, talk: talkNow(), voice: voiceNow(), down: down(), hint: view.dictating || view.hint ? placeholder(view) : "", canTalk: daemonUp });
+  return boxModel({ notice: view.notice, pressed, needs: barwork.needs(items, asked), page, running, recording: call !== undefined, talk: talkNow(), voice: voiceNow(), refused, down: down(), hint: view.dictating || view.hint ? placeholder(view) : "", canTalk: daemonUp });
 }
 
 /** The need drawn now, and until when clicks are ignored because another has just taken its place. */
@@ -245,9 +249,18 @@ function drawBox(answer = false): void {
   const html = boxEl ? boxHtml(now) : "";
   if (boxEl && html !== drawn && (answer || !busy())) {
     const old = fields();
+    const focused = old.find((f) => f === document.activeElement);
+    const active = focused?.tagName;
+    const caret = focused ? [focused.selectionStart, focused.selectionEnd] : [];
+    // The same answer keeps its open folds and its place when the box is written again.
+    const same = shownBox?.talk?.a === now.talk?.a;
+    const folds = [...boxEl.querySelectorAll("details")].map((d) => d.open);
+    const place = boxEl.querySelector(".ans")?.scrollTop ?? 0;
     shownBox = now;
-    const active = old.find((f) => f === document.activeElement)?.tagName;
     boxEl.innerHTML = drawn = html;
+    if (same) boxEl.querySelectorAll("details").forEach((d, i) => (d.open = folds[i] ?? false));
+    const answer = boxEl.querySelector(".ans");
+    if (same && answer) answer.scrollTop = place;
     const need = boxEl.querySelector<HTMLElement>(".need")?.dataset.need;
     if (need && shownNeed && need !== shownNeed) deafUntil = Date.now() + DEAF_MS;
     for (const field of fields()) {
@@ -255,11 +268,16 @@ function drawBox(answer = false): void {
       // A reply belongs to its own question; the line for June stays.
       // A draft keeps only what the owner changed, so a newer one from June shows.
       if (before && (field.tagName === "INPUT" || (need === shownNeed && before.value !== before.defaultValue))) field.value = before.value;
-      if (field.tagName === active) field.focus();
+      if (field.tagName === active) {
+        field.focus();
+        if (field.tagName === "INPUT") field.setSelectionRange(caret[0] ?? null, caret[1] ?? null);
+      }
     }
     shownNeed = need;
   }
   if (boxEl) fitDraft(boxEl);
+  const talk = boxed ? shownBox?.talk : undefined;
+  if (talk?.a && !talk.job && view.state !== "asking") seen = true;
   showBar();
 }
 
@@ -351,6 +369,9 @@ let eventsStarted = false;
 
 /** The daemon's id for the question this window asked. The /events stream carries every client's ask — the CLI and the main app window included — and each event names the ask it belongs to, so this is what tells one apart from another. Undefined until the POST /ask reply lands. */
 let askId: string | undefined;
+/** Whether an ask has been sent and not yet named by the daemon, and the events that came in the meantime. */
+let askPending = false;
+let early: DaemonEvent[] = [];
 
 /** The daemon's id for the computer-use job this window started with "do:", the same way askId tracks an ask's. Undefined until the POST /act reply lands, and again once the job is done — a fresh "do:" always starts a fresh job, never answers a stale one. */
 let jobId: string | undefined;
@@ -423,8 +444,9 @@ function onDaemonEvent(ev: DaemonEvent): void {
     return;
   }
   // Only the answer to the question this window is waiting on is applied: anything that arrives while nothing is pending, or that names a different ask, belongs to another client.
-  // ponytail: an event that beats the POST /ask reply is accepted because askId is not known yet; that only picks up the wrong answer if another client asks in the same instant. Have the daemon accept a client-supplied id if that ever matters.
   if (view.state !== "asking") return;
+  // Until the daemon has named the ask, its events wait, so none of an earlier question lands on this one.
+  if (ev.id && askPending) return void early.push(ev);
   if (ev.id && askId && ev.id !== askId) return;
   dispatch({ kind: "daemonEvent", ev });
 }
@@ -618,18 +640,23 @@ function startAsk(q: string, conversation: string | undefined): void {
   if (!m) return;
   if (daemonUp) {
     askId = undefined;
+    askPending = true;
+    early = [];
     // The screen context is read behind the show rather than before it (see hydrate), and a question about what is on screen is worth nothing without it, so the ask waits for that read. The wait is bounded by the read's own deadline: readJson gives up after READ_TIMEOUT_MS (3s, see daemon.ts) and answers null, which leaves contextText as it was and sends the question with whatever the matter already carried.
     void Promise.resolve(contextRead)
       .then(() => ask(q, view.contextText || m.context, conversation))
       .then((res) => {
         askId = res.id;
+        askPending = false;
+        early.splice(0).filter((ev) => ev.id === askId).forEach(onDaemonEvent);
         // The daemon says which conversation it stored the question in. Writing it down here is the whole of the follow-up: the next question names it, and the daemon then puts the turns already in it in front of the model.
         if (res.conversationId)
           dispatch({ kind: "asked", conversationId: res.conversationId });
       })
-      .catch(() =>
-        offline("June's daemon stopped answering, so I could not look this up."),
-      );
+      .catch(() => {
+        askPending = false;
+        offline("June's daemon stopped answering, so I could not look this up.");
+      });
   } else if (mockMode) {
     scheduleAnswer(m.id);
   } else {
@@ -748,8 +775,6 @@ async function toggleVoice(): Promise<void> {
     id = await voiceStart();
   } catch (e) {
     // The daemon refused with a sentence, most often that there is no Gemini API key; shown nothing, the hotkey looked as if it had not been pressed.
-    talking = true;
-    showBox();
     offline(e instanceof Error ? e.message : String(e));
     return;
   }
@@ -767,6 +792,12 @@ async function stopVoice(): Promise<void> {
 
 /** Puts one sentence in the answer slot and moves the view to answered, for the cases where nothing was asked of the daemon at all. Input: the sentence. Output: nothing. */
 function offline(text: string): void {
+  // With no question waiting the sentence is said in the box, and no turn is touched.
+  if (view.state !== "asking") {
+    refused = text;
+    showBox();
+    return drawBox(true);
+  }
   dispatch({
     kind: "daemonEvent",
     ev: { id: "", type: "error", text, evidence: [] },
@@ -962,6 +993,9 @@ export function wireWindow(shell: Shell): void {
     if (!boxed) return;
     // A window that is hidden or shrinks away from the pointer hears of no leaving.
     boxed = held = summoned = over = false;
+    // A conversation that was read is over; one June still owes an answer to stays.
+    if (seen) talking = seen = false;
+    refused = "";
     clearTimeout(closing);
     if (boxEl) boxEl.style.minHeight = "";
     (document.activeElement as HTMLElement | null)?.blur?.();
@@ -1071,6 +1105,8 @@ export function wireWindow(shell: Shell): void {
     const input = boxEl.querySelector("input");
     if (input) input.value = "";
     talking = true;
+    seen = false;
+    refused = "";
     dispatch({ kind: "type", value: text });
     dispatch({ kind: "enter", fresh });
   };

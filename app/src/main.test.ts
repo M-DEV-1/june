@@ -143,6 +143,7 @@ describe("the window the hotkey shows", () => {
     vi.mocked(probe).mockResolvedValue(true);
     document.body.innerHTML = `<div id="bar"><canvas></canvas><div class="say"></div></div><div id="box"></div>`;
     document.body.style.removeProperty("--thread-max");
+    document.body.className = "";
   });
 
   // The show used to await the context read, which goes through AT-SPI and can block for seconds; a wedged read made the hotkey look dead.
@@ -403,6 +404,102 @@ describe("the window the hotkey shows", () => {
     expect(box.textContent).not.toContain("could not look");
     vi.unstubAllGlobals();
     document.body.className = "";
+  });
+
+  /** Wires the page with a box that passes clicks, and returns what a test presses and reads. */
+  async function boxPage() {
+    document.body.innerHTML = `<div id="surface"><div id="bar"><canvas></canvas><div class="say"></div></div><div id="box"></div></div>`;
+    document.body.className = "";
+    vi.stubGlobal("ResizeObserver", class { observe() {} });
+    const main = await import("./main");
+    const { shell, pressHotkey } = fakeShell();
+    let emit: (ev: DaemonEvent) => void = () => {};
+    main.wireWindow({ ...shell, onDaemonEvent: (run) => (emit = run), bar: { monitor: async () => null, clickable: async () => true } });
+    await new Promise((r) => setTimeout(r, 0));
+    const box = document.getElementById("box") as HTMLElement;
+    const isOpen = () => document.body.classList.contains("boxed");
+    const send = (ev: Partial<DaemonEvent>) => emit({ id: "", ...ev } as DaemonEvent);
+    const ask = async (text: string) => {
+      box.querySelector("input")!.value = text;
+      box.querySelector("form")!.dispatchEvent(new Event("submit", { bubbles: true, cancelable: true }));
+      await new Promise((r) => setTimeout(r, 0));
+    };
+    pressHotkey();
+    await vi.waitFor(() => expect(isOpen()).toBe(true));
+    return { box, isOpen, send, ask, pressHotkey, dispatch: main.dispatch };
+  }
+
+  it("ends a conversation whose answer was on screen when the box closes", async () => {
+    const { box, isOpen, send, ask, pressHotkey } = await boxPage();
+    await ask("what is on my screen");
+    send({ type: "answer", text: "A spreadsheet." });
+    send({ type: "done" });
+    expect(box.querySelector(".ans")?.textContent).toContain("A spreadsheet.");
+    pressHotkey();
+    await vi.waitFor(() => expect(isOpen()).toBe(false));
+    pressHotkey();
+    await vi.waitFor(() => expect(isOpen()).toBe(true));
+    expect(box.querySelector("h2")).toBeNull();
+    vi.unstubAllGlobals();
+  });
+
+  it("gives a question only the events of its own ask, also those that come before the ask is confirmed", async () => {
+    const daemon = await import("./daemon");
+    vi.mocked(daemon.context).mockResolvedValue(null);
+    vi.mocked(daemon.ask).mockResolvedValueOnce({ id: "a1", conversationId: "" });
+    const { box, send, ask } = await boxPage();
+    await ask("what is on my screen");
+    send({ id: "a1", type: "error", text: "no model" });
+    await vi.waitFor(() => expect(box.textContent).toContain("June could not answer that."));
+
+    let confirm: (r: { id: string; conversationId: string }) => void = () => {};
+    vi.mocked(daemon.ask).mockReturnValueOnce(new Promise((r) => (confirm = r)));
+    box.querySelector<HTMLButtonElement>("[data-retry]")!.click();
+    await new Promise((r) => setTimeout(r, 0));
+    send({ id: "a1", type: "error", text: "late news of the first" });
+    send({ id: "a2", type: "answer", text: "A spreadsheet." });
+    send({ id: "a2", type: "done" });
+    confirm({ id: "a2", conversationId: "" });
+    await vi.waitFor(() => expect(box.querySelector(".ans")?.textContent).toContain("A spreadsheet."));
+    expect(box.textContent).not.toContain("June could not answer that.");
+    vi.unstubAllGlobals();
+  });
+
+  it("says in the box that voice would not start, and leaves the last answer as it was", async () => {
+    const daemon = await import("./daemon");
+    vi.mocked(daemon.voiceStart).mockRejectedValue(new Error("Voice needs a Gemini key."));
+    const { box, send, ask, isOpen, pressHotkey } = await boxPage();
+    await ask("what is on my screen");
+    send({ type: "answer", text: "A spreadsheet." });
+    send({ type: "done" });
+    document.dispatchEvent(new KeyboardEvent("keydown", { code: "Space", key: " ", shiftKey: true, bubbles: true }));
+    await vi.waitFor(() => expect(box.textContent).toContain("Voice needs a Gemini key."));
+    expect(box.textContent).not.toContain("June could not answer that.");
+    pressHotkey();
+    await vi.waitFor(() => expect(isOpen()).toBe(false));
+    await ask("and now");
+    expect(box.textContent).not.toContain("Voice needs a Gemini key.");
+    vi.mocked(daemon.voiceStart).mockReset();
+    vi.unstubAllGlobals();
+  });
+
+  it("keeps the caret, an open fold and the answer's place when the box is drawn again", async () => {
+    const { box, send, ask, dispatch } = await boxPage();
+    await ask("what is on my screen");
+    send({ type: "answer", text: "A spreadsheet.", evidence: [{ title: "Tide tables", meta: "Notes", body: "x" }] } as Partial<DaemonEvent>);
+    send({ type: "done" });
+    const field = () => box.querySelector("input")!;
+    field().focus();
+    field().value = "and the next";
+    field().setSelectionRange(3, 3);
+    box.querySelector("details")!.open = true;
+    box.querySelector<HTMLElement>(".ans")!.scrollTop = 40;
+    dispatch({ kind: "hint", text: "Listening" });
+    expect(field().placeholder).toBe("Listening");
+    expect(field().selectionStart).toBe(3);
+    expect(box.querySelector("details")!.open).toBe(true);
+    expect(box.querySelector<HTMLElement>(".ans")!.scrollTop).toBe(40);
+    vi.unstubAllGlobals();
   });
 
   it("opens on a resting pointer, and closes only when it leaves and nothing is being typed", async () => {

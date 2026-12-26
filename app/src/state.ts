@@ -594,6 +594,8 @@ export function step(
               matters: patchPendingTurn(view, {
                 a: ev.text ?? "",
                 evidence: ev.evidence,
+                failed: false,
+                detail: undefined,
               }),
             },
           };
