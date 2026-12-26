@@ -68,7 +68,7 @@ export const STATES: BarState[] = [
   { id: "answer", when: (i) => i.answer === true, px: "wait", fps: 20, moves: 8000, words: said },
   { id: "act", when: (i) => i.acting === true, px: "act", fps: 20, words: said },
   { id: "jobs", when: (i) => (i.jobs?.length ?? 0) > 0, px: "run", fps: 7, words: said },
-  { id: "back", when: (i) => i.back === true, px: "wait", fps: 20, moves: 0 },
+  { id: "back", when: (i) => i.back === true, px: "still", fps: 20, moves: 0 },
   { id: "rest", when: () => true, px: "rest", fps: 20, moves: 1200 },
 ];
 

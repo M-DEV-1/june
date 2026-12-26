@@ -252,7 +252,7 @@ const SEND_WAIT_MS = 3000;
 /** A prepared reply whose Send was pressed and can still be taken back. The wait lives in this window and nothing has gone to the daemon yet, so closing the window, a crash or a restart sends nothing and the reply is still there to send. */
 let sending: { need: barwork.Need; text: string; timer: ReturnType<typeof setTimeout> } | undefined;
 /** How long the pill offers the way back after "Open it", in milliseconds. */
-const BACK_MS = 30000;
+const BACK_MS = 10 * 60_000;
 let backTimer: ReturnType<typeof setTimeout> | undefined;
 
 /** Offers the way back on the pill for a while, or takes it off. */

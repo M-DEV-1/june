@@ -694,15 +694,28 @@ describe("the window the hotkey shows", () => {
       return b!;
     });
     vi.mocked(workList).mockResolvedValue(null);
+    const booked = vi.spyOn(globalThis, "setTimeout");
     open.click();
     const back = await vi.waitFor(() => {
       const b = document.querySelector<HTMLButtonElement>("#bar .back");
       expect(b).toBeTruthy();
       return b!;
     });
+    // The way back stays for ten minutes, and something new that needs the owner still shows beside it.
+    expect(booked.mock.calls.some(([, ms]) => ms === 10 * 60_000)).toBe(true);
+    booked.mockRestore();
+    const pill = () => [document.getElementById("bar")!.dataset.state, document.querySelector("#bar .back") !== null];
+    vi.mocked(workList).mockResolvedValue(paged([{ id: "job:n", title: "Export", question: "Tabs?", state: "needs_you", source: "job", asks: true }]));
+    emit({ id: "work", type: "work", detail: JSON.stringify({ needs_you: 1, ask: { id: "job:n", title: "Export", question: "Tabs?", dir: "" }, ping: false }) } as DaemonEvent);
+    await vi.waitFor(() => expect(pill()).toEqual(["ask", true]));
+    vi.mocked(workList).mockResolvedValue(paged([]));
+    emit({ id: "work", type: "work", detail: JSON.stringify({ needs_you: 0, ask: null }) } as DaemonEvent);
+    await vi.waitFor(() => expect(pill()).toEqual(["back", true]));
+    vi.mocked(workList).mockResolvedValue(null);
     // The window to go back to is noted before the terminal comes up.
     expect(did).toEqual(["remember"]);
-    back.click();
+    expect(back).toBeTruthy();
+    document.querySelector<HTMLButtonElement>("#bar .back")!.click();
     expect(did).toEqual(["remember", "back"]);
     expect(document.querySelector("#bar .back")).toBeNull();
     document.querySelector("#box input")!.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true }));
