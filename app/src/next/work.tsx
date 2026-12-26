@@ -25,6 +25,9 @@ import { WorkingDots } from "./working-dots";
 const WEEK = 7;
 const MONTH = 30;
 
+/** How long a line that says what just happened stays on the page, in milliseconds. */
+export const STATUS_MS = 6000;
+
 /** How long after the pointer last moved over something that can be pressed the page may change again, in milliseconds. */
 const HAND_RESTS_MS = 3000;
 
@@ -242,14 +245,30 @@ export function WorkScreen() {
         return false;
       });
   const clear = (c: Cleared) => {
+    // What has just been done is the one status: an older refusal beside it would read as being about it.
+    dispatch(ui.noticed(undefined));
     setTold("");
     setCleared((all) => [...all.filter((o) => o.item.id !== c.item.id), c]);
     dispatch(ui.workPicked(undefined));
   };
   const restore = (item: WorkItem) => void send(item.id, "").then((ok) => ok && setCleared((all) => all.filter((c) => c.item.id !== item.id)));
   const [told, setTold] = useState("");
+  // One status at a time, and each goes after a few seconds: a refusal or a word from elsewhere takes the place of what was done here, and the other way round.
+  const said = cleared[cleared.length - 1];
+  useEffect(() => {
+    if (!notice && !told && !said) return;
+    const gone = setTimeout(() => {
+      dispatch(ui.noticed(undefined));
+      setTold("");
+      setCleared([]);
+    }, STATUS_MS);
+    return () => clearTimeout(gone);
+  }, [notice, told, said, dispatch]);
   const hands: Hands = {
-    told: setTold,
+    told: (words) => {
+      dispatch(ui.noticed(undefined));
+      setTold(words);
+    },
     mark: (item, mark) => void send(item.id, mark).then((ok) => ok && clear({ item, words: `${mark === "done" ? "Marked done" : "Not now"}: ${item.title}`, undo: () => restore(item) })),
     answered: (item, words) => {
       // The job goes on, so its next question should show again.
@@ -400,8 +419,8 @@ export function WorkScreen() {
                 <Rest work={shown} items={items} open={goal} onOpen={setGoal} onAll={() => setAll(true)} hands={hands} />
               )}
               <p role="status" className="flex min-h-8 items-center gap-1 text-base text-muted-foreground">
-                {told || last ? <span className="truncate">{told || last?.words}</span> : null}
-                {last?.undo ? (
+                {!notice && (told || last) ? <span className="truncate">{told || last?.words}</span> : null}
+                {!notice && last?.undo ? (
                   <Button variant="ghost" className="h-8 px-2 text-base" onClick={last.undo}>
                     Undo
                   </Button>
