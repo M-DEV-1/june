@@ -1,5 +1,8 @@
 /** The bar's dots, ported from the design. A state is [columns, rows, function], and the function says how bright a dot is and in which colour, from its column, row and seconds since the state began. */
 
+/** How long the resting line's light stays on one dot, in seconds, and how many steps take it from before the first dot to past the last with its tail. */
+export const [REST_STEP_S, REST_STEPS] = [0.16, 14];
+
 export type Ink = "v" | "a" | "r" | "dot";
 export type Block = "r" | "w" | "d" | "f";
 type Px = (c: number, r: number, t: number, jobs: string, mic: number, speaker: number) => [number, Ink];
@@ -17,8 +20,11 @@ const loud = (level: number) => Math.min(1, Math.max(0, level)) ** 0.42;
 const scatter = (c: number, r: number) => (((Math.sin(c * 127.1 + r * 311.7) * 43758.5) % 1) + 1) % 1;
 
 export const D = {
-  /* One soft light crosses the line once, in under three seconds, and leaves it level. While something June prepared is ready (jobs is "p") the last dot stays lit. */
-  rest: [11, 1, (c, _r, t, jobs) => [Math.max(0.28 + 0.5 * Math.max(0, 1 - Math.abs(t * 6 - 3 - c) / 3.5) ** 2, jobs === "p" && c === 10 ? 0.72 : 0), "v"]],
+  /* One light crosses the line once, a dot at a step with two fainter dots behind it, and leaves it level: the picture changes only when the light moves on a dot, so a pass is REST_STEPS frames. While something is there to read (jobs is "p") the last dot stays lit. */
+  rest: [11, 1, (c, _r, t, jobs) => {
+    const behind = Math.floor(t / REST_STEP_S) - 1 - c;
+    return [Math.max(0.28 + (behind === 0 ? 0.5 : behind === 1 ? 0.26 : behind === 2 ? 0.1 : 0), jobs === "p" && c === 10 ? 0.72 : 0), "v"];
+  }],
   think: [7, 7, (c, r, t) => {
     const x = c - 3, y = r - 3, d = Math.hypot(x, y), a = (Math.atan2(y, x) / 6.2832 + d * 0.13 + t * 0.75) % 1, p = 2.6 + Math.sin(t * 2.2) * 0.9;
     return [Math.max(0.08, (1 - ((a + 1) % 1) * 1.5) * (d < p + 0.6 ? 1 : 0.25)), "v"];

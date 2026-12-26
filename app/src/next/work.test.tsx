@@ -9,6 +9,7 @@ import { closeNotice } from "../shared/notice";
 import { juneApi, type PagePart, type WorkItem, type WorkPage } from "./api";
 import { ui } from "./store";
 import { renderApp } from "./testing";
+import { STATUS_MS } from "./work";
 
 afterEach(() => {
   cleanup();
@@ -256,4 +257,37 @@ test("a notice closed in the bar goes from the app", async () => {
   const key = "june-notice-closed";
   act(() => void window.dispatchEvent(new StorageEvent("storage", { key, newValue: localStorage.getItem(key) })));
   expect(screen.queryByRole("group", { name: "Notice from June" })).toBeNull();
+});
+
+test("a page with nothing waiting on it shows what is new at once, even with words in the field", async () => {
+  const { store } = renderApp({ work: [] }, { place: "work" });
+  await userEvent.type(await screen.findByPlaceholderText("Ask June, or give it something to do"), "one more thing");
+  const daemon = globalThis.fetch;
+  vi.stubGlobal("fetch", async (input: Request | string, init?: RequestInit) => {
+    const url = typeof input === "string" ? input : input.url;
+    if (!url.includes("/work?")) return daemon(input, init);
+    return Response.json({ items: [ask], page: page("One is stuck", part(ask, { text: "The export waits on tabs or spaces" })) });
+  });
+  act(() => void store.dispatch(juneApi.util.invalidateTags(["Work"])));
+  expect(await screen.findByText("The export waits on tabs or spaces")).toBeTruthy();
+});
+
+test("the page says one thing that happened at a time, and it goes after a few seconds", async () => {
+  const { store } = renderApp({ work: [ask], page: page("One is stuck", part(ask, { replies: ["Use tabs"] })) }, { place: "work" });
+  await screen.findByRole("button", { name: "Use tabs" });
+  act(() => void store.dispatch(ui.noticed({ text: "The job is not asking that any more, so nothing was sent", kind: "error" })));
+  expect(await screen.findByText(/nothing was sent/)).toBeTruthy();
+  // What is done next takes the refusal's place.
+  await userEvent.click(screen.getByRole("button", { name: "Not now" }));
+  expect(await screen.findByText("Not now: Export")).toBeTruthy();
+  expect(screen.queryByText(/nothing was sent/)).toBeNull();
+  // A word from elsewhere takes its place in turn, and then goes by itself.
+  vi.useFakeTimers({ shouldAdvanceTime: true });
+  act(() => void store.dispatch(ui.noticed({ text: "Opened in your terminal", kind: "info" })));
+  expect(screen.queryByText("Not now: Export")).toBeNull();
+  expect(screen.getByText("Opened in your terminal")).toBeTruthy();
+  act(() => void vi.advanceTimersByTime(STATUS_MS));
+  expect(screen.queryByText("Opened in your terminal")).toBeNull();
+  expect(screen.queryByText("Not now: Export")).toBeNull();
+  vi.useRealTimers();
 });
