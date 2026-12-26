@@ -76,6 +76,8 @@ func (s *session) headless() bool {
 type reader struct {
 	tool, glob, resume string
 	add                func(s *session, line []byte)
+	// live is the folder where the tool keeps one file for each session that is running, or "" when it keeps none.
+	live string
 }
 
 func (s *session) title() string {

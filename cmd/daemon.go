@@ -826,6 +826,7 @@ func startDaemonServices(ctx context.Context, listener net.Listener) (stop func(
 	workList := work.New(store, filepath.Join(claudeDir, "projects"), config.DataDir())
 	askAgent.SessionEnd = workList.Said
 	workList.ReadCodex(util.CodexHome())
+	workList.Raise = windowRaiser.ByPid
 	drafts := &inbox.Service{Store: store, Paused: daemon.IsPaused, Brain: dutyBrain(spend.Requests), Changed: func() { go workList.Refresh(ctx) }}
 	drafts.Review = func(context.Context, string) (string, bool, error) { return "", false, errors.New("code jobs are off") }
 	drafts.Prepare = func(ctx context.Context, question string, links []string) (string, error) {

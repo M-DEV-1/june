@@ -41,9 +41,9 @@ func (it Item) acts() bool {
 	return it.State == NeedsYou || it.dated()
 }
 
-// needs reports whether the item waits for the owner and can be settled where June shows it: a job of hers that an answer restarts, a reply she has ready to send, or a session she can open that asked within askedFor.
+// needs reports whether the item waits for the owner and can be settled where June shows it: a job of hers that an answer restarts, a reply she has ready to send, or a session with a folder she can open that asked within askedFor.
 func (it Item) needs(now time.Time) bool {
-	return it.State == NeedsYou && (it.Asks || it.Draft != "" || it.Resume != "" && now.Sub(it.LastAt) < askedFor)
+	return it.State == NeedsYou && (it.Asks || it.Draft != "" || it.Resume != "" && it.Dir != "" && now.Sub(it.LastAt) < askedFor)
 }
 
 // place says where one item belongs from what is known about it, without a model, and gives it its own words.
@@ -132,13 +132,13 @@ func arrange(words *Page, written map[string]fact, items []Item, now time.Time) 
 			r.off = it.due.At.Sub(now).Abs()
 		}
 		r.fact = r.Tier
-		// A question from one of June's own jobs was written for the owner, so it stands until she has a line for it.
+		// A question from one of June's own jobs was written for the owner, so it stands whatever she writes about it.
 		r.needs = it.Asks && it.needs(now)
 		if n := slices.IndexFunc(words.Parts, func(w Part) bool { return r.known && w.Item == it.ID }); n >= 0 {
 			w := words.Parts[n]
 			holds++
 			if r.order, r.Replies, r.Offer = n, w.Replies, w.Offer; w.Text != "" {
-				r.Text, r.More, r.needs = w.Text, plain(strings.TrimPrefix(it.Question, jobFailed), askTailRunes), it.needs(now) && !w.Unclear
+				r.Text, r.More, r.needs = w.Text, plain(strings.TrimPrefix(it.Question, jobFailed), askTailRunes), it.needs(now) && (it.Asks || !w.Unclear)
 			}
 			// June can move up what the owner can act on, behind what the facts put there, and can move nothing down.
 			if it.acts() && (w.Tier == Now || w.Tier == Next && r.Tier == Later) {
