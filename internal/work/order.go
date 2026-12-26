@@ -189,7 +189,7 @@ func arrange(words *Page, written map[string]fact, items []Item, now time.Time) 
 		page.Lead = words.Lead
 	}
 	// The pill's line is about one item, so it stands only while that item is as it was when she wrote it and no other needs the owner first.
-	if (len(page.Needs) == 0 || page.Needs[0] == words.BarItem) && written[words.BarItem] == factsOf(items)[words.BarItem] {
+	if words.BarItem != "" && (len(page.Needs) == 0 || page.Needs[0] == words.BarItem) && written[words.BarItem] == factsOf(items)[words.BarItem] {
 		page.Bar = words.Bar
 	}
 	return page

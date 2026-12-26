@@ -466,6 +466,9 @@ func TestArrangeKeepsThePillLineWithItsItemAndAStableOrder(t *testing.T) {
 	if got := arrange(&Page{Bar: "C broke.", BarItem: "job:c"}, factsOf(broke), broke, now); got.Bar != "C broke." || len(got.Needs) != 0 {
 		t.Fatalf("bar = %q with needs %v", got.Bar, got.Needs)
 	}
+	if got := arrange(&Page{Bar: "Something broke."}, nil, nil, now).Bar; got != "" {
+		t.Fatalf("a line about no item was shown: %q", got)
+	}
 	words.BarItem = first[0]
 	rest := slices.DeleteFunc(slices.Clone(items), func(it Item) bool { return it.ID == first[0] })
 	if got := arrange(words, factsOf(items), rest, now).Bar; got != "" {
