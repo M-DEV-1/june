@@ -175,6 +175,9 @@ func powershellPath() string {
 // startUIAHost starts PowerShell with no window, reading statements from stdin, and hands it the script as its first statement. Output: the host, not yet ready, or an error when PowerShell cannot be started.
 // -Command - is used rather than passing the script on the command line because powershell.exe given a command and a redirected stdin reads that stdin as the command's input and may not run the command until it closes.
 func startUIAHost() (*uiaHost, error) {
+	if util.DesktopOff() {
+		return nil, util.ErrDesktopOff
+	}
 	cmd := exec.Command(powershellPath(), "-NoLogo", "-NoProfile", "-NonInteractive", "-Command", "-")
 	cmd.SysProcAttr = &syscall.SysProcAttr{HideWindow: true, CreationFlags: windows.CREATE_NO_WINDOW}
 	stdin, err := cmd.StdinPipe()
@@ -267,6 +270,9 @@ var (
 
 // topWindows lists every top-level window, front to back in z-order. The EnumWindows callback is made once for the process, because Windows allows only a limited number of them.
 func topWindows() []windows.HWND {
+	if util.DesktopOff() {
+		return nil
+	}
 	winEnumMu.Lock()
 	defer winEnumMu.Unlock()
 	winEnumOut = nil

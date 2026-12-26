@@ -9,6 +9,8 @@ import (
 	"github.com/moutend/go-wca/pkg/wca"
 	"golang.org/x/sys/windows"
 	"golang.org/x/sys/windows/registry"
+
+	"june/internal/util"
 )
 
 // microphoneConsentKey is where Windows keeps the microphone privacy switches, under both HKCU and HKLM. The key's own Value is the user's "Microphone access" master switch (HKCU) or the device-wide one an administrator sets (HKLM), and its NonPackaged subkey is "Let desktop apps access your microphone", the one that names june.exe's kind of app.
@@ -120,6 +122,9 @@ func endpointName() string {
 // openMicSettings opens Windows' microphone privacy page, where the switches micConsent reads are turned back on. The URI is fixed here and never comes from a request, which is why this is its own route and POST /open stays limited to http and https. ShellExecute rather than a child process, so no console flashes up from the windowless daemon.
 // ms-settings: belongs to a packaged app, which the shell activates through COM, so the call is made as ShellExecute's documentation asks: on one OS thread, with COM initialised single-threaded and OLE1 DDE off, as internal/agent's launchEntry does for shortcuts. A thread some earlier code left multithreaded refuses that (RPC_E_CHANGED_MODE) but has COM all the same, so the call goes ahead there without an uninitialise of its own.
 func openMicSettings() error {
+	if util.DesktopOff() {
+		return util.ErrDesktopOff
+	}
 	runtime.LockOSThread()
 	defer runtime.UnlockOSThread()
 	if err := windows.CoInitializeEx(0, windows.COINIT_APARTMENTTHREADED|windows.COINIT_DISABLE_OLE1DDE); err == nil || err == windows.Errno(windows.S_FALSE) {

@@ -16,6 +16,8 @@ import (
 	"github.com/go-ole/go-ole"
 	"github.com/moutend/go-wca/pkg/wca"
 	"golang.org/x/sys/windows"
+
+	"june/internal/util"
 )
 
 // wasapiStream is one running WASAPI capture: a microphone, or the loopback of a playback device. It reads on its own locked OS thread (see onCOMThread).
@@ -76,6 +78,10 @@ func (e *endpoint) close() {
 // onCOMThread runs body on a goroutine locked to one OS thread, with COM initialised there and a device enumerator made on it, because COM objects belong to the thread that made them. body reports through started whether its device opened, which is what onCOMThread returns, and after reporting nil it goes on running on that thread for as long as its stream lives.
 // Input: done, closed once body has returned and COM is released, and body, which must call started exactly once. Output: the error body reported, or the one that kept COM from starting.
 func onCOMThread(done chan struct{}, body func(de *wca.IMMDeviceEnumerator, started func(error))) error {
+	if util.DesktopOff() {
+		close(done)
+		return util.ErrDesktopOff
+	}
 	startErr := make(chan error, 1)
 	go func() {
 		defer close(done)
