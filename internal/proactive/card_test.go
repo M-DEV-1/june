@@ -53,7 +53,7 @@ func TestAfterCallCard_OneNoticeForTheWholeCall(t *testing.T) {
 	if f.count() != 1 {
 		t.Fatalf("posted %d notices, want the card alone", f.count())
 	}
-	want := "You owe 2. Send the latency table by Thursday. Review Ravi's PR.\nPerhaps yours: Book the room for Monday.\nAsha owes you: Send you the staging keys."
+	want := "You owe 2. Send the latency table by Thursday. Review Ravi's PR.\nAsha owes you: Send you the staging keys."
 	if got := f.sent[0]; got.title != "From the call: Platform sync" || got.body != want {
 		t.Fatalf("card = %q / %q, want body %q", got.title, got.body, want)
 	}
@@ -77,15 +77,26 @@ func TestAfterCallCard_NotMineWorksOnAFreshScheduler(t *testing.T) {
 	}
 }
 
-// "Right" puts what was perhaps the user's on their list.
+// When no item is the user's, the card asks about the unclear ones, and "Right" puts them on the list.
 func TestAfterCallCard_RightClaimsTheUnclear(t *testing.T) {
-	s, store, _ := testScheduler(t)
-	id := fileCardMeeting(t, store)
-	if err := s.Act(t.Context(), cardKind, strconv.FormatInt(id, 10), "", "", actionRight); err != nil {
+	s, store, f := testScheduler(t)
+	ctx := t.Context()
+	const minutes = "## Action items\n- **Owner unclear** — book the room for Monday\n- **Asha** — rotate the certificates\n"
+	id, err := store.LogNote(ctx, minutes, "meeting")
+	if err != nil {
 		t.Fatal(err)
 	}
-	open, err := store.OpenActionItems(t.Context())
-	if err != nil || len(open) != 3 {
-		t.Fatalf("%d items on the user's list, want 3 (error %v)", len(open), err)
+	if _, err := store.AddActionItems(ctx, memory.ParseMinutesActions(minutes, memory.MinutesLabel(minutes), time.Now())); err != nil {
+		t.Fatal(err)
+	}
+	if !PostCard(ctx, id, "Planning") || f.sent[0].body != "Perhaps yours: Book the room for Monday." {
+		t.Fatalf("posted %+v", f.sent)
+	}
+	if err := s.Act(ctx, cardKind, strconv.FormatInt(id, 10), "", "", actionRight); err != nil {
+		t.Fatal(err)
+	}
+	open, err := store.OpenActionItems(ctx)
+	if err != nil || len(open) != 1 {
+		t.Fatalf("%d items on the user's list, want 1 (error %v)", len(open), err)
 	}
 }

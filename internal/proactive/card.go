@@ -57,7 +57,7 @@ func PostCard(ctx context.Context, noteID int64, name string) bool {
 	if len(mine) > 0 {
 		lines = append(lines, fmt.Sprintf("You owe %d. %s", len(mine), firstFew(mine)))
 	}
-	if len(unsure) > 0 {
+	if len(mine) == 0 && len(unsure) > 0 {
 		lines = append(lines, "Perhaps yours: "+firstFew(unsure))
 	}
 	lines = append(lines, owed...)
@@ -107,10 +107,17 @@ func (s *Scheduler) pressCard(ctx context.Context, id, action string) error {
 		return err
 	}
 	identity := s.store.Identity(ctx)
+	// "Right" after "Not mine" has to bring the items back, so an item already marked by hand is judged on what the minutes said.
+	for i := range items {
+		items[i].OwnerOverride = ""
+	}
+	// The press is about the items that are the user's by the minutes, or about the perhaps ones when none is.
+	about := memory.OwnerUnclear
+	if slices.ContainsFunc(items, func(a memory.ActionItem) bool { return a.OwnerClass(identity) == memory.OwnerMe }) {
+		about = memory.OwnerMe
+	}
 	for _, a := range items {
-		// "Right" after "Not mine" has to bring the items back, so an item already marked by hand is judged on what the minutes said.
-		a.OwnerOverride = ""
-		if a.Status == memory.StatusOpen && a.OwnerClass(identity) != memory.OwnerThem {
+		if a.Status == memory.StatusOpen && a.OwnerClass(identity) == about {
 			if err := s.store.SetOwnerClass(ctx, a.NoteID, class); err != nil {
 				return err
 			}
