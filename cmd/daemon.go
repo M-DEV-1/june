@@ -820,6 +820,14 @@ func startDaemonServices(ctx context.Context, listener net.Listener) (stop func(
 		ipcServer.RecordTokenUse(tr, "", "step")
 		return tr.Answer, err
 	}
+	// Texts June prepares before a press are asked from her memory alone, without a look at the screen, and counted under a name of their own.
+	workList.AskerAhead = func(ctx context.Context, q string) (string, error) {
+		tr, err := askAgent.AskFromMemory(ctx, q)
+		ipcServer.RecordTokenUse(tr, "", "prepared step")
+		return tr.Answer, err
+	}
+	workList.Ahead = func() bool { return !liveConfig.Get().Proactive.PrepareOff }
+	workList.Recording = func() bool { return meetingRecorder != nil && meetingRecorder.Active() }
 	scheduler.SetTaskWorth(workList.Known, workList.Worth)
 	scheduler.SetStep(workList.TextStep, func(item, label string, done func(text, note string, err error)) error {
 		return workList.Take(context.WithoutCancel(ctx), item, label, func(made work.Ready, err error) { done(made.Text, made.Note, err) })

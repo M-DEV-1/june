@@ -284,6 +284,9 @@ func (s *Service) write() {
 	s.mu.Unlock()
 	s.save()
 	s.Changed(list.Headline, false)
+	if err == nil {
+		go s.prepare(s.running)
+	}
 }
 
 // prompt gives the brain the list as quoted data, one item a line, then the instruction. seen is what the owner last read about, or nil when that is not known.

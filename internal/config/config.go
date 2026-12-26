@@ -163,6 +163,8 @@ type ProactiveConfig struct {
 	BriefHour int `json:"brief_hour"`
 	// CloseHour is the local hour after which the evening close writes the day's diary entry.
 	CloseHour int `json:"close_hour"`
+	// PrepareOff stops June from preparing suggested texts before the owner presses for them.
+	PrepareOff bool `json:"prepare_off"`
 }
 
 // Default local hours for the proactive seams, used when the config leaves them zero.

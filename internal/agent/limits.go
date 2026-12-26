@@ -18,6 +18,8 @@ import (
 // limits narrows what one ask or job may do, because words from somebody other than the owner are part of its task. It holds whatever those words say.
 type limits struct {
 	tools map[string]bool
+	// offer, when set, is what the ask is told about in place of the preparing set.
+	offer map[string]bool
 	// links are the only addresses open_url may open, fixed before anything private is read.
 	links []string
 	tab   *browser.Tab
@@ -38,6 +40,14 @@ var (
 	prepareTools = map[string]bool{"query_memory": true, "recall": true, "open_url": true, "observe_screen": true}
 	sendTools    = map[string]bool{"open_app": true, "observe_screen": true, "click": true, "scroll_to": true, "type_text": true, "wait_for": true}
 )
+
+// memoryTools are what an ask may use that nobody asked for at that moment: June's memory, and neither the screen nor a link.
+var memoryTools = map[string]bool{"query_memory": true, "recall": true}
+
+// AskFromMemory answers a question that carries other people's words from June's memory alone. It is for a text she prepares before the owner asks: it cannot look at the screen, open anything or change anything.
+func (a *Agent) AskFromMemory(ctx context.Context, question string) (TurnTrace, error) {
+	return a.AskUnattended(context.WithValue(ctx, limitsKey{}, &limits{tools: memoryTools, offer: memoryTools}), question)
+}
 
 // AskToPrepare answers a question that carries other people's words. It can read the owner's memory and open the given links in June's own browser, and can change nothing.
 func (a *Agent) AskToPrepare(ctx context.Context, question string, links []string) (TurnTrace, error) {
@@ -110,7 +120,12 @@ func (a *Agent) offered(ctx context.Context) []*genai.FunctionDeclaration {
 	if !preparing(ctx) {
 		return a.askToolDeclarations()
 	}
-	return trimToDeclarations(a.askToolDeclarations(), prepareTools)
+	tools := prepareTools
+	// An ask held to fewer tools than a preparing one hears only of those.
+	if l, _ := ctx.Value(limitsKey{}).(*limits); l != nil && l.offer != nil {
+		tools = l.offer
+	}
+	return trimToDeclarations(a.askToolDeclarations(), tools)
 }
 
 // refuse says why a limited ask or job may not run a tool, or "".

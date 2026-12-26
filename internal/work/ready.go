@@ -19,6 +19,8 @@ type Ready struct {
 	Text  string    `json:"text"`
 	Note  string    `json:"note"`
 	At    time.Time `json:"at"`
+	// Ahead means June made it by herself before the owner pressed, and it still stands.
+	Ahead bool `json:"ahead,omitempty"`
 	// Goal is the goal the step was taken with, kept so the step can be run again with what the owner tells June, also after the page has been written anew.
 	Goal string `json:"goal,omitempty"`
 }
@@ -110,6 +112,20 @@ func (s *Service) Known(item string) bool {
 // Take takes the step the page names for an item, whatever its kind and whoever pressed it, on the page, in the box or on a notice: a text June writes is made in the background, a coding job is started in the item's project, and a session is opened. Input: the item's id, the label the owner saw, "" when the caller does not know it, and done, which is called once with how a text ended, or nil. Output: nil once it is started; ErrNoStep; ErrStepTaken when it runs, is done, or is no longer the step the owner read; or why it could not start. The step is marked as running under the first lock for every kind, so two presses start one.
 func (s *Service) Take(ctx context.Context, item, label string, done func(Ready, error)) error {
 	s.mu.Lock()
+	// A press on a step June is preparing by herself is taken as that press: it runs already, and how it ends is told to this caller too.
+	if running := s.ahead[item]; running != "" {
+		// The press is for the step the owner read, so one that names another label is refused.
+		if label != "" && label != running {
+			s.mu.Unlock()
+			return ErrStepTaken
+		}
+		delete(s.ahead, item)
+		if done != nil {
+			s.pressed[item] = append(s.pressed[item], done)
+		}
+		s.mu.Unlock()
+		return nil
+	}
 	o, err := s.stepOf(item)
 	if err == nil && label != "" && label != o.Label {
 		err = ErrStepTaken
@@ -272,7 +288,13 @@ func (s *Service) finish(ctx context.Context, item string, o *Offer, told string
 			about = util.Quote(list.Items[i].Title + "\n" + list.Items[i].Question)
 		}
 	}
-	answer, err := s.Asker(ctx, hide.Secrets(o.Goal+"\n"+about+told)+stepShape)
+	ask := s.Asker
+	s.mu.Lock()
+	if s.ahead[item] != "" && s.AskerAhead != nil {
+		ask = s.AskerAhead
+	}
+	s.mu.Unlock()
+	answer, err := ask(ctx, hide.Secrets(o.Goal+"\n"+about+told)+stepShape)
 	var r Ready
 	if err == nil {
 		r, err = made(answer, o.Label)
@@ -282,7 +304,12 @@ func (s *Service) finish(ctx context.Context, item string, o *Offer, told string
 	if err != nil {
 		slog.Warn("a step failed", "item", item, "error", err)
 		said := s.why(err)
-		s.mark(item, false, said.Say)
+		// A step June took by herself was not asked for, so its failure is not told: the part offers the step as before. One the owner pressed meanwhile is theirs and says why.
+		if s.ahead[item] != "" {
+			s.mark(item, false, "")
+		} else {
+			s.mark(item, false, said.Say)
+		}
 		err = said
 	} else {
 		s.mark(item, false, "")
@@ -300,6 +327,11 @@ func (s *Service) dress(page *Page, items []Item) *Page {
 	for id := range s.cache.Ready {
 		if !slices.ContainsFunc(items, func(it Item) bool { return it.ID == id && it.State != Done }) {
 			delete(s.cache.Ready, id)
+		}
+	}
+	for id := range s.cache.Tried {
+		if !slices.ContainsFunc(items, func(it Item) bool { return it.ID == id && it.State != Done }) {
+			delete(s.cache.Tried, id)
 		}
 	}
 	for i, p := range page.Parts {
