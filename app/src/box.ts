@@ -116,7 +116,7 @@ export function boxModel({ notice, pressed, needs, page, running, recording, tal
     const own = { draft: ["send", "Send"], session: ["open", "Open it"] }[need.source ?? ""];
     const replies = own ? [own] : (about?.replies ?? []).map((label) => [label, label]);
     box.answers = need.asks && replies.length === 0;
-    box.question = { need, text: need.line, asked: need.question, where: need.dir.split("/").pop() ?? "", replies: [...replies.map(([key, label]): Reply => ({ key, label, look: "yes" })), later], draft: need.draft };
+    box.question = { need, text: need.line, asked: need.question, where: need.dir.split("/").pop() ?? "", replies: [...replies.map(([key, label], i): Reply => ({ key, label, look: i === 0 ? "yes" : "" })), later], draft: need.draft };
   } else box.offer = page?.parts?.find((p) => p.offer)?.offer ?? undefined;
   return box;
 }
