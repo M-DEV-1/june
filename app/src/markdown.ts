@@ -46,8 +46,24 @@ export function markdown(s: string): string {
     if (run.length > 0) out.push(block(run));
     run = [];
   };
+  // The lines of an open ``` block, kept as they are. One still being written has no closing line yet.
+  let code: string[] | undefined;
+  const close = (): void => {
+    if (code) out.push(`<pre>${code.join("\n")}</pre>`);
+    code = undefined;
+  };
   for (const raw of esc(text).split("\n")) {
     const line = raw.trimEnd();
+    if (line.trimStart().startsWith("```")) {
+      flush();
+      if (code) close();
+      else code = [];
+      continue;
+    }
+    if (code) {
+      code.push(line);
+      continue;
+    }
     if (line.trim() === "") {
       flush();
       continue;
@@ -59,5 +75,6 @@ export function markdown(s: string): string {
     run.push(line);
   }
   flush();
+  close();
   return out.join("");
 }

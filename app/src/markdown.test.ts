@@ -7,4 +7,9 @@ describe("the hover's markdown", () => {
     expect(out).not.toContain("<script>");
     expect(out).toContain("&lt;script&gt;");
   });
+
+  it("keeps the lines of a ``` block and drops its marks, also while it is being written", () => {
+    expect(markdown("Here:\n```text\nHi <Olu>,\n\n- 4 euros\n```\nNot sent.")).toBe("<p>Here:</p><pre>Hi &lt;Olu&gt;,\n\n- 4 euros</pre><p>Not sent.</p>");
+    expect(markdown("Here:\n```\nHi")).toBe("<p>Here:</p><pre>Hi</pre>");
+  });
 });

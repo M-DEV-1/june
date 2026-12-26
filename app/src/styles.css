@@ -80,6 +80,7 @@ body.away #surface { visibility: hidden; }
 /* A conversation in the box: the question, one line of what June is doing, then the answer, which scrolls past the thread ceiling. */
 #box h2 { margin: 0; align-self: center; font-size: 15px; line-height: 1.35; font-weight: 500; color: var(--mute); }
 #box .ans { margin: 14px 0 0; max-height: var(--thread-max, 420px); overflow: auto; font-size: 16px; line-height: 1.5; animation: box-in 0.28s ease-out; }
+#box .ans pre { margin: 10px 0; padding-left: 10px; border-left: 2px solid var(--line); font: inherit; white-space: pre-wrap; }
 #box .ans > :first-child { margin-top: 0; }
 #box .ans > :last-child { margin-bottom: 0; }
 #box .doing { animation: box-in 0.28s ease-out; }
