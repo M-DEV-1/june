@@ -120,6 +120,8 @@ let summoned = false;
 const away = () => call !== undefined && !sending && !view.voice && !view.dictating && !summoned && Date.now() >= quietFrom;
 /** Closes whatever is open. Set by the shell wiring. */
 let leaveScreen: () => void = () => {};
+/** Takes the hover out of a picture June is taking right now, if it has come to show something to read. Set once the window is wired. */
+let leaveIfRead: () => void = () => {};
 
 /** Tells the bar what is true now. */
 function showBar(): void {
@@ -139,7 +141,9 @@ function showBar(): void {
   const answer = talking && !seen && !boxed && !thinking && !!turn?.a;
   // A live voice session's own words stay on the pill, ahead of a notice.
   const words = (voice ? said : view.notice?.title) ?? (sending ? sending.need.line : thinking || voice === "thinking" ? turn?.q : ask ? needsNow()[0]?.line : answer || acting ? turn?.q : jobs.find((j) => j.state === "running")?.title);
-  const size = bar.show({ notice: view.notice !== undefined, voice, call, done, failed, words, jobs, ask, thinking, acting, answer, sending: sending !== undefined, back: backTimer !== undefined, ready: barwork.toRead(items, page) });
+  const size = bar.show({ notice: view.notice !== undefined, voice, call, done, failed, words, jobs, ask, thinking, acting, answer, sending: sending !== undefined, back: backTimer !== undefined, ready: barwork.toRead(items, page) })
+  // Words or a box that appear while June takes her picture leave at once.
+  leaveIfRead();;
   if (boxed && boxEl) return boxSized();
   if (barEl && barEl.dataset.state !== shown) {
     shown = barEl.dataset.state;
@@ -1078,9 +1082,15 @@ export function wireWindow(shell: Shell): void {
 
   // The daemon takes the hover off the screen for the moment it photographs the screen, and puts it back only if it was up in the first place. Nothing else about the window changes: no re-placing, no re-sizing, so it comes back where it was rather than where it would be opened.
   let concealed = false;
+  let picturing = false;
   shell.onConceal?.((hiding) => {
-    // A pill of dots has nothing a picture could read, so it stays; only the open box or a pill with words leaves.
-    const reading = leavesPicture(boxed, barEl?.querySelector(".words")?.textContent ?? "");
+    picturing = hiding;
+    stepOut(hiding);
+  });
+  leaveIfRead = () => picturing && stepOut(true);
+  const stepOut = (hiding: boolean) => {
+    // A pill of dots has nothing a picture could read, so it stays; only the open box or a pill with any text leaves.
+    const reading = leavesPicture(boxed, barEl?.querySelector(".say")?.textContent ?? "");
     // Where clicks pass the window stays mapped and only goes transparent.
     if (passes) {
       // It is gone at once and comes back softly.
@@ -1099,7 +1109,7 @@ export function wireWindow(shell: Shell): void {
       concealed = false;
       await win.show();
     })().catch((e) => console.error("june: could not step out of the picture", e));
-  });
+  };
 
   // The desktop hotkey signals the Rust side, which emits an event the shell passes on here; showing and hiding from here keeps every window call on the main loop.
   let ready: Promise<void> = Promise.resolve();

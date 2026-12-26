@@ -38,7 +38,7 @@ export interface BarInput {
 export const PASS_MS = 3000;
 export const PAUSE_MS = [8000, 12000];
 
-/** Whether the hover has to leave the screen before June takes a picture of it. Input: whether the box is open, and the words on the pill. Output: true only when there is something a picture could read, which is the open box or a pill with words; a pill of dots alone stays. */
+/** Whether the hover has to leave the screen before June takes a picture of it. Input: whether the box is open, and all the text on the pill, its buttons and clock included. Output: true only when there is something a picture could read, which is the open box or a pill with words; a pill of dots alone stays. */
 export const leavesPicture = (boxed: boolean, words: string): boolean => boxed || words.trim() !== "";
 
 /** How much of June's reply fits on the two lines beside the wave. */

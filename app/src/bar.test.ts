@@ -100,12 +100,17 @@ describe("the bar", () => {
     const el = document.createElement("div");
     el.innerHTML = `<canvas></canvas><div class="say"></div>`;
     const bar = createBar(el, () => undefined, true);
-    const words = () => el.querySelector(".words")?.textContent ?? "";
+    const words = () => el.querySelector(".say")?.textContent ?? "";
     bar.show(idle);
     expect(leavesPicture(false, words())).toBe(false);
     bar.show({ ...idle, ready: true });
     expect(leavesPicture(false, words())).toBe(false);
     bar.show({ ...idle, notice: true, words: "Brief is ready" });
+    expect(leavesPicture(false, words())).toBe(true);
+    // A pill with only a button or a clock on it has text too.
+    bar.show({ ...idle, back: true });
+    expect(leavesPicture(false, words())).toBe(true);
+    bar.show({ ...idle, call: { name: "", startedAt: Date.now() } });
     expect(leavesPicture(false, words())).toBe(true);
   });
 

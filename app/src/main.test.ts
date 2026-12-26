@@ -213,6 +213,10 @@ describe("the window the hotkey shows", () => {
     for (let i = 0; i < 51; i++) pressHotkey();
     // The hotkey opens and closes the box, so an odd number of presses leaves it open.
     await vi.waitFor(() => expect(document.body.classList.contains("boxed")).toBe(true));
+    // The box opened while the picture was still being taken, so it left at once, without being told again.
+    expect(document.body.style.opacity).toBe("0");
+    conceal(false);
+    expect(document.body.style.opacity).toBe("");
     conceal(true);
     expect(document.body.style.opacity).toBe("0");
     conceal(false);
