@@ -41,9 +41,9 @@ func (it Item) acts() bool {
 	return it.State == NeedsYou || it.dated()
 }
 
-// needs reports whether the item waits for the owner and can be settled where June shows it: a job of hers that an answer restarts, a reply she has ready to send, or a session with a folder she can open that asked within askedFor.
+// needs reports whether the item waits for the owner and can be settled where June shows it: a job of hers that an answer restarts, a reply she has ready to send, a pull request she reviewed, or a session with a folder she can open that asked within askedFor.
 func (it Item) needs(now time.Time) bool {
-	return it.State == NeedsYou && (it.Asks || it.Draft != "" || it.Resume != "" && it.Dir != "" && now.Sub(it.LastAt) < askedFor)
+	return it.State == NeedsYou && (it.Asks || it.Draft != "" || it.Source == "review" || it.Resume != "" && it.Dir != "" && now.Sub(it.LastAt) < askedFor)
 }
 
 // place says where one item belongs from what is known about it, without a model, and gives it its own words.
@@ -65,6 +65,8 @@ func place(it Item, now time.Time) Part {
 		set(Now, whyFailed, "This job failed")
 	case it.State == NeedsYou && it.Source == "draft":
 		set(Now, whyWaits, "Waits for your reply")
+	case it.State == NeedsYou && it.Source == "review":
+		set(Next, whyWaits, "Reviewed, waits for you")
 	case it.State == NeedsYou && it.Source == "chat":
 		set(Next, whyWaits, "Needs your yes or no")
 	case it.State == NeedsYou:

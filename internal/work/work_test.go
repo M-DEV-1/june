@@ -412,4 +412,8 @@ func TestAReviewedPullRequestNeedsTheOwnerAndGetsNoStep(t *testing.T) {
 	if it.ID != "review:3" || it.State != NeedsYou || it.Question != "acme/api #7: It holds." || it.Review == nil || step(StepAsk, "Look", "look", it) != nil {
 		t.Errorf("item %+v", it)
 	}
+	// It is among what needs the owner before June has written about it.
+	if page := arrange(nil, nil, list.Items, time.Now()); !slices.Equal(page.Needs, []string{"review:3"}) {
+		t.Errorf("needs %q", page.Needs)
+	}
 }
