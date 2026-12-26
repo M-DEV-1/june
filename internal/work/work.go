@@ -356,7 +356,7 @@ func (s *Service) Dirs() []string {
 	return dirs
 }
 
-// Scan reads what was added to the session files and reports whether anything changed. It does nothing while another scan is running.
+// Scan reads what was added to the session files, sees to the turns June continued (see tend), and reports whether a session changed. It does nothing while another scan is running.
 func (s *Service) Scan(ctx context.Context) bool {
 	if !s.scanning.TryLock() {
 		return false
@@ -402,6 +402,7 @@ func (s *Service) Scan(ctx context.Context) bool {
 	}
 	due := time.Since(s.savedAt) > savedFor
 	s.mu.Unlock()
+	s.tend(time.Now())
 	if changed > 0 && due {
 		s.save()
 	}

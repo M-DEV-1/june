@@ -246,3 +246,37 @@ func TestOnlyAnEndedSessionIsContinued(t *testing.T) {
 		}
 	}
 }
+
+// A continued turn whose session has not moved for quietFor is stopped, scope and all, also by a June started since, and the session comes back and takes words again.
+func TestAHungTurnIsStopped(t *testing.T) {
+	p := ended(t, `turn "$words"; exec sleep 60`)
+	if err := p.Say(t.Context(), "session:"+paneSession, "yes", "Merge it?"); err != nil {
+		t.Fatal(err)
+	}
+	later := &panes{Service: New(p.store, filepath.Join(t.TempDir(), "none"), filepath.Dir(p.path))}
+	later.readers, later.cache.Files = p.readers, p.cache.Files
+	now := time.Now()
+	later.tend(now.Add(quietFor - time.Minute))
+	if it := later.shown(t); !it.Running || strings.Contains(p.calls(), "systemctl") {
+		t.Fatalf("stopped too early: %+v", it)
+	}
+	path, _, _ := p.find("session:" + paneSession)
+	if err := os.Chtimes(path, now, now.Add(time.Hour)); err != nil {
+		t.Fatal(err)
+	}
+	later.tend(now.Add(quietFor + time.Minute))
+	if it := later.shown(t); !it.Running {
+		t.Fatalf("stopped though the session moved: %+v", it)
+	}
+	later.tend(now.Add(time.Hour + quietFor + time.Minute))
+	it := later.shown(t)
+	for end := time.Now().Add(5 * time.Second); it.Running && time.Now().Before(end); it = later.shown(t) {
+		time.Sleep(boxEvery)
+	}
+	if it.State != NeedsYou || !it.Say || it.Question != "It stopped answering, so June stopped it. It did get your answer." {
+		t.Errorf("shown as %+v", it)
+	}
+	if !strings.Contains(p.calls(), "systemctl --user kill --signal=KILL june-turn-"+paneSession) {
+		t.Errorf("its scope was left: %q", p.calls())
+	}
+}

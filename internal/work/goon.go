@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
 	"log/slog"
 	"os"
 	"os/exec"
@@ -22,6 +23,9 @@ var claudeGoOn = []string{"-p", "--output-format", "json", "--settings", `{"perm
 
 // goOnWait is how long a continued session has to write the owner's words into its file. It is a variable so a test need not wait that long.
 var goOnWait = 30 * time.Second
+
+// quietFor is how long a continued turn may run with nothing new in the session's file before June takes it for hung.
+const quietFor = time.Hour
 
 // ownTurn is the process openAs names for a turn June continued, which has no window to show.
 const ownTurn = -1
@@ -80,11 +84,13 @@ func ownersEnv() []string {
 	})
 }
 
-// turn is what the file of a turn June continued says. June writes the process, when it started, and Given once the session held the owner's words, and the tool prints its result at the end. The file outlives June, so she knows of the turn after a restart.
+// turn is what the file of a turn June continued says. June writes the process, when it started, its scope if it has one, Given once the session held the owner's words, and Hung when she stopped it because it no longer moved, and the tool prints its result at the end. The file outlives June, so she knows of the turn after a restart.
 type turn struct {
 	Pid   int    `json:"pid"`
 	Start string `json:"start"`
+	Scope string `json:"scope"`
 	Given bool   `json:"given"`
+	Hung  bool   `json:"hung"`
 
 	Type   string `json:"type"`
 	Failed bool   `json:"is_error"`
@@ -123,6 +129,38 @@ func (s *Service) lastTurn(uuid string) (t turn, ok bool) {
 	}
 	t.Result, t.wrote = cmp.Or(t.Result, strings.TrimSpace(strings.Join(rest, ""))), info.ModTime()
 	return t, true
+}
+
+// note adds a line of June's to a turn's file.
+func note(file io.Writer, what map[string]any) {
+	b, _ := json.Marshal(what)
+	_, _ = fmt.Fprintf(file, "\n%s\n", b)
+}
+
+// tend stops each continued turn whose session has not moved for quietFor, also one that an earlier June started. The session's item then says so.
+func (s *Service) tend(now time.Time) {
+	files, _ := filepath.Glob(s.turnFile("*"))
+	for _, file := range files {
+		uuid := strings.TrimSuffix(filepath.Base(file), ".json")
+		t, _ := s.lastTurn(uuid)
+		moved := t.wrote
+		path, _, _ := s.find("session:" + uuid)
+		if info, err := os.Stat(path); err == nil && info.ModTime().After(moved) {
+			moved = info.ModTime()
+		}
+		if !t.running() || now.Sub(moved) <= quietFor {
+			continue
+		}
+		slog.Warn("a session June continued has not moved for too long and is stopped", "quiet", now.Sub(moved))
+		if out, err := os.OpenFile(file, os.O_APPEND|os.O_WRONLY, 0); err == nil {
+			note(out, map[string]any{"hung": true})
+			out.Close()
+		}
+		if t.Scope != "" {
+			_ = util.KillScope(t.Scope)
+		}
+		_ = util.KillProcessGroup(&exec.Cmd{Process: &os.Process{Pid: t.Pid}})
+	}
 }
 
 // running reports whether the turn's process is still there.
@@ -170,6 +208,8 @@ func (s *Service) continued(it Item, f session, r reader, uuid string, now time.
 	}
 	var says []string
 	switch {
+	case t.Hung:
+		says = append(says, "It stopped answering, so June stopped it.")
 	case !finished || t.Failed:
 		says = append(says, "It stopped before it was finished.")
 		if s.Why != nil && t.Result != "" {
@@ -234,10 +274,6 @@ func (s *Service) goOn(r reader, path, uuid, dir, words string) error {
 		return refused{why: "June could not keep track of that session, so she sent nothing."}
 	}
 	defer out.Close()
-	note := func(what map[string]any) {
-		b, _ := json.Marshal(what)
-		_, _ = fmt.Fprintf(out, "\n%s\n", b)
-	}
 	command := func() *exec.Cmd {
 		cmd := exec.Command(r.tool, append(slices.Clone(r.goOn), uuid)...)
 		cmd.Dir, cmd.Env, cmd.Stdin, cmd.Stdout, cmd.Stderr = dir, ownersEnv(), strings.NewReader(words), out, out
@@ -257,7 +293,7 @@ func (s *Service) goOn(r reader, path, uuid, dir, words string) error {
 		}
 	}
 	_, start, _ := stat(cmd.Process.Pid)
-	note(map[string]any{"pid": cmd.Process.Pid, "start": start})
+	note(out, map[string]any{"pid": cmd.Process.Pid, "start": start, "scope": scope})
 	ended := make(chan struct{})
 	go func() {
 		if err := cmd.Wait(); err != nil {
@@ -274,7 +310,7 @@ func (s *Service) goOn(r reader, path, uuid, dir, words string) error {
 		default:
 		}
 		if took(path, was, words) {
-			note(map[string]any{"given": true})
+			note(out, map[string]any{"given": true})
 			return nil
 		}
 	}
@@ -284,7 +320,7 @@ func (s *Service) goOn(r reader, path, uuid, dir, words string) error {
 	if !gone {
 		_ = util.KillProcessGroup(cmd)
 		<-ended
-		note(map[string]any{"given": took(path, was, words)})
+		note(out, map[string]any{"given": took(path, was, words)})
 		return errors.New("June stopped that session because it did not start in time, and cannot tell whether your words arrived")
 	}
 	why := "That session's tool stopped before it took your words."
