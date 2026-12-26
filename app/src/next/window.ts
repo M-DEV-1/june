@@ -72,7 +72,7 @@ export async function rememberWindow(): Promise<void> {
     }
   }
   // The window has been hidden until here, so it is first seen at its own size and place.
-  void import("@tauri-apps/api/core").then(({ invoke }) => invoke("placed")).catch(() => {});
+  void import("@tauri-apps/api/core").then(({ invoke }) => invoke("placed", { background: getComputedStyle(document.documentElement).getPropertyValue("--background").trim() })).catch(() => {});
 
   let timer: ReturnType<typeof setTimeout> | undefined;
   const record = () => {

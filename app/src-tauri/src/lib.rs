@@ -320,13 +320,6 @@ fn ensure_window(app: &AppHandle, label: &str) -> Option<tauri::WebviewWindow> {
     }
     let config = app.config().app.windows.iter().find(|w| w.label == label)?;
     let builder = tauri::WebviewWindowBuilder::from_config(app, config).ok()?;
-    // Before its first picture the main window has the page's own colour, one of the two next.html starts with, and does not flash white in the dark look.
-    #[cfg(target_os = "linux")]
-    let builder = match label {
-        "app" if linux_theme() == "dark" => builder.background_color(tauri::window::Color(0x0a, 0x0a, 0x0d, 0xff)),
-        "app" => builder.background_color(tauri::window::Color(0xff, 0xff, 0xff, 0xff)),
-        _ => builder,
-    };
     builder.build().map_err(|e| eprintln!("june: could not create the {label} window: {e}")).ok()
 }
 
@@ -359,7 +352,7 @@ fn open_app(app: &AppHandle) {
     std::thread::spawn(move || {
         std::thread::sleep(PLACED_WITHIN);
         let handle = app.clone();
-        let _ = app.run_on_main_thread(move || placed(handle));
+        let _ = app.run_on_main_thread(move || placed(handle, None));
     });
 }
 
@@ -370,10 +363,11 @@ fn reveal(w: &tauri::WebviewWindow) {
     let _ = w.show();
 }
 
-/// Tauri command: the main window's page has put the window where it was, so it can be seen. One that is on the screen already is left alone.
+/// Tauri command: the main window's page has put the window where it was, so it can be seen. Input: the page's background, which the window has until the page is drawn. One that is on the screen already is left alone.
 #[tauri::command]
-fn placed(app: AppHandle) {
+fn placed(app: AppHandle, background: Option<tauri::window::Color>) {
     if let Some(w) = app.get_webview_window("app").filter(|w| !w.is_visible().unwrap_or(false)) {
+        let _ = w.set_background_color(background);
         reveal(&w);
     }
 }
