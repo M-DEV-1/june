@@ -1,4 +1,5 @@
 import { primaryMonitor, getCurrentWindow } from "@tauri-apps/api/window";
+import { stageLacks, stepTell } from "./step";
 import { invoke } from "@tauri-apps/api/core";
 import { applyTheme, readTheme, themeChoice } from "./shared/theme";
 import { listen } from "@tauri-apps/api/event";
@@ -1359,7 +1360,15 @@ export function wireWindow(shell: Shell): void {
     // The keyboard is in use, so there is no pointer to keep the box under.
     boxEl.style.minHeight = "";
     // Under a job's question with no replies to press the field is the answer, so the words go straight to the job with the question that was shown, and come back when it does not take them.
-    const { talk, answers, question } = shownBox ?? boxNow();
+    const { talk, answers, question, step } = shownBox ?? boxNow();
+    // Under a step that lacks something the words are what was missing: the step runs again with them, in the same place.
+    if (!talk && step && stageLacks(step.stage)) {
+      return void stepTell(step.item, step.stage.ready.label, text, (path, body) => post(path, body).then(async (r) => ({ status: r?.status ?? 0, text: (await r?.text().catch(() => "")) ?? "" }))).then(async (says) => {
+        await tryAgain(says);
+        const field = boxEl.querySelector("input");
+        if (field && says) field.value = text;
+      });
+    }
     if (!talk && answers && question?.need) {
       return void answerAsk(question.need, text).then(async (sent) => {
         if (sent) return;

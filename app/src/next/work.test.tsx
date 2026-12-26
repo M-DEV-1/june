@@ -69,6 +69,15 @@ test("a suggested answer goes to the job, and the one field on the page is where
   expect(screen.queryByRole("textbox", { name: "Answer for Export" })).toBeNull();
 });
 
+test("a step that lacks something takes the words typed on the page as what was missing, and opens no chat", async () => {
+  const task = item("task:3", { state: "not_started", source: "task", title: "Reply to Tomas" });
+  const lacking = part(task, { tier: "later", ready: { label: "Draft the reply", text: "", note: "I need the date of the walk-through.", at } });
+  const { calls } = renderApp({ work: [task], page: page("A quiet day", lacking) }, { place: "work" });
+  await userEvent.type(await screen.findByPlaceholderText("Tell June what is missing"), "Thursday at ten{Enter}");
+  await waitFor(() => expect(calls).toContainEqual({ method: "POST", path: "/work/task%3A3/step", body: { label: "Draft the reply", told: "Thursday at ten" } }));
+  expect(calls.some((c) => c.path === "/ask")).toBe(false);
+});
+
 test("words begun under one thing go with it when another takes its place", async () => {
   const other = item("job:j2", { state: "needs_you", source: "job", title: "Parser", question: "Merge?", asks: true });
   const { calls, store } = renderApp({ work: [ask, other], page: page("", part(ask), part(other)) }, { place: "work" });

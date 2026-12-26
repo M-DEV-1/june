@@ -46,6 +46,16 @@ describe("a conversation in the box", () => {
   });
 });
 
+describe("a step that came back with a note and nothing to read", () => {
+  it("makes the field the place to say what is missing", async () => {
+    const { boxHtml } = await import("./box-view");
+    const ready = { label: "Draft the reply", text: "", note: "I need the date.", at: "" };
+    const parts = [{ item: "task:3", tier: "later", text: "Reply to Tomas", replies: null, ready }];
+    expect(boxHtml(boxModel({ needs: [], page: { lead: "", parts }, running: 0 }))).toContain(`placeholder="Tell June what is missing"`);
+    expect(boxHtml(boxModel({ needs: [], page: { lead: "", parts: [{ ...parts[0], ready: { ...ready, text: "Thursday." } }] }, running: 0 }))).toContain(`placeholder="Ask or tell June"`);
+  });
+});
+
 describe("a press that did not take", () => {
   it("is said by the box itself: in the head row when that is free, under a question when it holds the subject", async () => {
     const { boxHtml } = await import("./box-view");

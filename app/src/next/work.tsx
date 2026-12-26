@@ -4,14 +4,14 @@ import { useEffect, useRef, useState } from "react";
 
 import { Button } from "@/components/ui/button";
 import { useSidebar } from "@/components/ui/sidebar";
-import { useMarkWorkMutation, useNameGoalMutation, useWorkQuery, type PageGoal, type PagePart, type Work, type WorkItem } from "./api";
+import { errorStatus, useMarkWorkMutation, useNameGoalMutation, useStepWorkMutation, useWorkQuery, type PageGoal, type PagePart, type Work, type WorkItem } from "./api";
 import { Composer } from "./chat-composer";
 import { Blank, Scroller, MEASURE, useOpenLink } from "./parts";
 import { needs as needing } from "../barwork";
 import { askedParts, boxModel, boxSaid, DEAF_MS, needsYou, pullNumber, type Said } from "../box";
 import { DayField } from "./day-field";
 import { Step } from "./step";
-import { stepStage } from "../step";
+import { stageLacks, stepStage, stepTell, TELL } from "../step";
 import { Face, useJuneState } from "./face";
 import { isJobLive } from "../shared/job";
 import { SidebarNotice } from "./sidebar";
@@ -246,6 +246,16 @@ export function WorkScreen() {
   if (!under) begun.current = { picked, id: front?.id, said: box && boxSaid(box), answers: box?.answers ? front : undefined };
   const [answer] = useAnswer(hands);
   const asked = begun.current.answers;
+  // At rest, a step that came back lacking something takes the words as what was missing and runs again in its place.
+  const [postStep] = useStepWorkMutation();
+  const resting = !front && shown ? shown.page.parts.find((p) => stepStage(p)) : undefined;
+  const stage = resting && stepStage(resting);
+  const lacking = stageLacks(stage) ? stage : undefined;
+  const tell = (words: string) =>
+    stepTell(resting!.item, lacking!.ready.label, words, (path, body) => postStep({ path, body }).unwrap().then(() => ({ status: 202, text: "" }), (e) => ({ status: errorStatus(e) ?? 0, text: typeof e?.data === "string" ? e.data : "" }))).then((says) => {
+      if (says) dispatch(ui.noticed({ text: says, kind: "error" }));
+      return !says;
+    });
   // Another thing that takes the front's place is not pressed by a click meant for the one before.
   const place = useRef<{ id?: string; at: number }>({ at: 0 });
   if (front?.id !== place.current.id) place.current = { id: front?.id, at: place.current.id ? Date.now() : 0 };
@@ -335,7 +345,7 @@ export function WorkScreen() {
         </div>
       ) : null}
       {/* The same box as a new chat, always there. Under a job's question with no replies to press it is the answer, sent to the job the words were begun under; anything else typed goes to June with the question in front. */}
-      <Composer draftKey={DRAFT_CHAT} fresh wide={false} railed={false} placeholder={box?.answers ? "Your answer" : undefined} said={begun.current.said} instead={asked ? (words) => answer(asked, words) : undefined} />
+      <Composer draftKey={DRAFT_CHAT} fresh wide={false} railed={false} placeholder={box?.answers ? "Your answer" : lacking ? TELL : undefined} said={begun.current.said} instead={asked ? (words) => answer(asked, words) : lacking ? tell : undefined} />
     </div>
   );
 }

@@ -16,20 +16,38 @@ export type Stage = { at: "offer"; label: string; goal: string } | { at: "runnin
 const SETTLES_MS = 5000;
 
 /** The label of each step pressed in this window, by item, with the time until which the press alone makes it running. The page gives a running step no label of its own. */
-const pressed = new Map<string, { label: string; until: number }>();
+const pressed = new Map<string, { label: string; until: number; again?: boolean }>();
 
 /** What a surface says beside the dots when a running step has no label left. */
 export const AT_WORK = "June is working on it";
 
 /** Where the step of a part stands. Input: the part. Output: the stage to show, or undefined when it has no step. A step pressed here counts as running until the page says how it stands. */
 export function stepStage(part: StepPart): Stage | undefined {
-  const running = part.step_state === "running" || ((pressed.get(part.item)?.until ?? 0) > Date.now() && !part.ready && part.step_state !== "failed");
+  // A step told what was missing runs again over what it made before, until the page says how it stands.
+  const press = pressed.get(part.item);
+  const live = (press?.until ?? 0) > Date.now() && part.step_state !== "failed" && (press?.again || !part.ready);
+  const running = part.step_state === "running" || live;
   const label = pressed.get(part.item)?.label ?? part.offer?.label ?? "";
   if (!running) pressed.delete(part.item);
-  if (part.ready) return { at: "ready", ready: part.ready };
+  if (part.ready && !live) return { at: "ready", ready: part.ready };
   if (part.step_state === "failed") return { at: "failed", label: part.offer?.label ?? "", says: part.step_note || "June could not do that." };
   if (running) return { at: "running", label };
   return part.offer ? { at: "offer", label, goal: part.offer.goal } : undefined;
+}
+
+/** What the field says while the step shown lacks something. */
+export const TELL = "Tell June what is missing";
+
+/** Whether a step came back with a note and nothing to read or send, so the field is where the owner says what is missing. */
+export const stageLacks = (stage?: Stage): stage is Extract<Stage, { at: "ready" }> => stage?.at === "ready" && !stage.ready.text && !!stage.ready.note;
+
+/** Runs a step again with what the owner says was missing. Input: the item, the label of what the step made, the owner's words, and the surface's way to POST a path with a body, which gives the status and the answer's text, or status 0 when nothing answered. Output: "" when the step runs or already has its text, and otherwise the sentence to say as the words go back to the field. */
+export async function stepTell(item: string, label: string, told: string, post: (path: string, body: { label: string; told: string }) => Promise<{ status: number; text: string }>): Promise<string> {
+  const { status, text } = await post(`/work/${encodeURIComponent(item)}/step`, { label, told }).catch(() => ({ status: 0, text: "" }));
+  if (status === 202) pressed.set(item, { label, until: Date.now() + SETTLES_MS, again: true });
+  if (status === 202 || status === 409) return "";
+  // The daemon says itself why words that look like a secret are not taken.
+  return status === 422 && text.trim() ? text.trim() : status === 404 ? "June could not take that." : "June could not do that.";
 }
 
 /** What a press on a step does: asks the daemon to start the item's step, naming the label the owner saw, once however often it is pressed. Input: the item's id, the label that was pressed, and the surface's way to POST a path with a body, which gives the status it got or 0 when nothing answered. Output: true when there is nothing to complain of, which is a 202, or a 409 from a step that runs already, is done or has changed since, after which the surface reads the list again and shows what is there; false otherwise, when the button stands again. */
