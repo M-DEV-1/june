@@ -70,7 +70,8 @@ func place(it Item, now time.Time) Part {
 	case it.State == NeedsYou && it.Asks:
 		set(Now, whyBlocks, "Stopped until you answer")
 	case it.State == NeedsYou && it.failed:
-		set(Now, whyFailed, "This job failed")
+		// A job of June's that broke comes after a person or a day that waits for the owner.
+		set(Next, whyFailed, "This job failed")
 	case it.State == NeedsYou && it.Source == "draft":
 		set(Now, whyWaits, "Waits for your reply")
 	case it.State == NeedsYou && it.Source == "review":

@@ -160,3 +160,17 @@ func TestStoredJobsAreRetriedOnceAndPutAway(t *testing.T) {
 		t.Fatalf("after Done and Not now: %v", parts)
 	}
 }
+
+// A job of June's that broke stands behind a person who waits for a reply, however old each is.
+func TestABrokenJobDoesNotLead(t *testing.T) {
+	now := time.Now()
+	for _, age := range []time.Duration{time.Minute, 20 * time.Hour} {
+		page := arrange(nil, nil, []Item{
+			{ID: "job:code-9", Source: "job", State: NeedsYou, failed: true, Title: "Fix the export", Question: jobStopped, LastAt: now.Add(-age)},
+			{ID: "draft:1", Source: "draft", State: NeedsYou, Draft: "Yes, Friday works.", Title: "Asks about Friday", LastAt: now.Add(-time.Hour)},
+		}, now)
+		if page.Parts[0].Item != "draft:1" {
+			t.Errorf("a job %s old leads: %+v", age, page.Parts[0])
+		}
+	}
+}
