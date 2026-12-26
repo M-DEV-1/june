@@ -77,7 +77,7 @@ describe("a question as the box shows it", () => {
 
 describe("a step June offers, in the box", () => {
   const offer = { kind: "ask", label: "Draft the note", goal: "g", dir: "" };
-  const boxOf = (part: object) => boxHtml(boxModel({ needs: [], running: 0, page: { lead: "Two things moved.", bar: "", parts: [{ item: "task:9", tier: "later", text: "", ...part }] } }));
+  const boxOf = (part: object) => boxHtml(boxModel({ needs: [], running: 0, page: { lead: "Two things moved.", parts: [{ item: "task:9", tier: "later", text: "", ...part }] } }));
   it("is its button, then its words while it runs, then what it made with Copy and Done, or a sentence and a way to try again", () => {
     expect(boxOf({ offer })).toContain('data-step="go">Draft the note<');
     expect(boxOf({ offer: null, step_state: "running" })).not.toContain("data-step");
