@@ -11,8 +11,8 @@ import (
 	"june/internal/db"
 )
 
-// TestWriteEpisode_StoresSecondMonitorFrames proves the frames from every other monitor land next to the primary as {id}-b.jpg, {id}-c.jpg and are reachable by EpisodeExtraImages. A meeting on one screen with notes on the other is one episode, so both screens must survive the write.
-func TestWriteEpisode_StoresSecondMonitorFrames(t *testing.T) {
+// TestWriteEpisode_StoresTheFrameForTheOwnerOnly checks that a frame is written under its episode's id and no other account can read it.
+func TestWriteEpisode_StoresTheFrameForTheOwnerOnly(t *testing.T) {
 	dir := t.TempDir()
 	store, err := db.New(filepath.Join(dir, "db"))
 	if err != nil {
@@ -20,19 +20,16 @@ func TestWriteEpisode_StoresSecondMonitorFrames(t *testing.T) {
 	}
 	defer store.Close()
 
-	id, err := store.WriteEpisode(context.Background(), db.EpisodeWrite{
+	_, err = store.WriteEpisode(context.Background(), db.EpisodeWrite{
 		App: "Zoom", Title: "standup", ScreenText: "call",
 		ImageJPEG: []byte("primary-frame"),
-		ExtraJPEG: [][]byte{[]byte("second-monitor"), []byte("third-monitor")},
 	})
 	if err != nil {
 		t.Fatal(err)
 	}
 
 	for name, want := range map[string]string{
-		"1.jpg":   "primary-frame",
-		"1-b.jpg": "second-monitor",
-		"1-c.jpg": "third-monitor",
+		"1.jpg": "primary-frame",
 	} {
 		body, err := os.ReadFile(filepath.Join(dir, "frames", name))
 		if err != nil {
@@ -52,20 +49,9 @@ func TestWriteEpisode_StoresSecondMonitorFrames(t *testing.T) {
 			}
 		}
 	}
-
-	got := store.EpisodeExtraImages(id)
-	want := []string{"frames/1-b.jpg", "frames/1-c.jpg"}
-	if len(got) != len(want) {
-		t.Fatalf("EpisodeExtraImages = %v, want %v", got, want)
-	}
-	for i := range want {
-		if got[i] != want[i] {
-			t.Fatalf("EpisodeExtraImages = %v, want %v", got, want)
-		}
-	}
 }
 
-// TestAgeEpisodeImages_DeletesExtraMonitorFrames is the retention guarantee: extras die with their primary, or -b.jpg files pile up in the frames dir forever with nothing left in the database pointing at them.
+// TestAgeEpisodeImages_DeletesExtraMonitorFrames is the retention guarantee for stores that hold frames of other monitors from older versions: they go with the primary, or -b.jpg files stay on disk for good with nothing in the database pointing at them.
 func TestAgeEpisodeImages_DeletesExtraMonitorFrames(t *testing.T) {
 	dir := t.TempDir()
 	store, err := db.New(filepath.Join(dir, "db"))
@@ -77,17 +63,22 @@ func TestAgeEpisodeImages_DeletesExtraMonitorFrames(t *testing.T) {
 
 	oldID, err := store.WriteEpisode(ctx, db.EpisodeWrite{
 		App: "Zoom", Title: "standup", ScreenText: "call",
-		ImageJPEG: []byte("primary"), ExtraJPEG: [][]byte{[]byte("second"), []byte("third")},
+		ImageJPEG: []byte("primary"),
 	})
 	if err != nil {
 		t.Fatal(err)
 	}
-	newID, err := store.WriteEpisode(ctx, db.EpisodeWrite{
+	_, err = store.WriteEpisode(ctx, db.EpisodeWrite{
 		App: "Zoom", Title: "retro", ScreenText: "call",
-		ImageJPEG: []byte("primary"), ExtraJPEG: [][]byte{[]byte("second")},
+		ImageJPEG: []byte("primary"),
 	})
 	if err != nil {
 		t.Fatal(err)
+	}
+	for _, name := range []string{"1-b.jpg", "1-c.jpg", "2-b.jpg"} {
+		if err := os.WriteFile(filepath.Join(dir, "frames", name), []byte("another monitor"), 0o600); err != nil {
+			t.Fatal(err)
+		}
 	}
 	if _, err := store.DB().ExecContext(ctx,
 		`UPDATE episodes SET created_at = datetime('now', '-20 days') WHERE id = ?`, oldID); err != nil {
@@ -103,10 +94,7 @@ func TestAgeEpisodeImages_DeletesExtraMonitorFrames(t *testing.T) {
 			t.Fatalf("aged extra frame %s still on disk: %v", name, err)
 		}
 	}
-	if got := store.EpisodeExtraImages(oldID); len(got) != 0 {
-		t.Fatalf("aged episode still reports extras: %v", got)
-	}
-	if got := store.EpisodeExtraImages(newID); len(got) != 1 {
-		t.Fatalf("recent episode lost its extra frame: %v", got)
+	if _, err := os.Stat(filepath.Join(dir, "frames", "2-b.jpg")); err != nil {
+		t.Fatalf("recent episode lost its extra frame: %v", err)
 	}
 }

@@ -75,8 +75,6 @@ type EpisodeWrite struct {
 	// URL is the address of the web page the window showed, already stripped of query string and fragment by the tracker, or "".
 	URL       string
 	ImageJPEG []byte
-	// ExtraJPEG holds one frame per monitor other than the one the user was on, captured at the same moment. They are stored beside the primary as {id}-b.jpg, {id}-c.jpg and read back with EpisodeExtraImages.
-	ExtraJPEG [][]byte
 }
 
 // LogEpisode appends one dwell-confirmed capture to the episodes time series — a plain append, not a dedup: repeat visits to the same app+title MUST create distinct rows because screen_text differs between visits and is the whole point of capturing it.
@@ -135,7 +133,7 @@ func (s *Store) WriteEpisode(ctx context.Context, w EpisodeWrite) (int64, error)
 		attribute.String("db.episode_domain", string(domain)),
 	)
 
-	if imgPath := s.writeEpisodeJPEG(id, w.ImageJPEG, w.ExtraJPEG); imgPath != "" {
+	if imgPath := s.writeEpisodeJPEG(id, w.ImageJPEG); imgPath != "" {
 		if _, err := s.db.ExecContext(ctx, `UPDATE episodes SET image_path = ? WHERE id = ?`, imgPath, id); err != nil {
 			slog.Error("episode image path update failed", "episode_id", id, "error", err)
 		}
@@ -571,9 +569,8 @@ func extraFrameName(id int64, i int) string {
 	return fmt.Sprintf("%d-%c.jpg", id, 'b'+rune(i))
 }
 
-// writeEpisodeJPEG stores the primary monitor's frame under framesDir/{id}.jpg and each extra monitor's frame beside it as {id}-b.jpg, {id}-c.jpg, then returns the relative path "frames/{id}.jpg" for the primary. Empty if there is no primary image or no frames dir (:memory:).
-// Extras are only written when the primary was written: image_path is what the aging queries look for, so an extra with no primary would never be found again and never be reclaimed.
-func (s *Store) writeEpisodeJPEG(id int64, jpeg []byte, extras [][]byte) string {
+// writeEpisodeJPEG stores an episode's frame under framesDir/{id}.jpg and returns the relative path "frames/{id}.jpg". Empty if there is no image or no frames dir (:memory:).
+func (s *Store) writeEpisodeJPEG(id int64, jpeg []byte) string {
 	if len(jpeg) == 0 || s.framesDir == "" {
 		return ""
 	}
@@ -586,36 +583,10 @@ func (s *Store) writeEpisodeJPEG(id int64, jpeg []byte, extras [][]byte) string 
 		slog.Error("write episode jpeg failed", "path", abs, "error", err)
 		return ""
 	}
-	for i, extra := range extras {
-		if len(extra) == 0 || i >= maxExtraFrames {
-			break
-		}
-		path := filepath.Join(s.framesDir, extraFrameName(id, i))
-		if err := os.WriteFile(path, extra, 0600); err != nil {
-			slog.Error("write episode extra monitor jpeg failed", "path", path, "error", err)
-			break
-		}
-	}
 	return filepath.ToSlash(filepath.Join("frames", fmt.Sprintf("%d.jpg", id)))
 }
 
-// EpisodeExtraImages returns the relative paths of the frames captured from the episode's other monitors, in capture order, or nil when the capture was single-screen or the frames have been aged away. Paths are relative to the store's directory, the same shape as Episode.ImagePath.
-func (s *Store) EpisodeExtraImages(id int64) []string {
-	if s.framesDir == "" {
-		return nil
-	}
-	var out []string
-	for i := 0; i < maxExtraFrames; i++ {
-		name := extraFrameName(id, i)
-		if _, err := os.Stat(filepath.Join(s.framesDir, name)); err != nil {
-			break
-		}
-		out = append(out, filepath.ToSlash(filepath.Join("frames", name)))
-	}
-	return out
-}
-
-// removeEpisodeJPEG deletes every monitor's frame for the episode. Every path that ages or prunes an episode goes through here, so an extra monitor's frame can never outlive the primary it was captured with.
+// removeEpisodeJPEG deletes an episode's frame, and the {id}-b.jpg, {id}-c.jpg frames of other monitors that older versions stored beside it. Every path that ages or prunes an episode goes through here, so none of those can outlive it.
 func (s *Store) removeEpisodeJPEG(id int64) {
 	if s.framesDir == "" {
 		return
