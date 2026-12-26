@@ -23,7 +23,7 @@ import {
   useSidebar,
 } from "@/components/ui/sidebar";
 import { closeNotice } from "../shared/notice";
-import { useActOnNoticeMutation, useConversationsQuery, type ConversationSummary } from "./api";
+import { juneApi, useActOnNoticeMutation, useConversationsQuery, type ConversationSummary } from "./api";
 import { chatsShown, groupConversations, noticeAge, shortWhen } from "./format";
 import { useFollowSelection } from "./parts";
 import { Face, useJuneState } from "./face";
@@ -62,6 +62,7 @@ function noticeButtons(kind: string, actions: { key: string; label: string }[] |
 /** One conversation in the rail: its title, the line saying when it was last touched and what was said, and the menu that renames or deletes it. Input: the conversation, whether it is the one open, whether it is marked faintly, and the moment the dates are read against. Output: the row, drawn again only when one of these changes. */
 const ChatRow = memo(function ChatRow({ conv, open, faint, now }: { conv: ConversationSummary; open: boolean; faint: boolean; now: Date }) {
   const dispatch = useAppDispatch();
+  const prefetch = juneApi.usePrefetch("conversation");
   const line = `${shortWhen(conv.updated, now)}${conv.last ? ` · ${conv.last}` : ""}`;
   return (
     <SidebarMenuItem>
@@ -69,6 +70,7 @@ const ChatRow = memo(function ChatRow({ conv, open, faint, now }: { conv: Conver
         isActive={open}
         tooltip={conv.title}
         data-row-id={conv.id}
+        onPointerEnter={() => prefetch(conv.id)}
         onClick={() => dispatch(ui.conversationOpened(conv.id))}
         // A conversation lit while another screen is showing says which chat is waiting, not which screen you are on, so off Chats it is marked faintly.
         className={`h-auto flex-col items-start gap-0.5 rounded-sm px-2 py-1.5 data-active:bg-selected ${faint ? "font-normal data-active:bg-selected/50" : ""}`}

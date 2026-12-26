@@ -52,6 +52,9 @@ import { conversationsUi, escaped, settings, ui, useAppDispatch, useAppSelector,
 /** How often GET /setup is asked again while it has not answered at all — the daemon still starting, on a fresh install's first open — so the window moves onto setup the moment it can say whether setup is needed. */
 const SETUP_RETRY_MS = 2000;
 
+/** What the other places read, fetched once the window is up, so none of them opens on a wait. The slowest, brains and usage, take seconds the first time. */
+const AHEAD = ["settings", "allTasks", "routines", "rules", "voices", "brains", "usage"] as const;
+
 /** How long after the window was shown another showing reads nothing again. */
 const SHOWN_AGAIN_MS = 2000;
 
@@ -133,6 +136,12 @@ export default function App() {
     if (place === "chats" && !conversationId && convs.length) dispatch(ui.conversationOpened(convs[0].id));
   }, [place, conversationId, convs, dispatch]);
 
+  const readAhead = useCallback(() => AHEAD.forEach((q) => dispatch(juneApi.util.prefetch(q, undefined, {}))), [dispatch]);
+  const settled = setup?.done === true;
+  useEffect(() => {
+    if (settled) readAhead();
+  }, [settled, readAhead]);
+
   // The daemon writes a new token whenever it restarts, and it restarts this window as its child, so the token is read again every time the window is shown and everything on screen is read again with it.
   // Showing a window makes several of these events at once and a new page has just read everything, so one within SHOWN_AGAIN_MS of the last reads nothing.
   useEffect(() => {
@@ -140,7 +149,7 @@ export default function App() {
     const onShown = () => {
       if (document.visibilityState !== "visible" || Date.now() - last < SHOWN_AGAIN_MS) return;
       last = Date.now();
-      void refreshToken().then(() => dispatch(juneApi.util.invalidateTags(["Conversation", "Task", "Day", "Meeting", "Settings", "Brain", "Usage", "Tracker", "Setup", "Component", "Update", "Work", "Rules"])));
+      void refreshToken().then(() => dispatch(juneApi.util.invalidateTags(["Conversation", "Task", "Day", "Meeting", "Settings", "Brain", "Usage", "Tracker", "Setup", "Component", "Update", "Work", "Rules"]))).then(readAhead);
     };
     document.addEventListener("visibilitychange", onShown);
     window.addEventListener("focus", onShown);
@@ -148,7 +157,7 @@ export default function App() {
       document.removeEventListener("visibilitychange", onShown);
       window.removeEventListener("focus", onShown);
     };
-  }, [dispatch]);
+  }, [dispatch, readAhead]);
 
   // Stamps the theme on the root element, which is what every colour token in index.css keys off. A stale resolution (see applyTheme's own themeAsk guard) comes back undefined and is not dispatched, so it cannot overwrite what a later, already-landed choice put in the store.
   useEffect(() => {

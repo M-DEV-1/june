@@ -522,6 +522,9 @@ async function moveWork(id: string, state: WorkState, { dispatch, getState, quer
 /** Every daemon route the window reads or writes, as one RTK Query API. The daemon wraps its lists in an object named after the list ("conversations", "tasks", "days", "meetings", "brains"), so each list endpoint unwraps that here and components get a plain array. */
 export const juneApi = createApi({
   reducerPath: "june",
+  // What a place showed is kept for ten minutes and drawn at once on the way back, and read again behind it when it is over a minute old.
+  keepUnusedDataFor: 600,
+  refetchOnMountOrArgChange: 60,
   baseQuery: baseQueryWithFreshToken,
   tagTypes: ["Conversation", "Task", "Day", "Meeting", "Settings", "Brain", "Usage", "Tracker", "Routine", "Job", "Voice", "Setup", "Component", "Update", "Work", "Rules", "Habits"],
   endpoints: (build) => ({
