@@ -281,3 +281,18 @@ func TestInputOnlyBehindTheGate(t *testing.T) {
 		}
 	}
 }
+
+// On a control the list has no name for, the model says what it shows, and the owner is asked only when that commits to something.
+func TestNamelessControl(t *testing.T) {
+	for commits, asks := range map[string]string{
+		"nothing":                              sayWhat,
+		"Nothing: the Play button of the song": "",
+		"nothing: the Send button":             consentMark,
+		"plays the song":                       consentMark,
+	} {
+		got := (&Agent{}).mayAct(t.Context(), step{how: "click", commits: commits, item: act.Item{Ref: "4,5"}})
+		if (got == "") != (asks == "") || !strings.Contains(got, asks) {
+			t.Errorf("%q: %q", commits, got)
+		}
+	}
+}
