@@ -20,6 +20,7 @@ import (
 	"june/internal/ipc"
 	"june/internal/proactive"
 	"june/internal/recorder"
+	"june/internal/tabs"
 	"june/internal/tracker"
 	"june/internal/update"
 	"june/internal/util"
@@ -213,6 +214,7 @@ func registerDaemonRoutes(mux *http.ServeMux, d routeDependencies) {
 	mux.HandleFunc("/conversations/{id}", auth(ipcServer.Conversation)) // GET reads it, DELETE removes it
 	mux.HandleFunc("/conversations/{id}/title", auth(ipcServer.ConversationTitle))
 	mux.HandleFunc("GET /work", auth(ipc.Work(d.work)))
+	mux.HandleFunc("POST /tabs", tabsRoute(func(site string) bool { return daemon.IsPaused() || tracker.Blocklisted(site) }, func(tabs.News) {}))
 	mux.HandleFunc("POST /work/{id}/mark", auth(ipc.WorkMark(d.work)))
 	mux.HandleFunc("/tasks", auth(ipcServer.Tasks))
 	mux.HandleFunc("/tasks/{id}/done", auth(ipcServer.TaskDone))
