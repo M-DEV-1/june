@@ -418,7 +418,7 @@ func (d *Daemon) noteWindow(a Activity) {
 	d.lastReal.Store(&Activity{App: a.App, Title: a.Title})
 }
 
-// windowInFrontWait bounds WindowInFront, which a question waits for.
+// windowInFrontWait bounds each of the two reads WindowInFront makes, which a question waits for.
 const windowInFrontWait = 300 * time.Millisecond
 
 // WindowInFront names the window the user is in right now, passing over June's own and the Windows shell. Input: a context. Output: its app and title, with no text, and false when observation is paused, the screen is locked, a blocked application is in front, or nothing can tell. Where the window behind June cannot be read live, it is the one the tick loop last polled, which the loop forgets as soon as it cannot see.
@@ -426,9 +426,9 @@ func (d *Daemon) WindowInFront(ctx context.Context) (Activity, bool) {
 	if d.paused.Load() || d.screenLocked() {
 		return Activity{}, false
 	}
-	ctx, cancel := context.WithTimeout(ctx, windowInFrontWait)
-	defer cancel()
 	read := func(reader func() (*Activity, error)) *Activity {
+		ctx, cancel := context.WithTimeout(ctx, windowInFrontWait)
+		defer cancel()
 		return withBudget(ctx, func() *Activity {
 			a, err := reader()
 			if err != nil {
