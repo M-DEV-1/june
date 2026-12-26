@@ -4,7 +4,7 @@ import { useEffect, useRef, useState } from "react";
 
 import { Button } from "@/components/ui/button";
 import { useSidebar } from "@/components/ui/sidebar";
-import { useMarkWorkMutation, useWorkQuery, type PagePart, type Work, type WorkItem } from "./api";
+import { useMarkWorkMutation, useWorkQuery, type PageGoal, type PagePart, type Work, type WorkItem } from "./api";
 import { Composer } from "./chat-composer";
 import { Blank, Scroller, MEASURE, useOpenLink } from "./parts";
 import { needs as needing } from "../barwork";
@@ -13,7 +13,7 @@ import { DayField } from "./day-field";
 import { isJobLive } from "../shared/job";
 import { SidebarNotice } from "./sidebar";
 import { DRAFT_CHAT, ui, useAppDispatch, useAppSelector } from "./store";
-import { Act, folder, Press, QUIET, Row, type Hands } from "./work-row";
+import { Act, folder, QUIET, Row, type Hands } from "./work-row";
 import { WorkingGrid } from "./working-grid";
 
 /** How far back the page looks at first and when asked for more, in days. */
@@ -57,25 +57,35 @@ const COLUMN = "w-full max-w-[1040px] px-[clamp(24px,6vw,96px)]";
 /** Something the owner dealt with here: the item, what to say about it, and the way back where there is one. */
 type Cleared = { item: WorkItem; words: string; undo?: () => void };
 
-/** The page at rest: what June says about the day, what she got ready without being asked, and under them each goal, which opens to its items and each item to its session. */
+/** June's sentence with each goal's name in it as something to press, which opens that goal. */
+function Said({ text, goals, open, onOpen }: { text: string; goals: PageGoal[]; open?: number; onOpen: (goal?: number) => void }) {
+  const names = goals.map((g) => g.name.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")).filter(Boolean);
+  if (names.length === 0) return <>{text}</>;
+  return (
+    <>
+      {text.split(new RegExp(`(${names.join("|")})`, "gi")).map((piece, at) => {
+        const n = goals.findIndex((g) => g.name.toLowerCase() === piece.toLowerCase());
+        return n < 0 ? (
+          piece
+        ) : (
+          <button key={at} type="button" aria-expanded={open === n} className="rounded-sm underline decoration-muted-foreground/50 decoration-dotted decoration-2 underline-offset-[0.2em] outline-none hover:decoration-foreground focus-visible:ring-2 focus-visible:ring-ring aria-expanded:decoration-foreground aria-expanded:decoration-solid" onClick={() => onOpen(open === n ? undefined : n)}>
+            {piece}
+          </button>
+        );
+      })}
+    </>
+  );
+}
+
+/** The page at rest: one sentence from June on what the owner is getting done, one quiet line on what she has ready, and under them the items of the goal that was opened from the sentence or from its hill. */
 function Rest({ work, items, open, onOpen, hands }: { work: Work; items: Map<string, WorkItem>; open?: number; onOpen: (goal?: number) => void; hands: Hands }) {
   const { lead, ahead, goals = [] } = work.page;
+  const goal = open === undefined ? undefined : goals[open];
   return (
     <div className="w-full animate-in duration-500 fade-in">
-      <h1 className="max-w-[34ch] text-[clamp(24px,2.5vw,36px)] leading-[1.2] font-medium tracking-[-0.02em] text-pretty">{lead || (items.size === 0 ? "Nothing has started yet today." : "")}</h1>
-      {ahead ? <p className="mt-4 max-w-[52ch] text-lead text-pretty text-muted-foreground">{ahead}</p> : null}
-      {lead && goals.length > 0 ? (
-        <div className={`mt-6 max-w-[640px] rounded-xl ${open === undefined ? "" : "bg-background/85 backdrop-blur-sm"}`}>
-          {goals.map((g, n) => (
-            <div key={g.name}>
-              <Press open={open === n} onPress={() => onOpen(open === n ? undefined : n)} className="text-base">
-                <span className="min-w-0 flex-1">{g.text}</span>
-              </Press>
-              {open === n ? <div className="pl-3">{g.items.flatMap((id) => (items.has(id) ? [<Row key={id} item={items.get(id)!} hands={hands} />] : []))}</div> : null}
-            </div>
-          ))}
-        </div>
-      ) : null}
+      <h1 className="max-w-[30ch] text-[clamp(26px,2.7vw,40px)] leading-[1.18] font-medium tracking-[-0.02em] text-pretty">{lead ? <Said text={lead} goals={goals} open={open} onOpen={onOpen} /> : items.size === 0 ? "Nothing has started yet today." : ""}</h1>
+      {ahead ? <p className="mt-3 max-w-[60ch] text-lead text-pretty text-muted-foreground">{ahead}</p> : null}
+      {goal ? <div className="mt-5 max-w-[640px] animate-in rounded-xl bg-background/85 px-3 py-1 backdrop-blur-sm duration-200 fade-in">{goal.items.flatMap((id) => (items.has(id) ? [<Row key={id} item={items.get(id)!} hands={hands} />] : []))}</div> : null}
     </div>
   );
 }
@@ -86,41 +96,42 @@ function Front({ part, item, hands }: { part: PagePart; item: WorkItem; hands: H
   const pull = pullNumber(item.pr);
   const [asked, rest] = askedParts(item.question ?? "");
   return (
-    <article className="w-full animate-in duration-300 fade-in slide-in-from-right-8">
-      <p className="flex gap-2 text-base text-muted-foreground">
-        <span className="font-medium text-foreground">{folder(item.dir) || item.title}</span>
-        {pull && item.pr ? (
-          <button type="button" className="rounded-sm underline underline-offset-2 outline-none focus-visible:ring-2 focus-visible:ring-ring" onClick={() => openLink(item.pr!)}>
-            pull request {pull}
-          </button>
-        ) : null}
-      </p>
-      <h1 className="my-2 text-title text-pretty wrap-anywhere">{part.text}</h1>
-      {part.about ? <p className="text-lead text-pretty wrap-anywhere">{part.about}</p> : null}
-      {asked ? <blockquote className="my-3 border-l-2 border-hairline-strong pl-3 text-base text-pretty wrap-anywhere text-muted-foreground">{asked}</blockquote> : null}
+    <article className="w-full max-w-[640px] animate-in rounded-2xl border border-hairline-strong bg-card px-5 pt-4 pb-4 shadow-lg duration-300 fade-in slide-in-from-bottom-2">
+      <h1 className="text-title text-pretty wrap-anywhere">{part.text}</h1>
+      {part.about ? <p className="mt-2 text-base text-pretty wrap-anywhere">{part.about}</p> : null}
+      {asked ? <blockquote className="mt-2 border-l-2 border-hairline-strong pl-3 text-base text-pretty wrap-anywhere text-muted-foreground">{asked}</blockquote> : null}
       {rest ? (
-        <details className="mb-3 text-base text-muted-foreground">
+        <details className="mt-2 text-base text-muted-foreground">
           <summary className="w-fit cursor-pointer rounded-sm">The rest of what it asked</summary>
           <p className="pt-2 text-pretty wrap-anywhere">{rest}</p>
         </details>
       ) : null}
-      <Act item={item} replies={part.replies} hands={hands} />
+      {/* The answers on the left, the project and pull request small on the right. */}
+      <div className="mt-3 flex items-end justify-between gap-3">
+        <div className="min-w-0 flex-1">
+          <Act item={item} replies={part.replies} hands={hands} />
+        </div>
+        <p className="flex max-w-[45%] shrink-0 gap-2 truncate pb-2 text-ui text-muted-foreground">
+          <span>{folder(item.dir) || item.title}</span>
+          {pull && item.pr ? (
+            <button type="button" className="rounded-sm underline underline-offset-2 outline-none focus-visible:ring-2 focus-visible:ring-ring" onClick={() => openLink(item.pr!)}>
+              pull request {pull}
+            </button>
+          ) : null}
+        </p>
+      </div>
     </article>
   );
 }
 
-/** Every item as a line of text, one press away, with the way to look further back. */
+/** Every item as a line of text, with the way to look further back. The word beside Menu opens it. */
 function Everything({ items, days, onMonth, hands }: { items: WorkItem[]; days: number; onMonth: () => void; hands: Hands }) {
-  const [open, setOpen] = useState(false);
   return (
-    <section aria-label="Everything" className={`${COLUMN} mt-1`}>
-      {items.length > 0 ? (
-        <Press open={open} onPress={() => setOpen(!open)} className="max-w-[640px] text-base text-muted-foreground">
-          <span className="min-w-0 flex-1">Everything</span>
-        </Press>
-      ) : null}
-      {open ? <div className="max-w-[640px] rounded-xl bg-background/85 backdrop-blur-sm">{items.map((i) => <Row key={i.id} item={i} hands={hands} />)}</div> : null}
-      {days === WEEK && (open || items.length === 0) ? (
+    <section aria-label="Everything" className="w-full max-w-[640px] rounded-xl bg-background/85 px-3 py-1 backdrop-blur-sm">
+      {items.map((i) => (
+        <Row key={i.id} item={i} hands={hands} />
+      ))}
+      {days === WEEK ? (
         <Button variant="ghost" className={`-ml-2 ${QUIET}`} onClick={onMonth}>
           Look back {MONTH} days
         </Button>
@@ -139,6 +150,7 @@ export function WorkScreen() {
   const [cleared, setCleared] = useState<Cleared[]>([]);
   const [drafts, setDrafts] = useState<Hands["drafts"]>({});
   const [goal, setGoal] = useState<number>();
+  const [all, setAll] = useState(false);
   const { notice, liveNotice, workId: picked } = useAppSelector((s) => s.ui);
   const jobs = useAppSelector((s) => s.progress.jobs);
   // A desktop job that asks something is in GET /work with its question.
@@ -184,11 +196,16 @@ export function WorkScreen() {
 
   return (
     <div data-pane className="group relative flex h-full min-h-0 flex-col" {...hand}>
-      {shown && !down ? <DayField day={shown.day ?? []} names={shown.page.goals?.map((g) => g.name) ?? []} waits={waiting.flatMap((n) => (items.get(n.id) ? [items.get(n.id)!.last_at] : []))} open={front ? undefined : goal} onPick={setGoal} className={front ? "opacity-70" : goal !== undefined ? "opacity-35" : "group-has-[section_[aria-expanded=true]]:opacity-35"} /> : null}
+      {shown && !down ? <DayField day={shown.day ?? []} names={shown.page.goals?.map((g) => g.name) ?? []} waits={waiting.flatMap((n) => (items.get(n.id) ? [items.get(n.id)!.last_at] : []))} open={front ? undefined : goal} onPick={setGoal} className={`${front?.asks ? "" : "bottom-20"} ${all ? "opacity-30" : ""}`} /> : null}
       <header className="relative flex h-12 shrink-0 items-center justify-between px-2">
-        <Button variant="ghost" className={QUIET} aria-expanded={menuOpen} onClick={toggleSidebar}>
-          Menu
-        </Button>
+        <span className="flex">
+          <Button variant="ghost" className={QUIET} aria-expanded={menuOpen} onClick={toggleSidebar}>
+            Menu
+          </Button>
+          <Button variant="ghost" className={QUIET} aria-expanded={all} onClick={() => setAll(!all)}>
+            Everything
+          </Button>
+        </span>
         <span role="status" className="flex items-center gap-2 px-2 text-base text-muted-foreground">
           {data?.writing && !down ? (
             <>
@@ -209,10 +226,18 @@ export function WorkScreen() {
                 {needsYou(waiting.length)}
               </p>
               {/* With something waiting the place turns to that one thing, and otherwise June says where the day stands. */}
-              {part && front ? (
-                <div className="w-full max-w-[640px] rounded-xl bg-background/80 backdrop-blur-sm">
-                  <Front key={front.id} part={part} item={front} hands={hands} />
-                </div>
+              {all ? (
+                <Everything
+                  items={[...items.values()]}
+                  days={days}
+                  onMonth={() => {
+                    letGo();
+                    setDays(MONTH);
+                  }}
+                  hands={hands}
+                />
+              ) : part && front ? (
+                <Front key={front.id} part={part} item={front} hands={hands} />
               ) : (
                 <Rest work={shown} items={items} open={goal} onOpen={setGoal} hands={hands} />
               )}
@@ -225,15 +250,6 @@ export function WorkScreen() {
                 ) : null}
               </p>
             </div>
-            <Everything
-              items={[...items.values()]}
-              days={days}
-              onMonth={() => {
-                letGo();
-                setDays(MONTH);
-              }}
-              hands={hands}
-            />
           </>
         )}
       </Scroller>
