@@ -5,7 +5,7 @@ import { nameOf, noticeActionSuffix } from "./shared/notice";
 import { isJobLive, jobGoal, parseActDetail } from "./shared/job";
 import { THEME_KEY, themeChoice, type Theme } from "./shared/theme";
 import type { DaemonEvent, Evidence, Notice, Spend } from "./shared/wire";
-import type { ContextInfo, MatterRow } from "./daemon";
+import type { MatterRow } from "./daemon";
 import { renderLevelEvent, type LevelDetail } from "./waveform";
 
 
@@ -44,7 +44,6 @@ type Turn = {
 export type Matter = {
   id: string;
   title: string;
-  context: string;
   turns: Turn[];
   /** Carried straight from the daemon's /matters row, drives the pill's ✓ (done) or status word (watching). */
   status?: "open" | "done" | "watching";
@@ -67,10 +66,6 @@ export type View = {
   current: number;
   input: string;
   state: ViewState;
-  /** Context chip text ("app · title") from the last contextLoaded event; empty until the daemon answers. */
-  contextChip: string;
-  /** Raw context text from the same event, sent as the `context` field of the next ask(). */
-  contextText: string;
   /* The four fields below are optional so a view can be written out without naming the microphone at all (the mock does); every one of them reads as "nothing is happening" when it is missing, and the reducer always sets them explicitly. */
   /** True while the space bar is held and the daemon's microphone is open for dictation. */
   dictating?: boolean;
@@ -106,7 +101,6 @@ export type Event =
   | { kind: "answered"; patch: Partial<Matter> }
   | { kind: "daemonEvent"; ev: DaemonEvent }
   | { kind: "mattersLoaded"; rows: MatterRow[] }
-  | { kind: "contextLoaded"; ctx: ContextInfo }
   | { kind: "dictating" }
   | { kind: "dictated"; text: string }
   | { kind: "dictationFailed"; text?: string }
@@ -171,7 +165,7 @@ function currentMatter(view: View): Matter | undefined {
 
 /** The one matter the window falls back to before the daemon has listed any, and whenever it lists none: it is what the turns of a question hang off. Input: none. Output: a fresh empty matter named "now". */
 export function placeholderMatter(): Matter {
-  return { id: "now", title: "now", context: "", turns: [] };
+  return { id: "now", title: "now", turns: [] };
 }
 
 function patchCurrent(view: View, patch: Partial<Matter>): Matter[] {
@@ -205,91 +199,6 @@ export function shortDate(part: string): string {
     month: "short",
     year: "numeric",
   });
-}
-
-/** Application names that turn up as one segment of a window title. A segment ending in one of these names the program rather than what the window is about, so it is dropped from the label and gives the chip its short app name instead. Only last words are listed, because that is all the match and the short name ever use. */
-const APP_WORDS = new Set([
-  "teams",
-  "chrome",
-  "chromium",
-  "brave",
-  "firefox",
-  "safari",
-  "edge",
-  "docs",
-  "sheets",
-  "slides",
-  "gmail",
-  "mail",
-  "outlook",
-  "thunderbird",
-  "code",
-  "slack",
-  "discord",
-  "zoom",
-  "notion",
-  "obsidian",
-  "figma",
-  "excel",
-  "powerpoint",
-  "terminal",
-  "spotify",
-]);
-
-/** The last whitespace-separated word of a name, which is the part worth showing ("Teams" out of "Microsoft Teams"). Input: any string. Output: its last word, or "" when there is none. */
-function lastWord(s: string): string {
-  return s.trim().split(/\s+/).pop() ?? "";
-}
-
-/** Whether a title segment names nothing a person would recognise: a size, a percentage or a clock time the app appended ("920 MB", "37%", "14:05"), or a machine-generated code such as a meeting id ("abc-defg-hij"). Input: one segment. Output: true when the segment should not be shown on the chip. */
-function isNoise(s: string): boolean {
-  // ponytail: the code test is the hyphen-joined lowercase shape meeting ids and slugs take; widen it only if a real title gets eaten by it.
-  return (
-    /^[\d.,:\s]+(%|[kmgt]b|[ap]\.?m\.?)?$/i.test(s) ||
-    /^[a-z0-9]+(-[a-z0-9]+){2,}$/.test(s)
-  );
-}
-
-/** Whether a title segment reads as a person's name (two or more capitalised words) or as a document (a name with a file extension). Those are the two things the chip is most useful naming, so one of them wins over the position rule. Input: one segment. Output: true for "Vexil Quorin" and "upload.go", false for "High memory usage". */
-function isSpecific(s: string): boolean {
-  const words = s.split(/\s+/);
-  return (
-    (words.length >= 2 && words.every((w) => /^[A-Z]/.test(w))) ||
-    /^[\w-]+\.[a-z]{1,5}$/.test(s)
-  );
-}
-
-/** Turns the foreground app and its window title into one label for the context chip. The title is split on the separators window titles use (" | ", " - ", " — " and " – "), a trailing unread count like "(3)" is dropped from each segment, and then two kinds of segment are thrown away: the ones that name the program itself, and the ones that carry no name at all (a memory figure, a meeting code). The label is the most specific segment left — a person or a filename if there is one, otherwise the second-from-last when three or more survive and the first when fewer do — and the chip is that label, a middle dot, and the program's short name. Input: the app name and the window title. Output: the chip text, capped at 34 characters with a trailing ellipsis.
- * "Chat | Vexil Quorin | Microsoft Teams - High memory usage - 920 MB" splits into five segments; "Microsoft Teams" gives the short name "Teams" and leaves, "920 MB" is dropped as a figure, and of "Chat", "Vexil Quorin" and "High memory usage" the person wins, so the chip reads "Vexil Quorin · Teams". */
-export function chipLabel(app: string, title: string): string {
-  const appTail = lastWord(app).toLowerCase();
-  const parts = title
-    .split(/\s+[|\u2013\u2014-]\s+/)
-    .map((p) => p.replace(/\s*\(\d+\)\s*$/, "").trim())
-    .filter((p) => p !== "");
-
-  const namesApp = (p: string): boolean => {
-    const w = lastWord(p).toLowerCase();
-    return APP_WORDS.has(w) || (appTail !== "" && w === appTail);
-  };
-  const appParts = parts.filter(namesApp);
-  const short = lastWord(appParts[appParts.length - 1] ?? app);
-
-  const kept = parts.filter((p) => !namesApp(p) && !isNoise(p));
-  if (kept.length === 0) return capChip(short);
-
-  const label =
-    kept.find(isSpecific) ??
-    (kept.length >= 3 ? kept[kept.length - 2] : kept[0]);
-  return capChip(
-    label === short || short === "" ? label : `${label} \u00b7 ${short}`,
-  );
-}
-
-/** Cuts a chip label to 34 characters on a character boundary, the last of them an ellipsis. Input: the label. Output: the label unchanged if it already fits. */
-function capChip(s: string): string {
-  const runes = Array.from(s);
-  return runes.length > 34 ? runes.slice(0, 33).join("") + "…" : s;
 }
 
 /** What the input's placeholder should say. Input: the view. Output: the listening line while a dictation is open, the one-second hint after a dictation gave nothing back (or after a live voice session's first start), the way out of a live voice session while one runs, the resting line naming both voice keys when the input is empty and nothing is happening, and otherwise the standing invitation to ask. Space alone starts dictation and Shift+Space starts a live voice session — a slipped modifier opens the wrong one silently — so the live line is worded to say plainly that voice is on and how to stop it, not just that something is on. */
@@ -703,7 +612,6 @@ export function step(
         .map((r): Matter => ({
           id: r.id,
           title: r.title,
-          context: "",
           turns: [],
           status: r.status,
           kind: r.kind,
@@ -730,16 +638,6 @@ export function step(
         },
       };
     }
-
-    case "contextLoaded":
-      return {
-        view: {
-          ...view,
-          contextChip: chipLabel(event.ctx.app, event.ctx.title),
-          // The window is named even when there is no text, so the model knows what to look at.
-          contextText: [[event.ctx.app, event.ctx.title].filter(Boolean).join(" · "), event.ctx.text].filter(Boolean).join("\n"),
-        },
-      };
 
     case "dictating":
       return { view: { ...view, dictating: true, hint: "" } };
