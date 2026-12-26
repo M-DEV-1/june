@@ -44,6 +44,8 @@ func NewEngine(cfg config.EmbedConfig) *Engine {
 		"-b", "2048",
 		"-ub", "2048",
 		"-ngl", "99",
+		// Errors only: it writes several lines for every text, and a store being indexed has tens of thousands.
+		"-lv", "1",
 	}
 	if cfg.Device != "" {
 		args = append(args, "--device", cfg.Device)
