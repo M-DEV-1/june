@@ -52,3 +52,16 @@ func TestWindowInFront(t *testing.T) {
 		})
 	}
 }
+
+// TestPaused_NoLookAndNoListing checks that a paused June neither pictures nor lists the screen, and says she is paused.
+func TestPaused_NoLookAndNoListing(t *testing.T) {
+	d := NewDaemon(nil, 0, 0, nil, nil)
+	t.Cleanup(func() { watching.Store(nil) })
+	d.Pause()
+	if _, err := CaptureFront(context.Background()); !errors.Is(err, ErrPaused) {
+		t.Errorf("CaptureFront while paused = %v, want %v", err, ErrPaused)
+	}
+	if _, _, _, err := Observe(context.Background()); !errors.Is(err, ErrPaused) {
+		t.Errorf("Observe while paused = %v, want %v", err, ErrPaused)
+	}
+}

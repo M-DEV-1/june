@@ -38,6 +38,9 @@ const observeTimeout = 4 * time.Second
 
 // Observe reads the window that has focus (the last one before June took it, when June has it) into the nodes a model can act on. Input: a context. Output: the app's name, the window's title, one act.Node per node with an actionable role (see act.Actionable) in tree order, and an error when the accessibility bus is unreachable, the focused window has gone, the application in front is on the blocklist, or nothing on the desktop publishes an actionable node. When no window has taken focus since the daemon started it walks the desktop instead (see observeDesktop).
 func Observe(ctx context.Context) (app, title string, nodes []act.Node, err error) {
+	if Paused() {
+		return "", "", nil, ErrPaused
+	}
 	w := focus()
 	if w == nil {
 		return "", "", nil, errors.New("the accessibility bus is not reachable")

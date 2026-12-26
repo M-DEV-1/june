@@ -1,6 +1,7 @@
 package tracker
 
 import (
+	"errors"
 	"regexp"
 	"strings"
 	"sync"
@@ -74,6 +75,18 @@ func SetBlocklist(list []string) { blocklist.Store(&list) }
 func Blocklisted(app string) bool {
 	list := blocklist.Load()
 	return list != nil && MatchesBlocklist(app, *list)
+}
+
+// ErrPaused is the answer to every read of the screen while the user has June paused.
+var ErrPaused = errors.New("June is paused, so she is not looking at the screen; tell the user she is paused and that Resume Observation in the tray turns it back on")
+
+// watching is the daemon in this process, kept for the same reason as blocklist.
+var watching atomic.Pointer[Daemon]
+
+// Paused reports whether the user has observation paused in this process.
+func Paused() bool {
+	d := watching.Load()
+	return d != nil && d.IsPaused()
 }
 
 func Normalize(app, title string) *Activity {

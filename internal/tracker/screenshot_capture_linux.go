@@ -14,8 +14,11 @@ import (
 const minLookSide = 200
 
 // CaptureFront returns the pixels of the window in front, scaled and encoded for a model to look at, with the origin and scale that map a point in the image back to a point on the screen, in the logical desktop pixels the portal's pointer takes.
-// Input: a context, which bounds the screenshot call. Output: the capture, or an error when the screen is locked, the application in front is on the blocklist or cannot be told, or the screen cannot be grabbed or decoded. The region is the whole screen when no window is in front or its rectangle cannot be read or does not make sense; the origin says which of the two happened.
+// Input: a context, which bounds the screenshot call. Output: the capture, or an error when June is paused, the screen is locked, the application in front is on the blocklist or cannot be told, or the screen cannot be grabbed or decoded. The region is the whole screen when no window is in front or its rectangle cannot be read or does not make sense; the origin says which of the two happened.
 func CaptureFront(ctx context.Context) (Capture, error) {
+	if Paused() {
+		return Capture{}, ErrPaused
+	}
 	// The blocklist is checked before the screen is grabbed, not after: when a window reports no rectangle the region falls back to the whole screen, so a refusal that came later would already have the blocked window's pixels in hand.
 	if SessionLocked() {
 		return Capture{}, errors.New("the screen is locked, so it was not pictured")

@@ -16,6 +16,9 @@ const minLookSide = 200
 // Input: a context, unused because a GDI grab does not wait on anything. Output: the capture, or an error when the application in front, or for a picture of the whole desktop any application with a window showing, is on the blocklist, or the screen cannot be grabbed. The region is the whole virtual desktop whenever the foreground window's frame cannot be read or is too small.
 // When June's own window is in front, the window in front is the one the user came from (see frontWindow), as on Linux, where the focus watcher answers with the window June took focus from: the guard below takes June's window off the screen for the picture, so that window is what the picture shows. Sending the whole desktop instead put it in the picture without the blocklist ever being asked about it.
 func CaptureFront(_ context.Context) (Capture, error) {
+	if Paused() {
+		return Capture{}, ErrPaused
+	}
 	hwnd := windows.GetForegroundWindow()
 	app := windowApp(uintptr(hwnd))
 	chosen := false
