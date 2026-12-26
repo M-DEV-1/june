@@ -93,6 +93,11 @@
     if (changed.size) wait(10000);
   });
   changes.observe(document, { subtree: true, childList: true, characterData: true });
-  for (const kind of ["wheel", "pointerdown", "keydown"]) addEventListener(kind, () => (touched = Date.now()), { capture: true, passive: true });
+  // What changed while the owner left the page alone is sent before their touch counts, so that a message they click on is not taken for text of a page just opened.
+  const touch = () => {
+    if (changed.size && Date.now() - touched >= 20000) look();
+    touched = Date.now();
+  };
+  for (const kind of ["wheel", "pointerdown", "keydown"]) addEventListener(kind, touch, { capture: true, passive: true });
   look();
 })();

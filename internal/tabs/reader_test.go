@@ -61,3 +61,17 @@ func TestReader_GivesTheAddressOfALink(t *testing.T) {
 		t.Errorf("an address was added that says nothing new: %s", got)
 	}
 }
+
+func TestReader_AClickDoesNotTakeAMessageForHistory(t *testing.T) {
+	// The page was opened long ago when the message arrives, and the owner clicks it before the reader has sent it.
+	got := read(t, `<ul><li id="chat"><h3>Ines</h3></li></ul>`, `
+const real = Date.now;
+setTimeout(() => {
+  Date.now = () => real() + 100000;
+  document.getElementById("chat").insertAdjacentHTML("beforeend", "<p>are the tide tables ready?</p>");
+  setTimeout(() => dispatchEvent(new Event("pointerdown")), 1000);
+}, 100);`)
+	if !strings.Contains(got, `"opened":false,"items":[{"path":["Ines"],"old":false,"text":"\nare the tide tables ready?"}]`) {
+		t.Errorf("the message was sent as text of a page just opened: %s", got)
+	}
+}
