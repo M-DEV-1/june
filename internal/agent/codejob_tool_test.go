@@ -27,7 +27,7 @@ func TestCodeJobAnswersOnlyTheQuestionShown(t *testing.T) {
 	}
 	for _, ctx := range []struct{ item, question string }{{"job:code-1", ""}, {"job:code-2", "Ship it?"}, {"session:code-1", "Ship it?"}} {
 		before := len(got)
-		if out := a.codeJob(WithShownItem(t.Context(), ctx.item, ctx.question), args); !strings.HasPrefix(out, "error") || len(got) != before {
+		if out := a.codeJob(WithUnderItem(WithShownItem(t.Context(), ctx.item, ctx.question)), args); !strings.HasPrefix(out, "error") || len(got) != before {
 			t.Fatalf("%+v was answered: %q", ctx, out)
 		}
 	}
@@ -38,6 +38,12 @@ func TestCodeJobAnswersOnlyTheQuestionShown(t *testing.T) {
 	if out := a.codeJob(spoken, args); strings.HasPrefix(out, "error") || got[len(got)-1] != [3]string{"code-1", "yes", "Ship it?"} || !strings.Contains(out, "Ship it?") || !strings.Contains(out, "yes") {
 		t.Fatalf("a spoken answer was refused or not named: %q", out)
 	}
+	// Later in a conversation that began under another item, the job June has asked them about is answered by its own question.
+	followUp := WithShownItem(t.Context(), "job:code-2", "Which logo?")
+	if out := a.codeJob(followUp, args); strings.HasPrefix(out, "error") || len(got) != before+2 || got[len(got)-1][2] != "Ship it?" {
+		t.Fatalf("a yes to June's own question was refused: %q", out)
+	}
+	before++
 	// A later voice turn the owner did not start still carries a question text, and so does an unattended ask: neither answers a job.
 	later := WithQuestion(t.Context(), "yes, ship it")
 	unattended := WithQuestion(context.WithValue(t.Context(), unattendedKey{}, true), "tell me what is due")
