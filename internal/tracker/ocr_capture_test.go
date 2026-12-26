@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"image"
+	"image/color"
 	"image/png"
 	"strings"
 	"testing"
@@ -111,5 +112,84 @@ func TestTieredCapture_ReturnsWhenOCRNeverAnswers(t *testing.T) {
 		}
 	case <-time.After(2 * time.Second):
 		t.Fatal("the capture did not return after its OCR bound passed")
+	}
+}
+
+// deskPNG is a made-up 1920x1080 screen of small text-like marks, with a clock area at the top that differs per tick.
+func deskPNG(t testing.TB, tick int) []byte {
+	t.Helper()
+	img := image.NewRGBA(image.Rect(0, 0, 1920, 1080))
+	for i := range img.Pix {
+		img.Pix[i] = 255
+	}
+	for y := 60; y < 1060; y += 18 {
+		for x := 20; x < 1880; x += 3 {
+			if (x*7+y*13)%11 < 5 {
+				for dy := range 9 {
+					img.Set(x, y+dy, color.Black)
+				}
+			}
+		}
+	}
+	for x := range 1 + tick%60 {
+		img.Set(900+x, 10, color.Black)
+	}
+	var buf bytes.Buffer
+	if err := png.Encode(&buf, img); err != nil {
+		t.Fatal(err)
+	}
+	return buf.Bytes()
+}
+
+// TestTieredCapture_OCRReadsOnlyAChangedFrontWindow checks that OCR gets the front window's pixels alone, is not run again while they stay the same, and never on another application's window.
+func TestTieredCapture_OCRReadsOnlyAChangedFrontWindow(t *testing.T) {
+	d := NewDaemon(nil, time.Second, time.Second, nil, nil)
+	front, rect := "Terminal", image.Rect(0, 40, 800, 640)
+	d.frontPixels = func(int) (string, image.Rectangle, bool) { return front, rect, true }
+	d.text = func() (screenRead, error) { return screenRead{}, nil }
+	d.media = func(context.Context) bool { return false }
+	d.visionFn = nil
+	tick := 0
+	d.screenshot = func(context.Context) ([]byte, error) { tick++; return deskPNG(t, tick), nil }
+	reads := 0
+	d.ocr = func(_ context.Context, pic []byte) string {
+		reads++
+		if c, err := png.DecodeConfig(bytes.NewReader(pic)); err != nil || c.Width != 800 || c.Height != 600 {
+			t.Errorf("OCR was given %dx%d (%v), want the window's 800x600", c.Width, c.Height, err)
+		}
+		return "text from pixels"
+	}
+	var lastA11y, lastVision string
+	capture := func() captureOut {
+		var limiter time.Time
+		return d.tieredCapture(context.Background(), Activity{App: "Terminal", Title: "a page title"}, &lastA11y, &lastVision, &limiter)
+	}
+	if out := capture(); out.text != "text from pixels" || reads != 1 {
+		t.Fatalf("first read: text %q after %d OCR runs", out.text, reads)
+	}
+	if capture(); reads != 1 {
+		t.Errorf("OCR ran %d times on an unchanged window, want 1", reads)
+	}
+	rect = rect.Add(image.Pt(1, 0))
+	if capture(); reads != 2 {
+		t.Errorf("OCR ran %d times after the window's pixels changed, want 2", reads)
+	}
+	front = "Vault"
+	if out := capture(); reads != 2 || out.text != "" {
+		t.Errorf("another application's window was read: %q", out.text)
+	}
+}
+
+// BenchmarkOCRPicture_Unchanged is what one reread of an unchanged 1920x1000 window costs before OCR would start.
+func BenchmarkOCRPicture_Unchanged(b *testing.B) {
+	shot := deskPNG(b, 1)
+	d := &Daemon{frontPixels: func(int) (string, image.Rectangle, bool) {
+		return "Terminal", image.Rect(0, 40, 1920, 1040), true
+	}}
+	_, d.lastRead, _ = d.ocrPicture("Terminal", shot)
+	for b.Loop() {
+		if _, read, ok := d.ocrPicture("Terminal", shot); !ok || read != d.lastRead {
+			b.Fatal("the same picture was not recognised")
+		}
 	}
 }

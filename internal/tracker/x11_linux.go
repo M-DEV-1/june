@@ -217,6 +217,16 @@ func xNumbers(conn *xgb.Conn, win xproto.Window, name string) ([]uint32, error) 
 	return numbers, nil
 }
 
+// xFrontPixels is frontPixels over X. The rectangle X gives is in desktop pixels, so it is scaled to the screenshot's own.
+func xFrontPixels(shotWidth int) (string, image.Rectangle, bool) {
+	w, err := withX(xTimeout, func(conn *xgb.Conn) (xWindow, error) { return xFront(conn, true) })
+	if err != nil || w.rect.Empty() {
+		return "", image.Rectangle{}, false
+	}
+	d, _ := deskNow()
+	return w.app, atShotScale(w.rect, shotScale(shotWidth, d.screen.W)), true
+}
+
 func internAtom(conn *xgb.Conn, name string) (xproto.Atom, error) {
 	reply, err := xproto.InternAtom(conn, false, uint16(len(name)), name).Reply()
 	if err != nil {
