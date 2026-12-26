@@ -572,6 +572,16 @@ describe("the window the hotkey shows", () => {
     document.querySelector<HTMLButtonElement>("#bar .stop")!.click();
     await vi.waitFor(() => expect(voiceStop).toHaveBeenCalled());
     expect(document.body.classList.contains("boxed")).toBe(false);
+    // Half a question outlives a voice session, and Stop works on a June that is gone.
+    dispatch({ kind: "voiceOff" });
+    document.getElementById("bar")!.click();
+    const field = () => document.querySelector<HTMLInputElement>("#box input");
+    field()!.value = "half a question";
+    dispatch({ kind: "voiceOn", id: "v2" });
+    expect(field()).toBeNull();
+    vi.mocked(voiceStop).mockRejectedValue(new Error("no June"));
+    document.querySelector<HTMLButtonElement>("#bar .stop")!.click();
+    await vi.waitFor(() => expect(field()?.value).toBe("half a question"));
     vi.unstubAllGlobals();
   });
 
