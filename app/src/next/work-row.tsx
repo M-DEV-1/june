@@ -1,6 +1,6 @@
 /** One item on the Work page: the line that names it, what can be done about it, and what is behind it. */
 
-import { actionsFor, approve, approving, replyOf, say } from "../actions";
+import { actionsFor, CANNOT_REACH, approve, approving, replyOf, say } from "../actions";
 import { useState, type ReactNode } from "react";
 import { ChevronRight } from "lucide-react";
 
@@ -35,12 +35,14 @@ export function Press({ open, onPress, className = "", running, children }: { op
 }
 
 /** The buttons of a finished review or of a session, as the one rule for what can be pressed gives them: approve or copy the note, answer the session, open it, open the pull request, or put it off. A note can be changed before it is copied. */
-function Pressed({ item, replies, hands }: { item: WorkItem; replies: string[]; hands: Hands }) {
+function Pressed({ item, replies, hands, field }: { item: WorkItem; replies: string[]; hands: Hands; field: boolean }) {
   const dispatch = useAppDispatch();
   const openLink = useOpenLink();
   const [open] = useOpenWorkMutation();
   const [post, { isLoading }] = useStepWorkMutation();
-  const { actions, note } = actionsFor(item, replies);
+  const { actions, answers, note } = actionsFor(item, replies);
+  const answer = hands.drafts[item.id] ?? "";
+  const reply = (words: string) => say(item, words, posted).then((r) => (r.done ? (hands.draft(item.id), hands.answered(item, r.says)) : tell(r.says)));
   const [text, setText] = useState(note);
   const [copied, setCopied] = useState(false);
   const posted = (path: string, body?: object) => post({ path, body }).unwrap().then(() => ({ status: 204, text: "" }), (e) => ({ status: errorStatus(e) ?? 0, text: typeof e?.data === "string" ? e.data : "" }));
@@ -55,7 +57,7 @@ function Pressed({ item, replies, hands }: { item: WorkItem; replies: string[]; 
       const review = item.review;
       return hands.held(item, approving(review), () => void approve(review, posted).then((r) => (r.done ? hands.answered(item, r.says) : (hands.back(item), tell(r.says)))));
     }
-    if (words !== undefined) return say(item, words, posted).then((r) => (r.done ? hands.answered(item, r.says) : tell(r.says)));
+    if (words !== undefined) return reply(words);
     return open(item.id)
       .unwrap()
       .then(() => dispatch(ui.noticed({ text: "Opened in your terminal", kind: "info" })))
@@ -64,6 +66,7 @@ function Pressed({ item, replies, hands }: { item: WorkItem; replies: string[]; 
   return (
     <div className="flex flex-col gap-3 py-1">
       {note ? <Textarea value={text} onChange={(e) => (setText(e.target.value), setCopied(false))} aria-label="The note" className="max-h-64 px-3 text-base md:text-base" /> : null}
+      {item.source === "session" && !item.say && item.state === "needs_you" ? <p className="text-base text-muted-foreground">{CANNOT_REACH}</p> : null}
       <div className="flex flex-wrap items-center gap-2">
         {actions
           .filter((a) => a.key !== "" || item.state === "needs_you")
@@ -73,6 +76,16 @@ function Pressed({ item, replies, hands }: { item: WorkItem; replies: string[]; 
             </Button>
           ))}
       </div>
+      {field && answers && item.state === "needs_you" ? (
+        <form
+          onSubmit={(e) => {
+            e.preventDefault();
+            if (answer.trim() && !isLoading) void reply(answer.trim());
+          }}
+        >
+          <Input value={answer} onChange={(e) => hands.draft(item.id, e.target.value)} aria-label={`Answer for ${item.title}`} placeholder="Your answer, then Enter" className="h-10 px-3 text-base md:text-base" />
+        </form>
+      ) : null}
     </div>
   );
 }
@@ -190,7 +203,7 @@ export function Act({ item, replies = [], hands, field = true }: { item: WorkIte
       </Button>
     );
   if (item.asks) return <Answer item={item} replies={replies} hands={hands} field={field} />;
-  return (item.review || item.resume) && item.state !== "done" ? <Pressed item={item} replies={replies} hands={hands} /> : null;
+  return (item.review || item.resume || item.source === "session") && item.state !== "done" ? <Pressed item={item} replies={replies} hands={hands} field={field} /> : null;
 }
 
 /** What is behind an item: where it comes from, and the ways to put it away. */

@@ -184,6 +184,21 @@ test("a finished review is approved or its note copied, and a session that takes
   expect(await screen.findByRole("button", { name: "Open it" })).toBeTruthy();
   expect(screen.queryByRole("button", { name: "Yes, merge" })).toBeNull();
   expect(screen.queryByPlaceholderText("Your answer")).toBeNull();
+  expect(screen.getByText("June cannot reach this session.")).toBeTruthy();
+});
+
+test("an answer can be typed for a session in Everything, and for a job's question that has choices, and opens no chat", async () => {
+  const asks = item("session:s1", { state: "needs_you", title: "Tide fix", question: "Merge it?", say: true });
+  const first = renderApp({ work: [asks], page: page("", part(asks)) }, { place: "work" });
+  await userEvent.click(await screen.findByRole("button", { name: "Everything" }));
+  await userEvent.click(screen.getByRole("button", { name: "Merge it?" }));
+  await userEvent.type(screen.getByRole("textbox", { name: "Answer for Tide fix" }), "After lunch{Enter}");
+  await waitFor(() => expect(first.calls).toContainEqual({ method: "POST", path: "/work/session%3As1/say", body: { text: "After lunch", question: "Merge it?" } }));
+  cleanup();
+  const second = renderApp({ work: [ask], page: page("", part(ask, { replies: ["Use tabs"] })) }, { place: "work" });
+  await userEvent.type(await screen.findByRole("textbox", { name: "Answer for Export" }), "Neither{Enter}");
+  await waitFor(() => expect(second.calls).toContainEqual({ method: "POST", path: "/jobs/j1/answer", body: { text: "Neither", question: "Tabs?" } }));
+  expect(second.calls.some((c) => c.path === "/ask")).toBe(false);
 });
 
 test("words begun under one thing answer nothing once another has taken its place", async () => {

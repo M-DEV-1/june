@@ -61,7 +61,7 @@ describe("the bar", () => {
     expect(boxes.map((b) => [b.lead, b.question?.text, b.question?.asked, b.question?.replies.map((r) => r.label)])).toEqual([
       ["Two need you.", "The login fix can ship", "Ship it?", ["Ship", "Not now"]],
       ["", "The old parser can go", "Remove it?", ["Not now"]],
-      ["", "The rename can go on", "Carry on?", ["Open it", "Not now"]],
+      ["", "The rename can go on", "Carry on?", ["Not now", "Open it"]],
       ["The login fix can ship", undefined, undefined, undefined],
     ]);
     expect([boxes[1].answers, boxes[2].answers, boxes[3].step]).toEqual([true, false, { item: "job:a", stage: { at: "offer", label: "Draft it", goal: "draft" } }]);

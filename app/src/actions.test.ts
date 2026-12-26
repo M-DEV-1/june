@@ -14,26 +14,26 @@ const posting = (answer: Posted) => {
 };
 
 test("each kind of item has the presses that finish it, the same for the box and the page", () => {
-  expect(labels({ id: "review:4", source: "review", review: review("ready") })).toEqual([["Approve #7", "yes"], ["Open pull request", ""], ["Not now", "later"]]);
+  expect(labels({ id: "review:4", source: "review", review: review("ready") })).toEqual([["Approve #7", "yes"], ["Not now", "later"], ["Open pull request", "later"]]);
   // An approval the daemon refused is not offered again as the review stands.
-  expect(labels({ id: "review:4", source: "review", review: review("ready"), refused: true }).map(([l]) => l)).toEqual(["Copy note", "Open pull request", "Not now"]);
-  expect(labels({ id: "review:4", source: "review", review: review("not_ready") })).toEqual([["Copy note", "yes"], ["Open pull request", ""], ["Not now", "later"]]);
+  expect(labels({ id: "review:4", source: "review", review: review("ready"), refused: true }).map(([l]) => l)).toEqual(["Copy note", "Not now", "Open pull request"]);
+  expect(labels({ id: "review:4", source: "review", review: review("not_ready") })).toEqual([["Copy note", "yes"], ["Not now", "later"], ["Open pull request", "later"]]);
   expect(actionsFor({ id: "review:4", review: review("unfinished") }).note).toBe("Two workers can pick up one job.");
   // Without a note there is nothing to copy, and the pull request is the thing to open.
   const bare = review("not_ready");
-  expect(labels({ id: "review:4", review: { ...bare, verdict: { ...bare.verdict, note: " " } } })).toEqual([["Open pull request", "yes"], ["Not now", "later"]]);
+  expect(labels({ id: "review:4", review: { ...bare, verdict: { ...bare.verdict, note: " " } } })).toEqual([["Not now", "later"], ["Open pull request", "later"]]);
   // June is told what the owner sees of a review: its points and its note by name.
   const shown = boxText(boxModel({ needs: [{ id: "review:4", source: "review", review: bare, line: "Retry change", about: "", title: "", question: "", dir: "", asks: false }], page: { lead: "", parts: [{ item: "review:4", tier: "now", text: "Retry change" }] }, running: 0 }));
   expect(shown).toContain("Must fix: Point 1; Point 2; Point 3");
   expect(shown).toContain("Note: Two workers can pick up one job.");
-  expect(labels({ ...session, say: true }, ["Yes, merge", "Not yet"])).toEqual([["Yes, merge", "yes"], ["Not yet", ""], ["Open it", ""], ["Not now", "later"]]);
+  expect(labels({ ...session, say: true }, ["Yes, merge", "Not yet"])).toEqual([["Yes, merge", "yes"], ["Not yet", ""], ["Not now", "later"], ["Open it", "later"]]);
   expect(actionsFor({ ...session, say: true }).answers).toBe(true);
   // A session that no longer takes an answer shows none as pressable, whatever June suggested, and its field is not the answer.
-  expect(labels({ ...session, say: false }, ["Yes, merge", "Not yet"])).toEqual([["Open it", "yes"], ["Not now", "later"]]);
+  expect(labels({ ...session, say: false }, ["Yes, merge", "Not yet"])).toEqual([["Not now", "later"], ["Open it", "later"]]);
   expect(actionsFor({ ...session, say: false }, ["Yes, merge"]).answers).toBe(false);
   const needs = [{ ...session, line: "Merge the tide fix", about: "", title: "", dir: "", asks: false, say: false }];
   const box = boxModel({ needs, page: { lead: "", parts: [{ item: "session:a", tier: "now", text: "Merge the tide fix", replies: ["Yes, merge"] }] }, running: 0 });
-  expect([box.answers, box.question?.replies.map((r) => r.label)]).toEqual([false, ["Open it", "Not now"]]);
+  expect([box.answers, box.question?.replies.map((r) => r.label)]).toEqual([false, ["Not now", "Open it"]]);
   expect(replyOf(actionsFor({ ...session, say: true }, ["open"]).actions[0].key)).toBe("open");
 });
 
@@ -85,4 +85,15 @@ test("what is held goes once after the wait, not at all when it is taken back, a
   } finally {
     vi.useRealTimers();
   }
+});
+
+test("no card's filled button opens another app, and opening is never the first thing offered", () => {
+  const notes = ["", "Please lock the row."];
+  const reviews = ["ready", "not_ready", "unfinished"].flatMap((v) => notes.map((note) => ({ ...review(v), verdict: { ...review(v).verdict, note } })));
+  const items = [undefined, "session", "job", "draft", "review", "task"].flatMap((source) => [undefined, ...reviews].flatMap((r) => [false, true].flatMap((flag) => [false, true].map((refused) => ({ id: "x:1", source, review: r, say: flag, asks: flag, refused })))));
+  for (const item of items)
+    for (const replies of [[], ["Yes"]]) {
+      const opens = actionsFor(item, replies).actions.flatMap((a, at) => (a.key === "open" || a.key === "link" ? [{ at, look: a.look }] : []));
+      for (const o of opens) expect([o.at > 0, o.look]).toEqual([true, "later"]);
+    }
 });

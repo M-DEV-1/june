@@ -177,7 +177,8 @@ function Front({ part, item, hands }: { part: PagePart; item: WorkItem; hands: H
       {/* The answers on the left, the project and pull request small on the right. */}
       <div className={`mt-3 flex gap-3 ${item.review ? "flex-col items-stretch" : "items-end justify-between"}`}>
         <div className="min-w-0 flex-1">
-          <Act item={item} replies={part.replies} hands={hands} field={false} />
+          {/* A job with choices to press has its own field, so another answer goes to the job too; otherwise the field at the foot of the page is the answer. */}
+          <Act item={item} replies={part.replies ?? []} hands={hands} field={Boolean(item.asks && part.replies?.length)} />
         </div>
         <p className={`flex shrink-0 gap-2 truncate pb-2 text-ui text-muted-foreground ${item.review ? "" : "max-w-[45%]"}`}>
           <span>{folder(item.dir) || (item.title === part.text ? "" : item.title)}</span>
@@ -458,7 +459,7 @@ export function WorkScreen() {
         </div>
       ) : null}
       {/* The same box as a new chat, always there. Under a job's question with no replies to press it is the answer, sent to the job the words were begun under; anything else typed goes to June with the question in front. */}
-      <Composer draftKey={DRAFT_CHAT} fresh wide={false} railed={false} placeholder={box?.answers ? "Your answer" : lacks ? TELL : undefined} said={begun.current.said} instead={asked || lacks ? given : undefined} />
+      <Composer draftKey={DRAFT_CHAT} fresh wide={false} railed={false} placeholder={asked ? "Your answer" : lacks ? TELL : undefined} said={begun.current.said} instead={asked || lacks ? given : undefined} />
     </div>
   );
 }

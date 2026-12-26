@@ -25,20 +25,23 @@ const REPLY = "reply:";
 /** The words of a suggested answer's button, or undefined for any other button. */
 export const replyOf = (key: string): string | undefined => (key.startsWith(REPLY) ? key.slice(REPLY.length) : undefined);
 
-/** What can be pressed on an item. Input: the item and the answers June suggests for it. Output: its buttons in order with the first one filled and "Not now" last, whether the field under it is the answer, and the note to show and change before it is copied, "" when there is none. */
+/** What a surface says, where the answer field would be, for a session June cannot send an answer into. */
+export const CANNOT_REACH = "June cannot reach this session.";
+
+/** What can be pressed on an item. Input: the item and the answers June suggests for it. Output: its buttons in order with the first one filled, then "Not now", then the quiet way to open it elsewhere where there is one, whether the field under it is the answer, and the note to show and change before it is copied, "" when there is none. */
 export function actionsFor(item: Actable, replies: string[] = []): { actions: Action[]; answers: boolean; note: string } {
-  const row = (list: [string, string][]): Action[] => [...list.map(([key, label], i): Action => ({ key, label, look: i === 0 ? "yes" : "" })), { key: "", label: "Not now", look: "later" }];
+  const row = (list: [string, string][], ...away: [string, string][]): Action[] => [...list.map(([key, label], i): Action => ({ key, label, look: i === 0 ? "yes" : "" })), ...[["", "Not now"], ...away].map(([key, label]): Action => ({ key, label, look: "later" }))];
   const said = replies.map((r): [string, string] => [REPLY + r, r]);
   if (item.review) {
     const ready = item.review.verdict.verdict === "ready" && !item.refused;
     const note = ready ? "" : (item.review.verdict.note ?? "").trim();
     // Without a note there is nothing to copy, and the pull request itself is the thing to open.
     const first: [string, string][] = ready ? [["approve", `Approve #${item.review.number}`]] : note ? [["copy", "Copy note"]] : [];
-    return { actions: row([...first, ["link", "Open pull request"]]), answers: false, note };
+    return { actions: row(first, ["link", "Open pull request"]), answers: false, note };
   }
   if (item.source === "draft") return { actions: row([["send", "Send"]]), answers: false, note: "" };
-  // A session takes an answer from here only while it says it can; otherwise it is opened.
-  if (item.source === "session") return { actions: row(item.say ? [...said, ["open", "Open it"]] : [["open", "Open it"]]), answers: item.say === true, note: "" };
+  // A session takes an answer from here only while it says it can.
+  if (item.source === "session") return { actions: row(item.say ? said : [], ["open", "Open it"]), answers: item.say === true, note: "" };
   return { actions: row(said), answers: item.asks === true && said.length === 0, note: "" };
 }
 
