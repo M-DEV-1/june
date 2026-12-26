@@ -210,14 +210,14 @@ let sent = "";
 const SENT_MS = 4000;
 let sentTimer: ReturnType<typeof setTimeout> | undefined;
 
-/** Says for a few seconds that something went out, so it is never read late in a box opened long after. */
-function saySent(says: string): void {
+/** Says on the pill and in the box for a few seconds that something went out, or why it did not, so it is never read late in a box opened long after. */
+function saySent(says: string, ms = SENT_MS): void {
   sent = says;
   clearTimeout(sentTimer);
   sentTimer = setTimeout(() => {
     sent = "";
     drawBox();
-  }, SENT_MS);
+  }, ms);
   drawBox(true);
 }
 
@@ -350,6 +350,9 @@ const TALL_MS = 1200;
 /** What keeps its place in the box while the words above it change. */
 const GLIDES = ["form", "[data-back]"];
 
+/** Words that were given back to the field unsent, and the item in front when they were. */
+let given: { need?: string; words: string } | undefined;
+
 /** What a kept box says when another thing has come up behind what it shows. */
 const ELSE_WAITS = "Something else waits.";
 
@@ -418,6 +421,12 @@ function drawBox(answer = false): void {
         field.focus();
         if (field.tagName === "INPUT") field.setSelectionRange(caret[0] ?? null, caret[1] ?? null);
       }
+    }
+    // Words that came back unsent belong to the item they were for, and go when another takes its place.
+    if (given && given.need !== need) {
+      const field = boxEl.querySelector("input");
+      if (field?.value === given.words) field.value = "";
+      given = undefined;
     }
     if (!now.voice) shownNeed = need;
     // A pressed button goes with the old markup, and a voice view has no field, so the line for June takes the keyboard the box has, and typed words and Escape still reach it.
@@ -1212,7 +1221,7 @@ export function wireWindow(shell: Shell): void {
   const closeBox = (handing = false): void => {
     if (!boxed) return;
     // A window that is hidden or shrinks away from the pointer hears of no leaving.
-    boxed = held = summoned = over = pressing = leftPressing = false;
+    boxed = held = summoned = over = pressing = leftPressing = dragging = false;
     begun = undefined;
     // A conversation that was read is over; one June still owes an answer to stays.
     if (seen) talking = seen = false;
@@ -1238,13 +1247,16 @@ export function wireWindow(shell: Shell): void {
   // The main mouse button held, as when text is selected by dragging out of the box, keeps the box; the leaving counts at the release if the pointer is outside then.
   let pressing = false;
   let leftPressing = false;
+  // Dragging a selection becomes the system's own drag, which cancels the press as it starts and tells of nothing until it ends.
+  let dragging = false;
   window.addEventListener("pointerdown", (e) => void (e.button === 0 && (pressing = true)), true);
+  window.addEventListener("dragstart", () => (dragging = true), true);
   /** Ends the press. Input: where the pointer is, when that is known. A leaving that came during the press counts now unless the pointer is over the box. */
   let seenAt: { clientX: number; clientY: number } | undefined;
   const released = (e?: Partial<{ clientX: number; clientY: number }>) => {
     // An ending that carries no position, as of a native drag, goes by where the pointer was last seen, so a box it has come back to does not fold under it.
     const at = typeof e?.clientX === "number" && typeof e.clientY === "number" ? { clientX: e.clientX, clientY: e.clientY } : seenAt;
-    if (!pressing) return;
+    if (!pressing || dragging) return;
     pressing = false;
     if (!leftPressing) return;
     leftPressing = false;
@@ -1255,13 +1267,14 @@ export function wireWindow(shell: Shell): void {
   window.addEventListener("pointerup", (e) => void (e.button === 0 && released(e)), true);
   window.addEventListener("pointermove", (e) => void ((seenAt = e), e.buttons === 0 && released(e)), true);
   window.addEventListener("pointercancel", (e) => released(e), true);
-  window.addEventListener("contextmenu", (e) => released(e), true);
-  window.addEventListener("dragend", (e) => released(e), true);
+  // A right click brings the browser's own menu only on a text field; anywhere else it would be a menu about a page there is none of.
+  window.addEventListener("contextmenu", (e) => ((e.target as HTMLElement | null)?.closest?.("input, textarea") || e.preventDefault(), released(e)), true);
+  window.addEventListener("dragend", (e) => ((pressing = true), (dragging = false), released(e)), true);
   // The pointer coming back over the box during the press takes the leaving back.
   surfaceEl?.addEventListener("pointerenter", () => void (leftPressing = false));
   window.addEventListener("blur", () => released());
   const left = () => {
-    if (pressing) return void ((leftPressing = true), (seenAt = undefined));
+    if (pressing || dragging) return void ((leftPressing = true), (seenAt = undefined));
     dispatch({ kind: "noticeRelease" });
     // The page and the shell may both tell of the same leaving.
     if (!over) return;
@@ -1421,8 +1434,10 @@ export function wireWindow(shell: Shell): void {
       closeAsk(need);
       return saySent(r.says);
     }
+    // The session may come to the front and cover the box, so the pill says why nothing went too, long enough to read.
+    saySent(r.says, 2 * SENT_MS);
     await tryAgain(r.says);
-    if (typed && r.back) giveBack(words);
+    if (typed && r.back) giveBack(words, need.id);
   };
   /** Brings a session to the front, with the way back on the pill. */
   const openSession = async (need: barwork.Need): Promise<void> => {
@@ -1456,9 +1471,12 @@ export function wireWindow(shell: Shell): void {
     dispatch({ kind: "enter", fresh });
   };
   /** Puts words that were not taken back in the field, in front of anything typed since, so neither is lost. */
-  const giveBack = (words: string): void => {
+  const giveBack = (words: string, under?: string): void => {
     const field = boxEl?.querySelector("input");
-    if (field) field.value = field.value.trim() ? `${words} ${field.value}` : words;
+    // Words for an item that is no longer the one in front are not put under another.
+    if (!field || (under !== undefined && under !== shownNeed)) return;
+    field.value = field.value.trim() ? `${words} ${field.value}` : words;
+    given = { need: shownNeed, words: field.value };
   };
   boxEl?.addEventListener("submit", (e) => {
     e.preventDefault();
@@ -1490,10 +1508,11 @@ export function wireWindow(shell: Shell): void {
     }
     if (!talk && answers && question?.need?.source === "session") return void sayTo(question.need, text, true);
     if (!talk && answers && question?.need) {
+      const target = question.need.id;
       return void answerAsk(question.need, text).then(async (took) => {
         if (took) return saySent(`Sent: ${text}`);
         await tryAgain("Could not send. Try again.");
-        giveBack(text);
+        giveBack(text, target);
       });
     }
     // Anything else typed goes to June, who passes on only a real answer to a waiting question; the buttons answer it directly.
