@@ -100,11 +100,11 @@ func (a *Agent) codeJob(ctx context.Context, args map[string]any) string {
 		if !owner {
 			return toolError("a job is answered only when they have just asked for it")
 		}
-		// The question is the box's own when the box showed this job, and otherwise the one the model names from the waiting list.
-		if strings.TrimPrefix(shown[0], "job:") != id {
+		// With nothing in the box the question is the one the model names from the waiting list. Words typed under another item are never sent to this job unasked.
+		if shown[0] == "" {
 			shown = [2]string{id, arg("question")}
 		}
-		if shown[1] == "" {
+		if shown[1] == "" || strings.TrimPrefix(shown[0], "job:") != id {
 			return toolError("an answer needs the job's question as they were shown it")
 		}
 		answer := a.AnswerJob

@@ -509,7 +509,7 @@ func (s *Server) run(asker Asker, id string, convID int64, question, screenConte
 	}
 	// What waits for the owner goes ahead of every typed question, so words that answer a waiting job are not taken for new work.
 	if s.Waiting != nil {
-		q = s.Waiting(context.WithoutCancel(context.Background())) + q
+		q = s.Waiting(context.Background()) + q
 	}
 	if screenContext != "" {
 		q = db.ScreenAsk(screenContext, q)
