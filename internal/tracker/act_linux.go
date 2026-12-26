@@ -475,6 +475,9 @@ func RefWindow(string) string { return "" }
 
 // focusedElement is FocusedElement and FocusedContents. Input: a context, and whether a box's text is read. Output: the element.
 func focusedElement(ctx context.Context, contents bool) (act.Node, bool) {
+	if Paused() {
+		return act.Node{}, false
+	}
 	w := focus()
 	if w == nil {
 		return act.Node{}, false
