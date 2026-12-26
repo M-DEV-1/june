@@ -123,3 +123,10 @@ export function boxModel({ notice, pressed, needs, page, running, recording, tal
   } else box.offer = page?.parts?.find((p) => p.offer)?.offer ?? undefined;
   return box;
 }
+
+/** What the box says in plain text, sent with what the owner types so June knows what they answer. Input: the box. Output: its sentence, question with where it is from and its item, choices, draft and offer, or "" while it holds a conversation or voice. */
+export function boxText({ lead, question, offer, talk, voice }: Box): string {
+  if (talk || voice) return "";
+  const q = question && [`Question: ${question.text}`, question.where && `From: ${question.where}`, question.need && `Item: ${question.need.id}`, question.replies.length && `Choices: ${question.replies.map((r) => r.label).join(" / ")}`, question.draft && `Draft reply: ${question.draft}`];
+  return [lead, ...(q || []), offer && `Offer: ${offer.label} (${offer.goal})`].filter(Boolean).join("\n");
+}

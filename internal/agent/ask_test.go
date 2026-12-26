@@ -548,3 +548,14 @@ func TestAskText_PlainAskWidensToScreenToolsAfterALook(t *testing.T) {
 		t.Error("a thread that already used a memory tool keeps the full list once it has looked at the screen")
 	}
 }
+
+// What the box showed reaches the model as June's own turn under ShownHead, so the system instruction's rule about it applies.
+func TestHistoryFromTurns_MarksWhatTheBoxShowed(t *testing.T) {
+	h := HistoryFromTurns([]db.Turn{{Role: "june", Kind: db.ShownKind, Text: "A line."}, {Role: "you", Kind: "ask", Text: "which one?"}})
+	if len(h) != 1 || h[0].Role != genai.RoleModel || h[0].Parts[0].Text != ShownHead+"A line." {
+		t.Fatalf("history = %+v", h)
+	}
+	if !strings.Contains(textCommunicationStyle, strings.TrimSpace(ShownHead)) {
+		t.Fatal("the instruction does not name the turn")
+	}
+}

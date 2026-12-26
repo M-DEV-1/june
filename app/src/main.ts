@@ -51,7 +51,7 @@ import {
 import { dictationKey } from "./dictate";
 import { renderLevelEvent, type LevelDetail } from "./waveform";
 import { animateDots, createBar, type Bar, type BarInput } from "./bar";
-import { type Box, boxModel, type Page, type Talk, type Voice } from "./box";
+import { type Box, boxModel, boxText, type Page, type Talk, type Voice } from "./box";
 import { boxHtml, fitDraft } from "./box-view";
 import { createSurface, type Surface } from "./surface";
 import * as barwork from "./barwork";
@@ -658,6 +658,9 @@ export function dispatch(event: Parameters<typeof step>[1]): void {
   if (before.state !== "answered" && view.state === "answered") askNextDevQuestion();
 }
 
+/** What the box said when the owner typed the question about to be sent. */
+let boxSaid = "";
+
 /** Sends the question that has just been put on the pending turn: to the daemon when it answered the last probe, to the mock script under ?mock=1, and otherwise straight to the offline sentence in the answer slot. Input: the question, and the conversation to append it to, or undefined to have the daemon open one (see askConversation). Output: nothing; the answer arrives later as daemon events. */
 function startAsk(q: string, conversation: string | undefined): void {
   const m = view.matters[view.current];
@@ -666,11 +669,13 @@ function startAsk(q: string, conversation: string | undefined): void {
     askId = undefined;
     askPending = true;
     early = [];
+    const said = boxSaid;
+    boxSaid = "";
     // Only the newest ask may name itself, so a late reply to an older one changes nothing.
     const sent = ++asksSent;
     // The screen context is read behind the show rather than before it (see hydrate), and a question about what is on screen is worth nothing without it, so the ask waits for that read. The wait is bounded by the read's own deadline: readJson gives up after READ_TIMEOUT_MS (3s, see daemon.ts) and answers null, which leaves contextText as it was and sends the question with whatever the matter already carried.
     void Promise.resolve(contextRead)
-      .then(() => ask(q, view.contextText || m.context, conversation))
+      .then(() => ask(q, view.contextText || m.context, conversation, said))
       .then((res) => {
         if (sent !== asksSent) return;
         askId = res.id;
@@ -1133,6 +1138,7 @@ export function wireWindow(shell: Shell): void {
     if (down()) return void connect();
     const input = boxEl.querySelector("input");
     if (input) input.value = "";
+    boxSaid = boxText(shownBox ?? boxNow());
     talking = true;
     seen = false;
     refused = "";

@@ -20,6 +20,7 @@ import (
 	"june/internal/db"
 	"june/internal/obs"
 	"june/internal/tracker"
+	"june/internal/util"
 )
 
 // Asker is the one method /ask needs from an *agent.Agent, narrowed so this package's tests run against a fake instead of the real model and store.
@@ -367,7 +368,10 @@ func evidenceFor(trace agent.TurnTrace) []EvidenceItem {
 	return items
 }
 
-// Ask handles POST /ask. Input: JSON body {"question": string, "context": string, "conversation_id": string, "brain": string, "go": bool}, everything but the question optional. go carries the user's explicit go-ahead for the one guarded step (a send, a delete, a purchase — see agent.WithGo) this exact question is asking for; it applies to this turn only. Output: 202 with JSON {"id": string, "conversation_id": string} written immediately; the question then runs in the background and its progress and answer arrive on /events tagged with that id. A conversation_id appends this question and its answer to that conversation; without one a conversation is opened, titled from the question's first eight words, and its id comes back in the body. A body that fails to decode as JSON gets 400, and so does a blank question, and so does one naming a brain this daemon has no asker for — the message names the brains it does have — because a question meant for one model answered by another, under the other's name, is not something the window or an eval can see. An empty brain field is not a name and always means the default asker.
+// shownBytes caps what the box said, which is a lead, one question and its choices.
+const shownBytes = 1200
+
+// Ask handles POST /ask. Input: JSON body {"question": string, "context": string, "conversation_id": string, "brain": string, "go": bool, "shown": string}, everything but the question optional. shown is what the box said when the owner wrote, in plain text. go carries the user's explicit go-ahead for the one guarded step (a send, a delete, a purchase — see agent.WithGo) this exact question is asking for; it applies to this turn only. Output: 202 with JSON {"id": string, "conversation_id": string} written immediately; the question then runs in the background and its progress and answer arrive on /events tagged with that id. A conversation_id appends this question and its answer to that conversation; without one a conversation is opened, titled from the question's first eight words, and its id comes back in the body. A body that fails to decode as JSON gets 400, and so does a blank question, and so does one naming a brain this daemon has no asker for — the message names the brains it does have — because a question meant for one model answered by another, under the other's name, is not something the window or an eval can see. An empty brain field is not a name and always means the default asker.
 func (s *Server) Ask(w http.ResponseWriter, r *http.Request) {
 	var req struct {
 		Question       string `json:"question"`
@@ -375,6 +379,7 @@ func (s *Server) Ask(w http.ResponseWriter, r *http.Request) {
 		ConversationID string `json:"conversation_id"`
 		Brain          string `json:"brain"`
 		Go             bool   `json:"go"`
+		Shown          string `json:"shown"`
 	}
 	if !DecodeJSON(w, r, &req) {
 		return
@@ -401,6 +406,12 @@ func (s *Server) Ask(w http.ResponseWriter, r *http.Request) {
 	if !ok {
 		http.Error(w, "no conversation with id "+req.ConversationID, http.StatusNotFound)
 		return
+	}
+	// What the box said when the owner wrote is stored as June's turn ahead of the question, so this ask and the follow-ups after it read it as part of the thread.
+	if shown := util.UTF8Bytes(strings.TrimSpace(req.Shown), shownBytes); shown != "" && convID != 0 {
+		if _, err := s.store.AddTurn(r.Context(), convID, "june", shown, db.ShownKind, nil, nil); err != nil {
+			slog.Error("ask: could not store what the box showed", "conversation_id", convID, "error", err)
+		}
 	}
 	// The thread so far is read before this question is stored, so the model is given what was said before rather than a copy of what is being asked right now.
 	history := s.historyFor(r.Context(), convID)

@@ -170,7 +170,10 @@ func scanTurns(rows *sql.Rows) ([]Turn, error) {
 	return out, rows.Err()
 }
 
-// AddTurn records one thing said in a conversation and marks the conversation as touched. Input: the conversation, the role ("you" or "june"), the text, the kind ("ask", "dictation", "voice" or "error"), the evidence JSON behind an answer (nil when there is none) and the tool names behind it. Output: the new turn's id, or an error when no conversation has that id.
+// ShownKind is the kind of a June turn that holds what the box said when the owner wrote the next turn.
+const ShownKind = "shown"
+
+// AddTurn records one thing said in a conversation and marks the conversation as touched. Input: the conversation, the role ("you" or "june"), the text, the kind ("ask", "dictation", "voice", "error" or ShownKind), the evidence JSON behind an answer (nil when there is none) and the tool names behind it. Output: the new turn's id, or an error when no conversation has that id.
 // The two writes go in one transaction and the touch's row count is what checks the conversation exists. conversation_turns' foreign key on conversation_id is enforced: PRAGMA foreign_keys(1) rides in the store's DSN, so the driver replays it on every connection it opens and SQLite itself refuses an insert against an id that names no conversation. The row-count check is kept in front of that key because it gives the better error — "no conversation with id 42" instead of the driver's bare FOREIGN KEY constraint failed — and because it does not depend on how the connection happened to be opened. Same reasoning as SetUserTaskDone below — a write the store never really took must not be reported as taken.
 func (s *Store) AddTurn(ctx context.Context, conversationID int64, role, text, kind string, evidence json.RawMessage, tools []string) (int64, error) {
 	toolsJSON := ""
