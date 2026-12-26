@@ -2,10 +2,12 @@
 package proactive
 
 import (
+	"cmp"
 	"context"
 	"fmt"
 	"log/slog"
 	"regexp"
+	"slices"
 	"strconv"
 	"strings"
 	"time"
@@ -144,6 +146,8 @@ const (
 	habitKind = "habit"
 	actionYes = "yes"
 	actionNo  = "no"
+	// maxHabitsADay caps the habits that run in a day, since each is a full ask.
+	maxHabitsADay = 3
 )
 
 // maybeOffer tells the owner once of a habit June found overnight, when they are at the computer and not in a call.
@@ -181,6 +185,34 @@ func (s *Scheduler) maybeOffer(ctx context.Context) {
 	}
 }
 
+// habitsToday picks the habits that may run today: those that did, then of all that are due at some time today the ones waiting longest, up to maxHabitsADay.
+func (s *Scheduler) habitsToday(routines []db.Routine, now time.Time) map[int64]bool {
+	today := map[int64]bool{}
+	var waiting []db.Routine
+	endOfDay := atHour(db.DayStart(now), 23).Add(59 * time.Minute)
+	for _, r := range routines {
+		if !r.Habit || !r.Enabled {
+			continue
+		}
+		if sameLocalDay(s.lastRunOf(r), now) {
+			today[r.ID] = true
+		} else if sched, err := ParseSchedule(r.Schedule); err == nil && sched.Due(endOfDay, s.lastRunOf(r)) {
+			waiting = append(waiting, r)
+		}
+	}
+	since := func(r db.Routine) time.Time {
+		if ran := s.lastRunOf(r); !ran.IsZero() {
+			return ran
+		}
+		return r.Created
+	}
+	slices.SortFunc(waiting, func(a, b db.Routine) int { return cmp.Or(since(a).Compare(since(b)), cmp.Compare(a.ID, b.ID)) })
+	for _, r := range waiting[:min(len(waiting), max(0, maxHabitsADay-len(today)))] {
+		today[r.ID] = true
+	}
+	return today
+}
+
 // pressHabit applies a button of the offer from the stored habit, so it works hours later and after a restart, for as long as the offer stands.
 func (s *Scheduler) pressHabit(ctx context.Context, id, action string) error {
 	switch action {
@@ -212,9 +244,10 @@ func (s *Scheduler) maybeRoutines(ctx context.Context) {
 		return
 	}
 	now := s.now()
+	habits := s.habitsToday(routines, now)
 	for _, r := range routines {
 		// A habit's routine that waits for a call to end stays due.
-		if !r.Enabled || r.Habit && s.inCall() {
+		if !r.Enabled || r.Habit && (!habits[r.ID] || s.inCall()) {
 			continue
 		}
 		sched, err := ParseSchedule(r.Schedule)

@@ -2,6 +2,8 @@ package proactive
 
 import (
 	"context"
+	"fmt"
+	"strings"
 	"testing"
 	"time"
 
@@ -237,4 +239,37 @@ func TestAHabitIsToldOnceAndRunsAfterYes(t *testing.T) {
 	}
 	now = now.AddDate(0, 0, 1)
 	check(3)
+}
+
+// TestThreeHabitsRunADayTheLongestWaitingFirst checks that a fourth habit takes its turn the next day, though it is due last.
+func TestThreeHabitsRunADayTheLongestWaitingFirst(t *testing.T) {
+	ctx, store := t.Context(), dbtest.Open(t)
+	morning := db.DayStart(time.Now()).AddDate(0, 0, 1)
+	now := morning
+	var ran []string
+	s := New(store, nil, func(string, string) {}, config.ProactiveConfig{})
+	s.now = func() time.Time { return now }
+	s.SetRoutineAsk(func(_ context.Context, r db.Routine) (string, error) {
+		ran = append(ran, r.Text)
+		return db.RoutineNothing, nil
+	})
+	for i, name := range []string{"a", "b", "c", "d"} {
+		if err := store.OfferHabit(ctx, db.Habit{App: name, Says: name, Schedule: fmt.Sprintf("every day at %d:00", 8+i)}); err != nil {
+			t.Fatal(err)
+		}
+		if err := store.AnswerOffer(ctx, int64(i+1), true); err != nil {
+			t.Fatal(err)
+		}
+	}
+	for day, want := range []string{"abc", "abd", "abc"} {
+		ran = nil
+		for hour := range 24 {
+			now = morning.AddDate(0, 0, day).Add(time.Duration(hour) * time.Hour)
+			s.maybeRoutines(ctx)
+			s.running.Wait()
+		}
+		if got := strings.Join(ran, ""); got != want {
+			t.Errorf("day %d ran %q, want %q", day, got, want)
+		}
+	}
 }
