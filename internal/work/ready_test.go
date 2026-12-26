@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"strings"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -48,6 +49,10 @@ func TestRunStepOncePerPress(t *testing.T) {
 		err error
 	}
 	first := make(chan out, 1)
+	// Each change of a step is news to the windows, though the headline stays the same.
+	var news atomic.Int32
+	s.publish(context.Background())
+	s.Changed = func(Headline, bool) { news.Add(1) }
 	take := func() {
 		if err := s.Take(context.Background(), "owed:7", "Draft the message", func(r Ready, err error) { first <- out{r, err} }); err != nil {
 			t.Errorf("take: %v", err)
@@ -60,8 +65,8 @@ func TestRunStepOncePerPress(t *testing.T) {
 	if err := s.Take(context.Background(), "owed:7", "", nil); err != ErrStepTaken {
 		t.Fatalf("a second press at once: %v", err)
 	}
-	if state, _ := stateOf(s); state != StepRunning {
-		t.Fatalf("state %q", state)
+	if state, _ := stateOf(s); state != StepRunning || news.Load() != 1 {
+		t.Fatalf("state %q after %d events", state, news.Load())
 	}
 	// June stops while the step runs: a service started on the same folder does not show it as running.
 	again := stepService(t, dir)
@@ -72,7 +77,7 @@ func TestRunStepOncePerPress(t *testing.T) {
 		t.Fatalf("a press on a step that has changed: %v", err)
 	}
 	hold <- ""
-	if o := <-first; o.err == nil {
+	if o := <-first; o.err == nil || news.Load() != 2 {
 		t.Fatal("a failed ask gave a result")
 	}
 	if state, note := stateOf(s); state != StepFailed || !strings.Contains(note, "no model") {

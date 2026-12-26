@@ -35,7 +35,7 @@ export type Notice = {
  */
 export type DaemonEvent = {
   id: string;
-  type: "status" | "tool" | "answer" | "done" | "error" | "dictation" | "heard" | "said" | "state" | "level" | "notice" | "act" | "overlay" | "window" | "recording" | "dreaming" | "component" | "update" | "lifecycle" | "work" | "code";
+  type: "connected" | "status" | "tool" | "answer" | "done" | "error" | "dictation" | "heard" | "said" | "state" | "level" | "notice" | "act" | "overlay" | "window" | "recording" | "dreaming" | "component" | "update" | "lifecycle" | "work" | "code";
   text?: string;
   /** Carried on a "tool" event (a short summary of what that call is doing or found), on an "act" event (the job's actjob.Event as JSON, see parseActDetail in shared/job.ts), on a "code" event (the coding job as JSON), on a "work" event (the work list's counts and newest question as JSON), on a "level" event (the session's mic/speaker amplitude as JSON, {"mic":0-1,"speaker":0-1}, see waveform.ts's renderLevelEvent), on a "component" event ({"file","done","total","bps"}), on an "update" event ({"done","total"}) and on a "lifecycle" event ({"reopen":bool} on "restarting", saying whether the replacement shows its window; {"error":string} on "restart_failed"). */
   detail?: string;

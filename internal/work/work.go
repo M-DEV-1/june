@@ -409,11 +409,12 @@ func (s *Service) publish(ctx context.Context) {
 	s.mu.Lock()
 	stale := s.stale(list.Items, time.Now())
 	list.front(arrange(s.cache.Page, s.cache.Written, list.Items, time.Now()))
+	// A step that began, failed or is ready is news as well as another headline.
+	b, _ := json.Marshal([]any{list.Headline, s.stepping, s.stepFailed, s.cache.Ready})
 	s.mu.Unlock()
 	if s.Listening != nil && s.Listening() && stale {
 		go s.write()
 	}
-	b, _ := json.Marshal(list.Headline)
 	jobs, err := s.store.JobsByBrain(ctx, codejob.Names()...)
 	if err != nil {
 		return

@@ -322,7 +322,9 @@ function drawBox(answer = false): void {
   let tops: (number | undefined)[] = [];
   const now = boxNow();
   const html = boxEl ? boxHtml(now) : "";
-  if (boxEl && html !== drawn && (answer || !busy())) {
+  // How a step the owner pressed goes on is the answer to that press.
+  const moved = !!shownBox?.step && shownBox.step.item === now.step?.item && shownBox.step.stage.at !== now.step.stage.at;
+  if (boxEl && html !== drawn && (answer || moved || !busy())) {
     // Voice has no fields, so the last ones are kept for their words until there are fields again.
     const old = fields().length ? fields() : lastFields;
     lastFields = old;
@@ -482,6 +484,8 @@ function daemonUpAfter(probed: boolean): boolean {
 
 /** Applies one event off the daemon's stream. */
 function onDaemonEvent(ev: DaemonEvent): void {
+  // The shell's stream is up, for the first time or again after the daemon was away.
+  if (ev.type === "connected") return void beforeShow();
   // June speaking first, which is nobody's answer and belongs to no session: taken before every filter below, all of which are about matching an event to something this window asked for.
   if (ev.type === "notice" && ev.notice) {
     if (ev.notice.action) waiting = waiting.filter((n) => nameOf(n) !== nameOf(ev.notice!));
@@ -1260,7 +1264,15 @@ export function wireWindow(shell: Shell): void {
     }
     if (button?.dataset.step && step) {
       button.disabled = true;
-      return void boxStep(button.dataset.step, step.item, step.stage).then((ok) => void (ok ? syncPage() : tryAgain("June could not do that.")));
+      const act = button.dataset.step;
+      void boxStep(act, step.item, step.stage).then(async (ok) => {
+        if (!ok) return tryAgain("June could not do that.");
+        if (act === "copy") return void (button.textContent = "Copied");
+        await syncPage();
+        drawBox(true);
+      });
+      // A press shows at once.
+      return drawBox();
     }
     const act = button?.dataset.act;
     if (question && !question.need && view.notice && (act !== undefined || t.closest(".need"))) {

@@ -235,6 +235,8 @@ fn read_stream(app: &AppHandle, token: &str) -> std::io::Result<()> {
     let mut buffer = String::new();
     // Whether the queue was full the last time an event was pushed, so a run of drops is logged once (see push).
     let mut dropping = false;
+    // The page reads everything again, since nothing it heard before a daemon started anew still holds.
+    push(&handing, r#"{"id":"","type":"connected"}"#.to_string(), &mut dropping)?;
     loop {
         let bytes = if chunked {
             match read_chunk(&mut reader)? {

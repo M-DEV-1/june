@@ -609,6 +609,36 @@ describe("the window the hotkey shows", () => {
     vi.unstubAllGlobals();
   });
 
+  it("shows a step at work at the press, and what came of it, with the pointer still on the box", async () => {
+    document.body.innerHTML = `<div id="surface"><div id="bar"><canvas></canvas><div class="say"></div></div><div id="box"></div></div>`;
+    vi.stubGlobal("ResizeObserver", class { observe() {} });
+    vi.stubGlobal("fetch", vi.fn(async () => new Response(null, { status: 202 })));
+    const { workList } = await import("./daemon");
+    const list = (over: object) => ({ headline: { ask: null }, items: [], page: { lead: "", needs: [], parts: [{ item: "owed:1", tier: "next", text: "Outline", replies: [], offer: null, ...over }] } });
+    vi.mocked(workList).mockResolvedValue(list({ offer: { kind: "ask", label: "Outline the report", goal: "g", dir: "" } }));
+    const { wireWindow } = await import("./main");
+    const { shell } = fakeShell();
+    let emit: (ev: DaemonEvent) => void = () => {};
+    wireWindow({ ...shell, onDaemonEvent: (run) => (emit = run), bar: { monitor: async () => null, clickable: async () => true } });
+    const box = document.getElementById("box")!;
+    const work = () => emit({ id: "work", type: "work", detail: JSON.stringify({ needs_you: 0, ask: null }) } as DaemonEvent);
+    work();
+    document.getElementById("bar")!.click();
+    await vi.waitFor(() => expect(box.querySelector("[data-step=go]")).not.toBeNull());
+    document.getElementById("surface")!.dispatchEvent(new Event("pointerenter"));
+    vi.mocked(workList).mockResolvedValue(list({ step_state: "running" }));
+    box.querySelector<HTMLButtonElement>("[data-step=go]")!.click();
+    expect(box.querySelector("[data-step=go]")).toBeNull();
+    expect(box.textContent).toContain("Outline the report");
+    await new Promise((r) => setTimeout(r, 20));
+    vi.mocked(workList).mockResolvedValue(list({ ready: { label: "Outline the report", text: "One. Two.", note: "", at: "" } }));
+    work();
+    await vi.waitFor(() => expect(box.querySelector(".made")?.textContent).toBe("One. Two."));
+    vi.mocked(workList).mockResolvedValue(null);
+    box.querySelector("input")!.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true }));
+    vi.unstubAllGlobals();
+  });
+
   it("offers the way back after a session was opened, until it is used", async () => {
     document.body.innerHTML = `<div id="surface"><div id="bar"><canvas></canvas><div class="say"></div></div><div id="box"></div></div>`;
     vi.stubGlobal("ResizeObserver", class { observe() {} });

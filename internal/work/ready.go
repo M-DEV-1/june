@@ -35,7 +35,7 @@ const (
 	// stepShape is how June answers a step, so the text and her remarks about it never mix.
 	stepShape = `
 Answer with this JSON and nothing else: {"text": "", "note": ""}
-- text: exactly the thing to read or send, with no word to the owner in it. When what it needs is missing, text is "": a message that only asks its receiver for what the owner was to send is not useful.
+- text: exactly the thing to read or send, with no word to the owner in it. When a fact it needs is missing, text is "" and note says which: a message with a blank or a placeholder to fill in is not finished, and one that only asks its receiver for what the owner was to send is no use.
 - note: at most two short sentences to the owner on what you could not find or had to assume, "" when there is nothing to say. Send nothing.
 `
 )
