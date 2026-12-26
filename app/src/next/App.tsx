@@ -34,6 +34,7 @@ import {
 } from "./api";
 import { activeDays, chatsShown, daysShown, meetingsShown, shortWhen, step, tasksShown } from "./format";
 import { useOpenAtOnShow } from "./openAt";
+import { OPENED_MS } from "./parts";
 import { onNoticeClosed } from "../shared/notice";
 import { ChatsScreen } from "./chats";
 import { WorkScreen } from "./work";
@@ -139,7 +140,9 @@ export default function App() {
   const readAhead = useCallback(() => AHEAD.forEach((q) => dispatch(juneApi.util.prefetch(q, undefined, {}))), [dispatch]);
   const settled = setup?.done === true;
   useEffect(() => {
-    if (settled) readAhead();
+    if (!settled) return;
+    const id = setTimeout(readAhead, OPENED_MS);
+    return () => clearTimeout(id);
   }, [settled, readAhead]);
 
   // The daemon writes a new token whenever it restarts, and it restarts this window as its child, so the token is read again every time the window is shown and everything on screen is read again with it.

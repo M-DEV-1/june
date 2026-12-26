@@ -30,6 +30,9 @@ export const HEAD = "pt-8";
 /** The pane width past which a page stops being one narrow column in the middle of an empty window: the measure goes to 72 characters at 16px, and a rail appears beside the document carrying what was inside it or missing from it. 1500px, measured on the pane rather than on the window, because collapsing the sidebar changes the pane's width without changing the window's. */
 export const WIDE = 1500;
 
+/** How long a newly opened window has for the page it opens on before anything else is made ready, in milliseconds. */
+export const OPENED_MS = 1000;
+
 /** Whether the pane this screen is drawn in is wide enough for the rail. Input: none. Output: the answer, and the ref to put on the screen's own root element so there is something to measure. Measured on every resize of that element, so dragging the window or collapsing the sidebar changes the layout without a reload. */
 export function useWide(): [boolean, RefObject<HTMLDivElement | null>] {
   const pane = useRef<HTMLDivElement>(null);

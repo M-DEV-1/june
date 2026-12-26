@@ -25,7 +25,7 @@ import {
 import { closeNotice } from "../shared/notice";
 import { juneApi, useActOnNoticeMutation, useConversationsQuery, type ConversationSummary } from "./api";
 import { chatsShown, groupConversations, noticeAge, shortWhen } from "./format";
-import { useFollowSelection } from "./parts";
+import { OPENED_MS, useFollowSelection } from "./parts";
 import { Face, useJuneState } from "./face";
 import { PauseControl, pausedWords, usePaused } from "./pause";
 import { RunningNow } from "./running-now";
@@ -276,6 +276,13 @@ export function AppSidebar() {
 
   // On the Work page a closed rail is out of sight altogether but kept ready, so that page's Menu button brings it back at once.
   const away = place === "work" && !open && !isMobile;
+  // It is made ready only once the page the window opened on has had its time.
+  const [early, setEarly] = useState(true);
+  useEffect(() => {
+    const id = setTimeout(() => setEarly(false), OPENED_MS);
+    return () => clearTimeout(id);
+  }, []);
+  if (away && early) return null;
   return (
     <Activity mode={away ? "hidden" : "visible"}>
     <Sidebar collapsible="icon">
