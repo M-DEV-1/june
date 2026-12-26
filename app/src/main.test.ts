@@ -566,7 +566,7 @@ describe("the window the hotkey shows", () => {
     document.body.innerHTML = `<div id="surface"><div id="bar"><canvas></canvas><div class="say"></div></div><div id="box"></div></div>`;
     localStorage.clear();
     vi.stubGlobal("ResizeObserver", class { observe() {} });
-    const { workList } = await import("./daemon");
+    const { jobStop, workList } = await import("./daemon");
     const ready = { label: "Finished", text: "All tidy.", note: "It left its work on the branch june/code-1.", at: "2026-01-01T10:00:00Z" };
     const told = (needs: string[], ...items: { id: string; state: string; source: string; title: string }[]) => vi.mocked(workList).mockResolvedValue({ ...paged([]), items, page: { needs, parts: [{ item: "job:f", text: "Tidy the list", ready }, ...items.map((i) => ({ item: i.id, text: i.title }))] } } as never);
     const row = (state: string) => ({ id: "job:r", state, source: "job", title: "Export the prices" });
@@ -587,7 +587,13 @@ describe("the window the hotkey shows", () => {
     // The running job is named by the first line of its goal, under what is in front and its buttons.
     await vi.waitFor(() => expect([box.querySelector("h1")?.textContent, box.querySelector(".need + .job p")?.textContent]).toEqual(["Tidy the list", "Export the prices"]));
     // The first list after opening has been read, and from here the box keeps what it shows.
-    await new Promise((r) => setTimeout(r, 20));
+    await new Promise((r) => setTimeout(r, 450));
+    // A new line of what the job does shows under it, and its Stop still takes a press at once.
+    vi.mocked(jobStop).mockClear();
+    emit({ id: "", type: "code", detail: JSON.stringify({ id: "r", state: "running", goal: "Export the prices", last: "Running the tests" }) } as DaemonEvent);
+    expect(box.querySelector(".job small")?.textContent).toBe("Running the tests");
+    box.querySelector<HTMLButtonElement>(".job button")!.click();
+    expect(vi.mocked(jobStop).mock.calls).toEqual([["r"]]);
     told(["job:r"], row("needs_you"));
     moves("stuck");
     await vi.waitFor(() => expect(box.querySelector("[data-else]")?.textContent).toBe("Something else waits."));

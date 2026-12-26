@@ -58,4 +58,7 @@ test("a step that lacks something is told what is missing and runs again in its 
   // What it made since shows at once, however soon it came.
   const made = { ...lacking, text: "Thursday at ten.", at: "2026-01-01T10:00:00Z" };
   expect(stepStage({ ...part, ready: made })).toEqual({ at: "ready", ready: made });
+  // So does why it failed, which the daemon puts ahead of the same note.
+  const broke = { ...lacking, note: `The model did not answer in time. ${lacking.note}` };
+  expect(stepStage({ ...part, ready: broke })).toEqual({ at: "ready", ready: broke });
 });

@@ -385,9 +385,12 @@ function refreshLines(was: Box, now: Box): void {
   patched = true;
   const rows = jobsHtml(now.jobs);
   if (rows !== jobRows) {
-    if (over) deafUntil = Date.now() + DEAF_MS;
+    const ids = () => [...boxEl.querySelectorAll<HTMLElement>("[data-halt]")].map((b) => b.dataset.halt).join();
+    const before = ids();
     boxEl.querySelectorAll(":scope > .job").forEach((row) => row.remove());
     (boxEl.querySelector(":scope > p.quiet") ?? boxEl.querySelector("form"))?.insertAdjacentHTML("beforebegin", rows);
+    // Only a Stop that is another job's now can take a press meant for the one before; a new line of the same job cannot.
+    if (over && ids() !== before) deafUntil = Date.now() + DEAF_MS;
     jobRows = rows;
   }
   const other = fronts(now) !== undefined && fronts(now) !== fronts(was);
@@ -424,9 +427,10 @@ function drawBox(answer = false): void {
   const idle = !!shownBox && !shownBox.question && !shownBox.step && !shownBox.talk && !shownBox.voice && !fields().some((f) => f.value.trim());
   // Nothing changes between a button going down and coming up, or the press would have nothing to land on.
   const differs = html !== drawn || patched;
-  // What is in front stays there while it still waits, wherever the pointer is, so nothing takes the place of what the owner is reading.
+  // What is in front stays there while it still waits with the same question, wherever the pointer is, so nothing takes the place of what the owner is reading.
+  const unchanged = (n: barwork.Need) => n.id === front && n.question === shownBox?.question?.need?.question && n.draft === shownBox.question.need.draft && n.review?.id === shownBox.question.need.review?.id;
   const front = shownBox && !shownBox.talk && !shownBox.voice ? (shownBox.question?.need?.id ?? shownBox.step?.item) : undefined;
-  const stands = boxed && read && front !== undefined && !now.talk && !now.voice && !!(now.question?.need ?? now.step) && fronts(now) !== front && (needsNow().some((n) => n.id === front) || !!page?.parts?.some((p) => p.item === front && stepStage(p)));
+  const stands = boxed && read && front !== undefined && !now.talk && !now.voice && !!(now.question?.need ?? now.step) && fronts(now) !== front && (needsNow().some(unchanged) || !!page?.parts?.some((p) => p.item === front && stepStage(p)));
   const kept = !!boxEl && differs && !answer && (pressing || stands || !(moved || idle || !busy()));
   // What is kept still never says what is no longer true.
   if (kept && shownBox && !pressing) refreshLines(shownBox, now);
@@ -1427,7 +1431,12 @@ export function wireWindow(shell: Shell): void {
       });
     }
     const job = currentJobView();
-    if (button?.matches("[data-else]")) return drawBox(true);
+    if (button?.matches("[data-else]")) {
+      // Words that came back unsent go with the item they were for, so they are said once more.
+      const unsent = given && boxEl.querySelector("input")?.value === given.words ? given.words : "";
+      if (unsent) refused = `Could not send: ${unsent}`;
+      return drawBox(true);
+    }
     if (button?.dataset.halt) return void jobStop(button.dataset.halt);
     if (button?.dataset.job === "stop" && job) return void jobStop(job.id);
     if (button?.dataset.job === "pause" && job) return void actPauseResume(job.id, job.state !== "paused");
