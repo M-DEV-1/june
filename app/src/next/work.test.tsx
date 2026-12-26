@@ -28,12 +28,12 @@ test("the count is how many can be gone through, one at a time, and it goes down
   const quiet = item("session:o", { state: "needs_you", question: "Go on?" });
   const { calls } = renderApp({ work: [ask, other, quiet], page: page("Two wait", part(ask, { replies: ["Use tabs"] }), part(other), part(quiet, { tier: "next" })) }, { place: "work" });
   expect(await screen.findByRole("heading", { name: "About Export" })).toBeTruthy();
-  expect(screen.getByText("Two need you")).toBeTruthy();
+  expect(screen.getByText(/^Two need you/)).toBeTruthy();
   expect(screen.getByText("About Export").closest("article")?.textContent).toContain("harbour");
   expect(screen.queryByText("About session:o")).toBeNull();
   await userEvent.click(screen.getByRole("button", { name: "Use tabs" }));
   expect(await screen.findByRole("heading", { name: "About Parser" })).toBeTruthy();
-  expect(screen.getByText("One needs you")).toBeTruthy();
+  expect(screen.getByText(/^One needs you/)).toBeTruthy();
   expect(screen.getByText("Sent: Use tabs")).toBeTruthy();
   // A second click right after belonged to the one before.
   await userEvent.click(screen.getByRole("button", { name: "Not now" }));
@@ -89,6 +89,29 @@ test("the page at rest names June's own running jobs, two by name and the rest a
   renderApp({ work: [session], page: page("A quiet day") }, { place: "work" });
   await screen.findByText("A quiet day");
   expect(screen.queryByText(/My own session/)).toBeNull();
+});
+
+test("more that waits is reached by one button under the card and by Left and Right, but not while words are in the field", async () => {
+  const more = [2, 3].map((n) => item(`job:j${n}`, { state: "needs_you", source: "job", title: `Job ${n}`, question: "Go on?", asks: true }));
+  renderApp({ work: [ask, ...more], page: page("", part(ask), ...more.map((m) => part(m))) }, { place: "work" });
+  const front = (name: string) => screen.findByRole("heading", { name });
+  await front("About Export");
+  await userEvent.click(screen.getByRole("button", { name: "2 more wait" }));
+  await front("About Job 2");
+  await userEvent.keyboard("{ArrowRight}");
+  await front("About Job 3");
+  await userEvent.keyboard("{ArrowLeft}{ArrowLeft}");
+  await front("About Export");
+  // The hidden status names the one in front for a screen reader.
+  expect(screen.getByText("Three need you. About Export")).toBeTruthy();
+  // While the draft holds words the keys do not step, wherever the focus is.
+  await userEvent.keyboard("{ArrowRight}");
+  await front("About Job 2");
+  const field = screen.getByPlaceholderText("Your answer");
+  await userEvent.type(field, "Tabs");
+  (field as HTMLElement).blur();
+  await userEvent.keyboard("{ArrowRight}{ArrowLeft}{ArrowLeft}");
+  expect(screen.getByRole("heading", { name: "About Job 2" })).toBeTruthy();
 });
 
 test("words begun under one thing go with it when another takes its place", async () => {

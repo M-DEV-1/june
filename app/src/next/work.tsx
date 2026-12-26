@@ -269,6 +269,30 @@ export function WorkScreen() {
   const place = useRef<{ id?: string; at: number }>({ at: 0 });
   if (front?.id !== place.current.id) place.current = { id: front?.id, at: place.current.id ? Date.now() : 0 };
   const last = cleared[cleared.length - 1];
+  // The waiting things in the order of their lamps, which the button under the card and the arrow keys step through too.
+  const waits = waiting.slice(0, LAMPS).flatMap((n) => (items.get(n.id) ? [{ id: n.id, at: items.get(n.id)!.last_at, subject: shown?.page.parts.find((p) => p.item === n.id)?.text ?? items.get(n.id)!.title }] : [])).sort((a, b) => a.at.localeCompare(b.at));
+  // Every waiting thing in one order: those with a lamp as the lamps stand, then the rest.
+  const order = [...waits.map((w) => w.id), ...waiting.slice(LAMPS).map((n) => n.id)];
+  // How many more the button and the keys reach from the one in front.
+  const reach = front && order.includes(front.id) ? order.length - 1 : 0;
+  const step = useRef((_by: number) => {});
+  step.current = (by) => void (reach > 0 && dispatch(ui.workPicked(order[(order.indexOf(front!.id) + by + order.length) % order.length])));
+  // The keys step only on the page of one thing, and never under words that are being typed.
+  const keyed = useRef(false);
+  keyed.current = !typed && !all;
+  // Left and Right step between waiting things from anywhere on the page, unless something else uses the key: a dialog on the page, a field with words, or a control that moves by arrows.
+  useEffect(() => {
+    const key = (e: KeyboardEvent) => {
+      if ((e.key !== "ArrowLeft" && e.key !== "ArrowRight") || e.altKey || e.ctrlKey || e.metaKey || e.shiftKey || e.defaultPrevented || e.repeat || !keyed.current) return;
+      if (document.querySelector('[role="dialog"], [role="alertdialog"]')) return;
+      const on = document.activeElement as HTMLInputElement | null;
+      const words = on?.matches('textarea, input:not([type]), input[type="text"], input[type="search"]');
+      if (words ? on!.value !== "" : on?.closest('input, select, [contenteditable="true"], [role="menu"], [role="menubar"], [role="listbox"], [role="combobox"], [role="tablist"], [role="radiogroup"], [role="slider"], [role="tree"], [role="grid"]')) return;
+      step.current(e.key === "ArrowRight" ? 1 : -1);
+    };
+    window.addEventListener("keydown", key);
+    return () => window.removeEventListener("keydown", key);
+  }, []);
 
   return (
     <div data-pane className="group relative flex h-full min-h-0 flex-col" {...hand}>
@@ -276,7 +300,7 @@ export function WorkScreen() {
         <DayField
           day={shown.day ?? []}
           goals={shown.page.goals ?? []}
-          waits={waiting.slice(0, LAMPS).flatMap((n) => (items.get(n.id) ? [{ id: n.id, at: items.get(n.id)!.last_at, subject: shown.page.parts.find((p) => p.item === n.id)?.text ?? items.get(n.id)!.title }] : [])).sort((a, b) => a.at.localeCompare(b.at))}
+          waits={waits}
           more={Math.max(0, waiting.length - LAMPS)}
           onMore={() => setAll(true)}
           front={front?.id}
@@ -312,8 +336,10 @@ export function WorkScreen() {
         ) : (
           <>
             <div className={`${COLUMN} flex flex-col items-start gap-4 pt-[5vh]`}>
+              {/* A screen reader hears the count, and which thing is in front each time that changes. */}
               <p role="status" className="sr-only">
                 {needsYou(waiting.length)}
+                {part && front ? `. ${part.text}` : ""}
               </p>
               {/* With something waiting the place turns to that one thing, and otherwise June says where the day stands. */}
               {/* June's face goes with her own words: noticing when something waits, and otherwise what she is doing. */}
@@ -331,6 +357,12 @@ export function WorkScreen() {
               ) : part && front ? (
                 <div className="contents" onClickCapture={(e) => Date.now() - place.current.at < DEAF_MS && e.stopPropagation()}>
                   <Front key={front.id} part={part} item={front} hands={hands} />
+                  {/* More that waits is one press away without looking at the lamps. */}
+                  {reach > 0 ? (
+                    <Button variant="ghost" className={`-ml-2 ${QUIET}`} onClick={() => step.current(1)}>
+                      {reach} more {reach === 1 ? "waits" : "wait"}
+                    </Button>
+                  ) : null}
                 </div>
               ) : (
                 <Rest work={shown} items={items} open={goal} onOpen={setGoal} onAll={() => setAll(true)} hands={hands} />
