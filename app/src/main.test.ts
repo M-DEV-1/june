@@ -242,7 +242,7 @@ describe("the window the hotkey shows", () => {
 
     bar.click();
     const box = document.getElementById("box") as HTMLElement;
-    await vi.waitFor(() => expect(box.querySelector(".need p")?.textContent).toBe("Ship <it>?"));
+    await vi.waitFor(() => expect(box.querySelector("h1")?.textContent).toBe("Ship <it>?"));
     listed(false);
     (box.querySelector("input") as HTMLInputElement).value = "yes";
     box.querySelector("form")?.dispatchEvent(new Event("submit", { bubbles: true, cancelable: true }));
@@ -267,7 +267,7 @@ describe("the window the hotkey shows", () => {
     listed(true, ["Push", "Hold"]);
     await vi.waitFor(() => {
       work();
-      expect(box.querySelector(".need p")?.textContent).toBe("Push it?");
+      expect(box.querySelector("h1")?.textContent).toBe("Push it?");
     });
     expect(box.querySelector("input")!.value).toBe("");
     // Words typed under the new question may go to it, but a follow-up typed after that is June's alone.
@@ -321,7 +321,7 @@ describe("the window the hotkey shows", () => {
     expect(draftPress).toHaveBeenCalledTimes(1);
     vi.mocked(workList).mockResolvedValue(paged([row(2, "draft")]));
     press("send");
-    await vi.waitFor(() => expect(box.querySelector(".need p")?.textContent).toBe("Lunch 2?"));
+    await vi.waitFor(() => expect(box.querySelector("h1")?.textContent).toBe("Lunch 2?"));
     expect(vi.mocked(draftPress).mock.calls).toEqual([["draft:1", "reply", "Yes,\nat two."], ["draft:1", "send", "Yes, at two."]]);
     press("send");
     expect(draftPress).toHaveBeenCalledTimes(2);
@@ -347,7 +347,7 @@ describe("the window the hotkey shows", () => {
     wireWindow({ ...shell, onDaemonEvent: (run) => (emit = run), bar: { monitor: async () => null, clickable: async () => true } });
     const surface = document.getElementById("surface") as HTMLElement;
     const box = document.getElementById("box") as HTMLElement;
-    const says = () => box.querySelector(".need p")?.textContent;
+    const says = () => box.querySelector("h1")?.textContent;
     const news = async () => {
       emit({ id: "work", type: "work", detail: JSON.stringify({ needs_you: 1, ask: null }) } as DaemonEvent);
       await new Promise((r) => setTimeout(r, 0));

@@ -46,5 +46,10 @@ describe("a question as the box shows it", () => {
     const html = boxHtml(box);
     for (const words of [need.line, need.about, need.question, "ledger"]) expect(html).toContain(esc(words));
     expect(html).not.toContain("<details");
+    // The subject is beside the dots, the project beside the buttons, and the way to the list at the end of the field.
+    const two = boxHtml(boxModel({ needs: [need, { ...need, id: "job:k5" }], page: { ...page, needs: ["job:k4", "job:k5"] }, running: 0 }));
+    expect(two).toContain(`<h1 dir="auto">${esc(need.line)}</h1><small class="count">Two need you.</small></div>`);
+    expect(two).toContain(`<small dir="auto">ledger</small></div></div>`);
+    expect(two).toMatch(/<button type="button" class="more" aria-label="See everything"[^>]*>→<\/button><\/form>$/);
   });
 });
