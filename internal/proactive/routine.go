@@ -149,7 +149,7 @@ const (
 	// maxHabitsADay caps the habits that run in a day, since each is a full ask.
 	maxHabitsADay = 3
 	// habitRetry is how long a habit that failed waits before it is asked again.
-	habitRetry = time.Hour
+	habitRetry = 4 * time.Hour
 )
 
 // maybeOffer tells the owner once of a habit June found overnight, when they are at the computer and not in a call.
