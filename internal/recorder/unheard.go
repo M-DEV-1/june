@@ -14,6 +14,9 @@ import (
 // minUnheard is how much speech may go by with nothing written down before that stretch counts as unheard.
 const minUnheard = time.Minute
 
+// minUnheardAlone is the same for a file with no words at all. The detector heard at most 2 s of speech in six silent sides of real calls.
+const minUnheardAlone = 10 * time.Second
+
 // span is a stretch of a recording.
 type span struct{ start, end time.Duration }
 
@@ -59,14 +62,18 @@ func keptPace(speech []span, segs []Segment) []Segment {
 	return out
 }
 
-// unheard returns the stretches that hold at least minUnheard of speech and no segment that kept pace with it.
+// unheard returns the stretches that hold at least minUnheard of speech, or minUnheardAlone when there are no segments, and no segment that kept pace with it.
 func unheard(speech []span, segs []Segment) []span {
 	var out []span
+	enough := minUnheard
+	if len(segs) == 0 {
+		enough = minUnheardAlone
+	}
 	segs = keptPace(speech, segs)
 	var stretch span
 	var spoken time.Duration
 	flush := func() {
-		if spoken >= minUnheard {
+		if spoken >= enough {
 			out = append(out, stretch)
 		}
 		spoken = 0

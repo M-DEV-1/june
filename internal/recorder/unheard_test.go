@@ -61,3 +61,17 @@ func TestMarkUnheard_ThinLines(t *testing.T) {
 		}
 	}
 }
+
+// A side that spoke for less than a minute is still marked when nothing at all was written down for it.
+func TestMarkUnheard_NoWords(t *testing.T) {
+	for seconds, want := range map[int]int{2: 0, 18: 1} {
+		speech := []span{{0, time.Duration(seconds) * time.Second}}
+		if got := len(markUnheard(nil, speech)); got != want {
+			t.Errorf("%d s of speech and no words: %d marks, want %d", seconds, got, want)
+		}
+	}
+	short := []Segment{{End: 5 * time.Second, Text: strings.Repeat("word ", 12)}}
+	if got := len(unheard([]span{{0, 5 * time.Second}, {10 * time.Second, 28 * time.Second}}, short)); got != 0 {
+		t.Errorf("18 s lost beside written speech: %d marks, want none", got)
+	}
+}
