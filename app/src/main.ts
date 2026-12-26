@@ -1158,12 +1158,12 @@ export function wireWindow(shell: Shell): void {
     if (!boxed && WAITS.includes(barEl?.dataset.state ?? "")) opening = setTimeout(() => openBox(false), HOVER_OPEN_MS);
   });
   const left = () => {
+    dispatch({ kind: "noticeRelease" });
     // The page and the shell may both tell of the same leaving.
     if (!over) return;
     over = false;
     clearTimeout(opening);
     if (boxEl) boxEl.style.minHeight = "";
-    dispatch({ kind: "noticeRelease" });
     catchUp();
     // A conversation stays open when the pointer drifts off.
     closing = setTimeout(() => held || mine() || closeBox(), HOVER_CLOSE_MS);

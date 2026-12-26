@@ -568,6 +568,7 @@ fn arm_hover(app: &AppHandle) {
         gtk_win.set_focus_on_map(false);
         // The page asks for a click region before it first shows the bar, which needs a realised window.
         gtk::prelude::WidgetExt::realize(&gtk_win);
+        tell_leaving(app);
     }
     // A question asked, then a switch to another window to check on something, then a switch back: the hover is on whichever workspace the user is on rather than the one it opened on.
     let _ = w.set_visible_on_all_workspaces(true);
@@ -607,8 +608,6 @@ fn arm_overlay(app: &AppHandle) {
     let _ = w.set_always_on_top(true);
     #[cfg(target_os = "linux")]
     hush_overlay(app);
-    #[cfg(target_os = "linux")]
-    tell_leaving(app);
     let _ = w.show();
     let _ = w.set_ignore_cursor_events(true);
 }
@@ -707,11 +706,25 @@ fn tell_leaving(app: &AppHandle) {
         return;
     };
     let app = app.clone();
-    gtk_win.add_events(gtk::gdk::EventMask::LEAVE_NOTIFY_MASK);
+    // Counts the crossings, so a leaving that is followed at once by a return, as when the window changes its size under the pointer, is not told.
+    let crossings = std::rc::Rc::new(std::cell::Cell::new(0u32));
+    let entered = crossings.clone();
+    gtk_win.add_events(gtk::gdk::EventMask::ENTER_NOTIFY_MASK | gtk::gdk::EventMask::LEAVE_NOTIFY_MASK);
+    gtk_win.connect_enter_notify_event(move |_, _| {
+        entered.set(entered.get().wrapping_add(1));
+        gtk::glib::Propagation::Proceed
+    });
     gtk_win.connect_leave_notify_event(move |_, e| {
         // Going from the window into the page inside it is no leaving, and neither is a menu taking the pointer.
         if e.detail() != gtk::gdk::NotifyType::Inferior && e.mode() == gtk::gdk::CrossingMode::Normal {
-            let _ = app.emit("june://left", ());
+            let this = crossings.get().wrapping_add(1);
+            crossings.set(this);
+            let (app, crossings) = (app.clone(), crossings.clone());
+            gtk::glib::timeout_add_local_once(std::time::Duration::from_millis(60), move || {
+                if crossings.get() == this {
+                    let _ = app.emit("june://left", ());
+                }
+            });
         }
         gtk::glib::Propagation::Proceed
     });
