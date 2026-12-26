@@ -891,7 +891,7 @@ func startDaemonServices(ctx context.Context, listener net.Listener) (stop func(
 			_, err := codeJobs.Start(ctx, goal, dir, "")
 			return err
 		}
-		drafts.Review = reviewer(codeJobs, workList.Dirs, filepath.Join(config.DataDir(), "jobs"))
+		drafts.Review = account(reviewer(codeJobs, workList.Dirs, filepath.Join(config.DataDir(), "jobs"), func() config.ReviewConfig { return liveConfig.Get().Review }))
 	}
 	askAgent.AnswerJob = ipc.JobAnswer(actJobs, ipcServer.CodeJobs)
 	drafts.Run(ctx)

@@ -27,6 +27,8 @@ type JuneConfig struct {
 	// SetupDone is set when the user finishes the window's first-run setup. Until then the tracker stays paused, so nothing on the screen is observed before the user has been told what June keeps.
 	// Never omitted, so every file this version writes answers it one way or the other: a file without the key was written by a June from before setup existed, and that is the one case readConfig decides it for (see storeExists).
 	SetupDone bool `json:"setup_done"`
+	// Review sets how June reviews pull requests.
+	Review ReviewConfig `json:"review,omitzero"`
 	// CodeTool is the coding tool that code jobs run on, by its command, or "" for the one used last.
 	CodeTool string `json:"code_tool,omitempty"`
 	// UpdateCheck turns the daily check for a new June release on or off. nil means on. SignPath's terms ask for a way to turn off anything that contacts a server the user did not choose, and GitHub's release API is one.
@@ -107,6 +109,27 @@ func (cfg JuneConfig) FailedActRunsKeptDays() int {
 // DailyTokenBudgetFor returns the daily token budget set for provider, or 0 when none was set — reading a nil map the zero value the same way an empty one does, so a config file written before this field existed behaves exactly like one that set no budgets at all. Zero always means off; there is no default to fall back to, unlike ActRunsKept.
 func (cfg JuneConfig) DailyTokenBudgetFor(provider string) int {
 	return cfg.DailyTokenBudget[provider]
+}
+
+// ReviewConfig sets how June reviews pull requests. Model and Effort are the coding tool's own names, "" for its usual ones.
+type ReviewConfig struct {
+	Model  string `json:"model,omitempty"`
+	Effort string `json:"effort,omitempty"`
+	// PerDay is the most reviews June starts by herself in a day, nil for DefaultReviewsPerDay and 0 for none.
+	PerDay *int `json:"per_day,omitempty"`
+	// Guide is the path of a text file with the owner's own way of reviewing, "" for none.
+	Guide string `json:"guide,omitempty"`
+}
+
+// DefaultReviewsPerDay is ReviewConfig.PerDay when the config names no number.
+const DefaultReviewsPerDay = 6
+
+// ReviewsPerDay is the most reviews June starts by herself in a day.
+func (r ReviewConfig) ReviewsPerDay() int {
+	if r.PerDay == nil {
+		return DefaultReviewsPerDay
+	}
+	return max(*r.PerDay, 0)
 }
 
 // MeetingsConfig sets how June reacts to another application taking the microphone, which is how it notices a call is happening.
