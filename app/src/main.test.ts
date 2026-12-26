@@ -333,8 +333,10 @@ describe("the window the hotkey shows", () => {
     expect(says()).toBe("Record it?");
     surface.dispatchEvent(new Event("pointerleave"));
     expect(says()).toBe("Record it?");
-    // What waited comes in order, each once the one before is gone.
-    for (const next of ["Brief", "Second"]) {
+    notice("Record this one too?", new Date(Date.now() + 60_000).toISOString());
+    expect(says()).toBe("Record it?");
+    // What waited comes once the one before is gone, a question in time first and the rest in order.
+    for (const next of ["Record this one too?", "Brief", "Second"]) {
       await new Promise((r) => setTimeout(r, 450));
       box.querySelector<HTMLButtonElement>('button[data-act="dismiss"]')!.click();
       await vi.waitFor(() => expect(says()).toBe(next));

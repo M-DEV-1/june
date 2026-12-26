@@ -36,7 +36,7 @@ var (
 	// Full scale for 16-bit audio is 32768. A quiet room reads a few tens, ordinary speech a couple of thousand, so 500 sits between them with room on both sides.
 	dictateSpeechRMS = 500.0
 	// Below this there is no voice at all, not even a soft one.
-	dictateRoomRMS = 60.0
+	dictateRoomRMS = 30.0
 	// Enough speech to be sure somebody said something rather than knocked the desk.
 	dictateMinSpeech = 600 * time.Millisecond
 	// A breath mid-sentence is shorter than this; the end of a thought is longer.

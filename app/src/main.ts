@@ -234,7 +234,9 @@ const busy = () => boxed && read && (over || fields().some((f) => f.value !== f.
 /** Shows the news that waited until the owner was done with the box. */
 function catchUp(): void {
   if (busy()) return;
-  const notice = view.notice ? undefined : waiting.shift();
+  waiting = waiting.filter((n) => msLeft(n, Date.now()) !== 0);
+  const notice = view.notice ? undefined : (waiting.find((n) => n.expires) ?? waiting[0]);
+  waiting = waiting.filter((n) => n !== notice);
   if (notice) dispatch({ kind: "notice", notice });
   else drawBox();
 }
@@ -382,8 +384,8 @@ function daemonUpAfter(probed: boolean): boolean {
 function onDaemonEvent(ev: DaemonEvent): void {
   // June speaking first, which is nobody's answer and belongs to no session: taken before every filter below, all of which are about matching an event to something this window asked for.
   if (ev.type === "notice" && ev.notice) {
-    // One that asks for an answer in time is shown at once.
-    if (busy() && !ev.notice.action && !ev.notice.expires) waiting.push(ev.notice);
+    // One that asks for an answer in time is shown at once, and nothing takes its place.
+    if (!ev.notice.action && (view.notice?.expires || (busy() && !ev.notice.expires))) waiting.push(ev.notice);
     else dispatch({ kind: "notice", notice: ev.notice });
     return;
   }
