@@ -828,6 +828,10 @@ func startDaemonServices(ctx context.Context, listener net.Listener) (stop func(
 	askAgent.Waits = func(ctx context.Context) []agent.Waiting {
 		var waits []agent.Waiting
 		for _, it := range workList.Waits(ctx) {
+			// A reviewed pull request asks nothing that words can answer, and its sentence comes from somebody else's change.
+			if it.Source == "review" {
+				continue
+			}
 			waits = append(waits, agent.Waiting{ID: it.ID, Dir: it.Dir, Question: it.Question})
 		}
 		return waits
