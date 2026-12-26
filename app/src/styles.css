@@ -26,8 +26,8 @@
 html, body { height: auto; margin: 0; background: transparent; }
 body { padding: 8px 18px 40px; color: var(--fg); font: 16px/1.5 var(--body); overflow: hidden; }
 /* One material for the bar and the card, light or dark with the theme, so opening never changes colour. The edge and shadow keep the light one visible on white. */
-:root { --surface: #ffffff; --surface-edge: rgba(0, 0, 0, .16); --surface-drop: 0 8px 24px -10px rgba(0, 0, 0, .4), 0 2px 6px rgba(0, 0, 0, .14); }
-:root[data-theme="dark"] { --surface: #0d0c10; --surface-edge: #ffffff30; --surface-drop: 0 10px 28px -10px #000c; }
+:root { --surface: #fdfdfd; --surface-edge: #00000024; --surface-drop: 0 10px 34px #0000003b, 0 1px 3px #0000002e; }
+:root[data-theme="dark"] { --surface: #0d0d10; --surface-edge: #ffffff26; --surface-drop: 0 10px 34px #0000003b, 0 1px 3px #0000002e; }
 #surface { position: relative; margin: 0 auto; overflow: hidden; background: var(--surface); color: var(--fg); box-shadow: 0 0 0 1px var(--surface-edge) inset, var(--surface-drop); }
 #sheet { position: absolute; top: 0; left: 50%; translate: -50% 0; width: max-content; }
 
@@ -180,71 +180,39 @@ body { padding: 8px 18px 40px; color: var(--fg); font: 16px/1.5 var(--body); ove
 /* The dot breathes for the whole time a live voice session is running, amber while listening or thinking and green while speaking, so the session stays visible at a glance rather than only readable by its steady colour. */
 @keyframes pulse { 0%, 100% { opacity: 1; } 50% { opacity: .3; } }
 
-/* The bar: a pill holding the dots and whatever goes beside them. While the card is open it dissolves and only the notice is left, stacked above the card. */
-#bar { position: relative; margin: 0 auto; display: flex; align-items: center; justify-content: center; gap: 12px; padding: 0 15px; overflow: hidden; color: var(--fg); font-size: 14px; line-height: 1.35; cursor: pointer; }
-body:not(.open) .W { display: none; }
-body.open #bar { display: contents; }
-body.open .say { display: none; }
-/* The pill's dots leave as the card opens. */
-body.open .open-june { position: absolute; top: 0; left: 50%; translate: -50% 0; opacity: 0; transition: opacity 80ms; pointer-events: none; }
-.open-june { flex: none; display: flex; align-items: center; justify-content: center; min-width: 32px; min-height: 16px; padding: 0; border: 0; background: none; cursor: pointer; }
-/* The resting pill is thinner than a comfortable target, so its button reaches past it. */
-#bar[data-state="rest"] { padding: 0; overflow: visible; }
-#bar[data-state="rest"] .open-june::after { content: ""; position: absolute; inset: -8px 0; }
-#bar:is([data-state="rest"], [data-state="listen"], [data-state="done"], [data-state="notice"]) .say { display: none; }
-.say .quiet { display: block; color: var(--mute); font-size: 13px; }
-.say .ask { width: 310px; white-space: normal; }
-.say .ask b { display: -webkit-box; max-width: none; font-size: 16px; -webkit-line-clamp: 4; -webkit-box-orient: vertical; }
-.say form { display: flex; gap: 6px; margin-top: 8px; }
-.say input { flex: 1; min-width: 0; min-height: 32px; padding: 0 12px; border: 1px solid var(--border-strong); border-radius: 16px; background: none; color: inherit; font: 13px var(--body); }
-.say .go { min-height: 32px; padding: 0 14px; border: 0; border-radius: 16px; background: var(--fg); color: var(--surface); font: 500 13px var(--body); cursor: pointer; }
-.say .work { margin-top: 8px; }
-.say .shut { align-self: flex-start; width: 32px; height: 32px; padding: 0; border: 0; background: none; color: var(--mute); font: 20px/1 var(--body); cursor: pointer; }
-.say .words { width: 290px; white-space: normal; display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; }
-#bar[data-state="rest"] .open-june { width: 100%; height: 100%; }
-.say { display: flex; align-items: center; gap: 12px; white-space: nowrap; min-width: 0; }
-.say:empty { display: none; }
-.say b { font-weight: 600; max-width: 170px; overflow: hidden; text-overflow: ellipsis; }
-.say .stop { min-height: 32px; padding: 0 14px; border: 0; border-radius: 16px; background: var(--well); color: var(--bad); font: 500 13px var(--body); cursor: pointer; }
-#bar input:focus-visible, #bar button:focus-visible { outline: 2px solid var(--accent); outline-offset: -2px; }
+:root { --px-v: 92, 70, 235; --px-a: 196, 106, 0; --px-g: 15, 140, 80; --px-r: 205, 45, 35; --px-dot: 20, 20, 24; }
+:root[data-theme="dark"] { --px-v: 157, 144, 255; --px-a: 255, 190, 92; --px-g: 92, 214, 146; --px-r: 255, 98, 86; --px-dot: 245, 242, 247; }
+#surface { --fg: #17171a; --mute: #5f5f68; --line: #0000001c; --well: #ececf0; }
+:root[data-theme="dark"] #surface { --fg: #f5f2f7; --mute: #a3a0ab; --line: #ffffff1f; --well: #26262c; }
 
-/* The notice: one of June's own moments with its answers on it, on the same surface as the bar. */
-.N {
-  position: relative;
-  flex: 1;
-  min-width: 0;
-  padding: 12px 14px 10px 0;
-  color: var(--fg);
-  font-size: 13px;
-  line-height: 1.5;
-  text-align: left;
-  cursor: pointer;
-  max-height: 300px;
-  overflow: hidden;
-}
-body:not(.open) .N { flex: none; width: 363px; }
-.N .na:first-child { background: var(--fg); color: var(--surface); }
-body.open .N { padding-left: 14px; border-bottom: 1px solid var(--line); }
-.N .nh { font: 500 11px/1.3 var(--body); letter-spacing: .02em; color: var(--mute); margin-bottom: 2px; }
-/* The title is cut off after two lines for the same reason the body is cut off after three: a card is read in a glance, and a meeting title long enough to wrap five times would otherwise push the buttons off the bottom of the card. */
-.N .nt { font-weight: 600; padding-right: 28px; display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; }
-/* The body is shown whole and scrolls within the card's cap rather than being cut after three lines: a meeting brief or a morning brief is several paragraphs, and cut to three lines it could not be read anywhere until the app window was opened (2026-09-09). */
-.N .nb { max-height: 200px; overflow: auto; white-space: pre-wrap; color: var(--mute); }
-/* The notice's buttons in one row, each 32px tall so a quick press lands; the first is the main answer and is filled. */
-.N .nr { display: flex; gap: 6px; margin: 10px 0 0; flex-wrap: wrap; }
-.N .na { font: 500 13px/1.4 var(--body); color: var(--fg); background: transparent; border: 1px solid var(--line); border-radius: 8px; min-height: 32px; padding: 4px 12px; cursor: pointer; }
-.N .na:not(:first-child):hover { background: var(--well); border-color: var(--line); }
-.N .na:focus-visible { outline: 2px solid var(--accent); outline-offset: 1px; }
-/* One muted line under the buttons when a press did not take: the daemon answered with an error or could not be reached, and the card stays up to be pressed again (see actOnNotice in main.ts). */
-.N .nf { color: var(--mute); margin-top: 6px; }
-/* The close cross fills the card's top corner, because a press that misses it opens the app window. */
-.N .nx { position: absolute; top: 0; right: 0; width: 40px; height: 40px; padding: 0; display: flex; align-items: center; justify-content: center; font: 400 20px/1 var(--body); color: var(--mute); background: transparent; border: 0; border-radius: 0 var(--card-radius) 0 8px; cursor: pointer; transition: background-color 120ms ease; }
-.N:hover .nx { color: var(--fg); }
-.N .nx:hover { background: var(--well); }
-.N .nx:focus-visible { outline: 2px solid var(--accent); outline-offset: -3px; }
-/* How long is left to answer a question, drawn rather than written: a hairline under the buttons that empties left to right as the window runs out. The browser runs the animation off the duration the card sets, so it stays true without anything ticking. */
-.N .np { height: 2px; margin-top: 8px; border-radius: 1px; background: var(--line); overflow: hidden; }
-.N .np > i { display: block; height: 100%; background: var(--mute); transform-origin: left center; animation-name: nEmpty; animation-timing-function: linear; animation-fill-mode: forwards; }
-@keyframes nEmpty { from { transform: scaleX(1); } to { transform: scaleX(0); } }
-/* Someone who has asked for less motion still needs to see the window closing, so the bar steps down instead of sliding. */
-@media (prefers-reduced-motion: reduce) { .N .np > i { animation-timing-function: steps(4, end); } }
+/* The pill: pixels and the words for what is going on. */
+#bar { margin: 0 auto; display: flex; align-items: center; justify-content: center; gap: 11px; overflow: hidden; font-size: 14px; font-weight: 500; white-space: nowrap; cursor: pointer; }
+body.open #bar, body.boxed #bar, body:not(.boxed) #box, body.boxed .W { display: none; }
+body:not(.open) .W { display: none; }
+.open-june { flex: none; display: flex; padding: 0; border: 0; background: none; cursor: pointer; }
+#bar canvas, #box canvas { display: block; flex: none; will-change: transform; }
+#box .head canvas { align-self: center; }
+body.away #surface { visibility: hidden; }
+.say { display: flex; align-items: center; gap: 11px; }
+.say:empty { display: none; }
+.say .words { max-width: 290px; overflow: hidden; text-overflow: ellipsis; }
+.say .stop { min-height: 30px; padding: 0 12px; border: 0; border-radius: 15px; background: var(--well); color: var(--bad); font: 500 13px var(--body); cursor: pointer; }
+
+/* The box grows from the pill. */
+#box { overflow-wrap: anywhere; width: 430px; padding: 18px 18px 14px; }
+#box .head { display: flex; gap: 13px; align-items: flex-start; }
+#box h1 { margin: 0; font-size: 19px; line-height: 1.3; font-weight: 600; }
+#box .need { margin-top: 15px; padding-top: 14px; border-top: 1px solid var(--line); }
+#box .need p { margin: 0; max-height: 200px; overflow: auto; font-size: 17px; line-height: 1.38; font-weight: 500; }
+#box small { display: block; max-height: 160px; overflow: auto; margin-top: 3px; font-size: 14px; color: var(--mute); white-space: pre-wrap; }
+#box .acts { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 12px; }
+#box .acts button { min-height: 40px; padding: 0 15px; border: 0; border-radius: 20px; background: var(--well); color: inherit; font: 500 15px var(--body); cursor: pointer; }
+#box .acts button.yes { background: var(--fg); color: var(--surface); }
+#box .acts button.later { background: none; color: var(--mute); }
+#box .quiet { margin: 15px 0 0; font-size: 15px; color: var(--mute); }
+#box form { margin: 14px 0 0; }
+#box textarea { width: 100%; max-height: 156px; margin-top: 12px; padding: 9px 16px; border: 1px solid var(--line); border-radius: 21px; background: transparent; color: inherit; font: 16px/1.42 var(--body); resize: none; outline: 0; }
+#box input { width: 100%; height: 42px; padding: 0 16px; border: 1px solid var(--line); border-radius: 21px; background: transparent; color: inherit; font: 16px var(--body); outline: 0; }
+#box input:focus, #box textarea:focus { border-color: var(--accent); outline: 0; }
+#box .more { display: block; width: 100%; min-height: 30px; margin-top: 9px; border: 0; background: none; color: var(--mute); font: 14px var(--body); cursor: pointer; }
+#bar button:focus-visible, #box button:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }

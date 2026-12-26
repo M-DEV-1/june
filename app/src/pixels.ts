@@ -1,0 +1,82 @@
+/** The bar's dots, ported from the design. A state is [columns, rows, function], and the function says how bright a dot is and in which colour, from its column, row and seconds since the state began. */
+
+export type Ink = "v" | "a" | "r" | "g" | "dot";
+export type Block = "r" | "w" | "d" | "f";
+type Px = (c: number, r: number, t: number, jobs: string, mic: number, speaker: number) => [number, Ink];
+
+export const wave = (c: number, r: number, n: number, m: number, t: number, l: number) => {
+  const mid = (m - 1) / 2;
+  const h = l * Math.abs(Math.sin(c * 1.9 + t * 5.1) * 0.6 + Math.sin(c * 0.83 - t * 7.7) * 0.4) ** 0.8 * Math.sin((Math.PI * (c + 0.5)) / n) * (mid + 1.4) * 1.6;
+  const o = Math.abs(r - mid);
+  return o <= h ? 1 : o < 0.6 ? 0.5 : 0.1;
+};
+/** A heard level as the height of a wave, lifting quiet speech so it still moves. */
+const loud = (level: number) => Math.min(1, Math.max(0, level)) ** 0.42;
+
+const tick = ["0000001", "0000010", "1000100", "0101000", "0010000"];
+const cross = ["1000001", "0010100", "0001000", "0010100", "1000001"];
+
+export const D = {
+  rest: [11, 1, (c, _r, t) => [0.28 + 0.55 * Math.max(0, 1 - Math.abs(((t * 2.1) % 26) - c) / 3), "v"]],
+  think: [7, 7, (c, r, t) => {
+    const x = c - 3, y = r - 3, d = Math.hypot(x, y), a = (Math.atan2(y, x) / 6.2832 + d * 0.13 + t * 0.75) % 1, p = 2.6 + Math.sin(t * 2.2) * 0.9;
+    return [Math.max(0.08, (1 - ((a + 1) % 1) * 1.5) * (d < p + 0.6 ? 1 : 0.25)), "v"];
+  }],
+  act: [9, 5, (c, r, t) => {
+    const o = ((t * 9) % 15) - 2 - c - Math.abs(r - 2) * 0.9;
+    return [o >= 0 && o < 5 ? 1 - o * 0.2 : 0.1, "v"];
+  }],
+  listen: [17, 7, (c, r, t, _j, mic) => [wave(c, r, 17, 7, t, loud(mic)), "dot"]],
+  speak: [17, 7, (c, r, t, _j, _m, speaker) => [wave(c, r, 17, 7, t, loud(speaker)), "v"]],
+  rec: [13, 7, (c, r, t, _j, mic, speaker) => [wave(c, r, 13, 7, t, loud(Math.max(mic, speaker))), "r"]],
+  /* One block for each job, each with its own pace. A waiting one is amber, a finished one still and a failed one red. */
+  run: [19, 5, (c, r, t, jobs) => {
+    const j = (c / 5) | 0, x = c % 5, k = jobs[j];
+    if (x === 4 || !k) return [0, "v"];
+    if (k === "d") return [0.55, "v"];
+    if (k === "f") return [0.55, "r"];
+    const b = (((Math.floor(t * (7 - j * 1.7)) - (r * 4 + x)) % 20) + 20) % 20;
+    return [b < 7 ? 1 - b * 0.12 : 0.14, k === "w" ? "a" : "v"];
+  }],
+  wait: [7, 7, (c, r, t) => [Math.max(0.1, 1 - Math.abs(Math.hypot(c - 3, r - 3) - ((t * 2.1) % 5)) * 0.85), "a"]],
+  done: [7, 5, (c, r, t) => [tick[r][c] === "1" && c <= t * 16 ? 1 : 0.1, "g"]],
+  fail: [7, 5, (c, r, t) => [cross[r][c] === "1" ? 0.75 + 0.25 * Math.sin(t * 2) : 0.1, "r"]],
+} satisfies Record<string, [number, number, Px]>;
+
+export type PixelId = keyof typeof D;
+
+/** The columns a state shows. */
+const columns = (id: PixelId, jobs: string) => (id === "run" ? Math.max(1, jobs.length) * 5 - 1 : D[id][0]);
+
+/** The width in pixels of the field a state lights. */
+export const fieldWidth = (id: PixelId, jobs: string) => columns(id, jobs) * 5;
+
+/** The colours of the theme on screen, read once per theme because reading styles every frame costs a style pass. */
+let inks: { theme?: string; col: Partial<Record<Ink, string>> } = { col: {} };
+
+export function dots(cv: HTMLCanvasElement, id: PixelId, t: number, jobs = "", mic = 0, speaker = 0): void {
+  const [, m, f] = D[id] as [number, number, Px];
+  const n = columns(id, jobs), p = 5, k = devicePixelRatio || 1, w = n * p, h = m * p;
+  if (cv.width !== w * k || cv.height !== h * k) {
+    cv.width = w * k;
+    cv.height = h * k;
+    cv.style.width = `${w}px`;
+    cv.style.height = `${h}px`;
+  }
+  const g = cv.getContext("2d");
+  if (!g) return;
+  const theme = document.documentElement.dataset.theme;
+  if (inks.theme !== theme) inks = { theme, col: {} };
+  g.setTransform(k, 0, 0, k, 0, 0);
+  g.clearRect(0, 0, w, h);
+  const { col } = inks;
+  for (let c = 0; c < n; c++)
+    for (let r = 0; r < m; r++) {
+      const [a, q] = f(c, r, t, jobs, mic, speaker);
+      if (a <= 0) continue;
+      g.fillStyle = `rgba(${(col[q] ||= getComputedStyle(document.documentElement).getPropertyValue(`--px-${q}`))},${a})`;
+      g.beginPath();
+      g.arc(c * p + 2.5, r * p + 2.5, 1.7, 0, 7);
+      g.fill();
+    }
+}

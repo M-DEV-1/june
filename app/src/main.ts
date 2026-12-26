@@ -49,6 +49,8 @@ import {
   matters,
   jobAnswer,
   jobStop,
+  codeStart,
+  draftPress,
   workList,
   meetingLive,
   meetingStop,
@@ -67,6 +69,8 @@ import {
 import { dictationKey } from "./dictate";
 import { renderLevelEvent, workingRow, type LevelDetail } from "./waveform";
 import { animateDots, createBar, type Bar, type BarInput } from "./bar";
+import { type Box, boxModel, type Page } from "./box";
+import { boxHtml, fitDraft } from "./box-view";
 import { createSurface, type Surface } from "./surface";
 import * as barwork from "./barwork";
 import {
@@ -85,10 +89,14 @@ import {
 } from "./winplace";
 
 const root = document.getElementById("w") as HTMLElement;
-/** The notice, kept in the bar rather than in the card: it stacks above an open card, and the card is rebuilt from scratch on every render. */
-const noticeEl = document.getElementById("n") as HTMLElement;
 const reduce = matchMedia("(prefers-reduced-motion: reduce)").matches;
+/** How long the pointer rests on the pill before the box opens, and is away before it closes. */
+const HOVER_OPEN_MS = 110;
+const HOVER_CLOSE_MS = 320;
+/** How long June says it is recording before it leaves the screen for the rest of the call. */
+const ANNOUNCE_MS = 4000;
 const barEl = document.getElementById("bar");
+const boxEl = document.getElementById("box") as HTMLElement | null;
 
 const params = new URLSearchParams(location.search);
 
@@ -114,6 +122,7 @@ let cardOpen = true;
 /** The call being recorded, as /meetings/live last described it. */
 let call: BarInput["call"];
 /** Whether the short tick is showing. */
+let failed = false;
 let done = false;
 let doneTimer: ReturnType<typeof setTimeout> | undefined;
 /** How long the tick stays up. */
@@ -136,39 +145,114 @@ const surfaceEl = document.getElementById("surface");
 const surface: Surface | undefined = surfaceEl ? createSurface(surfaceEl, document.getElementById("sheet") as HTMLElement, reduce) : undefined;
 let shown: string | undefined;
 
-/** Tells the bar what is true now. Does nothing while the card is open. */
+/** When June leaves the screen for the call under way, and whether the hotkey has brought it back for one use. */
+let quietFrom = 0;
+let summoned = false;
+const away = () => call !== undefined && !summoned && Date.now() >= quietFrom;
+/** Closes whatever is open. Set by the shell wiring. */
+let leaveScreen: () => void = () => {};
+
+/** Tells the bar what is true now. */
 function showBar(): void {
+  const gone = away();
+  document.body.classList.toggle("away", gone);
+  if (gone) leaveScreen();
   if (cardOpen || !bar) return;
   const voice = view.voice ? (view.voiceState === "speaking" || view.voiceState === "thinking" ? view.voiceState : "listening") : view.dictating ? "listening" : "";
-  const turns = view.matters[view.current]?.turns;
-  const words = view.voice ? turns?.[turns.length - 1]?.a : undefined;
+  const turns = view.matters[view.current]?.turns ?? [];
+  const turn = turns[turns.length - 1];
+  const thinking = view.state === "asking";
+  const acting = turn?.job !== undefined && isJobLive(turn.job.state);
   // A question waits until the call or the voice session is over.
   const ask = asked && !barwork.isClosed(asked) && !call && !voice ? asked : undefined;
-  const size = bar.show({ notice: view.notice !== undefined, voice, call, done, words, jobs, needsYou, ask, thinking: view.state === "asking" });
+  const step = turn?.steps?.[turn.steps.length - 1];
+  const doing = step ? stepLabel(step.name, step.detail) : (turn?.q ?? "");
+  const said = voice === "speaking" ? turn?.a : voice === "listening" ? turn?.q : undefined;
+  const words = view.notice?.title ?? said ?? (thinking || acting || voice === "thinking" ? doing : ask ? page?.bar : jobs.map((j) => j.last).filter(Boolean).pop());
+  const size = bar.show({ notice: view.notice !== undefined, voice, call, done, failed, words, jobs, needsYou, ask, thinking, acting });
+  if (boxed && boxEl) return barShown({ width: boxEl.offsetWidth, height: boxEl.offsetHeight }, false);
   if (barEl && barEl.dataset.state !== shown) {
     shown = barEl.dataset.state;
     surface?.enter(...barEl.children);
   }
+  if (gone) return barShown({ width: 0, height: 0 }, true);
   barShown(size, barEl?.dataset.state === "rest");
 }
 /** Told the pill's size on every change, so the shell can move the clickable area with it. */
 let barShown: (size: { width: number; height: number }, resting: boolean) => void = () => {};
 
 /** Shows the tick for work that finished while the card was closed. */
-function finished(): void {
+function finished(broke = false): void {
   if (cardOpen) return;
-  done = true;
+  done = !broke;
+  failed = broke;
   clearTimeout(doneTimer);
   doneTimer = setTimeout(() => {
-    done = false;
+    done = failed = false;
     showBar();
   }, DONE_MS);
 }
 
 /** Reads the running recording off the daemon, for the bar's name and timer. */
+let callCheck: ReturnType<typeof setTimeout> | undefined;
 async function syncCall(): Promise<void> {
-  const live = await meetingLive();
+  const read = await meetingLive();
+  // A daemon that is up and did not answer says nothing about the call.
+  const live = read === undefined && daemonUp && call ? { window: call.name, started_at: new Date(call.startedAt).toISOString() } : read;
+  if (live && !call) {
+    quietFrom = Date.now() + ANNOUNCE_MS;
+    setTimeout(showBar, ANNOUNCE_MS);
+  }
+  const ended = !live && call !== undefined;
   call = live ? { name: live.window || "Recording a call", startedAt: Date.parse(live.started_at) } : undefined;
+  if (ended) {
+    summoned = false;
+    armNotice(view);
+  }
+  clearTimeout(callCheck);
+  // A daemon that dies says nothing, so a running call is asked about again.
+  if (call) callCheck = setTimeout(() => void connect().then(syncCall), 60_000);
+  drawBox();
+}
+
+/** June's page about the work list, from the last GET /work. */
+let page: Page | null = null;
+let items: barwork.WorkRow[] = [];
+/** Whether the box is open. */
+let boxed = false;
+let drawn = "";
+
+function boxNow(): Box {
+  const pressed = view.notice && noticeActionLine(view.notice, new Date());
+  const running = jobs.filter((j) => j.state === "running").length;
+  return boxModel({ notice: view.notice, pressed, needs: barwork.needs(items, asked), page, running, recording: call !== undefined });
+}
+
+/** The need drawn now, and until when clicks are ignored because another has just taken its place. */
+let shownNeed: string | undefined;
+let deafUntil = 0;
+/** How long a block that has just changed takes no clicks, so a second click does not answer the next question. */
+const DEAF_MS = 400;
+
+/** Writes the box, only when what it says changed, so a half typed line survives the events around it. */
+function drawBox(): void {
+  const html = boxEl ? boxHtml(boxNow()) : "";
+  if (boxEl && html !== drawn) {
+    const old = [...boxEl.querySelectorAll<HTMLInputElement | HTMLTextAreaElement>("input, textarea")];
+    const active = old.find((f) => f === document.activeElement)?.tagName;
+    boxEl.innerHTML = drawn = html;
+    const need = boxEl.querySelector<HTMLElement>(".need")?.dataset.need;
+    if (need && shownNeed && need !== shownNeed) deafUntil = Date.now() + DEAF_MS;
+    for (const field of boxEl.querySelectorAll<HTMLInputElement | HTMLTextAreaElement>("input, textarea")) {
+      const before = old.find((f) => f.tagName === field.tagName);
+      // A reply belongs to its own question; the line for June stays.
+      // A draft keeps only what the owner changed, so a newer one from June shows.
+      if (before && (field.tagName === "INPUT" || (need === shownNeed && before.value !== before.defaultValue))) field.value = before.value;
+      if (field.tagName === active) field.focus();
+    }
+    shownNeed = need;
+  }
+  if (boxEl) fitDraft(boxEl);
   showBar();
 }
 
@@ -176,7 +260,17 @@ async function syncCall(): Promise<void> {
 function workChanged(headline: { needs_you: number; ask: barwork.Ask | null }): void {
   needsYou = headline.needs_you;
   asked = headline.ask ?? undefined;
-  showBar();
+  drawBox();
+  if (boxed) void syncPage();
+}
+
+/** Reads June's page about the work list. */
+async function syncPage(): Promise<void> {
+  const list = await workList();
+  if (!list) return;
+  page = list.page ?? null;
+  items = list.items;
+  drawBox();
 }
 
 /** Reads the work list, for a bar that has only just started listening. */
@@ -184,26 +278,46 @@ async function syncWork(): Promise<void> {
   const list = await workList();
   if (!list) return;
   jobs = barwork.jobsOn(list.items);
+  page = list.page ?? null;
+  items = list.items;
   workChanged(list.headline);
 }
 
 /** Set by the shell wiring. */
 let releaseKeyboard: () => void = () => {};
 
-/** Sends the typed answer to the job that asked, and closes the question once the daemon has it. */
-async function answerAsk(form: HTMLFormElement): Promise<void> {
-  const ask = asked;
-  const input = form.querySelector("input");
-  if (!ask || !input?.value.trim()) return;
-  if (await jobAnswer(barwork.jobOf(ask), input.value.trim())) return closeAsk(ask);
-  input.value = "";
-  input.placeholder = "Could not send. Try again.";
+/** Says that a press did not take, after drawing the box again from fresh data. */
+async function tryAgain(line: string): Promise<void> {
+  drawn = "";
+  await syncPage();
+  drawBox();
+  boxEl?.insertAdjacentHTML("beforeend", `<p class="quiet nf">${line}</p>`);
+}
+
+/** Sends, puts off or decides on a drafted reply or a chat. */
+async function pressDraft(need: barwork.Need, act: string, text: string): Promise<void> {
+  // Send takes the stored reply only, so changed text is stored first. What the daemon stored differently is shown and waits for another press.
+  const stored = act !== "send" || text === need.draft ? text : await draftPress(need.id, "reply", text);
+  if (stored !== undefined && stored !== text) {
+    const field = boxEl?.querySelector("textarea");
+    if (field) field.defaultValue = field.value;
+    return tryAgain("It goes out on one line. Read it once more, then press Send.");
+  }
+  const action = act === "" ? "dismiss" : (act as "send" | "yes" | "no");
+  if (stored !== undefined && (await draftPress(need.id, action, act === "send" ? text : "")) !== undefined) return closeAsk(need);
+  await tryAgain("Could not do that. It may have changed.");
+}
+
+/** Sends an answer to the job that asked, and closes the question once the daemon has it. */
+async function answerAsk(ask: barwork.Ask | undefined, text: string): Promise<boolean> {
+  if (!ask || !(await jobAnswer(barwork.jobOf(ask), text, ask.question))) return false;
+  closeAsk(ask);
+  return true;
 }
 
 function closeAsk(ask = asked): void {
   if (ask) barwork.close(ask);
-  showBar();
-  releaseKeyboard();
+  drawBox();
 }
 
 /** The view before anything has been asked: one placeholder matter, no context chip. Input: none. Output: the view. */
@@ -254,7 +368,9 @@ function onDaemonEvent(ev: DaemonEvent): void {
     return;
   }
   if (ev.type === "code") {
-    jobs = barwork.jobMoved(jobs, JSON.parse(ev.detail ?? "{}"));
+    const job = JSON.parse(ev.detail ?? "{}");
+    jobs = barwork.jobMoved(jobs, job);
+    if (job.state === "failed") finished(true);
     showBar();
     return;
   }
@@ -479,37 +595,11 @@ function clearDeferredWrites(): void {
 /** The notice drawn into the bubble right now, so an unrelated render — a tool event landing while the notice is up — leaves it alone instead of rewriting its markup and replaying its entrance. The reducer builds a new view object for every event but only replaces the notice itself when the notice changes, so identity is what says whether anything has to be redrawn. */
 let drawnNotice: Notice | undefined;
 
-/** Draws the notice from the current state: the title in bold and the body under it. Input: the view. Output: nothing, the DOM is the output. */
+/** Redraws the box and the pill when the notice changes. */
 function renderNotice(v: View): void {
-  const n = v.notice;
-  noticeEl.hidden = n === undefined;
-  if (n === drawnNotice) return;
-  drawnNotice = n;
-  if (!n) {
-    noticeEl.innerHTML = "";
-    return;
-  }
-  // A notice whose action is set is the desktop notification's own follow-up, not a fresh card: it shows what happened, one line, instead of the title and body drawn the first time.
-  const actionLine = noticeActionLine(n, new Date());
-  // The cross is on every card, the follow-up line included: a card the user has read should go when they say so, and without it the only ways off screen are answering it, opening the whole app window, or waiting.
-  noticeEl.innerHTML =
-    closeHtml(n) +
-    (actionLine !== undefined
-      ? `<div class="nt">${esc(actionLine)}</div>`
-      : `<div class="nh">June</div><div class="nt">${esc(n.title)}</div><div class="nb">${esc(n.body)}</div>${noticeButtonsHtml(n)}${countdownHtml(n)}`);
-}
-
-/** The card's own close cross. Input: the notice, named in the label because a cross read on its own says nothing about what it closes. Output: the button's HTML. */
-function closeHtml(n: Notice): string {
-  return `<button class="nx" data-close="1" type="button" aria-label="${esc(`Close — ${n.title}`)}">&times;</button>`;
-}
-
-/** The bar under a question's buttons that empties as its answer window runs out. Input: the notice. Output: the bar's HTML, or "" for a notice that asked nothing and so has no window to run out.
- * A bar rather than a number: the card is glanced at, not read, and "14 seconds left" asks the user to do arithmetic about a thing that is about to vanish anyway. The emptying is a CSS animation timed from the moment the daemon stamped, so nothing here ticks — the browser does it, and the bar stays exact even while the page is busy. */
-function countdownHtml(n: Notice): string {
-  const left = msLeft(n, Date.now());
-  if (left === undefined) return "";
-  return `<div class="np"><i style="animation-duration:${left}ms"></i></div>`;
+  if (v.notice === drawnNotice) return;
+  drawnNotice = v.notice;
+  drawBox();
 }
 
 /** How long a question has left, in milliseconds. Input: the notice and the current moment. Output: the milliseconds remaining, or undefined for a notice with no answer window at all. Never negative — a bar given a negative duration never animates and would sit there full. */
@@ -519,13 +609,6 @@ function msLeft(n: Notice, now: number): number | undefined {
   return Math.max(0, at - now);
 }
 
-/** The buttons a fresh notice carries, so the card is dealt with where it appears. Input: the notice. Output: the row's HTML — exactly the actions the notice named, in that order, and an empty row when it named none. Each button also names its notice in an aria-label, because "Not happening" read on its own says nothing about what is not happening.
- * The daemon decides which buttons a notice can answer: a task carries the full Done/snooze/Open set, and a moment with nothing to complete carries only Open (see openOnlyActions and noticeActions in internal/proactive). The card used to fall back to the full set for any notice that named none, which is how "Transcribing meeting" came to offer Done and three snoozes and answer "Could not do that" when one was pressed. */
-function noticeButtonsHtml(n: Notice): string {
-  const acts = n.actions ?? [];
-  return `<div class="nr">${acts.map(({ key, label }) => `<button class="na" data-act="${esc(key)}" type="button" aria-label="${esc(`${label} — ${n.title}`)}">${esc(label)}</button>`).join("")}</div>`;
-}
-
 /** Sends one of the card's buttons to the daemon's notice route, the same one the desktop banner's buttons and the app window's rail line use. The card is still up while this runs (see the noticeAct case in state.ts), so a refusal has somewhere to be said: the daemon answers 500 when it could not write the snooze or the done (see internal/ipc/notices.go), and a press that goes nowhere must not look like it took. Input: the notice and the button pressed ("done", "hour", "evening" or "tomorrow"). Output: nothing; the daemon's own follow-up "notice" event is what replaces the card with its one-line confirmation when the press did take. */
 function actOnNotice(n: Notice, act: string): void {
   void post(`/notices/${encodeURIComponent(n.kind)}/${encodeURIComponent(n.id || "-")}/action`, { title: n.title, body: n.body, action: act }).then((r) => {
@@ -533,10 +616,10 @@ function actOnNotice(n: Notice, act: string): void {
   });
 }
 
-/** Puts one muted line at the bottom of the notice card saying the button did not take, for a daemon that answered with an error or could not be reached at all. Input: none. Output: nothing; the line is appended to the card, once however many presses fail, and goes when the card is next redrawn for a different notice (see renderNotice). */
+/** Says in the box that a notice's button did not take. */
 function noticeFailed(): void {
-  if (!noticeEl.querySelector(".nf"))
-    noticeEl.insertAdjacentHTML("beforeend", `<div class="nf">Could not do that</div>`);
+  if (!boxEl?.querySelector(".nf"))
+    boxEl?.insertAdjacentHTML("beforeend", `<p class="quiet nf">Could not do that</p>`);
 }
 
 /** How long a notice stays up (NOTICE_MS). Input: the view. Output: nothing; the timer is cleared and started again from the top whenever the notice itself changes, and left cleared while the pointer is over the card, which is what pauses it — the card then gets its full six seconds again when the pointer leaves. The card is asked directly whether the pointer is on it rather than only reading noticeHeld, because a notice landing under a pointer that is already there fires no pointerenter of its own, so the flag would say the card is free while the user is reading it (a tick can post five notices in a row; see maybeTaskNotices in internal/proactive/notify.go). */
@@ -544,42 +627,17 @@ let noticeTimer: ReturnType<typeof setTimeout> | undefined;
 function armNotice(v: View): void {
   clearTimeout(noticeTimer);
   noticeTimer = undefined;
-  if (!v.notice) return;
+  // A notice waits for the end of a call.
+  if (!v.notice || call) return;
   // A question's card lives exactly as long as its answer window, and the pointer does not pause it: the daemon's goroutine gives up on its own clock whatever the pointer is doing, and a card held open past that is a button that answers "Could not do that". The bar under it empties over the same span, so nothing here has to tick.
   const left = msLeft(v.notice, Date.now());
   if (left !== undefined) {
     noticeTimer = setTimeout(() => dispatch({ kind: "noticeGone" }), left);
     return;
   }
-  if (v.noticeHeld || noticeEl.matches(":hover")) return;
+  if (v.noticeHeld || boxEl?.matches(":hover")) return;
   noticeTimer = setTimeout(() => dispatch({ kind: "noticeGone" }), NOTICE_MS);
 }
-
-// Bound once to the bubble itself, which survives every render, rather than to the markup inside it, which does not.
-noticeEl.addEventListener("pointerenter", () =>
-  dispatch({ kind: "noticeHold" }),
-);
-noticeEl.addEventListener("pointerleave", () =>
-  dispatch({ kind: "noticeRelease" }),
-);
-noticeEl.addEventListener("click", (e) => {
-  // A press that removes the notice must not also reach the pill, which would open the card.
-  e.stopPropagation();
-  // Three presses, in this order: the cross takes the card off screen and does nothing else, one of the card's own buttons is that button, and a press anywhere else is still the click that opens the app window. The cross is read first because it sits inside the card the click would otherwise open.
-  const el = e.target as HTMLElement;
-  // A press between or beside the buttons is a missed button, so it does nothing.
-  if (el.closest(".nr") && !el.closest("button")) return;
-  if (el.closest("button.nx")) {
-    // The pointer is over the card when its cross is pressed, and a held card ignores noticeGone.
-    dispatch({ kind: "noticeRelease" });
-    dispatch({ kind: "noticeGone" });
-    return;
-  }
-  const act = el.closest<HTMLElement>("button.na")?.dataset.act;
-  // A card's Open is also sent to the daemon so it can be counted.
-  if (act === "open" && view.notice?.kind === "card") actOnNotice(view.notice, act);
-  dispatch(act ? { kind: "noticeAct", act } : { kind: "noticeClick" });
-});
 
 /** Opens the main app window at what the clicked notice was about. The window is opened through the daemon, which broadcasts the instruction the Rust side acts on (see internal/ipc/window.go), and the screen and row are left in the localStorage both windows share, under a key beside the theme and the hover position, for the app window to read when it opens. Input: the notice's place ("tasks", "days") and row id, either of which may be empty when the notice pointed at nothing in particular. Output: nothing; a daemon that cannot be reached simply leaves the window shut. */
 function openNotice(place: string, id: string): void {
@@ -1317,8 +1375,9 @@ export function wireWindow(shell: Shell): void {
   };
   barShown = (pill, resting) => {
     if (passes) {
+      if (!pill.width) return void shell.bar?.clickable([0, 0, 0, 0]);
       const height = Math.max(MIN_TARGET, Math.ceil(pill.height));
-      const top = (barEl?.getBoundingClientRect().top ?? 0) - (height - Math.ceil(pill.height)) / 2;
+      const top = (surfaceEl?.getBoundingClientRect().top ?? 8) - (height - Math.ceil(pill.height)) / 2;
       void shell.bar?.clickable([Math.round((HOVER_WIDTH - pill.width) / 2), Math.round(top), Math.ceil(pill.width), height]);
       return;
     }
@@ -1329,11 +1388,10 @@ export function wireWindow(shell: Shell): void {
     })().catch((e) => console.error("june: showing the bar failed", e));
   };
 
-  /** Lets the card and its notice take clicks, once their size is known. */
+  /** Lets the card take clicks, once its size is known. */
   const openRegion = async (): Promise<void> => {
     const card = root.getBoundingClientRect();
-    const top = noticeEl.hidden ? card.top : noticeEl.getBoundingClientRect().top;
-    await shell.bar?.clickable([Math.round(card.left), Math.round(top), Math.ceil(card.width), Math.ceil(card.bottom - top)]);
+    await shell.bar?.clickable([Math.round(card.left), Math.round(card.top), Math.ceil(card.width), Math.ceil(card.height)]);
   };
   const openCard = async (): Promise<void> => {
     cardOpen = true;
@@ -1341,7 +1399,7 @@ export function wireWindow(shell: Shell): void {
     document.body.classList.add("open");
     animateDots(root, levels);
     void fitWindow();
-    surface?.enter(root, noticeEl);
+    surface?.enter(root);
     void place(HOVER_WIDTH);
     // The screen is read before this window takes the keyboard.
     await beforeShow();
@@ -1351,14 +1409,14 @@ export function wireWindow(shell: Shell): void {
     root.querySelector<HTMLInputElement>(".q")?.focus();
   };
   const closeCard = async (): Promise<void> => {
-    cardOpen = false;
+    cardOpen = summoned = false;
     (document.activeElement as HTMLElement | null)?.blur?.();
-    const gone = surface?.leave(root, noticeEl);
+    const gone = surface?.leave(root);
     await shell.release?.();
     await gone;
     if (cardOpen) return;
     document.body.classList.remove("open");
-    [root, noticeEl].forEach((e) => e.getAnimations?.().forEach((a) => a.cancel()));
+    root.getAnimations?.().forEach((a) => a.cancel());
     shown = undefined;
     showBar();
   };
@@ -1370,7 +1428,7 @@ export function wireWindow(shell: Shell): void {
       await win.show();
     },
     hide: async () => {
-      cardOpen = false;
+      cardOpen = summoned = false;
       await win.hide();
       if (!shell.bar) return;
       document.body.classList.remove("open");
@@ -1397,7 +1455,7 @@ export function wireWindow(shell: Shell): void {
     }
     const gutter =
       parseFloat(getComputedStyle(document.body).paddingBottom) || 0;
-    const bottom = Math.max(root.getBoundingClientRect().bottom, noticeEl.getBoundingClientRect().bottom);
+    const bottom = root.getBoundingClientRect().bottom;
     const height = Math.max(96, Math.ceil(bottom + gutter));
     const width = view.voice ? VOICE_WIDTH : HOVER_WIDTH;
     const changed = height !== lastHeight || width !== lastWidth;
@@ -1417,17 +1475,12 @@ export function wireWindow(shell: Shell): void {
   root.addEventListener("pointerdown", () => {
     void shell.raise().catch((e) => console.error("june: could not take the keyboard", e));
   });
-  // Only the answer field needs the keyboard; a button works without it.
-  barEl?.addEventListener("pointerdown", (e) => {
-    if ((e.target as HTMLElement).closest("input")) void shell.raise().catch(() => {});
-  });
-
   // The daemon takes the hover off the screen for the moment it photographs the screen, and puts it back only if it was up in the first place. Nothing else about the window changes: no re-placing, no re-sizing, so it comes back where it was rather than where it would be opened.
   let concealed = false;
   shell.onConceal?.((hiding) => {
     // Where clicks pass the window stays mapped. It goes transparent only when it shows something to read, so a resting bar never blinks.
     if (passes) {
-      const reading = cardOpen || view.notice !== undefined || barEl?.dataset.state === "ask";
+      const reading = cardOpen || boxed || view.notice !== undefined || barEl?.dataset.state === "ask";
       document.body.style.opacity = hiding && reading ? "0" : "";
       return;
     }
@@ -1446,8 +1499,157 @@ export function wireWindow(shell: Shell): void {
 
   // The desktop hotkey signals the Rust side, which emits an event the shell passes on here; showing and hiding from here keeps every window call on the main loop.
   let ready: Promise<void> = Promise.resolve();
+  // The box: the pill grown, for one-press answers. It takes the keyboard only when pressed or opened by the hotkey.
+  let over = false;
+  let held = false;
+  let hasKeys = false;
+  let pointerY = 0;
+  let opening: ReturnType<typeof setTimeout> | undefined;
+  let closing: ReturnType<typeof setTimeout> | undefined;
+  const takeKeys = async (): Promise<void> => {
+    if (hasKeys) return;
+    hasKeys = held = true;
+    // The screen is read before this window takes the keyboard.
+    await beforeShow();
+    if (!hasKeys) return;
+    await shell.raise();
+    if (!hasKeys) return shell.release?.();
+    if (!boxEl?.contains(document.activeElement)) boxEl?.querySelector("input")?.focus();
+  };
+  const openBox = (keys: boolean): void => {
+    if (cardOpen) return;
+    boxed = true;
+    document.body.classList.add("boxed");
+    drawBox();
+    surface?.enter(...(boxEl ? [boxEl] : []));
+    // Connects again, so a restarted daemon's token and the call's state are current.
+    if (passes) void place(HOVER_WIDTH);
+    if (keys) void takeKeys();
+    else void beforeShow();
+  };
+  const closeBox = (): void => {
+    if (!boxed) return;
+    boxed = held = summoned = false;
+    clearTimeout(closing);
+    if (boxEl) boxEl.style.minHeight = "";
+    (document.activeElement as HTMLElement | null)?.blur?.();
+    if (hasKeys) releaseKeyboard();
+    hasKeys = false;
+    document.body.classList.remove("boxed");
+    jobs = barwork.seen(jobs);
+    failed = false;
+    shown = undefined;
+    showBar();
+  };
+  surfaceEl?.addEventListener("pointerenter", () => {
+    over = true;
+    clearTimeout(closing);
+    dispatch({ kind: "noticeHold" });
+    if (!boxed && !cardOpen) opening = setTimeout(() => openBox(false), HOVER_OPEN_MS);
+  });
+  surfaceEl?.addEventListener("pointerleave", () => {
+    over = false;
+    clearTimeout(opening);
+    dispatch({ kind: "noticeRelease" });
+    closing = setTimeout(() => held || closeBox(), HOVER_CLOSE_MS);
+  });
+  surfaceEl?.addEventListener("pointermove", (e) => {
+    pointerY = e.clientY - surfaceEl.getBoundingClientRect().top;
+    // A box held tall under the pointer follows it up.
+    const kept = parseFloat(boxEl?.style.minHeight ?? "");
+    if (boxEl && kept > pointerY + 22) boxEl.style.minHeight = `${pointerY + 22}px`;
+  });
+  window.addEventListener("blur", () => {
+    held = hasKeys = false;
+    if (!over) closeBox();
+  });
+  boxEl?.addEventListener("pointerdown", (e) => {
+    if ((e.target as HTMLElement).closest("input, textarea")) void takeKeys();
+  });
+  boxEl?.addEventListener("input", () => {
+    held = true;
+    fitDraft(boxEl);
+  });
+  boxEl?.addEventListener("keydown", (e) => {
+    if (e.key !== "Escape") return;
+    if (view.notice) {
+      dispatch({ kind: "noticeRelease" });
+      dispatch({ kind: "noticeGone" });
+    }
+    closeBox();
+  });
+  boxEl?.addEventListener("click", (e) => {
+    const t = e.target as HTMLElement;
+    const button = t.closest("button");
+    const { question, offer } = boxNow();
+    // A press on a question that is no longer the one drawn, or has only just taken its place, is not meant for it.
+    const block = t.closest<HTMLElement>(".need");
+    if (block && (Date.now() < deafUntil || block.dataset.need !== (question?.need?.id ?? "notice"))) return;
+    // The box keeps its height under the pointer while an answer changes what is in it.
+    boxEl.style.minHeight = over ? `${pointerY + 22}px` : "";
+    if (button?.matches(".more")) return openNotice("work", "");
+    if (button?.matches("[data-stop]")) return void meetingStop().then((ok) => void (ok || tryAgain("Could not stop the recording.")));
+    if (button?.matches("[data-offer]") && offer) {
+      button.disabled = true;
+      return void codeStart(offer.goal, offer.dir).then((ok) => void (ok || tryAgain("Could not start it.")));
+    }
+    const act = button?.dataset.act;
+    if (question && !question.need && view.notice && (act !== undefined || t.closest(".need"))) {
+      // The pointer is on the box, and a held notice ignores noticeGone.
+      dispatch({ kind: "noticeRelease" });
+      if (act === "dismiss") return dispatch({ kind: "noticeGone" });
+      if (act === "open" && view.notice.kind === "card") actOnNotice(view.notice, act);
+      return dispatch(act ? { kind: "noticeAct", act } : { kind: "noticeClick" });
+    }
+    const need = question?.need;
+    if (!need || act === undefined) return;
+    if (need.source === "draft" || need.source === "chat") void pressDraft(need, act, boxEl.querySelector("textarea")?.value ?? "");
+    else if (act === "") closeAsk(need);
+    else if (act === "open") openNotice("work", need.id);
+    else void answerAsk(need, act).then((sent) => void (sent || tryAgain("Could not send. Try again.")));
+  });
+  boxEl?.addEventListener("submit", (e) => {
+    e.preventDefault();
+    const input = boxEl.querySelector("input") as HTMLInputElement;
+    const text = input.value.trim();
+    if (!text) return;
+    input.value = "";
+    // The keyboard is in use, so there is no pointer to keep the box under.
+    boxEl.style.minHeight = "";
+    const { answers, question } = boxNow();
+    if (answers)
+      return void answerAsk(question?.need, text).then((sent) => {
+        if (sent) return;
+        input.value = text;
+        boxEl.insertAdjacentHTML("beforeend", `<p class="quiet nf">Could not send. Try again.</p>`);
+      });
+    // A question for June is answered in the card's thread.
+    closeBox();
+    void openCard().then(() => {
+      dispatch({ kind: "type", value: text });
+      dispatch({ kind: "enter" });
+    });
+  });
+  leaveScreen = () => {
+    closeBox();
+    if (cardOpen) void (passes ? closeCard() : card.hide());
+  };
+  const hotkey = (): void | Promise<void> => {
+    if (boxed) return closeBox();
+    if (cardOpen) return closeCard();
+    summoned = call !== undefined;
+    const matter = view.matters[view.current];
+    if (matter && hasContent(view, matter)) return openCard();
+    openBox(true);
+  };
   const toggle = (): void => {
-    void ready.then(() => (passes ? (cardOpen ? closeCard() : openCard()) : toggleCard())).catch((e) => console.error("june: the toggle failed", e));
+    void ready
+      .then(() => {
+        if (passes) return hotkey();
+        if (boxed) return closeBox();
+        summoned = call !== undefined;
+        return toggleCard();
+      }).catch((e) => console.error("june: the toggle failed", e));
   };
   const toggleCard = (): Promise<void> =>
     toggleWindow(card, {
@@ -1475,25 +1677,19 @@ export function wireWindow(shell: Shell): void {
     });
   shell.onToggle(toggle);
   // GTK can hand the whole window back to the pointer on a resize, so the clickable area is sent again.
-  window.addEventListener("resize", () => (cardOpen ? fit() : showBar()));
-  // A press on the resting pill opens the card, the same as the hotkey, and a press on running jobs opens the Work page.
+  window.addEventListener("resize", () => {
+    if (passes) void place(HOVER_WIDTH);
+    if (cardOpen) fit();
+    else showBar();
+  });
+  // A press on the pill opens the box, the same as the hotkey.
   barEl?.addEventListener("click", (e) => {
-    const t = e.target as HTMLElement;
-    if (t.closest(".stop")) void meetingStop();
-    else if (t.closest(".shut")) closeAsk();
-    else if (barEl.dataset.state === "jobs") openNotice("work", "");
-    else if (!cardOpen && !t.closest(".N, .say form, .say .ask")) toggle();
+    if ((e.target as HTMLElement).closest(".stop")) void meetingStop();
+    else if (!cardOpen) openBox(true);
   });
   // The resting pill's target is taller than the surface, so a press just outside it is a press on the pill.
   document.addEventListener("click", (e) => {
-    if (e.target === document.body && !cardOpen && barEl?.dataset.state === "rest") toggle();
-  });
-  barEl?.addEventListener("submit", (e) => {
-    e.preventDefault();
-    void answerAsk(e.target as HTMLFormElement);
-  });
-  barEl?.addEventListener("keydown", (e) => {
-    if (e.key === "Escape" && barEl.dataset.state === "ask") closeAsk();
+    if (e.target === document.body && !cardOpen && barEl?.dataset.state === "rest") openBox(true);
   });
   // The window starts hidden, so the card starts closed.
   cardOpen = false;

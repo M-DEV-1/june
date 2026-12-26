@@ -1,10 +1,10 @@
 /** The one dark surface behind the bar and the card. It springs to the size of whatever is laid out on it, so every change of state is the same object growing or shrinking. */
 
-/** Spring stiffness and damping: growing overshoots by under 2% and settles in about 320 ms, shrinking does not overshoot and takes about 220 ms. */
-const GROW = { w: 20, z: 0.8 };
-const SHRINK = { w: 28, z: 1 };
+/** The design's two springs, one for the open box and one for the pill. */
+const OPEN = { k: 430, d: 36 };
+const PILL = { k: 560, d: 46 };
 /** The contents start to show this long after a change begins, and take this long. */
-const ENTER = { delay: 145, duration: 175 };
+const ENTER = { delay: 100, duration: 240 };
 const LEAVE_MS = 80;
 
 export interface Surface {
@@ -18,7 +18,7 @@ export function createSurface(el: HTMLElement, sheet: HTMLElement, reduce: boole
   const at = [0, 0, 0];
   const speed = [0, 0, 0];
   let to = [0, 0, 0];
-  let spring = GROW;
+  let spring = PILL;
   let full = [0, 0];
   let raf = 0;
   let last = 0;
@@ -37,7 +37,7 @@ export function createSurface(el: HTMLElement, sheet: HTMLElement, reduce: boole
     for (let left = dt; left > 0; left -= 0.004) {
       const h = Math.min(left, 0.004);
       for (let i = 0; i < 3; i++) {
-        speed[i] += (spring.w * spring.w * (to[i] - at[i]) - 2 * spring.z * spring.w * speed[i]) * h;
+        speed[i] += (spring.k * (to[i] - at[i]) - spring.d * speed[i]) * h;
         at[i] += speed[i] * h;
       }
     }
@@ -49,9 +49,9 @@ export function createSurface(el: HTMLElement, sheet: HTMLElement, reduce: boole
   /** Keeps the current size and speed, so a change of mind midway turns around smoothly. */
   const aim = () => {
     const [width, height] = (full = [sheet.offsetWidth, sheet.offsetHeight]);
-    const next = [width, height, Math.min(height / 2, document.body.classList.contains("open") ? 16 : 26)];
+    const next = [width, height, Math.min(height / 2, document.body.classList.contains("open") ? 16 : document.body.classList.contains("boxed") ? 24 : height / 2)];
     if (next.every((v, i) => v === to[i])) return paint();
-    spring = next[0] * next[1] >= to[0] * to[1] ? GROW : SHRINK;
+    spring = document.body.matches(".open, .boxed") ? OPEN : PILL;
     to = next;
     if (reduce || !at[0]) {
       to.forEach((t, i) => ((at[i] = t), (speed[i] = 0)));

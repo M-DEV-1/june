@@ -1,5 +1,6 @@
 /** HTTP/SSE client for the local daemon at http://127.0.0.1:6942. No DOM or state here, just I/O. */
 
+import type { Page } from "./box";
 import { TOKEN_HEADER, devToken } from "./shared/token";
 import { openStream, type DaemonEvent } from "./shared/wire";
 import type { Ask, WorkRow } from "./barwork";
@@ -176,8 +177,20 @@ export async function matters(): Promise<MatterRow[] | null> {
 }
 
 /** The work list, or null on any failure. */
-export async function workList(): Promise<{ headline: { needs_you: number; ask: Ask | null }; items: WorkRow[] } | null> {
+export async function workList(): Promise<{ headline: { needs_you: number; ask: Ask | null }; items: WorkRow[]; page?: Page | null } | null> {
   return readJson("/work");
+}
+
+/** Starts a coding job June offered. */
+export async function codeStart(goal: string, dir: string): Promise<boolean> {
+  return (await post("/code", { goal, dir }))?.ok === true;
+}
+
+/** One press on a drafted reply or a chat June asks to look after (POST /drafts/{n}/{action}). Input: the work item's id, "draft:N" or "chat:N", and for send and reply the text. Output: undefined when the daemon refused it, as it does a send when the reply changed; after reply, the text as it is stored. */
+export async function draftPress(id: string, action: "send" | "reply" | "dismiss" | "yes" | "no", reply = ""): Promise<string | undefined> {
+  const res = await post(`/drafts/${encodeURIComponent(id.slice(id.indexOf(":") + 1))}/${action}`, { reply });
+  if (!res?.ok) return undefined;
+  return action === "reply" ? ((await res.json()) as { reply: string }).reply : reply;
 }
 
 /** Answers the question a job is waiting on, computer-use or coding (POST /jobs/{id}/answer). question is the one shown, so the daemon can refuse an answer to an older one. Returns whether the daemon took it. */
@@ -185,14 +198,20 @@ export async function jobAnswer(id: string, text: string, question?: string): Pr
   return (await post(`/jobs/${encodeURIComponent(id)}/answer`, { text, question }))?.ok === true;
 }
 
-/** The meeting recording running now, or null when none is. */
-export async function meetingLive(): Promise<{ started_at: string; window: string } | null> {
-  return readJson("/meetings/live");
+/** The meeting recording running now, null when none is, or undefined when the daemon did not say. */
+export async function meetingLive(): Promise<{ started_at: string; window: string } | null | undefined> {
+  try {
+    const res = await fetch(`${base}/meetings/live`, { headers: authHeaders(), signal: AbortSignal.timeout(READ_TIMEOUT_MS) });
+    if (res.status === 204) return null;
+    return res.ok ? ((await res.json()) as { started_at: string; window: string } | null) : undefined;
+  } catch {
+    return undefined;
+  }
 }
 
 /** Ends the recording running now; the daemon writes it up afterwards. */
-export async function meetingStop(): Promise<void> {
-  await post("/meetings/live/stop");
+export async function meetingStop(): Promise<boolean> {
+  return (await post("/meetings/live/stop"))?.ok === true;
 }
 
 /** Starts a long computer-use job on the daemon (POST /act). Input: the goal in the user's own words. Output: the job's id, or null when the daemon refused (an empty goal or an unknown brain) or could not be reached; its progress then arrives on the /events stream tagged with that id. */
