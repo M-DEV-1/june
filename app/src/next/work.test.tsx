@@ -36,7 +36,7 @@ test("the count is how many can be gone through, one at a time, and it goes down
   await userEvent.click(screen.getByRole("button", { name: "Use tabs" }));
   expect(await screen.findByRole("heading", { name: "About Parser" })).toBeTruthy();
   expect(screen.getByText(/^One needs you/)).toBeTruthy();
-  expect(screen.getByText("Sent: Use tabs")).toBeTruthy();
+  expect(screen.getByText("Sent to Export: Use tabs")).toBeTruthy();
   // A second click right after belonged to the one before.
   await userEvent.click(screen.getByRole("button", { name: "Not now" }));
   expect(screen.getByRole("heading", { name: "About Parser" })).toBeTruthy();
@@ -66,7 +66,7 @@ test("a suggested answer goes to the job, and the one field on the page is where
   await userEvent.type(await screen.findByPlaceholderText("Your answer"), "Tabs, please{Enter}");
   // The words are the answer: they go to the job with the question it asked, the owner stays on the page, and June is not asked.
   await waitFor(() => expect(typed.calls).toContainEqual({ method: "POST", path: "/jobs/j1/answer", body: { text: "Tabs, please", question: "Tabs?" } }));
-  expect(await screen.findByText("Sent: Tabs, please")).toBeTruthy();
+  expect(await screen.findByText("Sent to Export: Tabs, please")).toBeTruthy();
   expect(typed.calls.some((c) => c.path === "/ask")).toBe(false);
   expect(screen.queryByRole("textbox", { name: "Answer for Export" })).toBeNull();
 });
@@ -184,7 +184,7 @@ test("a finished review is approved or its note copied, and a session that takes
   const third = renderApp({ work: [asks], page: page("", part(asks, { replies: ["Yes, merge"] })) }, { place: "work" });
   await userEvent.click(await screen.findByRole("button", { name: "Yes, merge" }));
   await waitFor(() => expect(third.calls).toContainEqual({ method: "POST", path: "/work/session%3As1/say", body: { text: "Yes, merge", question: "Merge it?" } }));
-  expect(await screen.findByText("Sent: Yes, merge")).toBeTruthy();
+  expect(await screen.findByText("Sent to Tide fix: Yes, merge")).toBeTruthy();
   cleanup();
   // The same session once it no longer takes an answer: only the way to open it, and the field is June's again.
   renderApp({ work: [{ ...asks, say: false }], page: page("", part(asks, { replies: ["Yes, merge"] })) }, { place: "work" });

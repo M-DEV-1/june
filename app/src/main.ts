@@ -1,5 +1,5 @@
 import { primaryMonitor, getCurrentWindow } from "@tauri-apps/api/window";
-import { approve, NOT_IN_FRONT, replyOf, say, type Posted, hold } from "./actions";
+import { approve, NOT_IN_FRONT, replyOf, say, sentTo, type Posted, hold } from "./actions";
 import { stageLacks, stepStage, stepTell } from "./step";
 import { invoke } from "@tauri-apps/api/core";
 import { applyTheme, readTheme, themeChoice } from "./shared/theme";
@@ -1578,9 +1578,10 @@ export function wireWindow(shell: Shell): void {
     }
     if (!talk && answers && question?.need?.source === "session") return void sayTo(question.need, text, true);
     if (!talk && answers && question?.need) {
-      const target = question.need.id;
-      return void answerAsk(question.need, text).then(async (took) => {
-        if (took) return saySent(`Sent: ${text}`);
+      const { need } = question;
+      const target = need.id;
+      return void answerAsk(need, text).then(async (took) => {
+        if (took) return saySent(sentTo(need, text));
         await syncPage();
         const asks = needsNow().find((n) => n.id === target)?.question;
         await tryAgain(asks === question.need?.question ? "Could not send. Try again." : "It is not asking that any more, so nothing was sent.");

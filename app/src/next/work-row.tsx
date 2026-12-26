@@ -1,6 +1,6 @@
 /** One item on the Work page: the line that names it, what can be done about it, and what is behind it. */
 
-import { actionsFor, CANNOT_REACH, approve, approving, replyOf, say } from "../actions";
+import { actionsFor, CANNOT_REACH, approve, approving, replyOf, say, sentTo } from "../actions";
 import { useState, type ReactNode } from "react";
 import { ChevronRight } from "lucide-react";
 
@@ -120,7 +120,7 @@ export function useAnswer(hands: Hands): [send: (item: WorkItem, said: string) =
       .then(
         () => {
           hands.draft(item.id);
-          hands.answered(item, `Sent: ${said.trim()}`);
+          hands.answered(item, sentTo(item, said.trim()));
           return true;
         },
         (e) => {

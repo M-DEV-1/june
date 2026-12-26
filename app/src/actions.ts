@@ -7,7 +7,7 @@ export type MustFix = { breaks: string; where?: string; fix?: string; checked?: 
 export type Review = { id: number; number: number; url: string; author?: string; verdict: { verdict: string; why: string; must_fix?: MustFix[] | null; note?: string } };
 
 /** The part of an item that decides what can be pressed on it. `say` means an answer can be sent into the session from here, and `resume` with `dir` that June can open it. A list of only what needs the owner gives no `state`. */
-export type Actable = { id: string; source?: string; question?: string; asks?: boolean; say?: boolean; state?: string; resume?: string; dir?: string; review?: Review | null; /** The daemon refused to approve this review as it stands, so approving is not offered. */ refused?: boolean };
+export type Actable = { id: string; title?: string; source?: string; question?: string; asks?: boolean; say?: boolean; state?: string; resume?: string; dir?: string; review?: Review | null; /** The daemon refused to approve this review as it stands, so approving is not offered. */ refused?: boolean };
 
 /** One button: the key its press carries, its words, and whether it is the filled one, a plain one, or the quiet way to put the item off. */
 export type Action = { key: string; label: string; look: "yes" | "" | "later" };
@@ -61,6 +61,9 @@ export function verdictOf(review: Review): { says: string; points: string[]; res
   return { says: [VERDICTS[verdict] ?? "The review did not finish", why].filter(Boolean).join(": "), points: fixes.slice(0, 3).map((f) => f.breaks), rest: more.filter(Boolean).join("\n") };
 }
 
+/** What is shown once words have gone, which names where they went, since another card has taken the place by then. */
+export const sentTo = (item: { title?: string }, text: string): string => (item.title ? `Sent to ${item.title}: ${text}` : `Sent: ${text}`);
+
 /** How long something others would see at once waits before it goes, so it can be taken back, in milliseconds. */
 export const HOLD_MS = 3000;
 
@@ -99,7 +102,7 @@ export async function approve(review: Review, post: Post): Promise<{ done: boole
 /** Sends an answer into a session, with the question the owner saw. Output: whether it was sent, the sentence to say, and whether the words go back to the field. After a failure that leaves it unknown whether they arrived, they do not, so nothing is sent twice. */
 export async function say(item: Actable, text: string, post: Post): Promise<{ done: boolean; says: string; back: boolean }> {
   const answer = await post(`/work/${encodeURIComponent(item.id)}/say`, { text, question: item.question ?? "" }).catch(() => ({ status: 0, text: "" }));
-  if (answer.status === 204) return { done: true, says: `Sent: ${text}`, back: false };
+  if (answer.status === 204) return { done: true, says: sentTo(item, text), back: false };
   if (answer.status === 500) return { done: false, says: "Look at the session before you send it again.", back: false };
   return { done: false, says: answer.status === 409 && answer.text.trim() ? answer.text.trim() : "Nothing was sent.", back: true };
 }

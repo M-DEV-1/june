@@ -375,7 +375,7 @@ describe("the window the hotkey shows", () => {
     type("yes");
     await vi.waitFor(() => expect(box.querySelector(".need")).toBeNull());
     // The box says the answer went out, where a screen reader hears it.
-    expect(box.querySelector('[role="status"]')?.textContent).toBe("Sent: yes");
+    expect(box.querySelector('[role="status"]')?.textContent).toBe("Sent to Fix login: yes");
     expect(vi.mocked(jobAnswer).mock.calls).toEqual([["a", "yes", "Ship <it>?"], ["a", "yes", "Ship <it>?"]]);
     expect(daemonAsk).not.toHaveBeenCalled();
     vi.mocked(workList).mockResolvedValue(null);
@@ -573,7 +573,7 @@ describe("the window the hotkey shows", () => {
     // The next answer goes through, and the refusal goes with it.
     vi.mocked(jobAnswer).mockResolvedValue(true);
     box.querySelector("form")!.dispatchEvent(new Event("submit", { bubbles: true, cancelable: true }));
-    await vi.waitFor(() => expect(box.textContent).toContain("Sent: tab"));
+    await vi.waitFor(() => expect(box.textContent).toContain("Sent to Export the prices: tab"));
     expect(box.textContent).not.toContain("nothing was sent");
     box.querySelector("input")!.value = "";
     await vi.waitFor(() => expect(box.querySelector("h1")?.textContent).toBe("Merge it?"));
