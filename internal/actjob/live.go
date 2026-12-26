@@ -20,6 +20,8 @@ type live struct {
 	resumes chan struct{}
 	paused  atomic.Bool
 	stopped atomic.Bool
+	// spent is set by a pause of the job, and means that what the owner allowed it before no longer counts.
+	spent atomic.Bool
 
 	// started is when this run of the job began and baseMS is what earlier runs of it had already spent, so the wall budget is one budget across a restart rather than a fresh one each time.
 	started time.Time

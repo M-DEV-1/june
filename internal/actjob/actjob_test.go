@@ -4,6 +4,7 @@ import (
 	"context"
 	"database/sql"
 	"encoding/json"
+	"errors"
 	"io"
 	"slices"
 	"strings"
@@ -461,6 +462,71 @@ func TestRunner_WaitsWhileJuneIsPaused(t *testing.T) {
 	}
 	if told != 1 {
 		t.Errorf("said %d times that June is paused, want once", told)
+	}
+}
+
+// gatedExec is an executor whose click needs a yes, which it uses up.
+type gatedExec struct {
+	fakeExec
+	allowed atomic.Bool
+	sent    atomic.Int64
+}
+
+func (g *gatedExec) Approve(_ context.Context, answer string) { g.allowed.Store(answer == "yes") }
+
+func (g *gatedExec) ExecuteAskTool(ctx context.Context, name string, args map[string]any) string {
+	if name == "click" {
+		if !g.allowed.Swap(false) {
+			return stopLineRefusal + "clicking Send"
+		}
+		g.sent.Add(1)
+	}
+	return g.fakeExec.ExecuteAskTool(ctx, name, args)
+}
+
+// TestRunner_APauseSpendsTheOwnersYes checks that a pause of the job after a yes, even one that ends while the model still thinks, has the owner asked again, that the new yes runs the step once, and that a pause over before the yes does not count.
+func TestRunner_APauseSpendsTheOwnersYes(t *testing.T) {
+	exec := &gatedExec{}
+	thinking, think := make(chan struct{}), make(chan struct{})
+	next := script(stepReply("click", "sent"), stepReply("click", "sent"), stepReply("click", "sent"), doneReply("Sent."))
+	r, _, _ := newRunner(t, exec, func(ctx context.Context, prompt string) (string, Usage, error) {
+		thinking <- struct{}{}
+		<-think
+		return next(ctx, prompt)
+	})
+	id, err := r.Start(context.Background(), "send it", Opts{})
+	if err != nil {
+		t.Fatalf("Start: %v", err)
+	}
+	pauseAndResume := func() {
+		if err := errors.Join(r.Pause(id), r.Resume(context.Background(), id, Budget{})); err != nil {
+			t.Fatal(err)
+		}
+	}
+	answerYes := func() {
+		waitState(t, r, id, Stuck)
+		if err := r.Answer(id, "yes", ""); err != nil {
+			t.Fatal(err)
+		}
+		<-thinking
+	}
+	<-thinking
+	think <- struct{}{}
+	answerYes()
+	pauseAndResume()
+	think <- struct{}{}
+	waitState(t, r, id, Stuck)
+	if n := exec.sent.Load(); n != 0 {
+		t.Fatalf("sent %d times on a yes from before the pause", n)
+	}
+	pauseAndResume()
+	r.find(id).set(func(j *Job) { j.State = Stuck })
+	answerYes()
+	think <- struct{}{}
+	<-thinking
+	think <- struct{}{}
+	if job := waitState(t, r, id, Done, Failed, Stuck, Stopped); job.State != Done || exec.sent.Load() != 1 {
+		t.Errorf("state %q, sent %d times, want done and sent once on the new yes", job.State, exec.sent.Load())
 	}
 }
 

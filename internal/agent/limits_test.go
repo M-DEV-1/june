@@ -61,7 +61,7 @@ func TestSendingJobTypesOnlyTheApprovedTextInTheRightChat(t *testing.T) {
 		{"a call in the list", "", "", click("list item", "Arjun, voice call", commitsNothing), false},
 		{"a click that commits", "", "", click("list item", "Arjun", "sends"), false},
 	} {
-		p := &approvedSend{text: "Looks good", to: "Arjun", message: message}
+		p := &approvedSend{text: "Looks good", to: "Arjun", message: message, ok: yesNow()}
 		region := func(string) (string, string) { return c.name, c.text }
 		if got := p.may(c.s, region); (got == "") != c.ok {
 			t.Errorf("%s: %q", c.what, got)

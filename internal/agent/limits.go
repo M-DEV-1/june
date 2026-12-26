@@ -28,6 +28,7 @@ type limits struct {
 type approvedSend struct {
 	text, to, message string
 	mu                sync.Mutex
+	ok                yes
 	used              bool
 }
 
@@ -131,9 +132,9 @@ func (a *Agent) refuse(ctx context.Context, name string, args map[string]any) st
 	return ""
 }
 
-// ApproveSend lets the job with this goal type text and press Enter once, in the chat named to while it shows message. Call it before the job starts.
+// ApproveSend lets the job with this goal type text and press Enter once, in the chat named to while it shows message, for as long as the owner's yes stands. Call it before the job starts.
 func (a *Agent) ApproveSend(goal, text, to, message string) {
-	a.sends.Store(goal, &approvedSend{text: text, to: to, message: message})
+	a.sends.Store(goal, &approvedSend{text: text, to: to, message: message, ok: yesNow()})
 }
 
 // EndSend forgets the approval for a goal and reports whether it was used.
@@ -163,6 +164,9 @@ func (p *approvedSend) may(s step, region func(ref string) (name, text string)) 
 	}
 	if p.used {
 		return "the reply was already sent once."
+	}
+	if !p.ok.stands(false) {
+		return "your OK to send was for when you gave it, and this has waited since."
 	}
 	name, text := region(s.item.Ref)
 	if name == "" {

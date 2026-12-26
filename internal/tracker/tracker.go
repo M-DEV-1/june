@@ -87,6 +87,14 @@ func Paused() bool {
 	return d != nil && d.IsPaused()
 }
 
+// PauseChanges counts the pauses and resumes in this process so far, so that a caller can tell whether June was paused since it last asked, however briefly.
+func PauseChanges() uint64 {
+	if d := watching.Load(); d != nil {
+		return d.pauseChanges.Load()
+	}
+	return 0
+}
+
 func Normalize(app, title string) *Activity {
 	// memory scrubbing
 	cleanApp := strings.TrimSpace(strings.ReplaceAll(app, "\x00", ""))

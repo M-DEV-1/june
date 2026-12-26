@@ -65,6 +65,8 @@ type Daemon struct {
 	visionFn  func(ctx context.Context, png []byte) Sight
 	ocr       func(ctx context.Context, png []byte) string // nil when this machine has no OCR program
 	paused    atomic.Bool
+	// pauseChanges counts every pause and resume.
+	pauseChanges atomic.Uint64
 
 	// The three calls the capture path makes outside this process, held as fields so a test can stand in one that never answers and prove the caller still comes back. NewDaemon points them at the real ones.
 	text       func() (screenRead, error)
@@ -152,10 +154,16 @@ func InputIdle() (time.Duration, error) {
 	return inputIdle()
 }
 
-func (d *Daemon) Pause() { d.paused.Store(true) }
+func (d *Daemon) Pause() {
+	d.paused.Store(true)
+	d.pauseChanges.Add(1)
+}
 
 // Resume re-enables activity emission after a Pause.
-func (d *Daemon) Resume() { d.paused.Store(false) }
+func (d *Daemon) Resume() {
+	d.pauseChanges.Add(1)
+	d.paused.Store(false)
+}
 
 // IsPaused reports whether tracking is currently paused.
 func (d *Daemon) IsPaused() bool { return d.paused.Load() }
