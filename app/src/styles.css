@@ -43,7 +43,7 @@ body.boxed #bar, body:not(.boxed) #box { display: none; }
 #bar canvas, #box canvas { display: block; flex: none; will-change: transform; }
 /* The dots keep one place whatever they draw, so the words beside them never move. */
 #box .head canvas { align-self: center; }
-#box .head:has(h2) { min-height: 38px; align-items: center; }
+#box .head:has(h2) { display: grid; grid-template-columns: 58px 1fr; gap: 10px; min-height: 38px; align-items: center; }
 body.away #surface { visibility: hidden; }
 .say { display: flex; align-items: center; gap: 11px; }
 .say:empty { display: none; }

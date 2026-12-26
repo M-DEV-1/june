@@ -579,8 +579,11 @@ function currentJobView(): JobMeta | undefined {
 
 /** Whether the box holds something of the owner's own: a conversation, a live voice session or a dictation. It stays open until they close it. */
 const mine = () => talking || !!view.voice || view.dictating === true;
-/** Opens the box. Set by the shell wiring. */
-let showBox: () => void = () => {};
+/** Opens the box. The shell wiring replaces this with one that also places the window. */
+let showBox: () => void = () => {
+  boxed = true;
+  document.body.classList.add("boxed");
+};
 
 /** Applies one event to the view, redraws what it changed and runs its effect. */
 export function dispatch(event: Parameters<typeof step>[1]): void {
