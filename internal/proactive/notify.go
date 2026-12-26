@@ -26,10 +26,12 @@ const (
 	actionOpen = "default"
 	actionDone = "done"
 	// actionStep starts the key of the button that has June take the step the page names for the notice's task. The button's label follows, so a press says which step was read.
-	actionStep     = "step:"
-	actionHour     = "hour"
-	actionEvening  = "evening"
-	actionTomorrow = "tomorrow"
+	actionStep      = "step:"
+	actionOpened    = "opened"
+	actionDismissed = "dismissed"
+	actionHour      = "hour"
+	actionEvening   = "evening"
+	actionTomorrow  = "tomorrow"
 )
 
 // noticeActions are the buttons every notice carries, in the order they are offered. One list, so a snooze that comes back can be dealt with exactly like the first posting.
@@ -295,15 +297,22 @@ func (s *Scheduler) post(n Notice) {
 	s.notify(n.Title, n.Body)
 }
 
+// record tells Press what the owner did with a notice. Any of its buttons, a snooze too, means it was wanted.
+func (s *Scheduler) record(kind, press string) {
+	if s.Press != nil {
+		s.Press(kind, noticePlaces[kind], press)
+	}
+}
+
 // chose applies the button the user pressed on a notice. Input: the notice it was posted for, and the pressed button's key — "" for a notification dismissed without pressing anything, which deliberately leaves nothing behind and lets the moment come round again on its own. Output: nothing; a failure is logged, since the notification it would be reported on is already gone.
-// Done and the three snooze buttons go through Act — the exact path POST /notices/{kind}/{id}/action answers through — so a task closed or snoozed from the banner takes the same code, with the same banner-closing side effect, as one closed or snoozed from the window's own rail line. Open has no equivalent on the window's rail line (the window is already open) and a dismissal changes nothing, so both stay here.
+// Done and the three snooze buttons go through Act — the exact path POST /notices/{kind}/{id}/action answers through — so a task closed or snoozed from the banner takes the same code, with the same banner-closing side effect, as one closed or snoozed from the window's own rail line. Open has no equivalent on the window's rail line (the window is already open) and a dismissal changes nothing, since clearing the desktop's whole list dismisses every banner, so both stay here.
 func (s *Scheduler) chose(ctx context.Context, n Notice, key string) {
 	if n.Kind == cardKind && key != "" || strings.HasPrefix(key, actionStep) {
 		if err := s.Act(ctx, n.Kind, n.ID, n.Title, n.Body, key); err != nil {
 			slog.Warn("could not apply a notice's own button", "kind", n.Kind, "id", n.ID, "error", err)
 			// The banner is gone by now, so a step refused there is said in a new notice.
 			if n.Kind != cardKind {
-				s.say(Notice{Title: "That suggestion was taken or has changed", Body: n.Body, Place: "work", ID: taskItem(n.ID), Kind: "note", Actions: openOnlyActions})
+				s.say(Notice{Title: "That suggestion was taken or has changed", Body: n.Body, Place: "work", ID: taskItem(n.ID), Kind: "note", Actions: OpenOnly})
 			}
 		}
 		return
@@ -312,6 +321,7 @@ func (s *Scheduler) chose(ctx context.Context, n Notice, key string) {
 	case "":
 		return
 	case actionOpen:
+		s.record(n.Kind, "took")
 		if s.openWindow != nil {
 			s.openWindow()
 		}
@@ -400,10 +410,18 @@ var ErrBadNoticeAction = errors.New("not a notice action")
 // ErrTaskGone is what Act returns for "done" on a task notice whose task no longer exists. The taskDone func wired with SetTaskDone (cmd/daemon.go's loopback call to its own POST /tasks/{id}/done) is what recognises the 404 that route answers with and wraps this in.
 var ErrTaskGone = errors.New("the task this notice named no longer exists")
 
-// Act applies one notice button exactly as pressing it on the desktop notification would. POST /notices/{kind}/{id}/action calls this directly, and chose (a D-Bus press) calls it too, for Done and the three snooze buttons — the one path both surfaces answer through, so a task closed or snoozed from either takes the same code. Input: kind and id name the notice ("" for one with no task or place behind it, such as a brief), title and body are what a snooze needs to re-fire the notice later, and action is "done", "hour", "evening" or "tomorrow". Output: ErrBadNoticeAction for any other action string, whatever markDone returned (ErrTaskGone included) for "done", the store's error when a snooze could not be written, else nil.
+// Act applies one notice button exactly as pressing it on the desktop notification would. POST /notices/{kind}/{id}/action calls this directly, and chose (a D-Bus press) calls it too, for Done and the three snooze buttons — the one path both surfaces answer through, so a task closed or snoozed from either takes the same code. Input: kind and id name the notice ("" for one with no task or place behind it, such as a brief), title and body are what a snooze needs to re-fire the notice later, and action is "done", "hour", "evening" or "tomorrow", or "opened" or "dismissed" for what a window did by itself, which is only counted. Output: ErrBadNoticeAction for any other action string, whatever markDone returned (ErrTaskGone included) for "done", the store's error when a snooze could not be written, else nil.
 // Once the action is applied, this also closes the notice's own desktop banner, if any: without it, a done or snoozed task answered from the window would leave its notification sitting on screen asking the same question a second time. A D-Bus press closing its own already-closing banner a second time this way is harmless — Close is a no-op once the key is gone.
 // A press that took is also sent back to the window as the same notice with its action set, which is what takes the buttons off the window's card and the hover's. Every path sends it here, once: until 2026-09-23 only Done and the snoozes did, so an answer to a question or a meeting's Start recording left its buttons up, and a second press ran the action again.
 func (s *Scheduler) Act(ctx context.Context, kind, id, title, body, action string) error {
+	switch action {
+	case actionOpened:
+		s.record(kind, "took")
+		return nil
+	case actionDismissed:
+		s.record(kind, "later")
+		return nil
+	}
 	n := Notice{Title: title, Body: body, Kind: kind, ID: id}
 	err := s.apply(ctx, &n, action)
 	if errors.Is(err, ErrBadNoticeAction) {
@@ -412,6 +430,7 @@ func (s *Scheduler) Act(ctx context.Context, kind, id, title, body, action strin
 	s.closeBanner(n)
 	if err == nil {
 		sendNotice(n)
+		s.record(kind, "took")
 	}
 	return err
 }
@@ -492,15 +511,16 @@ func (s *Scheduler) maybeSnoozes(ctx context.Context) {
 			continue
 		}
 		// The buttons are named rather than left empty: a notice that names none is filled in as Open alone (see sendNotice), so a snoozed task came back with no way to finish it or push it back again.
-		s.say(Notice{Title: sn.Title, Body: sn.Body, Place: noticePlaces[sn.Kind], ID: sn.NoticeID, Kind: sn.Kind, Actions: noticeActions})
+		s.say(Notice{Title: sn.Title, Body: sn.Body, Place: noticePlaces[sn.Kind], ID: sn.NoticeID, Kind: sn.Kind, Actions: noticeActions, reminder: true})
 	}
 }
 
-// noticePlaces says which of the window's own screens a notice of each kind opens. A snooze row carries the kind but not the place, so a re-fired notice's place is derived from it here — without this the card for a snoozed task opened nothing, while the original card opened Tasks. A kind not listed opens nothing in particular, which is what an empty place already means.
+// noticePlaces says which of the window's own screens a notice of each kind opens, and is the key its presses are counted by. A snooze row carries the kind but not the place, so a re-fired notice's place is derived from it here — without this the card for a snoozed task opened nothing, while the original card opened Tasks. A kind not listed opens nothing in particular, which is what an empty place already means.
 var noticePlaces = map[string]string{
 	"task":    "tasks",
 	"brief":   "tasks",
 	"routine": "routine",
+	cardKind:  "meetings",
 }
 
 // taskNoticeWatermarkKind is the diary-table row maybeTaskNotices keeps purely as a marker, on the empty day the same way the understanding doc is: the highest action-item note id already turned into a task notice, so a daemon restart never re-announces work it has already surfaced. The kind itself is declared in the store (db.TaskNoticeWatermarkKind), because the diary's search-index triggers name it too: a bare number rewritten on most ticks is the one diary row that must never come back from a search as if June had written it.
@@ -695,14 +715,14 @@ func (s *Scheduler) takeStep(n Notice, label string) error {
 			if errors.As(err, &told) {
 				body = told.Reason() + "\n" + body
 			}
-			s.say(Notice{Title: "Could not do that just now", Body: body, Place: "work", ID: item, Kind: "note", Actions: openOnlyActions})
+			s.say(Notice{Title: "Could not do that just now", Body: body, Place: "work", ID: item, Kind: "note", Actions: OpenOnly})
 			return
 		}
 		if text == "" {
-			s.say(Notice{Title: "Not ready yet: " + label, Body: note, Place: "work", ID: item, Kind: "note", Actions: openOnlyActions})
+			s.say(Notice{Title: "Not ready yet: " + label, Body: note, Place: "work", ID: item, Kind: "note", Actions: OpenOnly})
 			return
 		}
-		s.say(Notice{Title: "Ready to read: " + label, Body: util.RunesEllipsis(strings.TrimSpace(text), 200), Place: "work", ID: item, Kind: "note", Actions: openOnlyActions})
+		s.say(Notice{Title: "Ready to read: " + label, Body: util.RunesEllipsis(strings.TrimSpace(text), 200), Place: "work", ID: item, Kind: "note", Actions: OpenOnly})
 	})
 }
 

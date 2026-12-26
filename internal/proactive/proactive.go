@@ -86,6 +86,9 @@ type Store interface {
 type Scheduler struct {
 	// Paused reports whether June may start nothing of her own. Reminders and task notices still come.
 	Paused func() bool
+	// Press is told what the owner did with a notice, and Less reports whether June should show no more of its kind; nil records nothing and leaves nothing out.
+	Press  func(kind, key, press string)
+	Less   func(kind, key string) bool
 	store  Store
 	brain  brain.Brain
 	notify func(title, body string)
@@ -304,6 +307,8 @@ type Notice struct {
 	Actions []Action
 	// Expires is the RFC 3339 moment a question stops being answerable, set by Ask and empty on every notice that asked nothing. Past it the goroutine waiting on the answer has gone, so the button would 400; the window counts down to it and takes the card off screen rather than leaving a button on screen that no longer does anything.
 	Expires string
+	// reminder marks a notice the owner asked to get again, which is never left out.
+	reminder bool
 }
 
 // noticeSend is the desktop window's notice channel, wired once at startup by cmd/daemon.go and read from whichever goroutine a notification happens to be on, which is what noticeMu guards. Nil means nothing has been wired and every notification goes to notify-send.
@@ -329,7 +334,7 @@ func sendNotice(n Notice) bool {
 	}
 	// The card draws exactly the buttons its notice names, so a notice that names none offers only Open. Done and the three snoozes belong to a task, which names its own; a routine's report, a meeting moment or a transcription has nothing to complete and nowhere to push to later, and the card that offered them those answered "Could not do that" on every press.
 	if len(n.Actions) == 0 {
-		n.Actions = openOnlyActions
+		n.Actions = OpenOnly
 	}
 	return send(n)
 }
@@ -337,6 +342,10 @@ func sendNotice(n Notice) bool {
 // say delivers one of the scheduler's own moments to whichever single surface is there to show it: the desktop window's own card when a window is reading the event stream, and otherwise the desktop notification carrying the full set of buttons. Input: the notice. Output: nothing.
 // One surface, not both: the window's card offers the same Done and snooze buttons through POST /notices/{kind}/{id}/action, so posting a banner as well asked the user the same question twice. This is the rule the package-level Notify below already followed for a meeting's own moments.
 func (s *Scheduler) say(n Notice) {
+	// A reminder the owner asked for is always shown.
+	if !n.reminder && s.Less != nil && s.Less(n.Kind, noticePlaces[n.Kind]) {
+		return
+	}
 	if sendNotice(n) {
 		return
 	}
@@ -357,8 +366,8 @@ func noticeKind(icon string) string {
 	return "note"
 }
 
-// openOnlyActions is the single button a moment posted outside the scheduler's own notices carries: a meeting's "Before you join" or "Recording saved" has nothing to complete and nowhere to push to later, only somewhere to open.
-var openOnlyActions = []Action{{actionOpen, "Open in June"}}
+// OpenOnly is the single button a moment posted outside the scheduler's own notices carries: a meeting's "Before you join" or "Recording saved" has nothing to complete and nowhere to push to later, only somewhere to open.
+var OpenOnly = []Action{{actionOpen, "Open in June"}}
 
 // Notify posts a desktop notification through the same wired notifier the scheduler's own notices use — carrying an "Open in June" button — falling back to bare notify-send only when no notifier has been wired (SetNotifier never called, or its own post failed). A long body also gets a "Read in full" button that opens the whole text in a zenity window, because GNOME's banner truncates it; that path is unaffected, since a notification already open in zenity has somewhere to read the whole thing and does not need the bus notifier's button too. Failure is logged and ignored: a missing notification must never take down the work that produced it.
 // The long form waits in the background for the button, up to an hour, so the caller never blocks on it.
@@ -370,7 +379,7 @@ func Notify(icon, title, body string) {
 // NotifyAt is Notify for a notice whose card opens somewhere in the window. Input: as Notify, plus the place ("chats", "tasks", "days", "meetings", "routines") and the row id the card's Open goes to, both "" to open the window and nothing in particular.
 func NotifyAt(icon, title, body, place, id string) {
 	// The notice carries its one button rather than leaving the window to guess: nothing posted this way has a task behind it, so Done and the snoozes would have nothing to act on.
-	n := Notice{Title: title, Body: body, Place: place, ID: id, Kind: noticeKind(icon), Actions: openOnlyActions}
+	n := Notice{Title: title, Body: body, Place: place, ID: id, Kind: noticeKind(icon), Actions: OpenOnly}
 	if sendNotice(n) {
 		return
 	}
@@ -426,7 +435,7 @@ func notifyThroughBus(n Notice) bool {
 	if notifier == nil {
 		return false
 	}
-	err := notifier.Notify(noticeKey(n), n.Title, n.Body, openOnlyActions, func(key string) {
+	err := notifier.Notify(noticeKey(n), n.Title, n.Body, OpenOnly, func(key string) {
 		if key == actionOpen && open != nil {
 			open()
 		}

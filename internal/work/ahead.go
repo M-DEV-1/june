@@ -29,6 +29,7 @@ func (s *Service) prepare(ctx context.Context) {
 		if err != nil {
 			return
 		}
+		s.ignored(list.Items)
 		s.mu.Lock()
 		item, o := s.nextAhead(list.Items)
 		if o == nil {
@@ -68,6 +69,27 @@ func (s *Service) prepare(ctx context.Context) {
 	}
 }
 
+// ignored records as "ignored" each text June prepared that has stood unused for aheadFor, once per text.
+func (s *Service) ignored(items []Item) {
+	if s.Press == nil {
+		return
+	}
+	var passed []Item
+	s.mu.Lock()
+	for _, it := range items {
+		if r, ok := s.cache.Ready[it.ID]; ok && r.Ahead && !r.Counted && r.Text != "" && it.State != Done && time.Since(r.At) >= aheadFor {
+			passed = append(passed, it)
+		}
+	}
+	s.mu.Unlock()
+	for _, it := range passed {
+		s.record(it, "ignored")
+	}
+	if len(passed) > 0 {
+		s.save()
+	}
+}
+
 // nextAhead picks the step June takes next by herself: the first text step in the page's order that the rules of prepare allow, with its item, or nil. The caller holds the lock.
 func (s *Service) nextAhead(items []Item) (Item, *Offer) {
 	if s.Ahead == nil || !s.Ahead() || s.Asker == nil || s.cache.Page == nil || s.Paused != nil && s.Paused() || s.Recording != nil && s.Recording() {
@@ -91,6 +113,9 @@ func (s *Service) nextAhead(items []Item) (Item, *Offer) {
 			continue
 		}
 		if _, done := s.cache.Ready[p.Item]; done || s.stepping[p.Item] || s.cache.Tried[p.Item] == (tried{p.Offer.Kind, items[i].fact()}) {
+			continue
+		}
+		if s.Less != nil && s.Less(items[i].Source, items[i].key) {
 			continue
 		}
 		return items[i], p.Offer

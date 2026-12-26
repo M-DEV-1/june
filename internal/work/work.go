@@ -102,6 +102,8 @@ type Item struct {
 
 	// pull is the state of the pull request, as gh names it.
 	pull string
+	// key is what presses on it are counted by besides its source, and mark the mark it carries.
+	key, mark string
 	// due is when it has to be done, if June has read that from its words.
 	due due
 	// said is the end of the session's last reply, which the page's writer reads for an item that waits for the owner.
@@ -203,6 +205,12 @@ type Service struct {
 
 	// Paused reports whether June may start nothing of her own, and so writes no page.
 	Paused func() bool
+
+	// Press is told what the owner did with an item, and Less reports whether June should leave something out; nil records nothing and leaves nothing out. Less is called with the lock held, so it must not call back into the service.
+	Press func(kind, key, press string)
+	Less  func(kind, key string) bool
+	// marking lets one mark be recorded at a time, so a double press counts once.
+	marking sync.Mutex
 
 	// Reviews returns the pull requests June reviewed that the owner has not dealt with; nil when she reviews none.
 	Reviews func() []pulls.Record
@@ -406,8 +414,60 @@ func (s *Service) save() {
 	}
 }
 
-// Mark applies the user's mark to an item and announces the new headline. A task or a promise is finished or reopened in the store itself, so every page agrees; any other mark is kept beside the item.
+// Mark applies the user's mark to an item and records the press: Done is "took", and Not now "later" when June had something ready or to offer for it. Taking a Not now back is "back", and a mark the item already carries is not recorded again.
 func (s *Service) Mark(ctx context.Context, id, mark string) error {
+	s.marking.Lock()
+	defer s.marking.Unlock()
+	it := s.item(ctx, id)
+	if err := s.SetMark(ctx, id, mark); err != nil {
+		return err
+	}
+	switch {
+	case it.mark == mark:
+	case mark == MarkDone:
+		s.record(it, "took")
+	case mark == MarkHidden && s.helped(id):
+		s.record(it, "later")
+	case mark == "" && it.mark == MarkHidden && s.helped(id):
+		s.record(it, "back")
+	}
+	return nil
+}
+
+// helped reports whether June has a text ready for the item or offers a step on it.
+func (s *Service) helped(item string) bool {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return s.cache.Ready[item].Text != "" || s.cache.Page != nil && slices.ContainsFunc(s.cache.Page.Parts, func(p Part) bool { return p.Item == item && p.Offer != nil })
+}
+
+// item returns the item with an id as it is listed now, for a press on it to be recorded, and an empty one when nothing records presses, it is not listed, or its kind has no key to count by.
+func (s *Service) item(ctx context.Context, id string) Item {
+	if source, _, _ := strings.Cut(id, ":"); s.Press != nil && slices.Contains([]string{"session", "job", "review"}, source) {
+		list, _ := s.build(ctx, DefaultDays)
+		if i := slices.IndexFunc(list.Items, func(it Item) bool { return it.ID == id }); i >= 0 {
+			return list.Items[i]
+		}
+	}
+	return Item{}
+}
+
+// record tells Press about a press on an item, and keeps a text prepared for it from counting as ignored later.
+func (s *Service) record(it Item, press string) {
+	if s.Press == nil || it.ID == "" {
+		return
+	}
+	s.mu.Lock()
+	if r, ok := s.cache.Ready[it.ID]; ok {
+		r.Counted = true
+		s.cache.Ready[it.ID] = r
+	}
+	s.mu.Unlock()
+	s.Press(it.Source, it.key, press)
+}
+
+// SetMark applies a mark and announces the new headline, without counting it as a press. A task or a promise is finished or reopened in the store itself, so every page agrees; any other mark is kept beside the item.
+func (s *Service) SetMark(ctx context.Context, id, mark string) error {
 	if mark != MarkHidden {
 		var n int64
 		var err error
@@ -694,7 +754,7 @@ func (s *Service) build(ctx context.Context, days int) (List, error) {
 
 	if s.Reviews != nil {
 		for _, r := range s.Reviews() {
-			items = append(items, Item{ID: fmt.Sprintf("review:%d", r.ID), State: NeedsYou, Title: r.Title, Question: fmt.Sprintf("%s #%d: %s", r.Repo, r.Number, r.Verdict.Why), Source: "review", Link: r.URL, PR: r.URL, LastAt: r.At, Review: &r})
+			items = append(items, Item{ID: fmt.Sprintf("review:%d", r.ID), State: NeedsYou, Title: r.Title, Question: fmt.Sprintf("%s #%d: %s", r.Repo, r.Number, r.Verdict.Why), Source: "review", Link: r.URL, PR: r.URL, LastAt: r.At, Review: &r, key: r.Repo})
 		}
 	}
 
@@ -768,6 +828,10 @@ func (s *Service) build(ctx context.Context, days int) (List, error) {
 		// Work that went on after it was marked belongs in the list again.
 		if it.LastAt.After(mark.At) {
 			mark.Mark = ""
+		}
+		it.mark = mark.Mark
+		if it.Source == "session" || it.Source == "job" {
+			it.key = it.Dir
 		}
 		// A finished job the owner pressed Done or Not now on has said what it did.
 		if mark.Mark != "" {

@@ -260,7 +260,12 @@ func (s *Service) Say(ctx context.Context, id, text, question string) error {
 		}
 		return err
 	}
-	return s.Mark(ctx, id, MarkHidden)
+	it := s.item(ctx, id)
+	if err := s.SetMark(ctx, id, MarkHidden); err != nil {
+		return err
+	}
+	s.record(it, "took")
+	return nil
 }
 
 // readToEnd reports whether June has read everything in the item's session file, which is not so while another scan is still at it.

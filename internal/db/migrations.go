@@ -713,6 +713,18 @@ var migrations = []Migration{
 			return err
 		},
 	},
+	{
+		Version: 16,
+		Name:    "0016_add_presses_and_rules",
+		Up: func(ctx context.Context, tx *sql.Tx) error {
+			// count is how many presses a rule was made from, kept so that its sentence stays the same as they age out.
+			_, err := tx.ExecContext(ctx, `
+				CREATE TABLE presses (id INTEGER PRIMARY KEY, at DATETIME NOT NULL, kind TEXT NOT NULL, key TEXT NOT NULL, press TEXT NOT NULL);
+				CREATE INDEX presses_kind_key_at ON presses (kind, key, at);
+				CREATE TABLE rules (id INTEGER PRIMARY KEY, kind TEXT NOT NULL, key TEXT NOT NULL, state TEXT NOT NULL, made_at DATETIME NOT NULL, count INTEGER NOT NULL, UNIQUE (kind, key))`)
+			return err
+		},
+	},
 }
 
 // runMigrations applies all pending schema migrations sequentially in transactions.

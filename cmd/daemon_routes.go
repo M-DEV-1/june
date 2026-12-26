@@ -22,6 +22,7 @@ import (
 	"june/internal/proactive"
 	"june/internal/pulls"
 	"june/internal/recorder"
+	"june/internal/rules"
 	"june/internal/tabs"
 	"june/internal/tracker"
 	"june/internal/update"
@@ -40,6 +41,7 @@ type routeDependencies struct {
 	work            *work.Service
 	inbox           *inbox.Service
 	reviews         *pulls.Watcher
+	rules           *rules.Rules
 	store           *db.Store
 	apiKey          string
 	meetingRecorder *recorder.Recorder
@@ -228,6 +230,7 @@ func registerDaemonRoutes(mux *http.ServeMux, d routeDependencies) {
 	reviews := auth(ipc.Reviews(d.reviews))
 	mux.HandleFunc("GET /reviews/{id}", reviews)
 	mux.HandleFunc("POST /reviews/{id}/{action}", reviews)
+	registerRoutes(mux, auth, ipc.Rules(d.rules))
 	mux.HandleFunc("/tasks", auth(ipcServer.Tasks))
 	mux.HandleFunc("/tasks/{id}/done", auth(ipcServer.TaskDone))
 	mux.HandleFunc("/tasks/{id}", auth(ipcServer.TaskOwner)) // PATCH corrects whose task it is, by hand

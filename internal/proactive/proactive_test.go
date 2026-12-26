@@ -352,8 +352,8 @@ func TestNotify_PrefersTheWindow(t *testing.T) {
 
 	// The card is drawn from the notice's own actions, so a moment with no task behind it has to carry its one Open button rather than leave the window to guess: a "Transcribing meeting" card that offered Done and the snoozes answered "Could not do that" when one was pressed.
 	want := []Notice{
-		{Title: "Before you join: standup", Body: "Last time you owed the deck.", Kind: "meeting", Actions: openOnlyActions},
-		{Title: "Recording saved", Body: "June will transcribe it once you plug in.", Kind: "day", Actions: openOnlyActions},
+		{Title: "Before you join: standup", Body: "Last time you owed the deck.", Kind: "meeting", Actions: OpenOnly},
+		{Title: "Recording saved", Body: "June will transcribe it once you plug in.", Kind: "day", Actions: OpenOnly},
 	}
 	if len(sent) != len(want) {
 		t.Fatalf("notices = %+v, want %+v", sent, want)

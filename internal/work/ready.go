@@ -23,6 +23,8 @@ type Ready struct {
 	Ahead bool `json:"ahead,omitempty"`
 	// Goal is the goal the step was taken with, kept so the step can be run again with what the owner tells June, also after the page has been written anew.
 	Goal string `json:"goal,omitempty"`
+	// Counted means a press on the item, or its being ignored, has been recorded since the text was made.
+	Counted bool `json:"counted,omitempty"`
 }
 
 var (
@@ -132,6 +134,7 @@ func (s *Service) Take(ctx context.Context, item, label string, done func(Ready,
 			}
 		}
 	}
+	it := s.item(ctx, item)
 	s.mu.Lock()
 	// A press on a step June is preparing by herself is taken as that press: it runs already, and how it ends is told to this caller too.
 	if running := s.ahead[item]; running != "" {
@@ -141,9 +144,14 @@ func (s *Service) Take(ctx context.Context, item, label string, done func(Ready,
 			return ErrStepTaken
 		}
 		delete(s.ahead, item)
-		if done != nil {
-			s.pressed[item] = append(s.pressed[item], done)
-		}
+		s.pressed[item] = append(s.pressed[item], func(r Ready, err error) {
+			if err == nil {
+				s.record(it, "took")
+			}
+			if done != nil {
+				done(r, err)
+			}
+		})
 		s.mu.Unlock()
 		return nil
 	}
@@ -184,6 +192,7 @@ func (s *Service) Take(ctx context.Context, item, label string, done func(Ready,
 		s.mu.Lock()
 		s.mark(item, false, "")
 		s.mu.Unlock()
+		s.record(it, "took")
 		return nil
 	case StepJob:
 		goal := o.Goal
@@ -204,6 +213,7 @@ func (s *Service) Take(ctx context.Context, item, label string, done func(Ready,
 		s.mu.Lock()
 		s.mark(item, false, "")
 		s.mu.Unlock()
+		s.record(it, "took")
 		s.Refresh(context.WithoutCancel(ctx))
 		return nil
 	}
@@ -212,6 +222,9 @@ func (s *Service) Take(ctx context.Context, item, label string, done func(Ready,
 		ctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), stepTimeout)
 		defer cancel()
 		r, err := s.finish(ctx, item, o, "")
+		if err == nil {
+			s.record(it, "took")
+		}
 		if done != nil {
 			done(r, err)
 		}

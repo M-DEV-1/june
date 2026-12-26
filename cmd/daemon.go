@@ -34,6 +34,7 @@ import (
 	"june/internal/proactive"
 	"june/internal/pulls"
 	"june/internal/recorder"
+	"june/internal/rules"
 	"june/internal/spend"
 	"june/internal/study"
 	"june/internal/tally"
@@ -594,6 +595,10 @@ func startDaemonServices(ctx context.Context, listener net.Listener) (stop func(
 		return nil
 	})
 	scheduler.Paused = daemon.IsPaused
+	learned := rules.New(store, func(says string) {
+		scheduler.Say(proactive.Notice{Title: "June learned something (see Settings)", Body: says, Place: "settings", Kind: "note", Actions: proactive.OpenOnly})
+	})
+	scheduler.Press, scheduler.Less = learned.Press, learned.Less
 	go scheduler.Run(ctx)
 
 	// overnight dreaming: while the machine idles on mains between the dream hour and the morning brief, test the diary's accumulated hypotheses, adopt new ones, rewrite the understanding doc, and leave a morning report in the diary. Judge-only this slice — every call goes to the brain.
@@ -817,6 +822,7 @@ func startDaemonServices(ctx context.Context, listener net.Listener) (stop func(
 	askAgent.SessionEnd = workList.Said
 	// A step pressed on a notice, the page or the box is asked as a question that carries other people's words: June reads her memory and changes nothing.
 	workList.Why = ipc.StepSentence
+	workList.Press, workList.Less = learned.Press, learned.Less
 	workList.Asker = func(ctx context.Context, q string) (string, error) {
 		tr, err := askAgent.AskToPrepare(ctx, q, nil)
 		ipcServer.RecordTokenUse(tr, "", "step")
@@ -846,7 +852,8 @@ func startDaemonServices(ctx context.Context, listener net.Listener) (stop func(
 		return waits
 	}
 	ipcServer.Waiting = askAgent.WaitingBlock
-	askAgent.PutOff = func(ctx context.Context, item string) error { return workList.Mark(ctx, item, work.MarkHidden) }
+	// Not counted as a press, since the model does it and what it reads could ask for it.
+	askAgent.PutOff = func(ctx context.Context, item string) error { return workList.SetMark(ctx, item, work.MarkHidden) }
 	workList.ReadCodex(util.CodexHome())
 	workList.Raise = windowRaiser.ByPid
 	drafts := &inbox.Service{Store: store, Paused: daemon.IsPaused, Brain: dutyBrain(spend.Requests), Changed: func() { go workList.Refresh(ctx) }}
@@ -892,7 +899,7 @@ func startDaemonServices(ctx context.Context, listener net.Listener) (stop func(
 	go workList.Run(ctx)
 	kept := pulls.Open(filepath.Join(config.DataDir(), "reviews.json"))
 	workList.Reviews = kept.Records
-	ahead := &pulls.Watcher{Store: kept, Changed: func() { go workList.Refresh(ctx) }, PerDay: func() int { return liveConfig.Get().Review.PerDay },
+	ahead := &pulls.Watcher{Store: kept, Press: learned.Press, Less: learned.Less, Changed: func() { go workList.Refresh(ctx) }, PerDay: func() int { return liveConfig.Get().Review.PerDay },
 		Why: func(err error) string {
 			if errors.Is(err, pulls.ErrNoRoom) {
 				return "The disk is too full for it."
@@ -968,6 +975,7 @@ func startDaemonServices(ctx context.Context, listener net.Listener) (stop func(
 		work:            workList,
 		inbox:           drafts,
 		reviews:         ahead,
+		rules:           learned,
 		ctx:             ctx,
 		auth:            auth,
 		authAsking:      authAsking,

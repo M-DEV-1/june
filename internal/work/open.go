@@ -131,7 +131,7 @@ func (s *Service) Open(ctx context.Context, id string) error {
 	args := []string{r.tool, r.resume, uuid}
 	if pid := holder(running(r.live), r.tool, uuid, dir); pid > 0 {
 		if s.show(ctx, pid) {
-			return s.Mark(ctx, id, MarkHidden)
+			return s.SetMark(ctx, id, MarkHidden)
 		}
 		return fmt.Errorf("%w, in %s", ErrOpen, dir)
 	}
@@ -157,5 +157,5 @@ func (s *Service) Open(ctx context.Context, id string) error {
 		}
 	case <-time.After(startWait):
 	}
-	return s.Mark(ctx, id, MarkHidden)
+	return s.SetMark(ctx, id, MarkHidden)
 }

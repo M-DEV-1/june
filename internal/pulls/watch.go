@@ -28,6 +28,8 @@ const (
 	within = 30 * time.Minute
 	// tellAgain is how long the owner is not told the same reason again.
 	tellAgain = 7 * 24 * time.Hour
+	// unused is how long a review has stood before it counts as ignored.
+	unused = 4 * time.Hour
 )
 
 // ErrMoved means the pull request is not as it was reviewed, or the verdict does not allow an approval, and nothing was done.
@@ -42,6 +44,9 @@ type Watcher struct {
 	Busy func() bool
 	// PerDay is the most reviews in any 24 hours, 0 while the owner has not asked for any.
 	PerDay func() int
+	// Press is told when the owner approved a review or left one unused, and Less reports whether June should leave a review out; nil records nothing and leaves nothing out.
+	Press func(kind, key, press string)
+	Less  func(kind, key string) bool
 	// Changed is called when a record was added or removed.
 	Changed func()
 	// Why says in one sentence what keeps a review from starting, and Tell gives it to the owner, at most once in tellAgain while it stays the same, also when June is started again.
@@ -174,6 +179,9 @@ func (w *Watcher) Look(ctx context.Context) {
 		if !p.UpdatedAt.After(w.looked[p.URL]) || w.spent() {
 			continue
 		}
+		if w.Less != nil && w.Less("review", p.Repository.NameWithOwner) {
+			continue
+		}
 		now, err := view(ctx, p.URL)
 		if err != nil || now.State != "OPEN" {
 			continue
@@ -279,6 +287,12 @@ func (w *Watcher) prune(ctx context.Context, me string, listed map[string]found)
 		if err == nil && (now.State != "OPEN" || now.reviewedBy(me) == r.Verdict.Head) {
 			w.Store.drop(r.URL)
 			w.Changed()
+			// A pull request others finished soon after June's review says nothing about it.
+			if now.reviewedBy(me) != "" {
+				w.record(r, "took")
+			} else if time.Since(r.At) >= unused {
+				w.record(r, "ignored")
+			}
 		}
 	}
 }
@@ -311,5 +325,13 @@ func (w *Watcher) Approve(ctx context.Context, id int64) error {
 	}
 	w.Store.drop(r.URL)
 	w.Changed()
+	w.record(r, "took")
 	return nil
+}
+
+// record tells Press about a review, counted by its repository.
+func (w *Watcher) record(r Record, press string) {
+	if w.Press != nil {
+		w.Press("review", r.Repo, press)
+	}
 }

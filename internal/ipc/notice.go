@@ -64,7 +64,7 @@ const noIDSegment = "-"
 // NoticeActor applies one notice button exactly as pressing it on the desktop notification would. Implemented by *proactive.Scheduler.Act — passed in rather than imported as a concrete type, the same way ipc.Settings and ipc.Usage take their dependencies as plain values, so this package states what it needs from the scheduler without depending on its whole type.
 type NoticeActor func(ctx context.Context, kind, id, title, body, action string) error
 
-// NoticeAction serves POST /notices/{kind}/{id}/action with act, the scheduler's own Act method in production. Body: {"title","body","action"}; action is "done", "hour", "evening" or "tomorrow" — anything else is 400. A "task" notice whose task Act reports gone (proactive.ErrTaskGone) is 404. Any other method is 405, a body that will not parse is 400, and any other failure from act is 500.
+// NoticeAction serves POST /notices/{kind}/{id}/action with act, the scheduler's own Act method in production. Body: {"title","body","action"}; action is "done", "hour", "evening", "tomorrow", "opened" or "dismissed" — anything else is 400. A "task" notice whose task Act reports gone (proactive.ErrTaskGone) is 404. Any other method is 405, a body that will not parse is 400, and any other failure from act is 500.
 func NoticeAction(act NoticeActor) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
 		if r.Method != http.MethodPost {
