@@ -161,9 +161,15 @@ export interface Said {
 
 export const boxSaid = (box: Box): Said => ({ text: boxText(box), item: box.question?.need?.id ?? "", question: box.question?.need?.question ?? "" });
 
+/** What comes before the question in what the box said. */
+const SHOWN_QUESTION = "Question: ";
+
+/** The question in what the box said, which is all of it a reader of the chat is shown. Input: the text boxText made. Output: the question, or "" when it had none. */
+export const shownQuestion = (said: string): string => said.split("\n").find((line) => line.startsWith(SHOWN_QUESTION))?.slice(SHOWN_QUESTION.length) ?? "";
+
 /** What the box says in plain text, sent with what the owner types so June knows what they answer. Input: the box. Output: its sentence, question with where it is from and its item, choices, draft and offer, or "" while it holds a conversation or voice. */
 export function boxText({ lead, question, offer, talk, voice }: Box): string {
   if (talk || voice) return "";
-  const q = question && [`Question: ${question.text}`, question.where && `From: ${question.where}`, question.need && `Item: ${question.need.id}`, question.about && `About: ${question.about}`, question.replies.length && `Choices: ${question.replies.map((r) => r.label).join(" / ")}`, question.draft && `Draft reply: ${question.draft}`];
+  const q = question && [`${SHOWN_QUESTION}${question.text}`, question.where && `From: ${question.where}`, question.need && `Item: ${question.need.id}`, question.about && `About: ${question.about}`, question.replies.length && `Choices: ${question.replies.map((r) => r.label).join(" / ")}`, question.draft && `Draft reply: ${question.draft}`];
   return [lead, ...(q || []), offer && `Offer: ${offer.label} (${offer.goal})`].filter(Boolean).join("\n");
 }

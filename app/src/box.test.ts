@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { askedParts, boxModel, boxText, whereOf } from "./box";
+import { askedParts, boxModel, boxText, shownQuestion, whereOf } from "./box";
 import { esc } from "./markdown";
 
 const need = { id: "job:k4", title: "Tidy the invoice export", line: "Drop the invoice export's old column", about: "The old column in ledger's invoice export is no longer read. A yes removes it.", question: "Shall I drop the old column?", dir: "/w/ledger", asks: true };
@@ -24,6 +24,15 @@ describe("a failed question that was typed as an answer", () => {
     const talk = { q: "Receipts", doing: "", a: "no model", failed: true, detail: "", sources: [], spend: "" };
     expect(boxHtml(boxModel({ needs: [], running: 0, talk: { ...talk, direct: true } }))).toContain("data-direct");
     expect(boxHtml(boxModel({ needs: [], running: 0, talk }))).not.toContain("data-direct");
+  });
+});
+
+describe("what the chat shows of what the box said", () => {
+  it("is the question alone, without the item, the choices or the draft", () => {
+    const said = boxText(boxModel({ needs: [need], page, running: 0 }));
+    expect(said).toContain("Item: job:k4");
+    expect(shownQuestion(said)).toBe(need.line);
+    expect(shownQuestion("Nothing needs you.")).toBe("");
   });
 });
 

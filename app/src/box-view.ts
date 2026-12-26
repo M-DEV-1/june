@@ -45,6 +45,16 @@ export function boxHtml({ lead, question, offer, quiet, answers, recording, talk
   return `<div class="head"><canvas aria-hidden="true"></canvas>${title ? `<h1 dir="auto">${esc(title)}</h1>` : ""}${question && lead ? `<small class="count">${esc(lead)}</small>` : ""}</div>${need}${quiet ? `<p class="quiet">${esc(quiet)}</p>` : ""}${make}${stop}${field}`;
 }
 
+/** Makes the button at the end of the field say what a press does: send the typed words, or open the whole list when there are none. */
+export function endOfField(box: HTMLElement): void {
+  const more = box.querySelector<HTMLElement>("form .more");
+  if (!more) return;
+  const [sign, label] = box.querySelector("input")?.value.trim() ? ["↵", "Send"] : ["→", "See everything"];
+  more.textContent = sign;
+  more.title = label;
+  more.setAttribute("aria-label", label);
+}
+
 /** Makes the draft's field as tall as its text; styles.css stops it at six lines. */
 export function fitDraft(box: HTMLElement): void {
   const draft = box.querySelector("textarea");

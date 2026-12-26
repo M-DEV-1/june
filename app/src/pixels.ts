@@ -38,6 +38,8 @@ export const D = {
     const b = (((Math.floor(t * (7 - j * 1.7)) - (r * 4 + x)) % 20) + 20) % 20;
     return [b < 7 ? 1 - b * 0.12 : 0.14, k === "w" ? "a" : "v"];
   }],
+  /* Three dots that go out one a second: the time left to take something back. */
+  count: [5, 5, (c, r, t) => [r !== 2 || c % 2 ? 0 : c / 2 < 3 - t ? 1 : 0.18, "v"]],
   wait: [7, 7, (c, r, t) => [Math.max(0.1, 1 - Math.abs(Math.hypot(c - 3, r - 3) - ((t * 2.1) % 5)) * 0.85), "a"]],
   /* The field fills from left to right, then lets go down to its middle line. */
   done: [11, 5, (c, r, t) => {

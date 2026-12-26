@@ -1,5 +1,6 @@
 /** The turn list: everything said in one conversation, oldest first, with a heading between one day and the next, the question in flight, and a "do:" job's own turn at the end. */
 
+import { shownQuestion } from "../box";
 import { Fragment } from "react";
 
 import { Button } from "@/components/ui/button";
@@ -120,8 +121,8 @@ function brainTrouble(text: string): boolean {
 function ThreadTurn({ turn, folded }: { turn: Turn; folded: boolean }) {
   const openSettingsAt = useOpenSettingsAt();
   if (turn.role === "you") return <Said text={turn.text} />;
-  // What the box showed is the setting of the next message, drawn small and grey.
-  if (turn.kind === "shown") return <p className="text-meta whitespace-pre-wrap text-muted-foreground">{turn.text}</p>;
+  // What the box showed is for June to read. The thread shows only its question, small and grey, as the setting of the next message.
+  if (turn.kind === "shown") return shownQuestion(turn.text) ? <p className="text-meta text-muted-foreground">{shownQuestion(turn.text)}</p> : null;
   return (
     <div id={`turn-${turn.id}`} className={turn.kind === "error" ? "border-l-2 border-destructive/40 pl-4" : ""}>
       {/* Only a reply that went wrong opens with a face. An ordinary answer does not need one announcing it — the words are the reply, and a face on every turn is decoration. */}

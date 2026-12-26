@@ -46,6 +46,7 @@ body.away #surface { visibility: hidden; }
 .say { display: flex; align-items: center; gap: 11px; }
 .say:empty { display: none; }
 .say .words { max-width: 290px; overflow: hidden; text-overflow: ellipsis; }
+.say .undo { min-height: 30px; padding: 0 12px; border: 0; border-radius: 15px; background: var(--well); color: inherit; font: 500 13px var(--body); cursor: pointer; }
 .say .stop { min-height: 30px; padding: 0 12px; border: 0; border-radius: 15px; background: var(--well); color: var(--bad); font: 500 13px var(--body); cursor: pointer; }
 
 /* The box grows from the pill. */

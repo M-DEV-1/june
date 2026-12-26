@@ -24,6 +24,8 @@ export interface BarInput {
   failed?: boolean;
   /** The queued, running and just finished coding jobs. */
   jobs?: Job[];
+  /** A reply's Send was pressed and can still be taken back. */
+  sending?: boolean;
   /** The newest question the owner has not closed. */
   ask?: Ask;
 }
@@ -52,6 +54,7 @@ const said = (i: BarInput) => i.words ?? "";
 
 /** Every state of the bar, most important first: the bar shows the first one whose `when` holds. A live voice session comes before a notice. */
 export const STATES: BarState[] = [
+  { id: "send", when: (i) => i.sending === true, px: "count", fps: 20, words: said },
   { id: "speak", when: (i) => i.voice === "speaking", px: "speak", fps: 24, words: (i) => latestWords(said(i)) },
   { id: "think", when: (i) => i.thinking === true || i.voice === "thinking", px: "think", fps: 24, words: said },
   { id: "listen", when: (i) => i.voice !== "", px: "listen", fps: 24, words: (i) => latestWords(said(i)) },
@@ -159,7 +162,7 @@ export function createBar(el: HTMLElement, levels: () => LevelDetail | undefined
       const words = to.words?.(next) ?? "";
       // A recording and a live voice session or dictation can be stopped on the pill itself.
       const stop = (label: string) => `<button class="stop" type="button" aria-label="${label}">Stop</button>`;
-      const extra = to.id === "record" ? `<span class="clock"></span>${stop("Stop recording")}` : next.voice ? stop("Stop voice") : "";
+      const extra = to.id === "send" ? `<button class="undo" type="button">Undo</button>` : to.id === "record" ? `<span class="clock"></span>${stop("Stop recording")}` : next.voice ? stop("Stop voice") : "";
       const html = (words ? `<span class="words" dir="auto">${esc(words)}</span>` : "") + extra;
       if (say.dataset.html !== html) say.innerHTML = say.dataset.html = html;
       const rows = D[to.px][1];

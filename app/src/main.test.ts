@@ -302,7 +302,7 @@ describe("the window the hotkey shows", () => {
     expect(document.body.classList.contains("boxed")).toBe(false);
   });
 
-  it("sends a draft as it was changed, and takes no second click on the question that moved up", async () => {
+  it("sends a draft as it was changed after a wait on the pill, and sends nothing when it is taken back", { timeout: 15000 }, async () => {
     document.body.innerHTML = `<div id="bar"><canvas></canvas><div class="say"></div></div><div id="box"></div>`;
     localStorage.clear();
     const { workList, draftPress } = await import("./daemon");
@@ -325,13 +325,24 @@ describe("the window the hotkey shows", () => {
     expect(draftPress).toHaveBeenCalledTimes(1);
     vi.mocked(workList).mockResolvedValue(paged([row(2, "draft")]));
     press("send");
+    // The reply folds into the pill and waits there, with nothing sent, until the wait has run out.
+    const undo = () => document.querySelector<HTMLButtonElement>("#bar .undo");
+    await vi.waitFor(() => expect(undo()).not.toBeNull());
+    expect(document.body.classList.contains("boxed")).toBe(false);
+    expect(vi.mocked(draftPress).mock.calls).toEqual([["draft:1", "reply", "Yes,\nat two."]]);
+    await vi.waitFor(() => expect(vi.mocked(draftPress).mock.calls).toEqual([["draft:1", "reply", "Yes,\nat two."], ["draft:1", "send", "Yes, at two."]]), { timeout: 4000 });
+    expect(undo()).toBeNull();
+    // The next reply is taken back within the wait: nothing is sent, and the box has it again as it was.
+    (document.getElementById("bar") as HTMLElement).click();
     await vi.waitFor(() => expect(box.querySelector("h1")?.textContent).toBe("Lunch 2?"));
-    expect(vi.mocked(draftPress).mock.calls).toEqual([["draft:1", "reply", "Yes,\nat two."], ["draft:1", "send", "Yes, at two."]]);
-    press("send");
-    expect(draftPress).toHaveBeenCalledTimes(2);
     await new Promise((r) => setTimeout(r, 450));
     press("send");
-    expect(draftPress).toHaveBeenLastCalledWith("draft:2", "send", "Yes, at one.");
+    await vi.waitFor(() => expect(undo()).not.toBeNull());
+    undo()!.click();
+    expect(document.body.classList.contains("boxed")).toBe(true);
+    expect(box.querySelector("textarea")?.value).toBe("Yes, at one.");
+    await new Promise((r) => setTimeout(r, 3200));
+    expect(draftPress).toHaveBeenCalledTimes(2);
     vi.mocked(workList).mockResolvedValue(null);
     document.body.className = "";
   });
@@ -483,6 +494,35 @@ describe("the window the hotkey shows", () => {
     await vi.waitFor(() => expect(isOpen()).toBe(true));
     return { box, isOpen, send, ask, pressHotkey, dispatch: main.dispatch };
   }
+
+  it("sends typed words from the end of the field, keeps the keyboard after voice, and hands it to the main window", async () => {
+    const { ask: daemonAsk } = await import("./daemon");
+    const { box, isOpen, dispatch } = await boxPage();
+    const more = () => box.querySelector<HTMLButtonElement>("form .more")!;
+    const field = () => box.querySelector("input")!;
+    expect(more().getAttribute("aria-label")).toBe("See everything");
+    // With words in the field the same place sends them.
+    field().value = "what is the tide table?";
+    field().dispatchEvent(new Event("input", { bubbles: true }));
+    expect(more().getAttribute("aria-label")).toBe("Send");
+    vi.mocked(daemonAsk).mockClear();
+    more().click();
+    await vi.waitFor(() => expect(box.querySelector("h2")?.textContent).toBe("what is the tide table?"));
+    expect(isOpen()).toBe(true);
+    // Half a question is typed when a voice session folds the box into the pill; when it ends the box is back with the words and the keyboard.
+    box.querySelector<HTMLButtonElement>("[data-back]")!.click();
+    field().value = "and the date";
+    field().focus();
+    dispatch({ kind: "voiceOn", id: "v1" });
+    expect(isOpen()).toBe(false);
+    dispatch({ kind: "voiceOff" });
+    await vi.waitFor(() => expect([isOpen(), document.activeElement === field(), field().value]).toEqual([true, true, "and the date"]));
+    field().value = "";
+    // Without words the place opens the whole list, and the keyboard is not given back to the window behind.
+    more().click();
+    expect(isOpen()).toBe(false);
+    vi.unstubAllGlobals();
+  });
 
   it("sends each question with the screen as it is then, not as it was when the box opened", async () => {
     const daemon = await import("./daemon");
