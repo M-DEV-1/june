@@ -308,7 +308,7 @@ func TestThePageOutlivesARestart(t *testing.T) {
 func TestAHiddenDraft(t *testing.T) {
 	store := dbtest.Open(t)
 	s := New(store, t.TempDir(), t.TempDir())
-	if err := store.AddDraft(t.Context(), db.Draft{Chat: "Tomas Berg", Want: "the report", State: db.DraftQueued}); err != nil {
+	if err := store.AddDraft(t.Context(), db.Draft{Chat: "Tomas Berg", Want: "Tomas wants the report", State: db.DraftQueued}); err != nil {
 		t.Fatal(err)
 	}
 	if err := store.MoveDraft(t.Context(), db.Draft{ID: 1, Reply: "Here it is", State: db.DraftReady}, db.DraftQueued); err != nil {
@@ -319,7 +319,7 @@ func TestAHiddenDraft(t *testing.T) {
 			t.Fatal(err)
 		}
 		l, err := s.build(t.Context(), DefaultDays)
-		if err != nil || len(l.Items) != 1 || l.Items[0].State != want || l.Items[0].Draft != "Here it is" || l.Items[0].Title != "Tomas Berg: the report" {
+		if err != nil || len(l.Items) != 1 || l.Items[0].State != want || l.Items[0].Draft != "Here it is" || l.Items[0].Title != "Tomas wants the report" {
 			t.Fatalf("marked %q: %+v, error %v", mark, l.Items, err)
 		}
 	}

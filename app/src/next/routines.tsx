@@ -11,6 +11,7 @@ import {
   useDeleteRoutineMutation,
   useRoutinesQuery,
   useRunRoutineMutation,
+  errorWord,
   type Routine,
 } from "./api";
 import { shortWhen } from "./format";
@@ -44,8 +45,10 @@ function NewRoutine() {
       await createRoutine({ text: t, schedule: s }).unwrap();
       setText("");
       setSchedule("");
-    } catch {
-      dispatch(ui.noticed({ text: "Could not add that routine", kind: "error" }));
+      dispatch(ui.noticed(undefined));
+    } catch (e) {
+      const why = errorWord(e);
+      dispatch(ui.noticed({ text: `Could not add that routine${why ? `: ${why}` : ""}`, kind: "error" }));
     }
   };
 

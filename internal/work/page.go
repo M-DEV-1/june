@@ -117,6 +117,7 @@ type itemLine struct {
 	Title    string `json:"title"`
 	Question string `json:"question,omitempty"`
 	Reply    bool   `json:"takes_reply,omitempty"`
+	Prepared string `json:"your_prepared_reply,omitempty"`
 	Project  string `json:"project,omitempty"`
 	Pull     string `json:"pull_request,omitempty"`
 	Running  bool   `json:"running_now,omitempty"`
@@ -207,7 +208,7 @@ func prompt(list List, seen map[string]fact, doing string, now time.Time) string
 			continue
 		}
 		shown++
-		l := itemLine{N: i + 1, State: it.State, From: it.Source, Title: util.Runes(it.Title, askTailRunes), Question: it.Question, Reply: it.Asks, Pull: strings.ToLower(it.pull), Running: it.Running, Moved: age(now.Sub(it.LastAt))}
+		l := itemLine{N: i + 1, State: it.State, From: it.Source, Title: util.Runes(it.Title, askTailRunes), Question: it.Question, Reply: it.Asks, Prepared: util.Runes(it.Draft, askTailRunes), Pull: strings.ToLower(it.pull), Running: it.Running, Moved: age(now.Sub(it.LastAt))}
 		if !it.due.At.IsZero() {
 			l.Due = place(it, now).Why[1]
 		} else if it.dated() {
@@ -339,6 +340,7 @@ const pageInstruction = `You are June. You live on one person's computer and kee
 What the lines mean:
 - "needs_you" has asked them something or failed. "in_progress" was begun, and only one with running_now is moving this minute. "not_started" is theirs to begin, and nobody waits for it unless its words say so. "set_aside" went quiet or was put away, and is seldom worth a word.
 - A title says what the work set out to do. "Header overlaps on phones" with the question "Shall I commit this?" means the repair is made and waits for a yes, not that the header still overlaps.
+- A "draft" with your_prepared_reply needs one press: say who asked and what your reply tells them, and never tell the owner to do that work.
 
 Decide what matters:
 - Read every item and judge it by what it says: who is stuck because of it, what breaks or gets late, what costs them only one word. Newest is not the same as most important.
