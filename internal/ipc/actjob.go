@@ -7,6 +7,7 @@ import (
 	"errors"
 	"fmt"
 	"net/http"
+	"strings"
 	"time"
 
 	"june/internal/actjob"
@@ -63,6 +64,9 @@ func actEventLine(ev actjob.Event) string {
 	case "answered":
 		return "You said: " + ev.Text
 	case "paused":
+		if ev.Text != "" {
+			return ev.Text
+		}
 		return "Paused."
 	case "resumed":
 		return "Carrying on."
@@ -126,7 +130,7 @@ func (j *ActJobs) Spoken(ctx context.Context, ask agent.JobRequest) (string, err
 		case actjob.Stuck:
 			return fmt.Sprintf("Job %s is waiting for an answer: %s", id, job.Question), nil
 		case actjob.Paused:
-			return job.Summary, nil
+			return strings.TrimSpace(fmt.Sprintf("Job %s is paused and has not finished. %s", id, job.Summary)), nil
 		}
 	}
 }

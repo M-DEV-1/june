@@ -20,7 +20,7 @@ func TestKeysGoTo_RefusedWhilePaused(t *testing.T) {
 	}
 }
 
-// TestActs_RefusedWhilePaused checks that every tool that acts on the owner's screen is refused while June is paused, and that a job on a page of June's own browser is not refused.
+// TestActs_RefusedWhilePaused checks that every tool that acts on the owner's screen is refused while June is paused, and that a job on a page of June's own browser is neither refused nor held.
 func TestActs_RefusedWhilePaused(t *testing.T) {
 	d := tracker.NewDaemon(nil, time.Second, time.Second, nil, nil)
 	d.Pause()
@@ -36,5 +36,8 @@ func TestActs_RefusedWhilePaused(t *testing.T) {
 		if got := a.screenRefused(onPage, name); got != "" {
 			t.Errorf("%s on June's own page is refused: %q", name, got)
 		}
+	}
+	if !a.ScreenPaused(onScreen) || a.ScreenPaused(onPage) {
+		t.Error("want a job on the owner's screen held, and one on June's own page not")
 	}
 }

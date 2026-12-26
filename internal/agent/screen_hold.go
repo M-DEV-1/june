@@ -59,6 +59,11 @@ func (a *Agent) holdScreen(ctx context.Context, name string) {
 	h.scope, h.done, h.label, h.last = a.askState(ctx), ctx.Done(), questionFrom(ctx), time.Now()
 }
 
+// ScreenPaused reports whether a job has to wait because June is paused and the job works on the owner's screen. Input: the job's context. Output: false for a job on a page of June's own browser.
+func (a *Agent) ScreenPaused(ctx context.Context) bool {
+	return tracker.Paused() && a.webTab(ctx) == nil
+}
+
 // ended reports whether a context's done channel has closed; a context that can never end has a nil channel and never has.
 func ended(done <-chan struct{}) bool {
 	select {
