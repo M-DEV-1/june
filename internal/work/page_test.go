@@ -401,10 +401,12 @@ func TestNeedsIsOneList(t *testing.T) {
 		words := &Page{Parts: []Part{{Item: "session:a", Text: "The rename waits"}, {Item: "draft:1", Text: "Tomas gets the report"}, {Item: "session:old", Text: "Old"}, {Item: "session:shut", Text: "Cannot be opened"}, {Item: "session:nowhere", Text: "Has no folder"}, {Item: "session:vague", Text: "Something waits", Unclear: true}, {Item: "job:j", Text: "Something about tabs", Unclear: true}}}
 		got := arrange(words, factsOf(items), items, time.Now()).Needs
 		slices.Sort(got)
-		if !slices.Contains(got, "job:j") || !slices.Contains(got, "session:a") || !slices.Contains(got, "session:new") {
-			t.Errorf("needs %v lack the job, whose question stands though its line is unclear, or a fresh session, written about or not", got)
+		if !slices.Contains(got, "job:j") || !slices.Contains(got, "session:a") || !slices.Contains(got, "session:new") || !slices.Contains(got, "session:vague") {
+			t.Errorf("needs %v lack the job, whose question stands though its line is unclear, or a fresh session, however June wrote about it", got)
 		}
-		return slices.DeleteFunc(got, func(id string) bool { return id == "job:j" || id == "session:a" || id == "session:new" })
+		return slices.DeleteFunc(got, func(id string) bool {
+			return slices.Contains([]string{"job:j", "session:a", "session:new", "session:vague"}, id)
+		})
 	}
 	if got := needs(); !slices.Equal(got, []string{"draft:1"}) {
 		t.Fatalf("besides the job and the fresh session, needs %v, want only the reply June wrote about", got)

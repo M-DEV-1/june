@@ -135,7 +135,7 @@ func arrange(words *Page, written map[string]fact, items []Item, now time.Time) 
 			w := words.Parts[n]
 			holds++
 			if r.order, r.Replies, r.Offer = n, w.Replies, w.Offer; w.Text != "" {
-				r.Text, r.About, r.More, r.needs = w.Text, w.About, plain(strings.TrimPrefix(it.Question, jobFailed), askTailRunes), it.needs(now) && (it.Asks || !w.Unclear)
+				r.Text, r.About, r.More, r.needs = w.Text, w.About, plain(strings.TrimPrefix(it.Question, jobFailed), askTailRunes), it.needs(now) && (it.Draft == "" || !w.Unclear)
 			}
 			// June can move up what the owner can act on, behind what the facts put there, and can move nothing down.
 			if it.acts() && (w.Tier == Now || w.Tier == Next && r.Tier == Later) {
