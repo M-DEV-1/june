@@ -52,6 +52,9 @@ import { conversationsUi, escaped, settings, ui, useAppDispatch, useAppSelector,
 /** How often GET /setup is asked again while it has not answered at all — the daemon still starting, on a fresh install's first open — so the window moves onto setup the moment it can say whether setup is needed. */
 const SETUP_RETRY_MS = 2000;
 
+/** How long after the window was shown another showing reads nothing again. */
+const SHOWN_AGAIN_MS = 2000;
+
 // What the palette offers besides the chats: the five screens, so Ctrl+K reaches a page and not only a conversation. Module scope so it is not rebuilt on every render — it closes over nothing.
 const PAGES: { place: Place; label: string; icon: typeof ListTodo }[] = [
   { place: "work", label: "Work", icon: Inbox },
@@ -131,9 +134,12 @@ export default function App() {
   }, [place, conversationId, convs, dispatch]);
 
   // The daemon writes a new token whenever it restarts, and it restarts this window as its child, so the token is read again every time the window is shown and everything on screen is read again with it.
+  // Showing a window makes several of these events at once and a new page has just read everything, so one within SHOWN_AGAIN_MS of the last reads nothing.
   useEffect(() => {
+    let last = Date.now();
     const onShown = () => {
-      if (document.visibilityState !== "visible") return;
+      if (document.visibilityState !== "visible" || Date.now() - last < SHOWN_AGAIN_MS) return;
+      last = Date.now();
       void refreshToken().then(() => dispatch(juneApi.util.invalidateTags(["Conversation", "Task", "Day", "Meeting", "Settings", "Brain", "Usage", "Tracker", "Setup", "Component", "Update", "Work"])));
     };
     document.addEventListener("visibilitychange", onShown);
