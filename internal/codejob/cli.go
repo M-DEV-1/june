@@ -3,10 +3,13 @@ package codejob
 import (
 	"bufio"
 	"encoding/json"
+	"fmt"
 	"io"
+	"maps"
 	"os"
 	"os/exec"
 	"path/filepath"
+	"slices"
 	"strings"
 
 	"june/internal/util"
@@ -24,8 +27,45 @@ type result struct {
 	Text   string `json:"text"`
 }
 
-// command writes the job's side files and builds the CLI command for its next run, not yet started.
+// run is what a tool's arguments are built from: the job's folder, its copy, its build cache, what it may read under home, June's instructions with the owner's rules for that tool, the session to resume or "", and what to say.
+type run struct {
+	dir, clone, cache, brief, session, prompt string
+	paths                                     []string
+}
+
+// tool is everything June knows about one coding tool. Its args must keep it inside its copy.
+type tool struct {
+	// min is the oldest version its limits were tested on.
+	min string
+	// args starts a session, or resumes r.session when that is set, and names the side files to write into the job's folder first.
+	args func(r run) (args []string, files map[string]string)
+	// result reads the file the tool leaves its result in, and check refuses a machine whose settings switch its limits off. Both may be nil.
+	result func(dir string) result
+	check  func() error
+	// rules is the owner's personal instructions under home, or "" when the tool reads them by itself.
+	rules string
+}
+
+// tools is every coding tool a job can run on, by its command.
+var tools = map[string]tool{
+	"claude": {min: "2.1.358", args: claudeArgs, rules: ".claude/CLAUDE.md"},
+	"codex":  {min: "0.166.0", args: codexArgs, result: codexResult, check: codexCheck},
+}
+
+// Names lists the coding tools June knows, in alphabetical order.
+func Names() []string { return slices.Sorted(maps.Keys(tools)) }
+
+// Installed lists the coding tools found on PATH.
+func Installed() []string {
+	return slices.DeleteFunc(Names(), func(name string) bool { _, err := exec.LookPath(name); return err != nil })
+}
+
+// command builds the tool's command for the job's next run, not yet started.
 func command(dir string, j *CodeJob) (*exec.Cmd, error) {
+	t, ok := tools[j.CLI]
+	if !ok {
+		return nil, fmt.Errorf("June no longer knows the coding tool %q", j.CLI)
+	}
 	if err := restoreGit(j.Copy); err != nil {
 		return nil, err
 	}
@@ -33,56 +73,52 @@ func command(dir string, j *CodeJob) (*exec.Cmd, error) {
 	if err != nil {
 		return nil, err
 	}
-	paths := readable(home, os.Getenv("PATH"))
 	// The job builds into a cache of its own, so it cannot change the owner's and does not read what they built.
-	cache := filepath.Join(dir, "gocache")
-	if err := os.MkdirAll(cache, 0o700); err != nil {
+	r := run{dir: dir, clone: j.Copy, cache: filepath.Join(dir, "gocache"), brief: brief, session: j.SessionID, prompt: j.Next, paths: readable(home, os.Getenv("PATH"))}
+	if err := os.MkdirAll(r.cache, 0o700); err != nil {
 		return nil, err
 	}
-	// Leaving the owner's settings out also leaves out their personal instructions, so those go in with the brief.
-	personal, _ := os.ReadFile(filepath.Join(home, ".claude", "CLAUDE.md"))
-	rules := "\n\n" + string(personal)
-	for name, body := range map[string]string{"settings.json": claudeSettings(paths, j.Copy, cache), "brief.txt": brief + rules, "schema.json": schema} {
+	if t.rules != "" {
+		personal, _ := os.ReadFile(filepath.Join(home, t.rules))
+		r.brief += "\n\n" + string(personal)
+	}
+	args, files := t.args(r)
+	for name, body := range files {
 		if err := os.WriteFile(filepath.Join(dir, name), []byte(body), 0o600); err != nil {
 			return nil, err
 		}
 	}
-	var args []string
-	if j.CLI == "codex" {
-		os.Remove(filepath.Join(dir, "last.json"))
-		args = []string{"exec"}
-		prompt := j.Next
-		if j.SessionID != "" {
-			args = append(args, "resume")
-		} else {
-			prompt = brief + "\n\nGoal: " + j.Next
-		}
-		args = append(append(args, "--json"), codexLimits(paths, cache)...)
-		args = append(args, "--output-schema", filepath.Join(dir, "schema.json"), "-o", filepath.Join(dir, "last.json"))
-		if j.SessionID != "" {
-			args = append(args, "--", j.SessionID, prompt)
-		} else {
-			args = append(args, "--", prompt)
-		}
-	} else {
-		args = []string{"-p"}
-		if j.SessionID != "" {
-			args = append(args, "--resume", j.SessionID)
-		}
-		args = append(args, "--output-format", "stream-json", "--verbose", "--permission-mode", "acceptEdits", "--permission-prompts", "none", "--strict-mcp-config", "--setting-sources=",
-			"--disallowedTools", "WebFetch", "WebSearch", "--settings", filepath.Join(dir, "settings.json"), "--json-schema", schema,
-			"--append-system-prompt-file", filepath.Join(dir, "brief.txt"), "--", j.Next)
-	}
 	cmd := exec.Command(j.CLI, args...)
 	cmd.Dir = j.Copy
 	// The owner's global git config is out of the job's reach, so git is told not to look for it.
-	cmd.Env = append(os.Environ(), jobEnv+"="+dir, "GIT_CONFIG_GLOBAL="+os.DevNull, "GOCACHE="+cache)
+	cmd.Env = append(os.Environ(), jobEnv+"="+dir, "GIT_CONFIG_GLOBAL="+os.DevNull, "GOCACHE="+r.cache)
 	util.OwnProcessGroup(cmd)
 	return cmd, util.CheckCommandLine(cmd)
 }
 
-// follow reads a CLI's JSON lines to the end, reporting the session id and a progress line as they appear. Output: claude's final result; codex's is read from its file.
-func follow(out io.Reader, cli string, progress func(session, line string)) result {
+func claudeArgs(r run) ([]string, map[string]string) {
+	args := []string{"-p"}
+	if r.session != "" {
+		args = append(args, "--resume", r.session)
+	}
+	return append(args, "--output-format", "stream-json", "--verbose", "--permission-mode", "acceptEdits", "--permission-prompts", "none", "--strict-mcp-config", "--setting-sources=",
+		"--disallowedTools", "WebFetch", "WebSearch", "--settings", filepath.Join(r.dir, "settings.json"), "--json-schema", schema,
+		"--append-system-prompt-file", filepath.Join(r.dir, "brief.txt"), "--", r.prompt), map[string]string{"settings.json": claudeSettings(r.paths, r.clone, r.cache), "brief.txt": r.brief}
+}
+
+func codexArgs(r run) ([]string, map[string]string) {
+	last := filepath.Join(r.dir, "last.json")
+	os.Remove(last)
+	args, say := []string{"exec"}, []string{"--", r.brief + "\n\nGoal: " + r.prompt}
+	if r.session != "" {
+		args, say = append(args, "resume"), []string{"--", r.session, r.prompt}
+	}
+	args = append(append(args, "--json"), codexLimits(r.paths, r.cache)...)
+	return append(append(args, "--output-schema", filepath.Join(r.dir, "schema.json"), "-o", last), say...), map[string]string{"schema.json": schema}
+}
+
+// follow reads the JSON lines of claude or codex to the end, reporting the session id and a progress line as they appear. Output: claude's final result; codex's is read from its file.
+func follow(out io.Reader, progress func(session, line string)) result {
 	var res result
 	in := bufio.NewReader(out)
 	for {
@@ -125,7 +161,7 @@ func follow(out io.Reader, cli string, progress func(session, line string)) resu
 				}
 			}
 			session := ev.ThreadID
-			if cli == "claude" && ev.Type == "system" {
+			if ev.Type == "system" {
 				session = ev.SessionID
 			}
 			progress(session, util.UTF8Bytes(line, 200))

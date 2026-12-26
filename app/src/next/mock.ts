@@ -663,7 +663,7 @@ function featuresFixture(gpu: boolean, states: Record<string, Feature["state"]> 
 function moment(n: number): { work: WorkItem[]; page?: WorkPage } {
   const { items, page } = pages[Math.max(0, n - 1)] as { items: WorkItem[]; page: WorkPage };
   const moved = (at: string) => new Date(Date.parse(at) + Date.now() - 4 * 60_000 - Date.parse(page.at)).toISOString();
-  return { work: items.map((i) => ({ ...i, last_at: moved(i.last_at) })), page: n > 0 ? { ...page, at: moved(page.at) } : undefined };
+  return { work: items.map((i) => ({ ...i, ...(i.id.startsWith("session:") ? { source: "session" as const, resume: `claude --resume ${i.id.slice(8)}` } : {}), last_at: moved(i.last_at) })), page: n > 0 ? { ...page, at: moved(page.at) } : undefined };
 }
 
 export const demo: Canned = {

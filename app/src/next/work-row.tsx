@@ -6,7 +6,7 @@ import { ChevronRight } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { errorStatus, useAnswerCodeMutation, useCodeJobQuery, useStopCodeMutation, type WorkItem } from "./api";
-import { resumeCommand, waited } from "./format";
+import { waited } from "./format";
 import { useOpenLink } from "./parts";
 import { ui, useAppDispatch } from "./store";
 import { WorkingGrid } from "./working-grid";
@@ -30,16 +30,16 @@ export function Press({ open, onPress, className = "", running, children }: { op
 }
 
 /** The button that copies the command which reopens a session, since June cannot answer one itself. */
-function CopyResume({ item }: { item: WorkItem }) {
+function CopyResume({ command }: { command: string }) {
   const dispatch = useAppDispatch();
   const [copied, setCopied] = useState(false);
   const copy = () =>
     navigator.clipboard
-      .writeText(resumeCommand(item))
+      .writeText(command)
       .then(() => setCopied(true))
       .catch(() => dispatch(ui.noticed({ text: "Could not copy", kind: "error" })));
   return (
-    <Button variant="secondary" className="my-1 h-10 px-4 text-base" title={resumeCommand(item)} onClick={() => void copy()}>
+    <Button variant="secondary" className="my-1 h-10 px-4 text-base" title={command} onClick={() => void copy()}>
       {copied ? "Copied, paste it in a terminal" : "Copy the command that opens it"}
     </Button>
   );
@@ -96,7 +96,7 @@ function Answer({ item, replies, hands }: { item: WorkItem; replies: string[]; h
 /** The one thing to do about an item, or nothing when it asks for nothing. */
 export function Act({ item, replies = [], hands }: { item: WorkItem; replies?: string[]; hands: Hands }) {
   if (item.asks) return <Answer item={item} replies={replies} hands={hands} />;
-  return item.source === "claude" && item.state !== "done" ? <CopyResume item={item} /> : null;
+  return item.resume && item.state !== "done" ? <CopyResume command={item.resume} /> : null;
 }
 
 /** What is behind an item: its own question unless that was already said, where it comes from, and the ways to put it away. */

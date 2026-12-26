@@ -57,7 +57,15 @@ type record struct {
 }
 
 // headless reports a session that a program started, which is never shown.
-func (s *session) headless() bool { return strings.HasPrefix(s.Entry, "sdk") }
+func (s *session) headless() bool {
+	return strings.HasPrefix(s.Entry, "sdk") || s.Entry == "exec" || strings.HasPrefix(s.Entry, "{")
+}
+
+// reader finds one tool's session files and reads them: the tool's command, a glob for the files, whose names end in the session's id, the arguments that reopen one, and what a line adds to a session.
+type reader struct {
+	tool, glob, resume string
+	add                func(s *session, line []byte)
+}
 
 func (s *session) title() string {
 	for _, t := range []string{s.Custom, s.AITitle} {
@@ -102,7 +110,8 @@ func question(reply string) string {
 	return ""
 }
 
-func (s *session) add(line []byte) {
+// addClaude reads one record of Claude Code's.
+func addClaude(s *session, line []byte) {
 	var r record
 	// A field of an unexpected shape is skipped and the rest of the record is still used.
 	_ = json.Unmarshal(line, &r)
@@ -167,8 +176,42 @@ func (s *session) add(line []byte) {
 	}
 }
 
+// addCodex reads one record of Codex's. A session that a program or another agent started has a source of "exec" or an object.
+func addCodex(s *session, line []byte) {
+	var r struct {
+		Type      string
+		Timestamp time.Time
+		Payload   struct {
+			Type, Cwd string
+			Source    json.RawMessage
+			Git       struct{ Branch string }
+			Last      string `json:"last_agent_message"`
+			Item      struct {
+				Type    string
+				Content []struct{ Text string }
+			}
+		}
+	}
+	_ = json.Unmarshal(line, &r)
+	p := r.Payload
+	switch {
+	case r.Type == "session_meta" && s.Entry == "":
+		s.Entry, s.Dir, s.Branch = strings.Trim(string(p.Source), `"`), p.Cwd, p.Git.Branch
+	case r.Type != "event_msg":
+	case p.Type == "task_started":
+		s.Open, s.Last = true, r.Timestamp
+	case p.Type == "task_complete" || p.Type == "turn_aborted":
+		s.Open, s.Last, s.Question = false, r.Timestamp, question(p.Last)
+	case p.Item.Type == "UserMessage" && len(p.Item.Content) > 0:
+		s.Human, s.Question = true, ""
+		if s.Prompt == "" {
+			s.Prompt = util.Runes(strings.Join(strings.Fields(p.Item.Content[0].Text), " "), titleRunes)
+		}
+	}
+}
+
 // read returns old brought up to date with the file, reading only the bytes added since, or the whole file when it got shorter.
-func read(path string, size int64, old session) (session, error) {
+func read(path string, size int64, old session, add func(*session, []byte)) (session, error) {
 	s := old
 	if size < s.Offset {
 		s = session{}
@@ -201,7 +244,7 @@ func read(path string, size int64, old session) (session, error) {
 			return old, err
 		}
 		s.Offset += int64(len(line))
-		s.add(bytes.TrimSpace(line))
+		add(&s, bytes.TrimSpace(line))
 		line = line[:0]
 	}
 }

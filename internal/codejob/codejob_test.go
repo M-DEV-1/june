@@ -56,7 +56,7 @@ func setup(t *testing.T) (*Runner, *db.Store, string) {
 	}
 	t.Cleanup(func() { store.Close() })
 	r := newRunner(store, t.TempDir(), nil)
-	r.free = func() uint64 { return 64 << 30 }
+	r.free, r.Usual = func() uint64 { return 64 << 30 }, func() []string { return []string{"claude"} }
 	t.Cleanup(r.Close)
 	return r, store, repo
 }
@@ -322,4 +322,19 @@ func TestRestartResumesDeadRun(t *testing.T) {
 	}
 	next.pump()
 	waitState(t, next, j.ID, Done)
+}
+
+func TestUsualTool(t *testing.T) {
+	r, _, _ := setup(t)
+	bin := t.TempDir()
+	t.Setenv("PATH", bin)
+	for _, step := range []struct{ install, usual, want string }{{"", "codex", ""}, {"codex", "", "codex"}, {"claude", "", "claude"}, {"", "codex", "codex"}, {"other", "other", "claude"}} {
+		if step.install != "" {
+			os.WriteFile(filepath.Join(bin, step.install), nil, 0o755)
+		}
+		r.Usual = func() []string { return []string{step.usual} }
+		if got := r.usual(); got != step.want {
+			t.Errorf("%+v: %q", step, got)
+		}
+	}
 }

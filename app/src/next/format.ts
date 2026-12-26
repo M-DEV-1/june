@@ -4,7 +4,6 @@ import { clockTime } from "../shared/clock";
 import { truncateAtWord } from "../shared/errorline";
 import { noticeActionSuffix } from "../shared/notice";
 import type {
-  WorkItem,
   ConversationSummary,
   DaySummary,
   DayView,
@@ -665,10 +664,4 @@ export function waited(iso: string, now: Date = new Date()): string {
   if (Number.isNaN(min)) return "";
   if (min < 60) return `${min}m`;
   return min < 1440 ? `${Math.floor(min / 60)}h` : `${Math.floor(min / 1440)}d`;
-}
-
-/** The shell command that reopens a Claude session in the folder it ran in. */
-export function resumeCommand(item: WorkItem): string {
-  const resume = `claude --resume ${item.id.replace(/^session:/, "")}`;
-  return item.dir ? `cd '${item.dir.split("'").join(`'\\''`)}' && ${resume}` : resume;
 }
