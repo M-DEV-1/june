@@ -69,3 +69,22 @@ func TestNewOCR_NilWithoutTesseract(t *testing.T) {
 		t.Fatal("NewOCR() is not nil with no tesseract on PATH")
 	}
 }
+
+// TestPlaysIn checks that a player counts only for the window that shows what it plays, so that music in the background does not keep a terminal from being read.
+func TestPlaysIn(t *testing.T) {
+	cases := []struct {
+		app, title, player, playing string
+		want                        bool
+	}{
+		{"Browser", "(3) Cooking rice - Videos - Browser", "browser.instance12", "Cooking Rice", true},
+		{"Terminal", "zsh", "musicbox", "A Song", false},
+		{"Browser", "Pull request 12 - Browser", "browser.instance12", "Cooking rice", false},
+		{"org.example.Player", "holiday.mkv", "player", "", true},
+		{"Terminal", "zsh", "player", " ", false},
+	}
+	for _, c := range cases {
+		if got := playsIn(Activity{App: c.app, Title: c.title}, c.player, c.playing); got != c.want {
+			t.Errorf("%q playing %q in %q: %v, want %v", c.player, c.playing, c.title, got, c.want)
+		}
+	}
+}

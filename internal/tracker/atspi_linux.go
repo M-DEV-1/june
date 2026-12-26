@@ -31,7 +31,7 @@ const (
 
 // enableATSPI makes GTK3/Qt/VTE apps build and expose their accessibility trees, by setting org.a11y.Status.IsEnabled only.
 // Does NOT touch ScreenReaderEnabled — that flag turns on Orca and narrates keystrokes aloud, we just want the trees. Best-effort, failures ignored.
-// Chromium still needs --force-renderer-accessibility at launch, so in-page browser content isn't covered here (vision tier handles that).
+// Chromium still needs --force-renderer-accessibility at launch, so in-page browser content isn't covered here (OCR reads that off the picture).
 func enableATSPI() {
 	sess, err := dbus.SessionBus()
 	if err != nil {

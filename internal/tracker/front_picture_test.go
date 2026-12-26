@@ -33,23 +33,21 @@ func fakeDesk(t testing.TB, front deskWindow, showing []deskWindow, changes bool
 	return grabs
 }
 
-// pictures runs the three things that use a picture of the screen, and returns the bytes each was given, nil for one that got none, and the stored frame.
-func pictures(t *testing.T, d *Daemon) (look, described, stored, read []byte) {
+// pictures runs the two things that use a picture of the screen, and returns the bytes each was given, nil for one that got none.
+func pictures(t *testing.T, d *Daemon) (look, read []byte) {
 	t.Helper()
 	if c, err := CaptureFront(context.Background()); err == nil {
 		look = c.Data
 	}
 	d.text = func() (screenRead, error) { return screenRead{}, nil }
-	d.media = func(context.Context) bool { return false }
+	d.media = func(context.Context, Activity) bool { return false }
 	d.ocr = func(_ context.Context, pic []byte) string { read = pic; return "text from pixels" }
-	d.visionFn = func(_ context.Context, pic []byte) Sight { described = pic; return Sight{} }
-	var a11y, vision string
-	var limiter time.Time
-	stored = d.tieredCapture(context.Background(), Activity{App: "Editor", Title: "main"}, &a11y, &vision, &limiter).frame
-	return look, described, stored, read
+	var a11y, seen string
+	d.tieredCapture(context.Background(), Activity{App: "Editor", Title: "main"}, &a11y, &seen)
+	return look, read
 }
 
-// TestPictures_OneRule checks that a look, a description with its stored frame, and OCR all get the front window alone, and that none of them gets a picture June may not take.
+// TestPictures_OneRule checks that a look and OCR both get the front window alone, and that neither gets a picture June may not take.
 func TestPictures_OneRule(t *testing.T) {
 	editor := deskWindow{id: 1, app: "Editor", name: "main", rect: image.Rect(100, 100, 400, 350)}
 	vault := deskWindow{id: 2, app: "Vault", rect: image.Rect(350, 300, 500, 450)}
@@ -77,8 +75,8 @@ func TestPictures_OneRule(t *testing.T) {
 				d.Pause()
 			}
 			grabs := fakeDesk(t, c.front, c.showing, false)
-			look, described, stored, read := pictures(t, d)
-			for user, pic := range map[string][]byte{"look": look, "description": described, "stored frame": stored, "OCR": read} {
+			look, read := pictures(t, d)
+			for user, pic := range map[string][]byte{"look": look, "OCR": read} {
 				if !c.allowed {
 					if pic != nil || *grabs != 0 {
 						t.Errorf("%s got a picture, after %d grabs of the screen; want none", user, *grabs)
@@ -137,13 +135,13 @@ func TestTieredCapture_OCRReadsOnlyAChangedWindow(t *testing.T) {
 		d := NewDaemon(nil, time.Second, time.Second, nil, nil)
 		t.Cleanup(func() { watching.Store(nil) })
 		fakeDesk(t, deskWindow{id: 1, app: "Editor", rect: image.Rect(100, 100, 400, 350)}, nil, changes)
-		first := func() bool { _, _, _, read := pictures(t, d); return read != nil }
+		first := func() bool { _, read := pictures(t, d); return read != nil }
 		if !first() {
 			t.Fatal("OCR was not given the window")
 		}
 		// Long enough ago that only the pixels decide.
 		for w, read := range d.ocrBudget.reads {
-			read.at = read.at.Add(-2 * minVisionInterval)
+			read.at = read.at.Add(-2 * ocrInterval)
 			d.ocrBudget.reads[w] = read
 		}
 		if again := first(); again != changes {

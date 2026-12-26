@@ -249,7 +249,7 @@ func startDaemonServices(ctx context.Context, listener net.Listener) (stop func(
 		slog.Warn("failed to init summarizer, semantic memory disabled", "error", err)
 	}
 	if summarizer != nil {
-		// Set before anything is watched, so no text or picture reaches Gemini while the owner's own server is their choice.
+		// Set before anything is watched, so nothing reaches Gemini while the owner's own server is their choice.
 		own := tally.Wrap(config.BrainServer, brain.FromConfig(config.BrainConfig{Provider: config.BrainServer}, ""), store)
 		summarizer.SetOwnServer(func() memory.TextBackend {
 			if !agent.ServerChosen() {
@@ -260,7 +260,7 @@ func startDaemonServices(ctx context.Context, listener net.Listener) (stop func(
 				return brain.StripFence(text), err
 			}
 		})
-		// The summarizer's own direct Gemini calls (ReconcileNotes, AttributeThreads, DeriveState, ConsolidateNotes, AnalyzeScreen) count against the same shared daily cap as every other background brain here, rather than running unmetered.
+		// The summarizer's own direct Gemini calls (ReconcileNotes, AttributeThreads, DeriveState, ConsolidateNotes) count against the same shared daily cap as every other background brain here, rather than running unmetered.
 		summarizer.SetRequestGate(&geminiRequestGate{state: geminiQuota, opts: geminiQuotaOpts})
 		// The compiler otherwise reads the user's name off a calendar entry and files them as somebody they met.
 		summarizer.SetIdentity(func(ctx context.Context) string {
@@ -334,20 +334,13 @@ func startDaemonServices(ctx context.Context, listener net.Listener) (stop func(
 		go recorder.WatchForMeetings(ctx, meetingRecorder, appConfig.Meetings.AutoRecord, daemon.IsPaused)
 	}
 
-	// vision tier: when accessibility text is too thin (browsers, video, games), the tracker grabs a screenshot and asks the model to describe it.
-	// Gated by cost guards inside the daemon (thinTextThreshold + minVisionInterval). Disabled when no model is available, and with no Gemini key: the picture goes to the multimodal API, and no local or command-line backend here takes an image.
-	if summarizer != nil && apiKey != "" {
-		daemon.SetVisionFn(func(ctx context.Context, png []byte) tracker.Sight {
-			s := summarizer.AnalyzeScreen(ctx, png)
-			return tracker.Sight{UserActivity: s.UserActivity, VisibleText: s.VisibleText, Summary: s.Summary}
-		})
-	}
-	// prompt for screenshot permission up front (Linux portal) so the first real capture doesn't silently fail waiting on consent. The local OCR fallback takes screenshots too, with no model key at all, so it needs the same consent asked at the same moment rather than a portal dialog appearing mid-use.
+	// prompt for screenshot permission up front (Linux portal), for a look the user asks for and for the pictures OCR reads on this machine, rather than a portal dialog appearing mid-use.
 	// Blocks on the dialog, so run it off the startup path. No-op on other platforms.
 	if (summarizer != nil && apiKey != "") || daemon.CanOCR() {
 		go tracker.WarmUpScreenshotPermission(ctx)
 	}
 
+	daemon.SetInCall(meetingRecorder.Active)
 	daemon.SetSeenAgain(compiler.SeenAgain)
 	// tracker loop entry point
 	go daemon.Start(ctx)
@@ -517,7 +510,6 @@ func startDaemonServices(ctx context.Context, listener net.Listener) (stop func(
 	// dutyBrain is the brain picked in Settings for one duty, which must give the plain name its tokens are filed under.
 	dutyBrain := func(name string) brain.Brain { return spend.Named(name, liveJobBrain("proactive")) }
 	// Every memory duty the config names a provider for is pointed at it here; a duty named nowhere stays on the Gemini API. StripFence is applied because three of these duties parse the answer as JSON and a CLI login wraps JSON in a markdown fence where the SDK could simply be told to answer in JSON, and this is the one place that knows a CLI is involved.
-	// JobScreenSight is not offered: it sends a screenshot rather than a prompt, and a text seam cannot carry an image.
 	if summarizer != nil {
 		// A background summary whose Gemini call comes back 429 or 503 goes through the router rather than being lost.
 		summarizer.SetBackgroundFallback(memory.TextBackend(liveJobBrain("memory_fallback")))
@@ -540,10 +532,6 @@ func startDaemonServices(ctx context.Context, listener net.Listener) (stop func(
 			slog.Info("no GEMINI_API_KEY: the memory duties run on the local text model", "jobs", []string{config.JobWorkingState, config.JobEpisodeSummary, config.JobPersonalContext, config.JobNoteConsolidation, config.JobEpisodicCompaction})
 		}
 		for job, cfg := range appConfig.BackgroundBrains {
-			if job == config.JobScreenSight {
-				slog.Warn("background_brains names screen_sight, which sends an image and cannot run on a text brain; leaving it on Gemini")
-				continue
-			}
 			jobBrain := meteredJobBrain(cfg, job)
 			summarizer.SetJobBackend(job, func(ctx context.Context, prompt string) (string, error) {
 				text, err := jobBrain(ctx, prompt)
@@ -644,7 +632,7 @@ func startDaemonServices(ctx context.Context, listener net.Listener) (stop func(
 	// age out old episode JPEGs every 24 hours. Screen text is no longer cleared here: all captured text ever recorded is only 7.4 MB, and it is the source of truth for memory, so there is no storage reason to lose it.
 	go every(ctx, 24*time.Hour, "episode-aging", func() {
 		const keepImagesFor = 14 * 24 * time.Hour
-		// JPEGs are the storage hog. Drop every vision thumbnail older than two weeks; keep the structured description.
+		// JPEGs are the storage hog. Older versions stored pictures of windows: drop every one older than two weeks and keep its text.
 		dropped, err := store.AgeEpisodeImages(ctx, keepImagesFor)
 		if err != nil {
 			slog.Error("episode image aging failed", "error", err)

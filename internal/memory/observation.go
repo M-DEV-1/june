@@ -134,7 +134,7 @@ func extractSignal(raw, title string) (string, SignalKind) {
 		return t, SignalTitleOnly
 	}
 
-	// Prefer a trailing vision-like block when a11y chrome was concatenated ahead of DescribeScreen (daemon does text + "\n" + vtext).
+	// A long capture that ends in a short block of prose is known by that block.
 	if preferred := preferVisionTail(raw); preferred != raw {
 		raw = preferred
 	}
@@ -166,7 +166,7 @@ func extractSignal(raw, title string) (string, SignalKind) {
 }
 
 func preferVisionTail(raw string) string {
-	// Split on blank lines; if the last block is short prose and earlier blocks are huge, prefer the last block (typical vision append).
+	// Split on blank lines; if the last block is short prose and earlier blocks are huge, prefer the last block .
 	blocks := splitBlocks(raw)
 	if len(blocks) < 2 {
 		return raw

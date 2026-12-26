@@ -61,12 +61,6 @@ func TestGeminiSummarizer_GateRefusesWithoutCallingBackend(t *testing.T) {
 				t.Errorf("merged = %v, want nil on refusal", merged)
 			}
 		}},
-		{"AnalyzeScreen, returning the zero ScreenSight", func(t *testing.T, s *memory.GeminiSummarizer) {
-			sight := s.AnalyzeScreen(context.Background(), []byte{1, 2, 3})
-			if sight.UserActivity != "" || len(sight.VisibleText) != 0 || sight.Summary != "" {
-				t.Errorf("AnalyzeScreen = %+v, want the zero value on refusal", sight)
-			}
-		}},
 		{"Digest", func(t *testing.T, s *memory.GeminiSummarizer) {
 			digest, err := s.Digest(context.Background(), "", []string{"fixed the build", "wrote the notes"})
 			if !errors.Is(err, gateErr) {
@@ -89,7 +83,7 @@ func TestGeminiSummarizer_GateRefusesWithoutCallingBackend(t *testing.T) {
 	}
 }
 
-// From the moment the owner's own server is their choice, text goes to it and no text or picture is offered to Gemini.
+// From the moment the owner's own server is their choice, text goes to it and none is offered to Gemini.
 func TestSetOwnServer_KeepsEverythingOffGemini(t *testing.T) {
 	gate, chosen := &fakeGate{err: errors.New("not in a test")}, false
 	g, err := memory.NewGeminiSummarizer("placeholder")
@@ -103,12 +97,11 @@ func TestSetOwnServer_KeepsEverythingOffGemini(t *testing.T) {
 		}
 		return func(context.Context, string) (string, error) { return "from the server", nil }
 	})
-	g.AnalyzeScreen(t.Context(), []byte("png"))
+	_, _ = g.DeriveState(t.Context(), []string{"wrote a letter"}, nil)
 	if gate.asked != 1 {
 		t.Fatalf("Gemini was offered %d requests before the choice, want 1", gate.asked)
 	}
 	chosen = true
-	g.AnalyzeScreen(t.Context(), []byte("png"))
 	text, err := g.DeriveState(t.Context(), []string{"wrote a letter"}, nil)
 	if gate.asked != 1 || text != "from the server" || err != nil {
 		t.Errorf("after the choice: %d requests offered to Gemini, %q, %v", gate.asked, text, err)

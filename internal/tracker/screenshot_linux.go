@@ -127,7 +127,7 @@ func screenshotDenied(perms map[string][]string) bool {
 // warmUpConsentWait is how long the startup warm-up waits for the whole permission check, including the consent dialog. Two minutes is long enough for a person to notice the dialog and answer it; past that the warm-up gives up and the first real vision capture prompts again.
 const warmUpConsentWait = 2 * time.Minute
 
-// WarmUpScreenshotPermission triggers the screenshot consent dialog at daemon startup, so the user grants permission up front instead of the first vision capture silently failing later.
+// WarmUpScreenshotPermission triggers the screenshot consent dialog at daemon startup, so the user grants permission up front instead of the first picture silently failing later.
 // No-op if already granted; a stale deny is cleared first so the portal prompts again instead of auto-rejecting. Blocks on the dialog, so callers run it in a goroutine.
 func WarmUpScreenshotPermission(ctx context.Context) {
 	// The warm-up gets its own deadline rather than living on the daemon's root context: the consent dialog is the one call here that waits on a person, and a dialog nobody ever answers used to keep this goroutine and its portal request alive for the life of the process.
@@ -135,13 +135,13 @@ func WarmUpScreenshotPermission(ctx context.Context) {
 	defer cancel()
 	// The gnome-shell path asks no permission of anyone, so if it works there is nothing to warm up and popping the portal dialog would be pointless.
 	if _, err := screenshotShell(ctx); err == nil {
-		slog.Info("vision warm-up: gnome-shell screenshot available, no consent needed")
+		slog.Info("screenshot warm-up: gnome-shell screenshot available, no consent needed")
 		return
 	}
 
 	conn, err := dbus.SessionBus()
 	if err != nil {
-		slog.Warn("vision warm-up: session bus unavailable", "error", err)
+		slog.Warn("screenshot warm-up: session bus unavailable", "error", err)
 		return
 	}
 
@@ -151,21 +151,21 @@ func WarmUpScreenshotPermission(ctx context.Context) {
 	lookupErr := store.CallWithContext(ctx, permStoreIface+".Lookup", 0, screenshotTable, screenshotID).Store(&perms, &data)
 
 	if lookupErr == nil && screenshotGranted(perms) {
-		slog.Info("vision warm-up: screenshot permission already granted")
+		slog.Info("screenshot warm-up: screenshot permission already granted")
 		return
 	}
 
 	if lookupErr == nil && screenshotDenied(perms) {
 		if err := store.CallWithContext(ctx, permStoreIface+".DeletePermission", 0, screenshotTable, screenshotID, "").Err; err != nil {
-			slog.Warn("vision warm-up: could not clear stale deny", "error", err)
+			slog.Warn("screenshot warm-up: could not clear stale deny", "error", err)
 		}
 	}
 
 	if _, err := grabScreen(ctx); err != nil {
-		slog.Warn("vision warm-up: consent screenshot failed (user may have declined)", "error", err)
+		slog.Warn("screenshot warm-up: consent screenshot failed (user may have declined)", "error", err)
 		return
 	}
-	slog.Info("vision warm-up: screenshot permission granted")
+	slog.Info("screenshot warm-up: screenshot permission granted")
 }
 
 // screenLayout reports the monitor rectangles making up the desktop canvas, plus the pointer position, in the same coordinate space as a whole-screen screenshot. It reads them from the X RandR extension, which under Wayland answers through XWayland — mutter keeps that in step with the real monitor layout.
@@ -207,7 +207,7 @@ func grabScreen(ctx context.Context) ([]byte, error) {
 	if err == nil {
 		return png, nil
 	}
-	slog.Debug("vision: gnome-shell screenshot unavailable, falling back to portal", "error", err)
+	slog.Debug("screenshot: gnome-shell screenshot unavailable, falling back to portal", "error", err)
 	return screenshotPortal(ctx)
 }
 
@@ -315,7 +315,7 @@ func discardLateShot(sigCh <-chan *dbus.Signal, handlePath, returned dbus.Object
 			}
 			path := strings.TrimPrefix(uri, "file://")
 			if err := os.Remove(path); err != nil {
-				slog.Debug("vision: could not remove the screenshot of an abandoned portal request", "path", path, "error", err)
+				slog.Debug("screenshot: could not remove the screenshot of an abandoned portal request", "path", path, "error", err)
 			}
 			return
 		}

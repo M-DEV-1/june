@@ -101,7 +101,7 @@ type frontPicture struct {
 	whole  bool
 }
 
-// pictureFront takes the only picture of the screen June uses, for a look, for a description and its stored frame, and for OCR. Input: a context, which bounds the screenshot. Output: the picture of the window in front, or an error in June's words when she is paused, the screen is locked, the window may not be pictured (see mayPicture), or it changed while the picture was taken.
+// pictureFront takes the only picture of the screen June uses, for a look and for OCR. Input: a context, which bounds the screenshot. Output: the picture of the window in front, or an error in June's words when she is paused, the screen is locked, the window may not be pictured (see mayPicture), or it changed while the picture was taken.
 func pictureFront(ctx context.Context) (frontPicture, error) {
 	if Paused() {
 		return frontPicture{}, ErrPaused
@@ -150,10 +150,10 @@ func CaptureFront(ctx context.Context) (Capture, error) {
 	return c, nil
 }
 
-// windowShot is the picture a background capture works with: the front window as a PNG for the model and OCR, as the JPEG that is stored, and a hash of its pixels.
+// windowShot is the picture a background capture works with: the front window as a PNG for OCR, and a hash of its pixels.
 type windowShot struct {
-	png, jpeg []byte
-	sum       uint64
+	png []byte
+	sum uint64
 }
 
 // shootWindow is pictureFront for a background capture, which is about one window and so takes no picture of the whole screen. Input: a context and the application the capture is for. Output: the picture, or an error as pictureFront's, and when another application or no single window is what would be pictured.
@@ -170,7 +170,7 @@ func shootWindow(ctx context.Context, app string) (windowShot, error) {
 	if err := (&png.Encoder{CompressionLevel: png.BestSpeed}).Encode(&out, window); err != nil {
 		return windowShot{}, err
 	}
-	return windowShot{png: out.Bytes(), jpeg: encodeFrame(window, window.Bounds()), sum: maphash.Bytes(pixelSeed, window.Pix)}, nil
+	return windowShot{png: out.Bytes(), sum: maphash.Bytes(pixelSeed, window.Pix)}, nil
 }
 
 // toLogical rewrites a capture's mapping from the screenshot's own pixels into the logical desktop pixels the portal's pointer takes. Input: the capture encodeCapture made, whose origin and scale are both in screenshot pixels, and the screenshot-to-logical ratio. Output: the capture with X, Y and Scale divided by that ratio, so ToScreen answers in logical pixels; the capture unchanged at a ratio of 1. W and H are the image's own size in image pixels and do not move.

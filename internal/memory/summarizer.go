@@ -249,56 +249,6 @@ func (g *GeminiSummarizer) AttributeThreads(ctx context.Context, activities []tr
 	return &attr, nil
 }
 
-const screenSightPrompt = `You are the eyes of an ambient OS companion. Extract what is on this screen as JSON so it can be searched later.
-Be factual and concise. Present tense. Do not invent.
-
-- user_activity: one short phrase for what the user is doing (editing a file, watching a scene, reading an article).
-- visible_text: the meaningful visible strings as separate items — messages as "Name: text", terminal errors, headings, code symbols. Not chrome (tabs, buttons, cookies).
-- summary: one sentence backup if the lists are thin.
-
-{"user_activity":"","visible_text":[],"summary":""}`
-
-// AnalyzeScreen sends a screenshot to the multimodal model and returns a structured moment (activity + visible chunks). Zero value on any failure so the caller can fall back to accessibility text.
-func (g *GeminiSummarizer) AnalyzeScreen(ctx context.Context, png []byte) ScreenSight {
-	// A picture goes only to the Gemini API, so without a key there is nothing to ask.
-	if len(png) == 0 || g.client == nil || g.own != nil && g.own() != nil {
-		return ScreenSight{}
-	}
-
-	tracer := obs.GetTracer(ctx, "june.memory")
-	ctx, span := tracer.Start(ctx, "GeminiSummarizer.AnalyzeScreen")
-	defer span.End()
-
-	ctx, cancel := context.WithTimeout(ctx, summarizerCallTimeout)
-	defer cancel()
-
-	parts := []*genai.Part{
-		genai.NewPartFromText(screenSightPrompt),
-		genai.NewPartFromBytes(png, "image/png"),
-	}
-	contents := []*genai.Content{genai.NewContentFromParts(parts, genai.RoleUser)}
-
-	model := config.BackgroundModel(config.JobScreenSight)
-	answer := ""
-	err := g.allow(model)
-	if err == nil {
-		answer, err = g.generate(spend.For(ctx, "screen sight"), model, screenSightPrompt, contents, &genai.GenerateContentConfig{
-			ResponseMIMEType: "application/json",
-		})
-	}
-	if err != nil {
-		span.RecordError(err)
-		return ScreenSight{}
-	}
-	return ParseScreenSight(answer)
-}
-
-// DescribeScreen is AnalyzeScreen flattened to one string. Kept for callers that only need text.
-func (g *GeminiSummarizer) DescribeScreen(ctx context.Context, png []byte) string {
-	s := g.AnalyzeScreen(ctx, png)
-	return ComposeMoment(s.UserActivity, s.VisibleText, s.Summary)
-}
-
 // AttributePrompt renders the attribution call's prompt. Input: the recent activities, the existing threads, and who the user is ("" when unknown). Output: the prompt text. Exported so the prompt shape is testable without a model.
 func AttributePrompt(activities []tracker.Activity, existing []Thread, identity string) string {
 	var activityList []string

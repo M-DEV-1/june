@@ -820,7 +820,7 @@ func (a *Agent) askText(ctx context.Context, model string, history []*genai.Cont
 	return tr, capError(tr.ToolHops)
 }
 
-// geminiRequestTimeout is how long one GenerateContent request of a text ask may take, set above the 45 seconds the screen-vision call is budgeted and well under the 134 seconds a stalled request was seen to take. A variable only so a test can shrink it.
+// geminiRequestTimeout is how long one GenerateContent request of a text ask may take, set well under the 134 seconds a stalled request was seen to take. A variable only so a test can shrink it.
 var geminiRequestTimeout = 60 * time.Second
 
 // errRequestStalled is what generateRound fails with when a request ran past geminiRequestTimeout while the ask itself was still within its own deadline.

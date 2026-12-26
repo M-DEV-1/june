@@ -88,8 +88,7 @@ func drainEpisodes(ctx context.Context, events <-chan tracker.Activity, write fu
 	}
 	for ev := range events {
 		if _, err := write(ctx, db.EpisodeWrite{
-			App: ev.App, Title: ev.Title, ScreenText: ev.ScreenText,
-			UserActivity: ev.UserActivity, VisibleText: ev.VisibleText, URL: ev.URL, ImageJPEG: ev.ImageJPEG,
+			App: ev.App, Title: ev.Title, ScreenText: ev.ScreenText, URL: ev.URL,
 		}); err != nil {
 			slog.Error("log episode failed", "error", err)
 		}
