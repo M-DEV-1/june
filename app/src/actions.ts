@@ -1,0 +1,63 @@
+/** What can be pressed on a work item, and what each press sends. The hover box and the main page both read this, so an item has the same buttons and the same field on both. */
+
+/** One point a review says must be fixed. */
+export type MustFix = { breaks: string; where?: string; fix?: string; checked?: string };
+
+/** A finished review of a pull request, as GET /work gives it on a "review" item. */
+export type Review = { id: number; number: number; url: string; author?: string; verdict: { verdict: string; why: string; must_fix?: MustFix[] | null; note?: string } };
+
+/** The part of an item that decides what can be pressed on it. `say` means an answer can be sent into the session from here. */
+export type Actable = { id: string; source?: string; question?: string; asks?: boolean; say?: boolean; review?: Review | null };
+
+/** One button: the key its press carries, its words, and whether it is the filled one, a plain one, or the quiet way to put the item off. */
+export type Action = { key: string; label: string; look: "yes" | "" | "later" };
+
+/** What a surface's POST gives back: the status, or 0 when nothing answered, and the answer's text. */
+export type Posted = { status: number; text: string };
+type Post = (path: string, body?: object) => Promise<Posted>;
+
+/** What comes before a suggested answer's words in its button's key. */
+const REPLY = "reply:";
+
+/** The words of a suggested answer's button, or undefined for any other button. */
+export const replyOf = (key: string): string | undefined => (key.startsWith(REPLY) ? key.slice(REPLY.length) : undefined);
+
+/** What can be pressed on an item. Input: the item and the answers June suggests for it. Output: its buttons in order with the first one filled and "Not now" last, whether the field under it is the answer, and the note to show and change before it is copied, "" when there is none. */
+export function actionsFor(item: Actable, replies: string[] = []): { actions: Action[]; answers: boolean; note: string } {
+  const row = (list: [string, string][]): Action[] => [...list.map(([key, label], i): Action => ({ key, label, look: i === 0 ? "yes" : "" })), { key: "", label: "Not now", look: "later" }];
+  const said = replies.map((r): [string, string] => [REPLY + r, r]);
+  if (item.review) {
+    const ready = item.review.verdict.verdict === "ready";
+    return { actions: row([ready ? ["approve", `Approve #${item.review.number}`] : ["copy", "Copy note"], ["link", "Open pull request"]]), answers: false, note: ready ? "" : (item.review.verdict.note ?? "") };
+  }
+  if (item.source === "draft") return { actions: row([["send", "Send"]]), answers: false, note: "" };
+  // A session takes an answer from here only while it says it can; otherwise it is opened.
+  if (item.source === "session") return { actions: row(item.say ? [...said, ["open", "Open it"]] : [["open", "Open it"]]), answers: item.say === true, note: "" };
+  return { actions: row(said), answers: item.asks === true && said.length === 0, note: "" };
+}
+
+/** A review's verdict in plain words. */
+const VERDICTS: Record<string, string> = { ready: "Ready to approve", not_ready: "Not ready to approve" };
+
+/** What a review found, as a surface shows it. Output: the verdict with its one reason, up to three points that must be fixed, one line each, and the rest for a fold: where and how to fix those, then any further points. */
+export function verdictOf(review: Review): { says: string; points: string[]; rest: string } {
+  const { verdict, why, must_fix } = review.verdict;
+  const fixes = must_fix ?? [];
+  const more = [...fixes.slice(0, 3).map((f) => [f.where, f.fix, f.checked].filter(Boolean).join(". ")), ...fixes.slice(3).map((f) => f.breaks)];
+  return { says: [VERDICTS[verdict] ?? "The review did not finish", why].filter(Boolean).join(": "), points: fixes.slice(0, 3).map((f) => f.breaks), rest: more.filter(Boolean).join("\n") };
+}
+
+/** Approves a review's pull request. Output: whether it was approved, and the sentence to say either way. */
+export async function approve(review: Review, post: Post): Promise<{ done: boolean; says: string }> {
+  const { status, text } = await post(`/reviews/${review.id}/approve`).catch(() => ({ status: 0, text: "" }));
+  if (status === 204) return { done: true, says: `Approved #${review.number}` };
+  return { done: false, says: status === 409 && text.trim() ? text.trim() : status === 404 ? "That review is no longer there." : "It did not work, so nothing was approved." };
+}
+
+/** Sends an answer into a session, with the question the owner saw. Output: whether it was sent, the sentence to say, and whether the words go back to the field. After a failure that leaves it unknown whether they arrived, they do not, so nothing is sent twice. */
+export async function say(item: Actable, text: string, post: Post): Promise<{ done: boolean; says: string; back: boolean }> {
+  const answer = await post(`/work/${encodeURIComponent(item.id)}/say`, { text, question: item.question ?? "" }).catch(() => ({ status: 0, text: "" }));
+  if (answer.status === 204) return { done: true, says: `Sent: ${text}`, back: false };
+  if (answer.status === 500) return { done: false, says: "Look at the session before you send it again.", back: false };
+  return { done: false, says: answer.status === 409 && answer.text.trim() ? answer.text.trim() : "Nothing was sent.", back: true };
+}

@@ -1,4 +1,5 @@
 import { primaryMonitor, getCurrentWindow } from "@tauri-apps/api/window";
+import { approve, replyOf, say, type Posted } from "./actions";
 import { stageLacks, stepTell } from "./step";
 import { invoke } from "@tauri-apps/api/core";
 import { applyTheme, readTheme, themeChoice } from "./shared/theme";
@@ -258,6 +259,9 @@ function boxNow(): Box {
 /** The fields last drawn in the box. */
 let lastFields: (HTMLInputElement | HTMLTextAreaElement)[] = [];
 
+/** Posts to the daemon and gives the status and the answer's text, or status 0 when nothing answered. */
+const posted = (path: string, body?: object): Promise<Posted> => post(path, body).then(async (r) => ({ status: r?.status ?? 0, text: (await r?.text().catch(() => "")) ?? "" }));
+
 /** How long a pressed Send can be taken back, in milliseconds. */
 const SEND_WAIT_MS = 3000;
 /** A prepared reply whose Send was pressed and can still be taken back. The wait lives in this window and nothing has gone to the daemon yet, so closing the window, a crash or a restart sends nothing and the reply is still there to send. */
@@ -295,9 +299,12 @@ async function sendHeld(): Promise<void> {
   sending = undefined;
   // From here it cannot be taken back, so Undo goes before the reply does.
   showBar();
-  if ((await draftPress(held.need.id, "send", held.text)) !== undefined) return closeAsk(held.need);
+  // An approval is seen by others at once, so it waits and goes the same way as a reply.
+  const review = held.need.review;
+  const says = review ? await approve(review, posted).then((r) => (r.done ? ((sent = r.says), "") : r.says)) : (await draftPress(held.need.id, "send", held.text)) !== undefined ? "" : "Could not do that. It may have changed.";
+  if (!says) return closeAsk(held.need);
   showBox();
-  await tryAgain("Could not do that. It may have changed.");
+  await tryAgain(says);
 }
 
 /** Takes the held reply back: nothing is sent, and the box shows it again as it was when Send was pressed. */
@@ -306,7 +313,7 @@ function undoSend(): void {
   clearTimeout(sending.timer);
   const { need, text } = sending;
   sending = undefined;
-  items = items.map((r) => (r.id === need.id ? { ...r, draft: text } : r));
+  if (text) items = items.map((r) => (r.id === need.id ? { ...r, draft: text } : r));
   showBar();
 }
 
@@ -1338,11 +1345,27 @@ export function wireWindow(shell: Shell): void {
     }
     const need = question?.need;
     if (!need || act === undefined) return;
+    const words = replyOf(act);
     if (act === "") closeAsk(need, true);
+    else if (act === "approve") holdSend(need, "");
+    else if (act === "link") void post("/open", { url: need.review?.url ?? need.pr ?? "" });
+    else if (act === "copy") void navigator.clipboard.writeText(boxEl.querySelector("textarea")?.value ?? "").then(() => void (button!.textContent = "Copied"), () => tryAgain("Could not copy."));
+    else if (act === "open") void openSession(need);
     else if (need.source === "draft") void pressDraft(need, act, boxEl.querySelector("textarea")?.value ?? "");
-    else if (need.source === "session") void openSession(need);
-    else void answerAsk(need, act).then((sent) => void (sent || tryAgain("Could not send. Try again.")));
+    else if (words !== undefined && need.source === "session") void sayTo(need, words);
+    else if (words !== undefined) void answerAsk(need, words).then((took) => void (took || tryAgain("Could not send. Try again.")));
   });
+  /** Sends an answer into a session. The words go back to the field when nothing was sent, and not when June cannot tell whether they arrived. */
+  const sayTo = async (need: barwork.Need, words: string, typed = false): Promise<void> => {
+    const r = await say(need, words, posted);
+    if (r.done) {
+      closeAsk(need);
+      sent = r.says;
+      return drawBox(true);
+    }
+    await tryAgain(r.says);
+    if (typed && r.back) giveBack(words);
+  };
   /** Brings a session to the front, with the way back on the pill. */
   const openSession = async (need: barwork.Need): Promise<void> => {
     const known = await shell.remember?.();
@@ -1391,11 +1414,12 @@ export function wireWindow(shell: Shell): void {
     const { talk, answers, question, step } = shownBox ?? boxNow();
     // Under a step that lacks something the words are what was missing: the step runs again with them, in the same place.
     if (!talk && step && stageLacks(step.stage)) {
-      return void stepTell(step.item, step.stage.ready.label, text, (path, body) => post(path, body).then(async (r) => ({ status: r?.status ?? 0, text: (await r?.text().catch(() => "")) ?? "" }))).then(async (says) => {
+      return void stepTell(step.item, step.stage.ready.label, text, posted).then(async (says) => {
         await tryAgain(says);
         if (says) giveBack(text);
       });
     }
+    if (!talk && answers && question?.need?.source === "session") return void sayTo(question.need, text, true);
     if (!talk && answers && question?.need) {
       return void answerAsk(question.need, text).then(async (took) => {
         if (took) {

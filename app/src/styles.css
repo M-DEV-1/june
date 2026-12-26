@@ -57,12 +57,13 @@ body.away #surface { visibility: hidden; }
 #box .count { flex: 0 1 auto; max-width: 40%; margin: 0; font-size: 13px; }
 #box .need { margin-top: 8px; }
 #box .need p { margin: 0; max-height: 200px; overflow: auto; font-size: 14.5px; line-height: 1.45; }
-#box .need details p { margin-top: 6px; }
+#box .need details p { margin-top: 6px; white-space: pre-line; }
+#box .need ul { margin: 6px 0 0; padding-left: 18px; font-size: 14.5px; line-height: 1.45; }
 #box .need blockquote { margin: 8px 0 0; padding-left: 10px; border-left: 2px solid var(--line); font-size: 14.5px; line-height: 1.45; }
 /* The buttons on the left, the project and pull request on the right. */
-#box .need .row { display: flex; align-items: center; justify-content: space-between; gap: 12px; margin-top: 12px; }
+#box .need .row { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 6px 12px; margin-top: 12px; }
 #box .need .row .acts { margin-top: 0; }
-#box .need .row small { flex: none; max-width: 45%; margin: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+#box .need .row small { flex: none; max-width: 100%; margin: 0 0 0 auto; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 #box small { display: block; max-height: 160px; overflow: auto; margin-top: 3px; font-size: 14px; color: var(--mute); white-space: pre-wrap; }
 #box .acts { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 12px; }
 #box .acts button { min-height: 36px; padding: 0 15px; border: 0; border-radius: 18px; background: var(--well); color: inherit; font: 500 15px var(--body); cursor: pointer; }

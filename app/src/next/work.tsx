@@ -1,5 +1,6 @@
 /** The Work page, what the window opens on: the one thing that needs the owner, as the daemon names it (see WorkPage in api.ts), with its answer under it, and everything else behind one press. */
 
+import { say, verdictOf } from "../actions";
 import { useEffect, useRef, useState } from "react";
 
 import { Button } from "@/components/ui/button";
@@ -143,15 +144,24 @@ function Front({ part, item, hands }: { part: PagePart; item: WorkItem; hands: H
   const openLink = useOpenLink();
   const pull = pullNumber(item.pr);
   const [asked, rest] = askedParts(item.question ?? "", part.text);
+  // A review shows its verdict and what must be fixed where another item shows what it is about and its question.
+  const verdict = item.review ? verdictOf(item.review) : undefined;
   return (
     <article className="w-full max-w-[640px] animate-in rounded-2xl border border-hairline-strong bg-card px-5 pt-4 pb-4 shadow-lg duration-300 fade-in slide-in-from-bottom-2">
       <h1 className="text-title text-pretty wrap-anywhere">{part.text}</h1>
-      {part.about ? <p className="mt-2 text-base text-pretty wrap-anywhere">{part.about}</p> : null}
-      {asked ? <blockquote className="mt-2 border-l-2 border-hairline-strong pl-3 text-base text-pretty wrap-anywhere text-muted-foreground">{asked}</blockquote> : null}
-      {rest ? (
+      {(verdict?.says ?? part.about) ? <p className="mt-2 text-base text-pretty wrap-anywhere">{verdict?.says ?? part.about}</p> : null}
+      {verdict?.points.length ? (
+        <ul className="mt-2 list-disc pl-5 text-base text-pretty wrap-anywhere">
+          {verdict.points.map((p) => (
+            <li key={p}>{p}</li>
+          ))}
+        </ul>
+      ) : null}
+      {asked && !verdict ? <blockquote className="mt-2 border-l-2 border-hairline-strong pl-3 text-base text-pretty wrap-anywhere text-muted-foreground">{asked}</blockquote> : null}
+      {(verdict ? verdict.rest : rest) ? (
         <details className="mt-2 text-base text-muted-foreground">
-          <summary className="w-fit cursor-pointer rounded-sm">The rest of what it asked</summary>
-          <p className="pt-2 text-pretty wrap-anywhere">{rest}</p>
+          <summary className="w-fit cursor-pointer rounded-sm">{verdict ? "Where and how to fix them" : "The rest of what it asked"}</summary>
+          <p className="pt-2 text-pretty wrap-anywhere whitespace-pre-line">{verdict ? verdict.rest : rest}</p>
         </details>
       ) : null}
       {stepStage(part) ? (
@@ -166,6 +176,7 @@ function Front({ part, item, hands }: { part: PagePart; item: WorkItem; hands: H
         </div>
         <p className="flex max-w-[45%] shrink-0 gap-2 truncate pb-2 text-ui text-muted-foreground">
           <span>{folder(item.dir) || item.title}</span>
+          {item.review?.author ? <span>{item.review.author}</span> : null}
           {pull && item.pr ? (
             <button type="button" className="rounded-sm underline underline-offset-2 outline-none focus-visible:ring-2 focus-visible:ring-ring" onClick={() => openLink(item.pr!)}>
               pull request {pull}
@@ -268,6 +279,7 @@ export function WorkScreen() {
   const { answers: asked, lacks } = begun.current;
   // The words are an answer only to the question they were begun under, and only while that one is still in front.
   const toJob = async (words: string) => {
+    if (asked && front?.id === asked.id && asked.source === "session") return say(asked, words, (path, body) => postStep({ path, body }).unwrap().then(() => ({ status: 204, text: "" }), (e) => ({ status: errorStatus(e) ?? 0, text: typeof e?.data === "string" ? e.data : "" }))).then((r) => (r.done ? hands.answered(asked, r.says) : dispatch(ui.noticed({ text: r.says, kind: "error" })), r.done || !r.back));
     if (asked && front?.id === asked.id) return answer(asked, words);
     dispatch(ui.noticed({ text: "The question those words were for is no longer in front, so nothing was sent", kind: "error" }));
     return false;

@@ -1,12 +1,13 @@
 /** One item on the Work page: the line that names it, what can be done about it, and what is behind it. */
 
+import { actionsFor, approve, replyOf, say } from "../actions";
 import { useState, type ReactNode } from "react";
 import { ChevronRight } from "lucide-react";
 
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Textarea } from "@/components/ui/textarea";
-import { errorStatus, useActDraftMutation, useAnswerCodeMutation, useOpenWorkMutation, useStopCodeMutation, type WorkItem } from "./api";
+import { errorStatus, useActDraftMutation, useAnswerCodeMutation, useOpenWorkMutation, useStepWorkMutation, useStopCodeMutation, type WorkItem } from "./api";
 import { waited } from "./format";
 import { useOpenLink } from "./parts";
 import { ui, useAppDispatch } from "./store";
@@ -33,25 +34,41 @@ export function Press({ open, onPress, className = "", running, children }: { op
   );
 }
 
-/** The button that opens a session in the owner's terminal, since June cannot answer one itself, and the way to put its question off. */
-function OpenIt({ item, hands }: { item: WorkItem; hands: Hands }) {
+/** The buttons of a finished review or of a session, as the one rule for what can be pressed gives them: approve or copy the note, answer the session, open it, open the pull request, or put it off. A note can be changed before it is copied. */
+function Pressed({ item, replies, hands }: { item: WorkItem; replies: string[]; hands: Hands }) {
   const dispatch = useAppDispatch();
-  const [open, { isLoading }] = useOpenWorkMutation();
-  const press = () =>
-    open(item.id)
+  const openLink = useOpenLink();
+  const [open] = useOpenWorkMutation();
+  const [post, { isLoading }] = useStepWorkMutation();
+  const { actions, note } = actionsFor(item, replies);
+  const [text, setText] = useState(note);
+  const [copied, setCopied] = useState(false);
+  const posted = (path: string, body?: object) => post({ path, body }).unwrap().then(() => ({ status: 204, text: "" }), (e) => ({ status: errorStatus(e) ?? 0, text: typeof e?.data === "string" ? e.data : "" }));
+  const tell = (says: string) => dispatch(ui.noticed({ text: says, kind: "error" }));
+  const press = async (key: string) => {
+    const words = replyOf(key);
+    if (key === "") return hands.mark(item, "hidden");
+    if (key === "link") return openLink(item.review?.url ?? item.pr ?? "");
+    if (key === "copy") return navigator.clipboard.writeText(text).then(() => setCopied(true), () => tell("Could not copy"));
+    if (key === "approve" && item.review) return approve(item.review, posted).then((r) => (r.done ? hands.answered(item, r.says) : tell(r.says)));
+    if (words !== undefined) return say(item, words, posted).then((r) => (r.done ? hands.answered(item, r.says) : tell(r.says)));
+    return open(item.id)
       .unwrap()
       .then(() => dispatch(ui.noticed({ text: "Opened in your terminal", kind: "info" })))
       .catch((e) => dispatch(errorStatus(e) === 409 ? ui.noticed({ text: `It is open in a terminal in ${folder(item.dir)}, and June could not bring that window forward`, kind: "info" }) : ui.noticed({ text: "Could not open it", kind: "error" })));
+  };
   return (
-    <div className="flex flex-wrap items-center gap-2 py-1">
-      <Button className={`${PILL} ${MAIN}`} disabled={isLoading} onClick={() => void press()}>
-        Open it
-      </Button>
-      {item.state === "needs_you" ? (
-        <Button variant="ghost" className="h-10 px-2 text-base font-normal text-muted-foreground" onClick={() => hands.mark(item, "hidden")}>
-          Not now
-        </Button>
-      ) : null}
+    <div className="flex flex-col gap-3 py-1">
+      {note ? <Textarea value={text} onChange={(e) => (setText(e.target.value), setCopied(false))} aria-label="The note" className="max-h-64 px-3 text-base md:text-base" /> : null}
+      <div className="flex flex-wrap items-center gap-2">
+        {actions
+          .filter((a) => a.key !== "" || item.state === "needs_you")
+          .map((a) => (
+            <Button key={a.key} variant={a.look === "later" ? "ghost" : "secondary"} className={a.look === "later" ? "h-10 px-2 text-base font-normal text-muted-foreground" : `${PILL} ${a.look === "yes" ? MAIN : ""}`} disabled={isLoading && a.look !== "later"} onClick={() => void press(a.key)}>
+              {a.key === "copy" && copied ? "Copied" : a.label}
+            </Button>
+          ))}
+      </div>
     </div>
   );
 }
@@ -163,7 +180,7 @@ export function Act({ item, replies = [], hands, field = true }: { item: WorkIte
       </Button>
     );
   if (item.asks) return <Answer item={item} replies={replies} hands={hands} field={field} />;
-  return item.resume && item.state !== "done" ? <OpenIt item={item} hands={hands} /> : null;
+  return (item.review || item.resume) && item.state !== "done" ? <Pressed item={item} replies={replies} hands={hands} /> : null;
 }
 
 /** What is behind an item: where it comes from, and the ways to put it away. */

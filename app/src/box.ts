@@ -1,5 +1,6 @@
 /** What the box says, worked out from the notice, June's page and the work list, and drawn by box-view.ts. */
 
+import { actionsFor, verdictOf } from "./actions";
 import type { Need } from "./barwork";
 import { stepStage, type Offer, type Ready, type Stage } from "./step";
 import type { Notice } from "./shared/wire";
@@ -77,7 +78,7 @@ export interface Box {
   lead: string;
   /** At most one question, the notice's before the work list's. */
   /** `text` is the subject, `about` June's one or two sentences on it, `asked` the item's question in its own words, with what is too long to show in `rest`, and `where` its project and pull request. */
-  question?: { need?: Need; text: string; about?: string; asked?: string; rest?: string; where: string; replies: Reply[]; draft?: string };
+  question?: { need?: Need; text: string; about?: string; /** What a review says must be fixed, one line each. */ points?: string[]; asked?: string; rest?: string; where: string; replies: Reply[]; draft?: string };
   /** The first step on the page, with its item and where it stands. */
   step?: { item: string; stage: Stage };
   quiet: string;
@@ -139,19 +140,19 @@ export function boxModel({ notice, pressed, needs, page, running, recording, tal
   // A notice still to be answered comes first; anything else waits behind the conversation.
   // A refusal is said under the answer, and the Done line counts the notices that wait with what needs the owner.
   if (talk && (pressed || !notice)) return { ...box, lead: "", quiet: refused, talk, waiting: held || need ? needsYou(needs.length, held) : "" };
-  const later: Reply = { key: "", label: "Not now", look: "later" };
   if (pressed) box.question = { text: pressed, where: "", replies: [] };
   else if (notice) {
     const own = notice.actions?.length ? notice.actions : [{ key: "done", label: "Done" }];
     const actions = own.map((a, i): Reply => ({ ...a, look: i === 0 ? "yes" : "" }));
     box.question = { text: notice.title, where: notice.body, replies: [...actions, { key: "dismiss", label: "Dismiss", look: "later" }] };
   } else if (need) {
-    // A drafted reply is sent and a session is opened with one press; a job takes one of June's answers or a typed one.
-    const own = { draft: ["send", "Send"], session: ["open", "Open it"] }[need.source ?? ""];
-    const replies = own ? [own] : (about?.replies ?? []).map((label) => [label, label]);
-    box.answers = need.asks && replies.length === 0;
+    // What can be pressed is one rule for the box and the page.
+    const { actions, answers, note } = actionsFor(need, about?.replies ?? []);
+    box.answers = answers;
     const [asked, rest] = askedParts(need.question, need.line);
-    box.question = { need, text: need.line, about: need.about, asked, rest, where: whereOf(need.dir, need.pr), replies: [...replies.map(([key, label], i): Reply => ({ key, label, look: i === 0 ? "yes" : "" })), later], draft: need.draft };
+    // A review shows its verdict and what must be fixed where another item shows what it is about and its question.
+    const verdict = need.review ? verdictOf(need.review) : undefined;
+    box.question = { need, text: need.line, about: verdict?.says ?? need.about, points: verdict?.points, asked: verdict ? "" : asked, rest: verdict ? verdict.rest : rest, where: [whereOf(need.dir, need.pr), need.review?.author].filter(Boolean).join(" · "), replies: actions, draft: need.draft ?? (note || undefined) };
   } else {
     for (const p of page?.parts ?? []) {
       const stage = stepStage(p);

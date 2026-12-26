@@ -1,5 +1,6 @@
 /** The React window's whole connection to the local daemon: the IPC token, the RTK Query API over the daemon's routes, and the SSE stream. The token is read here and nowhere else, so every request in the window authenticates the same way and there is one place to fix when the daemon changes its secret. The stream reader and its message shapes are shared with the hover's src/daemon.ts through shared/wire.ts. */
 
+import type { Review } from "../actions";
 import type { Offer, Ready } from "../step";
 import { createAction } from "@reduxjs/toolkit";
 import { createApi, fetchBaseQuery, type BaseQueryFn, type FetchArgs, type FetchBaseQueryError } from "@reduxjs/toolkit/query/react";
@@ -339,7 +340,11 @@ export type WorkItem = {
   /** True when a June job waits for an answer to question. */
   asks?: boolean;
   running?: boolean;
-  source: "session" | "job" | "task" | "meeting" | "draft" | "chat";
+  source: "session" | "job" | "task" | "meeting" | "draft" | "chat" | "review";
+  /** On a session, whether an answer can be sent into it from here. */
+  say?: boolean;
+  /** On a review item, the finished review of a pull request. */
+  review?: Review | null;
   /** The whole reply June wrote, on a draft. */
   draft?: string;
   /** The coding tool it runs in, and the shell command that reopens a session. */
@@ -748,7 +753,7 @@ export const juneApi = createApi({
       providesTags: ["Work"],
     }),
     /** Starts the step June offers on an item, by its path, naming the label the owner saw. The daemon answers 202 when it runs, 409 when it runs already, is done or has changed since, and 404 when the item has none. The list is read again either way. */
-    stepWork: build.mutation<unknown, { path: string; body: { label: string; told?: string } }>({
+    stepWork: build.mutation<unknown, { path: string; body?: object }>({
       query: ({ path, body }) => ({ url: path, method: "POST", body, responseHandler: "content-type" }),
       invalidatesTags: ["Work"],
     }),

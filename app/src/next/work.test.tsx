@@ -119,6 +119,39 @@ test("more that waits is reached by one button under the card and by Left and Ri
   expect(screen.getByRole("heading", { name: "About Job 2" })).toBeTruthy();
 });
 
+test("a finished review is approved or its note copied, and a session that takes an answer is answered, each with one press", async () => {
+  const verdict = (v: string) => ({ verdict: v, why: "the retry can run twice", must_fix: [{ breaks: "Two workers can take one job", where: "queue.go", fix: "Lock the row" }], note: "Please lock the row first." });
+  const ready = item("review:1", { state: "needs_you", source: "review", title: "Retry change", pr: "https://example.test/pull/7", review: { id: 1, number: 7, url: "https://example.test/pull/7", author: "ines", verdict: verdict("ready") } });
+  const first = renderApp({ work: [ready], page: page("", part(ready)) }, { place: "work" });
+  expect(await screen.findByText("Ready to approve: the retry can run twice")).toBeTruthy();
+  expect(screen.getByText("ines")).toBeTruthy();
+  await userEvent.click(screen.getByRole("button", { name: "Approve #7" }));
+  await waitFor(() => expect(first.calls.some((c) => c.method === "POST" && c.path === "/reviews/1/approve")).toBe(true));
+  expect(await screen.findByText("Approved #7")).toBeTruthy();
+  cleanup();
+  const copied: string[] = [];
+  vi.stubGlobal("navigator", { ...navigator, clipboard: { writeText: async (t: string) => void copied.push(t) } });
+  const not = { ...ready, review: { ...ready.review!, verdict: verdict("not_ready") } };
+  renderApp({ work: [not], page: page("", part(not)) }, { place: "work" });
+  await userEvent.type(await screen.findByRole("textbox", { name: "The note" }), " Thanks.");
+  await userEvent.click(screen.getByRole("button", { name: "Copy note" }));
+  expect(await screen.findByRole("button", { name: "Copied" })).toBeTruthy();
+  expect(copied).toEqual(["Please lock the row first. Thanks."]);
+  expect(screen.queryByRole("button", { name: /Approve/ })).toBeNull();
+  cleanup();
+  const asks = item("session:s1", { state: "needs_you", title: "Tide fix", question: "Merge it?", resume: "claude --resume s1", say: true });
+  const third = renderApp({ work: [asks], page: page("", part(asks, { replies: ["Yes, merge"] })) }, { place: "work" });
+  await userEvent.click(await screen.findByRole("button", { name: "Yes, merge" }));
+  await waitFor(() => expect(third.calls).toContainEqual({ method: "POST", path: "/work/session%3As1/say", body: { text: "Yes, merge", question: "Merge it?" } }));
+  expect(await screen.findByText("Sent: Yes, merge")).toBeTruthy();
+  cleanup();
+  // The same session once it no longer takes an answer: only the way to open it, and the field is June's again.
+  renderApp({ work: [{ ...asks, say: false }], page: page("", part(asks, { replies: ["Yes, merge"] })) }, { place: "work" });
+  expect(await screen.findByRole("button", { name: "Open it" })).toBeTruthy();
+  expect(screen.queryByRole("button", { name: "Yes, merge" })).toBeNull();
+  expect(screen.queryByPlaceholderText("Your answer")).toBeNull();
+});
+
 test("words begun under one thing answer nothing once another has taken its place", async () => {
   const other = item("job:j2", { state: "needs_you", source: "job", title: "Parser", question: "Merge?", asks: true });
   const { calls, store } = renderApp({ work: [ask, other], page: page("", part(ask), part(other)) }, { place: "work" });

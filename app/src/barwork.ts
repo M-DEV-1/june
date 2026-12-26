@@ -1,5 +1,7 @@
 /** What the bar knows about work: the coding jobs under way and the newest question, built from the daemon's "work" and "code" events and GET /work. */
 
+import type { Review } from "./actions";
+
 /** One queued, running or finished coding job. `moves` counts its progress events, which is all that is known about how it is going. */
 export interface Job {
   id: string;
@@ -38,6 +40,10 @@ export interface WorkRow {
   pr?: string;
   /** When it last moved. */
   last_at?: string;
+  /** On a session, whether an answer can be sent into it from here. */
+  say?: boolean;
+  /** On a "review:N" item, the finished review. */
+  review?: Review | null;
 }
 
 /** Something that needs the owner. `line` is its subject in a few words and `about` what was found or done and why the owner is asked, both June's when she has written them; `asks` means a typed answer can be sent from here. */
@@ -50,6 +56,8 @@ export type Need = Ask & {
   /** "draft" is a reply to send. */
   source?: string;
   draft?: string;
+  say?: boolean;
+  review?: Review | null;
 };
 
 /** What needs the owner, in the daemon's order: every item the page names in `needs`, with June's line about it. */
@@ -58,7 +66,7 @@ export function needs(rows: WorkRow[], page?: { needs?: string[] | null; parts: 
     const r = rows.find((row) => row.id === id);
     const part = page?.parts?.find((p) => p.item === id);
     const line = part?.text;
-    return r && line ? [{ id, line, about: part.about ?? "", pr: r.pr, title: r.title ?? "", question: r.question ?? "", dir: r.dir ?? "", draft: r.draft, source: r.source, asks: r.asks ?? false }] : [];
+    return r && line ? [{ id, line, about: part.about ?? "", pr: r.pr, title: r.title ?? "", question: r.question ?? "", dir: r.dir ?? "", draft: r.draft, source: r.source, asks: r.asks ?? false, say: r.say, review: r.review }] : [];
   });
 }
 

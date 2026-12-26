@@ -693,6 +693,40 @@ describe("the window the hotkey shows", () => {
     vi.unstubAllGlobals();
   });
 
+  it("holds an approval on the pill like a reply, and sends nothing when it is taken back", { timeout: 15000 }, async () => {
+    document.body.innerHTML = `<div id="surface"><div id="bar"><canvas></canvas><div class="say"></div></div><div id="box"></div></div>`;
+    vi.stubGlobal("ResizeObserver", class { observe() {} });
+    const fetched = vi.fn(async (_url: unknown, _init?: RequestInit) => new Response(null, { status: 204 }));
+    vi.stubGlobal("fetch", fetched);
+    const { workList } = await import("./daemon");
+    const review = { id: 1, number: 7, url: "https://example.test/pull/7", verdict: { verdict: "ready", why: "it is small" } };
+    vi.mocked(workList).mockResolvedValue(paged([{ id: "review:1", title: "Retry", question: "x/y #7: it is small", state: "needs_you", source: "review", review }]));
+    const { wireWindow } = await import("./main");
+    const { shell } = fakeShell();
+    let emit: (ev: DaemonEvent) => void = () => {};
+    wireWindow({ ...shell, onDaemonEvent: (run) => (emit = run), bar: { monitor: async () => null, clickable: async () => true } });
+    emit({ id: "work", type: "work", detail: JSON.stringify({ needs_you: 1, ask: null }) } as DaemonEvent);
+    document.getElementById("bar")!.click();
+    const approve = () => document.querySelector<HTMLButtonElement>('#box button[data-act="approve"]');
+    await vi.waitFor(() => expect(approve()?.textContent).toBe("Approve #7"));
+    approve()!.click();
+    const undo = await vi.waitFor(() => {
+      const b = document.querySelector<HTMLButtonElement>("#bar .undo");
+      expect(b).toBeTruthy();
+      return b!;
+    });
+    undo.click();
+    await new Promise((r) => setTimeout(r, 3300));
+    expect(fetched.mock.calls.some(([url]) => String(url).includes("/approve"))).toBe(false);
+    // Left alone, it goes out once the wait is over.
+    await vi.waitFor(() => expect(approve()).toBeTruthy());
+    await new Promise((r) => setTimeout(r, 450));
+    approve()!.click();
+    await vi.waitFor(() => expect(fetched.mock.calls.some(([url, init]) => String(url).endsWith("/reviews/1/approve") && (init as RequestInit | undefined)?.method === "POST")).toBe(true), { timeout: 5000 });
+    vi.mocked(workList).mockResolvedValue(null);
+    vi.unstubAllGlobals();
+  });
+
   it("offers the way back after a session was opened, until it is used", async () => {
     document.body.innerHTML = `<div id="surface"><div id="bar"><canvas></canvas><div class="say"></div></div><div id="box"></div></div>`;
     vi.stubGlobal("ResizeObserver", class { observe() {} });

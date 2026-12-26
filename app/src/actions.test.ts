@@ -1,0 +1,54 @@
+import { expect, test } from "vitest";
+
+import { actionsFor, approve, replyOf, say, verdictOf, type Posted, type Review } from "./actions";
+import { boxModel } from "./box";
+
+const review = (verdict: string): Review => ({ id: 4, number: 7, url: "https://example.test/pull/7", author: "ines", verdict: { verdict, why: "the retry can run twice", must_fix: [1, 2, 3, 4].map((n) => ({ breaks: `Point ${n}`, where: `file${n}.go`, fix: `Fix ${n}` })), note: "Two workers can pick up one job." } });
+const session = { id: "session:a", source: "session", question: "Merge it?" };
+const labels = (item: Parameters<typeof actionsFor>[0], replies?: string[]) => actionsFor(item, replies).actions.map((a) => [a.label, a.look]);
+
+/** A stand-in for a surface's POST that notes what was sent and answers as told. */
+const posting = (answer: Posted) => {
+  const sent: unknown[] = [];
+  return { sent, post: async (path: string, body?: object) => (sent.push([path, body]), answer) };
+};
+
+test("each kind of item has the presses that finish it, the same for the box and the page", () => {
+  expect(labels({ id: "review:4", source: "review", review: review("ready") })).toEqual([["Approve #7", "yes"], ["Open pull request", ""], ["Not now", "later"]]);
+  expect(labels({ id: "review:4", source: "review", review: review("not_ready") })).toEqual([["Copy note", "yes"], ["Open pull request", ""], ["Not now", "later"]]);
+  expect(actionsFor({ id: "review:4", review: review("unfinished") }).note).toBe("Two workers can pick up one job.");
+  expect(labels({ ...session, say: true }, ["Yes, merge", "Not yet"])).toEqual([["Yes, merge", "yes"], ["Not yet", ""], ["Open it", ""], ["Not now", "later"]]);
+  expect(actionsFor({ ...session, say: true }).answers).toBe(true);
+  // A session that no longer takes an answer shows none as pressable, whatever June suggested, and its field is not the answer.
+  expect(labels({ ...session, say: false }, ["Yes, merge", "Not yet"])).toEqual([["Open it", "yes"], ["Not now", "later"]]);
+  expect(actionsFor({ ...session, say: false }, ["Yes, merge"]).answers).toBe(false);
+  const needs = [{ ...session, line: "Merge the tide fix", about: "", title: "", dir: "", asks: false, say: false }];
+  const box = boxModel({ needs, page: { lead: "", parts: [{ item: "session:a", tier: "now", text: "Merge the tide fix", replies: ["Yes, merge"] }] }, running: 0 });
+  expect([box.answers, box.question?.replies.map((r) => r.label)]).toEqual([false, ["Open it", "Not now"]]);
+  expect(replyOf(actionsFor({ ...session, say: true }, ["open"]).actions[0].key)).toBe("open");
+});
+
+test("a review's verdict comes first in plain words, then at most three points, with the rest for a fold", () => {
+  expect(verdictOf(review("ready")).says).toBe("Ready to approve: the retry can run twice");
+  const { says, points, rest } = verdictOf(review("not_ready"));
+  expect([says, points]).toEqual(["Not ready to approve: the retry can run twice", ["Point 1", "Point 2", "Point 3"]]);
+  expect(rest.split("\n")).toEqual(["file1.go. Fix 1", "file2.go. Fix 2", "file3.go. Fix 3", "Point 4"]);
+});
+
+test("an approval goes to the review's route, and says what happened when it did not go through", async () => {
+  const ok = posting({ status: 204, text: "" });
+  expect(await approve(review("ready"), ok.post)).toEqual({ done: true, says: "Approved #7" });
+  expect(ok.sent).toEqual([["/reviews/4/approve", undefined]]);
+  expect(await approve(review("ready"), posting({ status: 409, text: "The pull request has new commits since the review.\n" }).post)).toEqual({ done: false, says: "The pull request has new commits since the review." });
+  expect(await approve(review("ready"), posting({ status: 404, text: "" }).post)).toEqual({ done: false, says: "That review is no longer there." });
+  expect(await approve(review("ready"), posting({ status: 500, text: "boom" }).post)).toEqual({ done: false, says: "It did not work, so nothing was approved." });
+});
+
+test("an answer goes into the session with the question shown, comes back when nothing was sent, and is not offered again when that is unknown", async () => {
+  const ok = posting({ status: 204, text: "" });
+  expect(await say(session, "Yes, merge", ok.post)).toEqual({ done: true, says: "Sent: Yes, merge", back: false });
+  expect(ok.sent).toEqual([["/work/session%3Aa/say", { text: "Yes, merge", question: "Merge it?" }]]);
+  expect(await say(session, "Yes", posting({ status: 409, text: "The session has moved on, so nothing was sent." }).post)).toEqual({ done: false, says: "The session has moved on, so nothing was sent.", back: true });
+  expect(await say(session, "Yes", posting({ status: 500, text: "" }).post)).toEqual({ done: false, says: "Look at the session before you send it again.", back: false });
+  expect(await say(session, "Yes", posting({ status: 400, text: "" }).post)).toEqual({ done: false, says: "Nothing was sent.", back: true });
+});

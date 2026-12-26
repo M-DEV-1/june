@@ -338,7 +338,7 @@ export function daemonFetch(canned: Canned = {}, calls: Call[] = [], emit?: (ev:
     const parts = [...now, ...next.slice(0, 3), ...of("mine"), ...next.slice(3).map((p) => ({ ...p, tier: "later" as const })), ...of("later")];
     const lead = canned.page && touched.size === 0 ? canned.page.lead : "";
     const { ahead, goals } = canned.page ?? {};
-    const settles = (id: string) => items.some((i) => i.id === id && i.state === "needs_you" && (i.asks || i.draft || i.resume));
+    const settles = (id: string) => items.some((i) => i.id === id && i.state === "needs_you" && (i.asks || i.draft || i.resume || i.review));
     return { at: canned.page?.at ?? new Date().toISOString(), lead, ahead: lead ? ahead : undefined, goals, parts, needs: canned.page?.needs?.filter((id) => !touched.has(id) && settles(id)) ?? parts.filter((p) => settles(p.item)).map((p) => p.item) };
   };
   /** Moves a job's row on, as the daemon does when a job changes. */
@@ -415,6 +415,15 @@ export function daemonFetch(canned: Canned = {}, calls: Call[] = [], emit?: (ev:
     }
     if (method === "POST" && title) return { status: 204, body: null };
     // A pressed step runs for a moment, then stands ready with what it made, or failed under ?step=fail.
+    // An approval finishes its review, and an answer sent into a session takes its question off the list.
+    const approved = /^\/reviews\/(\d+)\/approve$/.exec(path);
+    const said = /^\/work\/([^/]+)\/say$/.exec(path);
+    if (method === "POST" && (approved || said)) {
+      const id = approved ? `review:${approved[1]}` : decodeURIComponent(said![1]);
+      touched.add(id);
+      marks.set(id, approved ? "done" : "hidden");
+      return { status: 204, body: null };
+    }
     const stepped = /^\/work\/([^/]+)\/step$/.exec(path);
     if (method === "POST" && stepped) {
       const id = decodeURIComponent(stepped[1]);
@@ -1131,7 +1140,7 @@ const newerRelease: UpdateView = {
 
 /** What the page's query string asks the fake daemon to be, on top of the demo. Input: the query string. Output: the fixture.
  *
- * ?moment=1, 2, 3 or 4 is a busy morning, a quiet evening, a failed job or messages to answer on the Work page, ?moment=0 is the busy morning with nothing to write the page, and ?empty=1 has no work at all.
+ * ?moment=1, 2, 3, 4 or 5 is a busy morning, a quiet evening, a failed job, messages to answer, or two finished reviews and a session that takes an answer on the Work page, ?moment=0 is the busy morning with nothing to write the page, and ?empty=1 has no work at all.
  * ?firstrun=1 answers /settings and /brains as a daemon that cannot answer yet, so the panels Settings and the chat page only draw in that state can be screenshotted.
  * ?onboarding=1 is a fresh install on Windows: setup not done, Claude signed in, an expired ChatGPT login, no Gemini key, an NVIDIA laptop with no local features yet. On top of it, nobrain=1 signs everything out, chatgpt=1 keeps ChatGPT signed in (and so answering, ahead of Claude), grok=1 adds a signed-in Grok, mic=blocked or mic=silent fails the microphone test the two ways it can (mic=denied is blocked with the microphone also refusing to open), gpu=none is a machine without an NVIDIA card, and done=fail has finishing setup fail to save.
  * ?update=1 offers a newer June (update=fail has its download fail the checksum, update=linux is a machine June cannot replace itself on, update=later has the daily check find it a few seconds after the page opens).
