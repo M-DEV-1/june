@@ -109,7 +109,7 @@ func TestPageOlderThanItsItems(t *testing.T) {
 		{items, 2 * time.Hour, "Hello|now It wants tabs Stopped until you answer|now Send the quote by Tuesday noon Due 12:00|now The fence Yours to start"},
 		{items[1:2], 4 * time.Hour, "|now Send the quote by Tuesday noon Was due 12:00"},
 		{items[1:2], 200 * time.Hour, "|next Send the quote by Tuesday noon Was due 15 December 12:00"},
-		{[]Item{changed}, 0, "|now Spaces? Stopped until you answer"},
+		{[]Item{changed}, 0, "|now Export Stopped until you answer"},
 		{nil, 0, ""},
 	} {
 		page := arrange(words, factsOf(items), c.items, now.Add(c.after))
@@ -473,5 +473,31 @@ func TestArrangeKeepsThePillLineWithItsItemAndAStableOrder(t *testing.T) {
 	rest := slices.DeleteFunc(slices.Clone(items), func(it Item) bool { return it.ID == first[0] })
 	if got := arrange(words, factsOf(items), rest, now).Bar; got != "" {
 		t.Fatalf("a line about an item that no longer waits was shown: %q", got)
+	}
+}
+
+// The writer gets the whole kept end of the first waiting sessions, lines and all, and June's subject and what it is about keep the names and numbers found there, while a subject that runs on gives way to the title.
+func TestSubjectAndAboutComeFromTheEndOfTheSession(t *testing.T) {
+	now := time.Now()
+	end := tail("It began here.\n" + strings.Repeat("y ", 500) + "\nPull request 412 gives the wrong reason.\nIt says staff are called 3 times.\nShould those be corrected?")
+	if !strings.Contains(end, "412 gives the wrong reason.\nIt says") || len([]rune(tail(strings.Repeat("x", 2*saidRunes)))) != saidRunes {
+		t.Fatalf("the kept end lost its lines or its limit: %q", end[len(end)-80:])
+	}
+	list := List{}
+	for i := range sessionsWhole + 1 {
+		list.Items = append(list.Items, Item{ID: fmt.Sprintf("session:%d", i), Title: "Fix the call list", State: NeedsYou, Question: "Should those be corrected?", said: end, LastAt: now})
+	}
+	if p := prompt(list, nil, "", now); strings.Count(p, `412 gives the wrong reason.\nIt says`) != len(list.Items) || strings.Count(p, "It began here.") != sessionsWhole {
+		t.Fatalf("the first %d waiting items do not have the whole end, or a later one has it", sessionsWhole)
+	}
+	page, err := check(`{"lead":"","parts":[{"item":1,"text":"Stop calling staff 3 times","about":"Pull request 412 names the wrong reason. A yes corrects its title."},{"item":2,"text":"This subject is a whole sentence that goes on for far too many words","about":"It has 99 reasons."}]}`, list, now)
+	if err != nil || len(page.Parts) != 2 {
+		t.Fatalf("%+v, error %v", page, err)
+	}
+	if a, b := page.Parts[0], page.Parts[1]; a.Text != "Stop calling staff 3 times" || !strings.Contains(a.About, "412") || b.Text != "" || b.About != "" {
+		t.Errorf("parts = %+v", page.Parts)
+	}
+	if got := arrange(page, factsOf(list.Items), list.Items, now).Parts; got[0].About == "" || got[0].More != "Should those be corrected?" || got[1].Text != "Fix the call list" {
+		t.Errorf("arranged = %+v", got[:2])
 	}
 }
