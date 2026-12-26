@@ -86,3 +86,23 @@ func TestPreparingAskIsOfferedOnlyReadingTools(t *testing.T) {
 		}
 	}
 }
+
+// An ask from memory alone, which is what a text prepared before a press runs as, is offered June's memory and neither the screen nor a link, and is refused both.
+func TestAskFromMemoryCannotLook(t *testing.T) {
+	a := NewAgent(nil, nil, nil, nil, "")
+	ctx := withAsk(context.WithValue(t.Context(), limitsKey{}, &limits{tools: memoryTools, offer: memoryTools}), "prepare it")
+	offered := a.offered(ctx)
+	if len(offered) == 0 {
+		t.Fatal("nothing is offered")
+	}
+	for _, d := range offered {
+		if !memoryTools[d.Name] {
+			t.Errorf("an ask from memory is offered %s", d.Name)
+		}
+	}
+	for name := range prepareTools {
+		if !memoryTools[name] && a.refuse(ctx, name, nil) == "" {
+			t.Errorf("%s is not refused", name)
+		}
+	}
+}

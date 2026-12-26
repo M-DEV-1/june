@@ -145,6 +145,8 @@ type cache struct {
 	Rules uint32 `json:"rules"`
 	// Ready holds what June made for an item when its step was pressed, until the item is done or gone.
 	Ready map[string]Ready `json:"ready"`
+	// Tried holds, by item, the step June took by herself and failed at, so she does not take it again.
+	Tried map[string]tried `json:"tried"`
 	// GoalSeq is the highest number a goal's id has had, so an id is never given twice.
 	GoalSeq int `json:"goal_seq"`
 }
@@ -153,6 +155,14 @@ type cache struct {
 type Service struct {
 	// Asker asks June a question the owner did not type, with private values hidden, and returns her answer; nil when steps cannot be run.
 	Asker func(ctx context.Context, question string) (string, error)
+	// Ahead reports whether June may take text steps by herself after a page is written; nil means she may not. AskerAhead asks for those, so their cost is counted apart; nil uses Asker. Recording reports whether a call is being recorded, when she takes none.
+	Ahead      func() bool
+	AskerAhead func(ctx context.Context, question string) (string, error)
+	Recording  func() bool
+	// preparing lets one run of prepare work at a time; ahead holds, by item, the label of the step June is taking by herself, and pressed who is to be told how such a step ended after the owner pressed it meanwhile.
+	preparing sync.Mutex
+	ahead     map[string]string
+	pressed   map[string][]func(Ready, error)
 	// Why names the reason a step failed in one plain sentence for the owner, or "" when it knows none; nil leaves every failure unnamed.
 	Why func(error) string
 	// StartJob starts a coding job with a goal in a project folder, as POST /code does; nil when jobs are off.
