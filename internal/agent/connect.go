@@ -743,8 +743,8 @@ func (a *Agent) receiveLoop(ctx context.Context, session liveSession, model stri
 	// userSpoke is whether the current turn answers something the user said, without which June may not end the conversation.
 	var userSpoke bool
 
-	// ranTool is whether June has called a tool in the current turn. The server can mark a turn complete as soon as it has made the call and give the answer in the next one.
-	var ranTool bool
+	// lookedUp and acted are whether June has called a tool that only reads, or any other, in the current turn. The server can mark a turn complete as soon as it has made the call and give the answer in the next one.
+	var lookedUp, acted bool
 
 	// replied is whether June has spoken or run a tool in the current turn, and talkedOver whether the user has spoken since she did.
 	var replied, talkedOver bool
@@ -1026,9 +1026,9 @@ func (a *Agent) receiveLoop(ctx context.Context, session liveSession, model stri
 			}
 			flushInputTranscript()
 			if msg.ServerContent.TurnComplete {
-				// The next turn answers the user when they spoke over this one, or when it gives the answer a tool was called for.
-				userSpoke = talkedOver || userSpoke && ranTool
-				talkedOver, replied, ranTool = false, false, false
+				// The next turn answers the user when they spoke over this one, or when it gives the answer June looked up. The result of any other tool can come much later, in a turn of its own.
+				userSpoke = talkedOver || userSpoke && lookedUp && !acted
+				talkedOver, replied, lookedUp, acted = false, false, false, false
 			}
 			flushJuneSpeech()
 			flushTurnUsage()
@@ -1046,7 +1046,7 @@ func (a *Agent) receiveLoop(ctx context.Context, session liveSession, model stri
 		// One goroutine per MESSAGE, not per call: the calls of one model turn are steps of one plan and run in the order the model gave them. Measured 2026-09-09: click(tab) and press_key Ctrl+W arrived together, the key landed after 62 ms and the click after 666 ms, so the wrong tab closed; click(search box) and type_text arrived together three times and the typing finished before the click landed, so the box stayed empty. Receive() is still never blocked, which is what the goroutine is for.
 		if msg.ToolCall != nil {
 			flushInputTranscript()
-			replied, ranTool = true, true
+			replied = true
 			a.unheard.markHeard()
 			calls := msg.ToolCall.FunctionCalls
 			for _, fc := range calls {
@@ -1054,7 +1054,10 @@ func (a *Agent) receiveLoop(ctx context.Context, session liveSession, model stri
 				// What June said before a lookup was not the answer, which is still to come.
 				words, _ := a.unanswered.Load().(spokenWords)
 				words.begun, words.reply = false, ""
-				if !lookupTools[fc.Name] {
+				if lookupTools[fc.Name] {
+					lookedUp = true
+				} else {
+					acted = true
 					words = spokenWords{}
 				}
 				a.unanswered.Store(words)

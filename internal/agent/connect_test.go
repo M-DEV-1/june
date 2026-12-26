@@ -1192,6 +1192,7 @@ func TestReceiveLoop_EndConversation(t *testing.T) {
 	echo := heard("Goodnight")
 	end := &genai.LiveServerMessage{ToolCall: &genai.LiveServerToolCall{FunctionCalls: []*genai.FunctionCall{{ID: "1", Name: endConversationTool}}}}
 	lookup := &genai.LiveServerMessage{ToolCall: &genai.LiveServerToolCall{FunctionCalls: []*genai.FunctionCall{{ID: "2", Name: "query_memory"}}}}
+	branch := &genai.LiveServerMessage{ToolCall: &genai.LiveServerToolCall{FunctionCalls: []*genai.FunctionCall{{ID: "3", Name: "branch"}}}}
 	interrupted := content(genai.LiveServerContent{Interrupted: true})
 	generated := content(genai.LiveServerContent{GenerationComplete: true})
 	done := content(genai.LiveServerContent{TurnComplete: true})
@@ -1208,6 +1209,7 @@ func TestReceiveLoop_EndConversation(t *testing.T) {
 		{"goodbye that cut off an answer", []*genai.LiveServerMessage{heard("tell me a story"), goodbye, bye, interrupted, done, goodbye, end, done}, true},
 		{"question and goodbye in one breath, looked up first", []*genai.LiveServerMessage{heard("when does it land, and goodbye june"), lookup, generated, done, goodbye, end}, true},
 		{"turn after the one that answered a lookup", []*genai.LiveServerMessage{heard("when does it land"), lookup, done, goodbye, done, goodbye, end}, false},
+		{"background work folded in after the user's turn", []*genai.LiveServerMessage{heard("find me a train"), branch, done, goodbye, end}, false},
 		{"lookup in a turn without the user", []*genai.LiveServerMessage{bye, goodbye, done, lookup, done, goodbye, end}, false},
 		{"turn never marked complete", []*genai.LiveServerMessage{bye, goodbye, end}, true},
 		{"interrupted turn completes before the call", []*genai.LiveServerMessage{heard("tell me a story"), goodbye, generated, bye, done, goodbye, end}, true},
