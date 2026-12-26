@@ -17,6 +17,7 @@ import (
 
 	"june/internal/db"
 	"june/internal/memory"
+	"june/internal/recorder"
 	"june/internal/tracker"
 	"june/internal/util"
 )
@@ -93,6 +94,7 @@ type Meeting struct {
 	HasTranscript bool       `json:"has_transcript"`
 	HasSound      bool       `json:"has_sound"`
 	CanRetry      bool       `json:"can_retry"`
+	Why           string     `json:"why"` // what went wrong with the minutes in one sentence, "" when nothing did
 }
 
 // Fact is one hit on GET /memory/search. Archived is true for a row consolidation replaced, which is kept out of ordinary search and only ever surfaced here.
@@ -402,6 +404,9 @@ func (s *Server) Meetings(w http.ResponseWriter, r *http.Request) {
 			// A note filed for a recording that has no minutes says only that they failed, which State says already.
 			if rec.State != "" {
 				m.Title, m.Minutes, m.Attendees = "", "", []Attendee{}
+				if rec.State == recorder.StateNoMinutes && rec.Failure != "" {
+					m.Why = errorReason(rec.Failure)
+				}
 			}
 		}
 	}

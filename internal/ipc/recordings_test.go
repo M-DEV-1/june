@@ -6,6 +6,7 @@ import (
 	"net/http/httptest"
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 	"time"
 
@@ -28,7 +29,7 @@ func TestMeetings_ListRecordingsWithoutMinutes(t *testing.T) {
 	s.Recordings = func() []recorder.Recording {
 		return []recorder.Recording{
 			{Name: "a", NoteID: written, HasTranscript: true},
-			{Name: "b", NoteID: gaveUp, State: recorder.StateNoMinutes, HasTranscript: true, CanRetry: true},
+			{Name: "b", NoteID: gaveUp, State: recorder.StateNoMinutes, Failure: "summarise meeting: 429 RESOURCE_EXHAUSTED", HasTranscript: true, CanRetry: true},
 			{Name: "c", State: recorder.StateSilent, StartedAt: time.Now(), HasSound: true},
 			{Name: "deleted", NoteID: gaveUp + 100, HasTranscript: true},
 		}
@@ -47,7 +48,7 @@ func TestMeetings_ListRecordingsWithoutMinutes(t *testing.T) {
 	if m := byName["a"]; m.State != "" || m.Minutes != sampleMinutes || !m.HasTranscript {
 		t.Errorf("the written one came as %+v", m)
 	}
-	if m := byName["b"]; m.State != recorder.StateNoMinutes || m.Minutes != "" || !m.CanRetry {
+	if m := byName["b"]; m.State != recorder.StateNoMinutes || m.Minutes != "" || !m.CanRetry || m.Why == "" || strings.Contains(m.Why, "429") {
 		t.Errorf("the failed one came as %+v, want its state and none of the note's words", m)
 	}
 	if m := byName["c"]; m.ID != "c" || !m.HasSound || m.Attendees == nil {

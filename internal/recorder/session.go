@@ -43,6 +43,16 @@ func failedAttempts(dir string) int {
 	return n
 }
 
+// failedReason is the error the last attempt at a recording ended with, "" when it did not fail. markOutcome writes it as the paragraphs between the first two and the last.
+func failedReason(dir string) string {
+	b, err := os.ReadFile(filepath.Join(dir, failedMarker))
+	parts := strings.Split(strings.TrimSpace(string(b)), "\n\n")
+	if err != nil || len(parts) < 4 {
+		return ""
+	}
+	return strings.Join(parts[2:len(parts)-1], "\n\n")
+}
+
 // noteIDFile is the file in a recording directory holding the id of the note its minutes were filed under, so summarising the same recording again corrects that note instead of filing a second copy of the meeting.
 const noteIDFile = "note-id.txt"
 

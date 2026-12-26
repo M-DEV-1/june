@@ -80,6 +80,18 @@ func TestRecordings_SayHowEachOneStands(t *testing.T) {
 	}
 }
 
+// The error a failed attempt ends with reads back as it was, whatever lines are in it.
+func TestFailedReason_ReadsBackTheError(t *testing.T) {
+	for _, want := range []string{"429 quota", "one\ntwo", "one\n\ntwo\n\nthree"} {
+		dir := t.TempDir()
+		markOutcome(dir, errors.New(want))
+		markOutcome(dir, errors.New(want))
+		if got := failedReason(dir); got != want {
+			t.Errorf("read back %q, want %q", got, want)
+		}
+	}
+}
+
 // A press writes up at once a recording the sweep has given up on, and the window is told when that starts and when it ends.
 func TestRetry_WritesUpWhatWasGivenUp(t *testing.T) {
 	r, _, _ := newTestRecorder(t, &fakeStore{})

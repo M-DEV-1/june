@@ -38,6 +38,7 @@ type Recording struct {
 	Duration      time.Duration
 	NoteID        int64
 	State         string
+	Failure       string // the error behind StateNoMinutes and StateNoTranscript, for the log and not for the owner
 	HasTranscript bool
 	HasSound      bool // there is sound that Sound can give back
 	CanRetry      bool
@@ -122,6 +123,7 @@ func (r *Recorder) recording(name string) (Recording, error) {
 	default:
 		rec.State = StateSoon
 	}
+	rec.Failure = failedReason(dir)
 	rec.CanRetry = rec.State != "" && rec.State != StateWriting && (rec.HasTranscript || wavs && r.TranscriptionReady())
 	return rec, nil
 }
