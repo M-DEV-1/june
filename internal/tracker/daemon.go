@@ -138,7 +138,7 @@ var accessibilityUp func() bool
 // windowBehindJune names the window in front, passing over June's own; the X11 file sets it. Nil where only the tick loop's last poll can say.
 var windowBehindJune func() (*Activity, error)
 
-// frontPixels says which application is in front, passing over June, and where its window is in a screenshot of the given width; the X11 file sets it. Nil where that cannot be read.
+// frontPixels says which application is in front, passing over June, and where its window is in a screenshot of the given width; the X11 file sets it. ok is false when that could not be read or a blocked window would be in the picture. Nil on a desktop that never says.
 var frontPixels func(shotWidth int) (app string, rect image.Rectangle, ok bool)
 
 // SessionLocked is the exported read of the lock probe for other packages (the overnight dreaming loop uses it as its idle signal). False when the platform gives no way to know.
@@ -511,7 +511,7 @@ type ocrRead struct {
 
 var pixelSeed = maphash.MakeSeed()
 
-// ocrPicture cuts a screenshot down to the window in front, so OCR reads no other window and an unchanged one is recognised. Input: the application the capture is for and the screenshot. Output: the picture to read and what identifies it; the whole screenshot where the window's place cannot be read; false when another application is in front by now.
+// ocrPicture cuts a screenshot down to the window in front, so OCR reads no other window and an unchanged one is recognised. Input: the application the capture is for and the screenshot. Output: the picture to read and what identifies it; the whole screenshot on a desktop that never says where a window is; false when it did not say this time, a blocked window would be in the picture, or another application is in front by now.
 func (d *Daemon) ocrPicture(app string, shot []byte) ([]byte, ocrRead, bool) {
 	if d.frontPixels == nil {
 		return shot, ocrRead{}, true
@@ -522,7 +522,7 @@ func (d *Daemon) ocrPicture(app string, shot []byte) ([]byte, ocrRead, bool) {
 	}
 	front, rect, ok := d.frontPixels(img.Bounds().Dx())
 	if !ok {
-		return shot, ocrRead{}, true
+		return nil, ocrRead{}, false
 	}
 	rect = rect.Intersect(img.Bounds())
 	if front != app || rect.Empty() {

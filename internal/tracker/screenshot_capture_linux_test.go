@@ -27,7 +27,7 @@ func TestCaptureFront_RefusesABlocklistedApplication(t *testing.T) {
 func TestCaptureFront_RefusesWhenNothingNamesTheWindow(t *testing.T) {
 	restore := frontOnScreen
 	frontOnScreen = func(context.Context) (string, image.Rectangle, error) {
-		return "", image.Rectangle{}, errors.New("no answer")
+		return "", image.Rectangle{}, errors.New("cannot tell which window")
 	}
 	t.Cleanup(func() { frontOnScreen = restore })
 	if _, err := CaptureFront(context.Background()); err == nil || !strings.Contains(err.Error(), "cannot tell which window") {

@@ -8,8 +8,6 @@ import (
 	"errors"
 	"fmt"
 	"image"
-
-	"github.com/jezek/xgb"
 )
 
 // minLookSide is the smallest a front window may measure and still be captured on its own. Anything smaller is a window that reported nonsense — a Wayland client answering with a rectangle it made up — and the whole screen is sent instead, which is never wrong, only wider.
@@ -24,7 +22,7 @@ func CaptureFront(ctx context.Context) (Capture, error) {
 	}
 	app, rect, err := frontOnScreen(ctx)
 	if err != nil {
-		return Capture{}, fmt.Errorf("cannot tell which window is in front, so the screen was not pictured: %w", err)
+		return Capture{}, err
 	}
 	if Blocklisted(app) {
 		return Capture{}, blockedRead(app)
@@ -83,30 +81,24 @@ func atShotScale(r image.Rectangle, ratio float64) image.Rectangle {
 	return image.Rect(int(float64(r.Min.X)*ratio), int(float64(r.Min.Y)*ratio), int(float64(r.Max.X)*ratio), int(float64(r.Max.Y)*ratio))
 }
 
-// frontOnScreen names the application in front, passing over June's own window, and where its window is, for the checks a picture is taken under. Input: a context. Output: the application and its rectangle in screen coordinates, both empty when X says no window is in front and none showing is blocked, the rectangle alone empty when only the accessibility bus or compositor could answer and gave none, or an error when nothing can tell. It is a variable so a test can stand in for the desktop.
+// frontOnScreen names the application in front, passing over June's own window, and where its window is, for the checks a picture is taken under. Input: a context. Output: the application and its rectangle in screen coordinates, both empty when X says no window is in front and none showing is blocked, the rectangle alone empty when only the accessibility bus or compositor could answer and gave none, or an error in June's words when nothing can tell or a blocked application would be in the picture. It is a variable so a test can stand in for the desktop.
 var frontOnScreen = func(ctx context.Context) (string, image.Rectangle, error) {
-	unnamed := errors.New("nothing on this desktop names it")
+	unnamed := errors.New("I can't tell which window is in front, and it could be one I was told not to look at, so I took no picture")
 	var other *Activity
 	switch t := (&linuxTracker{}); sessionBackend() {
 	case backendX11:
-		w, err := withX(xTimeout, func(conn *xgb.Conn) (xWindow, error) {
-			w, err := xFront(conn, true)
-			if err != nil || w.id != 0 {
-				return w, err
-			}
-			// The whole screen will be pictured, so every window on it counts as in front.
-			showing, err := xShowing(conn)
-			for _, w := range showing {
-				if Blocklisted(w.app) {
-					return w, nil
-				}
-			}
-			return xWindow{}, err
-		})
-		if err == nil && w.id != 0 && (w.app == "" || w.rect.Empty()) {
-			err = unnamed
+		w, err := xPictured()
+		switch {
+		case err != nil:
+			return "", image.Rectangle{}, unnamed
+		case Blocklisted(w.app):
+			return w.app, w.rect, nil
+		case w.covered != "":
+			return "", image.Rectangle{}, fmt.Errorf("%s is on the screen where the picture would be, and I don't look at it, so I took no picture", w.covered)
+		case w.id != 0 && (w.app == "" || w.rect.Empty()):
+			return "", image.Rectangle{}, unnamed
 		}
-		return w.app, w.rect, err
+		return w.app, w.rect, nil
 	case backendSway:
 		other, _ = t.swayWindow()
 	case backendHypr:
