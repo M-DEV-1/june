@@ -60,4 +60,9 @@ func TestTaskNoticeLeadsWithItsStepAndSaysHowItEnded(t *testing.T) {
 	if len(said) != 2 || !strings.Contains(said[1].Title, "Could not") || !strings.Contains(said[1].Body, "no model") {
 		t.Fatalf("said %+v", said)
 	}
+	// With the rule wired, a task worth no notice is not one of June's to announce.
+	s.SetTaskWorth(func(item string) bool { return item == "owed:7" })
+	if !s.taskWorth(taskItem("7")) || s.taskWorth(taskItem("8")) {
+		t.Fatal("the rule does not go by the work item")
+	}
 }

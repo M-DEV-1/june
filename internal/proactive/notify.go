@@ -570,6 +570,10 @@ func (s *Scheduler) maybeTaskNotices(ctx context.Context) {
 		}
 		held += len(whole) - len(group)
 		for _, a := range group {
+			// A task with no time the owner set and no step June can take waits on the page and is not announced.
+			if s.taskWorth != nil && !s.taskWorth(taskItem(strconv.FormatInt(a.NoteID, 10))) {
+				continue
+			}
 			// A task is the one notice that can be completed or pushed to later, so it names the full set of buttons; the window draws what the notice names rather than assuming every notice can answer them.
 			out = append(out, Notice{Title: "New task from " + meeting, Body: a.Text, Place: "tasks", ID: strconv.FormatInt(a.NoteID, 10), Kind: "task", Actions: s.taskActions(strconv.FormatInt(a.NoteID, 10))})
 		}
@@ -636,6 +640,9 @@ func (s *Scheduler) SetStep(label func(item string) string, run func(ctx context
 	s.stepLabel, s.stepRun = label, run
 }
 
+// SetTaskWorth wires the rule for which tasks are announced. worth reports whether a work item has a time the owner set or a step June can take; unset, every new task is announced.
+func (s *Scheduler) SetTaskWorth(worth func(item string) bool) { s.taskWorth = worth }
+
 // taskActions are the buttons of a task notice: the step the page names for that task first when there is one, then Done and one way to put it off, and the usual five otherwise.
 func (s *Scheduler) taskActions(noticeID string) []Action {
 	if s.stepLabel == nil {
@@ -656,9 +663,7 @@ func (s *Scheduler) takeStep(n Notice) error {
 	item := taskItem(n.ID)
 	label := s.stepLabel(item)
 	go func() {
-		ctx, cancel := context.WithTimeout(context.Background(), stepTimeout)
-		defer cancel()
-		text, err := s.stepRun(ctx, item)
+		text, err := s.stepRun(context.Background(), item)
 		if err != nil {
 			s.say(Notice{Title: "Could not do that", Body: n.Body + "\n" + err.Error(), Place: "work", ID: item, Kind: "note", Actions: openOnlyActions})
 			return
@@ -667,9 +672,6 @@ func (s *Scheduler) takeStep(n Notice) error {
 	}()
 	return nil
 }
-
-// stepTimeout bounds one step, the same twelve minutes an ask gets.
-const stepTimeout = 12 * time.Minute
 
 // firstLines is the start of a text for a notice's body, at most 200 characters.
 func firstLines(text string) string {

@@ -104,6 +104,8 @@ type Scheduler struct {
 	openWindow func()
 	// taskDone closes one task through the daemon's own task-done path when "Done" is pressed on a task notice; unset, Done only records the dismissal. See SetTaskDone.
 	taskDone func(ctx context.Context, id string) error
+	// taskWorth reports whether a task is worth a notice; see SetTaskWorth.
+	taskWorth func(item string) bool
 	// stepLabel and stepRun are the step June can take on a task by herself; see SetStep.
 	stepLabel func(item string) string
 	stepRun   func(ctx context.Context, item string) (string, error)
