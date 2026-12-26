@@ -205,7 +205,7 @@ function Detail({ item, hands }: { item: WorkItem; hands: Hands }) {
   if (item.state === "needs_you" && !prepared(item) && !item.asks && !item.resume) acts.push(["Set aside", () => hands.mark(item, "hidden")]);
   const about = [folder(item.dir), item.source === "meeting" ? "from a meeting" : "", `${waited(item.last_at)} ago`].filter(Boolean);
   return (
-    <div className="animate-in pb-1 text-base break-words duration-200 fade-in">
+    <div className="pb-1 text-base break-words">
       <p className="text-muted-foreground" title={[item.dir, item.branch].filter(Boolean).join(", ")}>
         {about.join(", ")}
       </p>

@@ -99,7 +99,7 @@ function Rest({ work, items, open, onOpen, onAll, hands }: { work: Work; items: 
   const step = work.page.parts.find((p) => stepStage(p));
   const [nameGoal] = useNameGoalMutation();
   return (
-    <div className="w-full animate-in duration-500 fade-in">
+    <div className="w-full">
       <h1 className="max-w-[30ch] text-[clamp(26px,2.7vw,40px)] leading-[1.18] font-medium tracking-[-0.02em] text-pretty">{lead ? <Said text={lead} goals={goals} open={open} onOpen={onOpen} /> : work.page.at ? "Nothing needs you." : ""}</h1>
       {ahead ? <p className="mt-3 max-w-[60ch] text-lead text-pretty text-muted-foreground">{ahead}</p> : null}
       {running.length > 0 ? (
@@ -152,7 +152,7 @@ function Front({ part, item, hands }: { part: PagePart; item: WorkItem; hands: H
   // A review shows its verdict and what must be fixed where another item shows what it is about and its question.
   const verdict = item.review ? verdictOf(item.review) : undefined;
   return (
-    <article className="w-full max-w-[640px] animate-in rounded-2xl border border-hairline-strong bg-card px-5 pt-4 pb-4 shadow-lg duration-300 fade-in slide-in-from-bottom-2">
+    <article className="w-full max-w-[640px] rounded-2xl border border-hairline-strong bg-card px-5 pt-4 pb-4">
       <h1 className="text-title text-pretty wrap-anywhere">{part.text}</h1>
       {(verdict?.says ?? part.about) ? <p className="mt-2 text-base text-pretty wrap-anywhere">{verdict?.says ?? part.about}</p> : null}
       {verdict?.points.length ? (
@@ -196,7 +196,7 @@ function Front({ part, item, hands }: { part: PagePart; item: WorkItem; hands: H
 /** Every item as a line of text, with the way to look further back. The word beside Menu opens it. */
 function Everything({ items, days, onMonth, hands }: { items: WorkItem[]; days: number; onMonth: () => void; hands: Hands }) {
   return (
-    <section aria-label="Everything" className="w-full max-w-[640px] rounded-xl bg-background/85 px-3 py-1 backdrop-blur-sm">
+    <section aria-label="Everything" className="w-full max-w-[640px] rounded-xl bg-background px-3 py-1">
       {items.map((i) => (
         <Row key={i.id} item={i} hands={hands} />
       ))}
