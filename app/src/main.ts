@@ -1630,6 +1630,7 @@ export function wireWindow(shell: Shell): void {
     const act = button?.dataset.act;
     if (question && !question.need && view.notice && (act !== undefined || t.closest(".need"))) {
       const { notice } = view;
+      if (act === undefined || act === "open") closeBox();
       // The pointer is on the box, and a held notice ignores noticeGone.
       dispatch({ kind: "noticeRelease" });
       if (act === "open" && notice.kind === "card") actOnNotice(notice, act);
