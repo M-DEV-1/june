@@ -175,24 +175,18 @@ func (s *Service) NameGoal(id, name string) error {
 	return nil
 }
 
-// goalKinds are the kinds of thread a goal can be about.
-var goalKinds = []string{"work", "project", "learning"}
-
-// threadsNow returns the store's active threads for the writer, newest first, or none when the store cannot be read.
+// threadsNow returns the store's threads about work for the writer, newest first, or none when the store cannot be read.
 func (s *Service) threadsNow(ctx context.Context) []Thread {
 	if s.store == nil {
 		return nil
 	}
-	active, err := s.store.ActiveThreads(ctx, threadsTold)
+	active, err := s.store.WorkThreads(ctx, threadsTold)
 	if err != nil {
 		return nil
 	}
 	var out []Thread
 	for _, t := range active {
-		// Only threads the compiler filed as work reach the writer; one about a person, a routine or entertainment may come from a private chat, which the store cannot tell apart.
-		if slices.Contains(goalKinds, t.Kind) {
-			out = append(out, Thread{t.ID, t.Subject})
-		}
+		out = append(out, Thread{t.ID, t.Subject})
 	}
 	return out
 }

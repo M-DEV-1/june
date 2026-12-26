@@ -114,6 +114,18 @@ func (s *Store) ActiveThreads(ctx context.Context, limit int) ([]memory.Thread, 
 		limit)
 }
 
+// WorkThreads returns up to limit active threads the compiler filed as work, most recently seen first, for the writer of the main page's goals. A thread with more than half of its captures from personal apps, such as a private chat, is left out.
+func (s *Store) WorkThreads(ctx context.Context, limit int) ([]memory.Thread, error) {
+	ctx, span := obs.GetTracer(ctx, "june.db").Start(ctx, "DB.WorkThreads")
+	defer span.End()
+
+	return s.queryThreads(ctx, span,
+		`SELECT id,subject,kind,IFNULL(state,''),salience,times_seen,last_seen_at,status FROM threads WHERE status = 'active' AND kind IN ('work','project','learning')
+		 AND IFNULL((SELECT AVG(IFNULL(e.domain,'') = 'personal') FROM episode_threads et JOIN episodes e ON e.id = et.episode_id WHERE et.thread_id = threads.id), 0) <= 0.5
+		 ORDER BY last_seen_at DESC LIMIT ?`,
+		limit)
+}
+
 // ThreadsForAttribution returns threads touched in the last 14 days, newest-first. Wider window than GetLiveThreads so the compiler can reattach to a throughline the user picked back up after a few days away.
 func (s *Store) ThreadsForAttribution(ctx context.Context, limit int) ([]memory.Thread, error) {
 	tracer := obs.GetTracer(ctx, "june.db")
