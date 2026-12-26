@@ -207,7 +207,7 @@ func seenDays(moments []db.EpisodeMoment, goals []Goal, now time.Time) []Day {
 			continue
 		}
 		// The local clock is cut, since a zone may sit 45 minutes off the hour.
-		k := time.Date(l.Year(), l.Month(), l.Day(), l.Hour(), l.Minute()-l.Minute()%int(stretch/time.Minute), 0, 0, l.Location())
+		k := l.Add(-time.Duration(l.Minute()%int(stretch/time.Minute))*time.Minute - time.Duration(l.Second())*time.Second - time.Duration(l.Nanosecond()))
 		if at[k] == nil {
 			at[k] = &tally{goals: map[string]int{}}
 		}
