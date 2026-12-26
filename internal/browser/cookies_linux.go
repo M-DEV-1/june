@@ -19,7 +19,6 @@ import (
 	"time"
 
 	"github.com/godbus/dbus/v5"
-	_ "modernc.org/sqlite"
 )
 
 // braveCookieFile is the cookie database Brave wrote last, across its ordinary, Snap and Flatpak installs, or "".

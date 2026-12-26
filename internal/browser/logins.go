@@ -15,6 +15,8 @@ import (
 	"golang.org/x/net/publicsuffix"
 
 	"june/internal/util"
+
+	_ "modernc.org/sqlite"
 )
 
 // Site is the registrable domain of a host, the unit the owner agrees to. An IP address or a bare name stands for itself, and a public suffix such as github.io is no site, so "".
