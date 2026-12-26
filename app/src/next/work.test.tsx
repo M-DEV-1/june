@@ -1,4 +1,5 @@
 // @vitest-environment jsdom
+import { HOLD_MS } from "../actions";
 import { act, cleanup, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { afterEach, expect, test, vi } from "vitest";
@@ -120,15 +121,35 @@ test("more that waits is reached by one button under the card and by Left and Ri
   expect(screen.getByRole("heading", { name: "About Job 2" })).toBeTruthy();
 });
 
-test("a finished review is approved or its note copied, and a session that takes an answer is answered, each with one press", async () => {
+test("a finished review is approved or its note copied, and a session that takes an answer is answered, each with one press", { timeout: 30000 }, async () => {
   const verdict = (v: string) => ({ verdict: v, why: "the retry can run twice", must_fix: [{ breaks: "Two workers can take one job", where: "queue.go", fix: "Lock the row" }], note: "Please lock the row first." });
   const ready = item("review:1", { state: "needs_you", source: "review", title: "Retry change", pr: "https://example.test/pull/7", review: { id: 1, number: 7, url: "https://example.test/pull/7", author: "ines", verdict: verdict("ready") } });
   const first = renderApp({ work: [ready], page: page("", part(ready)) }, { place: "work" });
   expect(await screen.findByText("Ready to approve: the retry can run twice")).toBeTruthy();
   expect(screen.getByText("ines")).toBeTruthy();
   await userEvent.click(screen.getByRole("button", { name: "Approve #7" }));
-  await waitFor(() => expect(first.calls.some((c) => c.method === "POST" && c.path === "/reviews/1/approve")).toBe(true));
+  // It waits, out of the way, and can be taken back: then the review is in front again and nothing was sent.
+  expect(await screen.findByText("Approving #7")).toBeTruthy();
+  expect(screen.queryByRole("button", { name: "Approve #7" })).toBeNull();
+  await userEvent.click(screen.getByRole("button", { name: "Undo" }));
+  expect(await screen.findByRole("button", { name: "Approve #7" })).toBeTruthy();
+  await new Promise((r) => setTimeout(r, HOLD_MS + 200));
+  expect(first.calls.some((c) => c.path === "/reviews/1/approve")).toBe(false);
+  // Left alone it goes once the wait is over, and says so.
+  await userEvent.click(screen.getByRole("button", { name: "Approve #7" }));
+  expect(first.calls.some((c) => c.path === "/reviews/1/approve")).toBe(false);
+  await waitFor(() => expect(first.calls.filter((c) => c.method === "POST" && c.path === "/reviews/1/approve").length).toBe(1), { timeout: HOLD_MS + 2000 });
   expect(await screen.findByText("Approved #7")).toBeTruthy();
+  cleanup();
+  // An approval the daemon refuses brings the review back in front, with the reason.
+  const refusing = renderApp({ work: [ready], page: page("", part(ready)) }, { place: "work" });
+  const daemon = globalThis.fetch;
+  vi.stubGlobal("fetch", async (input: Request | string, init?: RequestInit) => ((typeof input === "string" ? input : input.url).endsWith("/approve") ? new Response("The pull request has new commits since the review.", { status: 409 }) : daemon(input, init)));
+  await userEvent.click(await screen.findByRole("button", { name: "Approve #7" }));
+  expect(await screen.findByText("The pull request has new commits since the review.", {}, { timeout: HOLD_MS + 2000 })).toBeTruthy();
+  expect(await screen.findByRole("button", { name: "Approve #7" })).toBeTruthy();
+  expect(refusing.calls.length).toBeGreaterThan(0);
+  vi.unstubAllGlobals();
   cleanup();
   const copied: string[] = [];
   vi.stubGlobal("navigator", { ...navigator, clipboard: { writeText: async (t: string) => void copied.push(t) } });
@@ -215,12 +236,15 @@ test("putting a question off can be undone", async () => {
   expect(await screen.findByRole("button", { name: "Not now" })).toBeTruthy();
 });
 
-test("a changed reply is stored before it is sent", async () => {
+test("a changed reply is stored before it is sent", { timeout: 30000 }, async () => {
   const reply = item("draft:7", { state: "needs_you", source: "draft", title: "Ines: review", question: "Before Friday", draft: "Looks good" });
   const { calls } = renderApp({ work: [reply] }, { place: "work" });
   await userEvent.type(await screen.findByRole("textbox", { name: "Reply for Ines: review" }), "!");
   await userEvent.click(within(screen.getByRole("article")).getByRole("button", { name: "Send" }));
-  await screen.findByText("Sent: Looks good!");
+  // The reply waits like an approval, and goes when the wait is over.
+  expect(await screen.findByText("Sending: Looks good!")).toBeTruthy();
+  expect(calls.some((c) => c.path === "/drafts/7/send")).toBe(false);
+  await screen.findByText("Sent: Looks good!", {}, { timeout: HOLD_MS + 2000 });
   expect(calls.filter((c) => c.path.startsWith("/drafts/"))).toEqual([
     { method: "POST", path: "/drafts/7/reply", body: { reply: "Looks good!" } },
     { method: "POST", path: "/drafts/7/send", body: { reply: "Looks good!" } },

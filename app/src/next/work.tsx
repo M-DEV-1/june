@@ -267,7 +267,18 @@ export function WorkScreen() {
     }, said?.undo && !notice && !told ? UNDO_MS : STATUS_MS);
     return () => clearTimeout(gone);
   }, [notice, told, said, dispatch]);
+  // What waits to go is out of the way until it has gone or come back.
+  const [away, setAway] = useState<string[]>([]);
+  const back = (item: WorkItem) => {
+    setAway((all) => all.filter((id) => id !== item.id));
+    setCleared((all) => all.filter((c) => c.item.id !== item.id));
+  };
   const hands: Hands = {
+    held: (item, words, undo) => {
+      setAway((all) => [...all, item.id]);
+      clear({ item, words, undo: () => (undo(), back(item)) });
+    },
+    back,
     told: (words) => {
       dispatch(ui.noticed(undefined));
       setTold(words);
@@ -283,7 +294,7 @@ export function WorkScreen() {
   };
 
   const items = new Map([...(shown?.items ?? []), ...deskJobs].map((i) => [i.id, i]));
-  const waiting = needing([...items.values()], shown?.page);
+  const waiting = needing([...items.values()], shown?.page).filter((n) => !away.includes(n.id));
   // What was picked in the bar is in front, and otherwise the first that needs the owner.
   // Words being typed stay with the thing they were begun under, unless another is picked.
   const typed = useAppSelector((s) => Boolean(s.ui.ask[DRAFT_CHAT]));

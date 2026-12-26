@@ -53,6 +53,29 @@ export function verdictOf(review: Review): { says: string; points: string[]; res
   return { says: [VERDICTS[verdict] ?? "The review did not finish", why].filter(Boolean).join(": "), points: fixes.slice(0, 3).map((f) => f.breaks), rest: more.filter(Boolean).join("\n") };
 }
 
+/** How long something others would see at once waits before it goes, so it can be taken back, in milliseconds. */
+export const HOLD_MS = 3000;
+
+/** What waits to go, by key. */
+const held = new Set<string>();
+
+/** Holds something others would see at once for HOLD_MS, on the pill and on the page alike. Input: a key for what is held, and what sends it. Output: the way to take it back, or undefined when that key already waits, so a second press cannot send twice. The wait lives here and not in a view, so what is held still goes when the view has gone, and nothing has been sent before it does. */
+export function hold(key: string, go: () => void): (() => void) | undefined {
+  if (held.has(key)) return undefined;
+  held.add(key);
+  const timer = setTimeout(() => {
+    held.delete(key);
+    go();
+  }, HOLD_MS);
+  return () => {
+    clearTimeout(timer);
+    held.delete(key);
+  };
+}
+
+/** What a surface says while an approval waits. */
+export const approving = (review: Review): string => `Approving #${review.number}`;
+
 /** Approves a review's pull request. Output: whether it was approved, the sentence to say either way, and whether the daemon refused it as it stands, so pressing again would not help. */
 export async function approve(review: Review, post: Post): Promise<{ done: boolean; says: string; refused?: boolean }> {
   const { status, text } = await post(`/reviews/${review.id}/approve`).catch(() => ({ status: 0, text: "" }));
