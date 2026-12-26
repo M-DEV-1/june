@@ -81,76 +81,93 @@ func (s *Service) stepOf(item string) (*Offer, error) {
 	return nil, ErrNoStep
 }
 
-// StepLabel returns the label of the step June can take by herself on an item and give back as a text, or "" when the page has none for it or it is running or done.
-func (s *Service) StepLabel(item string) string {
+// TextStep returns the label and goal of the step June can take by herself on an item and give back as a text, or "" twice when the page has none for it or it is running or done.
+func (s *Service) TextStep(item string) (label, goal string) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	if o, err := s.stepOf(item); err == nil && o.Kind == StepAsk {
-		return o.Label
+		return o.Label, o.Goal
 	}
-	return ""
+	return "", ""
 }
 
-// Step starts the step the page names for an item, whatever its kind: a text June writes is made in the background, a coding job is started in the item's project, and a session is opened. Input: the item's id. Output: nil once it is started, ErrNoStep, ErrStepTaken, or why it could not start.
-func (s *Service) Step(ctx context.Context, item string) error {
+// Known reports whether the page has been written with an item, so that what it says about the item's step and time can be gone by.
+func (s *Service) Known(item string) bool {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	for _, id := range []string{item, "task:" + strings.TrimPrefix(item, "owed:")} {
+		if _, ok := s.cache.Written[id]; ok {
+			return true
+		}
+	}
+	return false
+}
+
+// redact drops what must not reach a model from a question, with Redact when it is wired.
+func (s *Service) redact(q string) string {
+	if s.Redact == nil {
+		return q
+	}
+	return s.Redact(q)
+}
+
+// Take takes the step the page names for an item, whatever its kind and whoever pressed it, on the page, in the box or on a notice: a text June writes is made in the background, a coding job is started in the item's project, and a session is opened. Input: the item's id, the label the owner saw, "" when the caller does not know it, and done, which is called once with how a text ended, or nil. Output: nil once it is started; ErrNoStep; ErrStepTaken when it runs, is done, or is no longer the step the owner read; or why it could not start. The step is marked as running under the first lock for every kind, so two presses start one.
+func (s *Service) Take(ctx context.Context, item, label string, done func(Ready, error)) error {
 	s.mu.Lock()
 	o, err := s.stepOf(item)
-	s.mu.Unlock()
+	if err == nil && label != "" && label != o.Label {
+		err = ErrStepTaken
+	}
+	if err == nil && (o.Kind == StepAsk && s.Asker == nil || o.Kind == StepJob && s.StartJob == nil) {
+		err = ErrNoStep
+	}
 	if err != nil {
+		s.mu.Unlock()
+		return err
+	}
+	s.mark(item, true, "")
+	s.mu.Unlock()
+	fail := func(err error) error {
+		s.mu.Lock()
+		s.mark(item, false, "June could not do that: "+util.OneLine(err.Error())+".")
+		s.mu.Unlock()
+		s.Refresh(context.WithoutCancel(ctx))
 		return err
 	}
 	switch o.Kind {
 	case StepOpen:
-		return s.Open(ctx, item)
-	case StepJob:
-		if s.StartJob == nil {
-			return ErrNoStep
+		if err := s.Open(ctx, item); err != nil {
+			return fail(err)
 		}
+		s.mu.Lock()
+		s.mark(item, false, "")
+		s.mu.Unlock()
+		return nil
+	case StepJob:
 		if err := s.StartJob(ctx, o.Goal, o.Dir); err != nil {
-			return err
+			return fail(err)
 		}
 		s.keep(item, Ready{Label: o.Label, Note: "Started as a job of mine.", At: time.Now()})
+		s.mu.Lock()
+		s.mark(item, false, "")
+		s.mu.Unlock()
 		s.Refresh(context.WithoutCancel(ctx))
 		return nil
 	}
-	if s.Asker == nil {
-		return ErrNoStep
-	}
-	s.mu.Lock()
-	if s.stepping[item] {
-		s.mu.Unlock()
-		return ErrStepTaken
-	}
-	s.mark(item, true, "")
-	s.mu.Unlock()
 	s.Refresh(context.WithoutCancel(ctx))
 	go func() {
 		ctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), stepTimeout)
 		defer cancel()
-		_, _ = s.finish(ctx, item, o)
+		r, err := s.finish(ctx, item, o)
+		if done != nil {
+			done(r, err)
+		}
 	}()
 	return nil
 }
 
 // stepTimeout bounds one step, the same twelve minutes an ask gets.
 const stepTimeout = 12 * time.Minute
-
-// RunStep takes an item's text step and waits for it, for a caller that tells the owner how it ended. Input: the item's id. Output: what she made, ErrNoStep or ErrStepTaken, or why it failed, after which the step can be pressed again.
-func (s *Service) RunStep(ctx context.Context, item string) (Ready, error) {
-	s.mu.Lock()
-	o, err := s.stepOf(item)
-	if err == nil && (o.Kind != StepAsk || s.Asker == nil) {
-		err = ErrNoStep
-	}
-	if err != nil {
-		s.mu.Unlock()
-		return Ready{}, err
-	}
-	s.mark(item, true, "")
-	s.mu.Unlock()
-	s.Refresh(context.WithoutCancel(ctx))
-	return s.finish(ctx, item, o)
-}
 
 // mark sets whether an item's step is running and why it last failed. The caller holds the lock. Both are kept in memory only, so a step that was running when June stopped can be pressed again after she starts.
 func (s *Service) mark(item string, running bool, failed string) {
@@ -186,7 +203,7 @@ func (s *Service) finish(ctx context.Context, item string, o *Offer) (Ready, err
 			about = util.Quote(list.Items[i].Title + "\n" + list.Items[i].Question)
 		}
 	}
-	answer, err := s.Asker(ctx, o.Goal+"\n"+about+stepShape)
+	answer, err := s.Asker(ctx, s.redact(o.Goal+"\n"+about)+stepShape)
 	var r Ready
 	if err == nil {
 		r, err = made(answer, o.Label)

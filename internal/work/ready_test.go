@@ -48,15 +48,17 @@ func TestRunStepOncePerPress(t *testing.T) {
 		err error
 	}
 	first := make(chan out, 1)
-	go func() { r, err := s.RunStep(context.Background(), "owed:7"); first <- out{r, err} }()
+	take := func() {
+		if err := s.Take(context.Background(), "owed:7", "Draft the message", func(r Ready, err error) { first <- out{r, err} }); err != nil {
+			t.Errorf("take: %v", err)
+		}
+	}
+	take()
 	if q := <-asked; !strings.Contains(q, "Write Mira a short message.") || !strings.Contains(q, `{"text": "", "note": ""}`) {
 		t.Fatalf("asked %q", q)
 	}
-	if _, err := s.RunStep(context.Background(), "owed:7"); err != ErrStepTaken {
+	if err := s.Take(context.Background(), "owed:7", "", nil); err != ErrStepTaken {
 		t.Fatalf("a second press at once: %v", err)
-	}
-	if err := s.Step(context.Background(), "owed:7"); err != ErrStepTaken {
-		t.Fatalf("the route's press at once: %v", err)
 	}
 	if state, _ := stateOf(s); state != StepRunning {
 		t.Fatalf("state %q", state)
@@ -66,6 +68,9 @@ func TestRunStepOncePerPress(t *testing.T) {
 	if state, _ := stateOf(again); state != "" {
 		t.Fatalf("after a restart: %q", state)
 	}
+	if err := s.Take(context.Background(), "owed:7", "Another label", nil); err != ErrStepTaken {
+		t.Fatalf("a press on a step that has changed: %v", err)
+	}
 	hold <- ""
 	if o := <-first; o.err == nil {
 		t.Fatal("a failed ask gave a result")
@@ -73,23 +78,23 @@ func TestRunStepOncePerPress(t *testing.T) {
 	if state, note := stateOf(s); state != StepFailed || !strings.Contains(note, "no model") {
 		t.Fatalf("state %q, note %q", state, note)
 	}
-	go func() { r, err := s.RunStep(context.Background(), "owed:7"); first <- out{r, err} }()
+	take()
 	<-asked
 	hold <- "Here you go: Hi Mira!"
 	if o := <-first; o.err == nil {
 		t.Fatal("an answer out of shape was kept as a text")
 	}
-	go func() { r, err := s.RunStep(context.Background(), "owed:7"); first <- out{r, err} }()
+	take()
 	<-asked
 	hold <- `{"text": "", "note": "I could not find the Q1 numbers. Tell me where they are. And a third sentence."}`
 	o := <-first
 	if o.err != nil || o.r.Text != "" || o.r.Note != "I could not find the Q1 numbers. Tell me where they are." {
 		t.Fatalf("%+v, %v", o.r, o.err)
 	}
-	if _, err := s.RunStep(context.Background(), "owed:7"); err != ErrStepTaken {
+	if err := s.Take(context.Background(), "owed:7", "", nil); err != ErrStepTaken {
 		t.Fatalf("a press after it was done: %v", err)
 	}
-	if err := s.Step(context.Background(), "owed:9"); err != ErrNoStep {
+	if err := s.Take(context.Background(), "owed:9", "", nil); err != ErrNoStep {
 		t.Fatalf("an item with no step: %v", err)
 	}
 	// The result is in the file, so it is there after a restart, and goes when the item is done.
@@ -102,5 +107,39 @@ func TestRunStepOncePerPress(t *testing.T) {
 	kept.mu.Unlock()
 	if len(kept.cache.Ready) != 0 {
 		t.Fatal("the result stayed after the item was done")
+	}
+}
+
+// A coding job's step pressed twice at once starts one job, and a start that fails leaves the step to press again.
+func TestTakeStartsAJobOnce(t *testing.T) {
+	s := stepService(t, t.TempDir())
+	s.cache.Page.Parts[0].Offer = &Offer{Kind: StepJob, Label: "Fix the export", Goal: "Fix it.", Dir: "/w/ledger"}
+	started, hold := 0, make(chan error)
+	s.StartJob = func(context.Context, string, string) error { started++; return <-hold }
+	first := make(chan error, 1)
+	go func() { first <- s.Take(context.Background(), "owed:7", "", nil) }()
+	for {
+		s.mu.Lock()
+		running := s.stepping["owed:7"]
+		s.mu.Unlock()
+		if running {
+			break
+		}
+		time.Sleep(time.Millisecond)
+	}
+	if err := s.Take(context.Background(), "owed:7", "", nil); err != ErrStepTaken || started > 1 {
+		t.Fatalf("a second press: %v, %d starts", err, started)
+	}
+	hold <- errors.New("no room")
+	if err := <-first; err == nil {
+		t.Fatal("a failed start was told as started")
+	}
+	go func() { first <- s.Take(context.Background(), "owed:7", "", nil) }()
+	hold <- nil
+	if err := <-first; err != nil || started != 2 {
+		t.Fatalf("the second try: %v, %d starts", err, started)
+	}
+	if err := s.Take(context.Background(), "owed:7", "", nil); err != ErrStepTaken {
+		t.Fatalf("a press after the job was started: %v", err)
 	}
 }
