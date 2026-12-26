@@ -201,13 +201,16 @@ func (w *Watcher) Look(ctx context.Context) {
 	}
 }
 
+// lastDay keeps the starts of the last 24 hours.
+func lastDay(starts []time.Time) []time.Time {
+	return slices.DeleteFunc(slices.Clone(starts), func(at time.Time) bool { return time.Since(at) >= 24*time.Hour })
+}
+
 // spent reports whether the last 24 hours have had their share of reviews.
-func (w *Watcher) spent() (ok bool) {
-	w.Store.change(func(s *state) {
-		s.Starts = slices.DeleteFunc(s.Starts, func(at time.Time) bool { return time.Since(at) >= 24*time.Hour })
-		ok = len(s.Starts) >= w.PerDay()
-	})
-	return ok
+func (w *Watcher) spent() bool {
+	w.Store.mu.Lock()
+	defer w.Store.mu.Unlock()
+	return len(lastDay(w.Store.s.Starts)) >= w.PerDay()
 }
 
 // start counts one more review of head, and reports false when it was begun before or the day has had its share.
@@ -216,7 +219,7 @@ func (w *Watcher) start(url, head string) (ok bool) {
 		if s.Tried[url] == head {
 			return
 		}
-		s.Starts, s.Tried[url], ok = append(s.Starts, time.Now()), head, true
+		s.Starts, s.Tried[url], ok = append(lastDay(s.Starts), time.Now()), head, true
 	})
 	return ok
 }
