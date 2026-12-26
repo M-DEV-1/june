@@ -497,7 +497,7 @@ function drawBox(answer = false): void {
   GLIDES.forEach((g, i) => {
     const el = boxEl?.querySelector(g);
     const moved = (tops[i] ?? NaN) - (el?.getBoundingClientRect().top ?? NaN);
-    if (boxed && !reduce && moved) el?.animate?.([{ translate: `0 ${moved}px` }, { translate: "0 0" }], { duration: 300, easing: "cubic-bezier(0.2, 0.9, 0.3, 1)" });
+    if (boxed && !reduce && moved) el?.animate?.([{ translate: `0 ${moved}px` }, { translate: "0 0" }], { duration: 100, easing: "cubic-bezier(0.2, 0.9, 0.3, 1)" });
   });
 }
 

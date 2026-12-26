@@ -44,7 +44,7 @@ export function createSurface(el: HTMLElement, sheet: HTMLElement, reduce: boole
         at[i] += speed[i] * h;
       }
     }
-    const moving = to.some((t, i) => Math.abs(t - at[i]) > 0.4 || Math.abs(speed[i]) > 8);
+    const moving = to.some((t, i) => Math.abs(t - at[i]) > 0.5 || Math.abs(speed[i]) > 60);
     if (!moving) to.forEach((t, i) => ((at[i] = t), (speed[i] = 0)));
     paint();
     raf = moving ? requestAnimationFrame(frame) : 0;
