@@ -97,6 +97,7 @@ func TestMeetingWatch(t *testing.T) {
 		start     bool // the watcher's own recording starts immediately before this poll
 		users     []string
 		recording bool
+		paused    bool
 		wantAsk   bool
 		wantStop  bool
 	}
@@ -162,6 +163,15 @@ func TestMeetingWatch(t *testing.T) {
 				{users: nil, recording: true},
 			},
 		},
+		{
+			name: "leaves a call alone while paused, and asks about it once resumed",
+			steps: []step{
+				{users: chrome, paused: true},
+				{users: chrome, paused: true},
+				{users: chrome, paused: true},
+				{users: chrome, wantAsk: true},
+			},
+		},
 	}
 	for _, c := range cases {
 		t.Run(c.name, func(t *testing.T) {
@@ -170,7 +180,7 @@ func TestMeetingWatch(t *testing.T) {
 				if s.start {
 					w.ours = true
 				}
-				ask, stop := w.step(s.users, s.recording)
+				ask, stop := w.step(s.users, s.recording, s.paused)
 				if ask != s.wantAsk {
 					t.Errorf("step %d: ask = %v, want %v", i, ask, s.wantAsk)
 				}
@@ -192,9 +202,9 @@ func TestFailedStartIsToldAndOfferedAgain(t *testing.T) {
 	}
 	var w meetingWatch
 	call := []string{"Brave"}
-	w.step(call, false)
+	w.step(call, false, false)
 	for range 2 {
-		if ask, _ := w.step(call, false); !ask {
+		if ask, _ := w.step(call, false, false); !ask {
 			t.Fatal("the call was not offered")
 		}
 		if err := w.start(r, true); err == nil {

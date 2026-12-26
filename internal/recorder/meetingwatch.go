@@ -331,10 +331,10 @@ func (w *meetingWatch) start(rec *Recorder, offer bool) error {
 
 // step folds one poll into the watch and reports what to do about it.
 //
-// Input: the applications holding the microphone, and whether June is already recording. Output: ask, true exactly once per call, on the poll where the microphone has been held long enough to be a call and no question has been asked yet; and stop, true once for a recording this watcher started after asksAfterPolls consecutive polls with no call.
+// Input: the applications holding the microphone, whether June is already recording, and whether she is paused, when a call is left alone until she is resumed. Output: ask, true exactly once per call, on the poll where the microphone has been held long enough to be a call and no question has been asked yet; and stop, true once for a recording this watcher started after asksAfterPolls consecutive polls with no call.
 //
 // Releasing the microphone is what ends a call, so the next one is asked about again — and it is also what ends a recording June started on its own. The evidence is the same in both directions, and so is the number of polls: one poll without a call stream is a browser reopening its capture, and two is the call being over.
-func (w *meetingWatch) step(users []string, recording bool) (ask, stop bool) {
+func (w *meetingWatch) step(users []string, recording, paused bool) (ask, stop bool) {
 	w.mu.Lock()
 	defer w.mu.Unlock()
 	if recording || len(users) == 0 {
@@ -347,7 +347,7 @@ func (w *meetingWatch) step(users []string, recording bool) (ask, stop bool) {
 			return false, false
 		}
 		w.held++
-		if w.held < asksAfterPolls || w.asked {
+		if w.held < asksAfterPolls || w.asked || paused {
 			return false, false
 		}
 		w.asked = true
@@ -390,8 +390,8 @@ const setupNudgeEvery = 24 * time.Hour
 
 // WatchForMeetings asks whether to record when another program is in a call, starts recording if the answer is yes, and returns when ctx is cancelled.
 // A call is a program that holds the microphone, plays sound back, and whose own window June saw recently (see callsSeen), so it needs no list of meeting apps.
-// With autoRecord set it records without asking. The offer's setting is read on every call, and while meeting transcripts are not installed the call brings up a set-up notice at most once a day.
-func WatchForMeetings(ctx context.Context, rec *Recorder, autoRecord bool) {
+// With autoRecord set it records without asking. While paused reports true it neither asks nor starts, and a call still going when June is resumed is asked about then. The offer's setting is read on every call, and while meeting transcripts are not installed the call brings up a set-up notice at most once a day.
+func WatchForMeetings(ctx context.Context, rec *Recorder, autoRecord bool, paused func() bool) {
 	if rec == nil {
 		return
 	}
@@ -421,7 +421,7 @@ func WatchForMeetings(ctx context.Context, rec *Recorder, autoRecord bool) {
 		case <-ticker.C:
 			users := readMicUsers(ctx)
 			procs := holderProcs(users)
-			ask, stop := w.step(procs, rec.Active())
+			ask, stop := w.step(procs, rec.Active(), paused())
 			if stop {
 				slog.Info("the call June was recording has released the microphone, stopping the recording")
 				if _, err := rec.StopAndProcess(ctx); err != nil {

@@ -328,6 +328,9 @@ func check(answer string, list List, now time.Time) (*Page, error) {
 			continue
 		}
 		part := Part{Item: it.ID, Tier: p.Tier, Text: said(p.Text, about(it), textRunes), Replies: []string{}, Unclear: p.Unclear}
+		if !slices.Contains(tiers, part.Tier) {
+			part.Tier = Later
+		}
 		// What June cannot explain is never among the first to act on.
 		if part.Unclear && part.Tier == Now {
 			part.Tier = Next
