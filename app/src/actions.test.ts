@@ -15,6 +15,8 @@ const posting = (answer: Posted) => {
 
 test("each kind of item has the presses that finish it, the same for the box and the page", () => {
   expect(labels({ id: "review:4", source: "review", review: review("ready") })).toEqual([["Approve #7", "yes"], ["Open pull request", ""], ["Not now", "later"]]);
+  // An approval the daemon refused is not offered again as the review stands.
+  expect(labels({ id: "review:4", source: "review", review: review("ready"), refused: true }).map(([l]) => l)).toEqual(["Copy note", "Open pull request", "Not now"]);
   expect(labels({ id: "review:4", source: "review", review: review("not_ready") })).toEqual([["Copy note", "yes"], ["Open pull request", ""], ["Not now", "later"]]);
   expect(actionsFor({ id: "review:4", review: review("unfinished") }).note).toBe("Two workers can pick up one job.");
   // Without a note there is nothing to copy, and the pull request is the thing to open.

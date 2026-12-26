@@ -266,7 +266,7 @@ function catchUp(now = false): void {
 function boxNow(): Box {
   const pressed = view.notice && noticeActionLine(view.notice, new Date());
   const running = jobs.filter((j) => j.state === "running").length;
-  return boxModel({ notice: view.notice, pressed, needs: needsNow(), page, running, recording: call !== undefined, talk: talkNow(), voice: voiceNow(), refused, sent, held: waiting.length, down: down(), hint: view.dictating || view.hint ? placeholder(view) : "", canTalk: daemonUp });
+  return boxModel({ notice: view.notice, pressed, needs: needsNow(), page, running, jobs, recording: call !== undefined, talk: talkNow(), voice: voiceNow(), refused, sent, held: waiting.length, down: down(), hint: view.dictating || view.hint ? placeholder(view) : "", canTalk: daemonUp });
 }
 
 /** The fields last drawn in the box. */
@@ -291,7 +291,11 @@ function offerBack(on: boolean): void {
 }
 
 /** What needs the owner, without the reply that is on its way out. */
-const needsNow = (): barwork.Need[] => barwork.needs(items, page).filter((n) => n.id !== sending?.need.id);
+const needsNow = (): barwork.Need[] => barwork.needs(items, page).filter((n) => n.id !== sending?.need.id).map((n) => (n.review && refusals.get(n.id) === headOf(n) ? { ...n, refused: true } : n));
+
+/** The reviews whose approval the daemon refused, by item, with the state of the pull request the review was of. Approving is not offered again until the daemon gives a review of another state. */
+const refusals = new Map<string, string>();
+const headOf = (n: barwork.Need): string => (n.review?.verdict as { head?: string } | undefined)?.head ?? "";
 
 /** Folds the box into the pill, which counts the wait down and offers Undo, and sends the reply when the wait ends. */
 function holdSend(need: barwork.Need, text: string): void {
@@ -316,6 +320,7 @@ async function sendHeld(): Promise<void> {
   const review = held.need.review;
   const says = review ? await approve(review, posted).then((r) => (r.done ? (saySent(r.says), "") : r.says)) : (await draftPress(held.need.id, "send", held.text)) !== undefined ? "" : "Could not do that. It may have changed.";
   if (!says) return closeAsk(held.need);
+  if (review) refusals.set(held.need.id, headOf(held.need));
   showBox();
   await tryAgain(says);
 }
@@ -1379,6 +1384,7 @@ export function wireWindow(shell: Shell): void {
       });
     }
     const job = currentJobView();
+    if (button?.dataset.halt) return void jobStop(button.dataset.halt);
     if (button?.dataset.job === "stop" && job) return void jobStop(job.id);
     if (button?.dataset.job === "pause" && job) return void actPauseResume(job.id, job.state !== "paused");
     // The place at the end of the field sends what is typed, and opens the whole list when nothing is.

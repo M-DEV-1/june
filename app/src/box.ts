@@ -20,6 +20,8 @@ export interface Facts {
   needs: Need[];
   page?: Page | null;
   running: number;
+  /** The coding jobs, for the running ones to be shown by name. */
+  jobs?: { id: string; state: string; title?: string; doing?: string }[];
   /** A call is being recorded. */
   recording?: boolean;
   talk?: Talk;
@@ -82,6 +84,8 @@ export interface Box {
   /** The first step on the page, with its item and where it stands. */
   step?: { item: string; stage: Stage };
   quiet: string;
+  /** Up to JOBS_NAMED running jobs by name, with what each does now, each with its own Stop. */
+  jobs?: { id: string; title: string; doing: string }[];
   recording?: boolean;
   /** The question has no replies to press, so the field asks for an answer. */
   answers: boolean;
@@ -130,14 +134,20 @@ export function needsYou(waiting: number, held = 0): string {
   return COUNTED[waiting + held] ?? `${waiting + held} need you`;
 }
 
-export function boxModel({ notice, pressed, needs, page, running, recording, talk, voice, hint = "", canTalk = false, down = false, refused = "", sent = "", held = 0 }: Facts): Box {
+/** How many running jobs the box shows by name before it only counts them. */
+const JOBS_NAMED = 3;
+
+export function boxModel({ notice, pressed, needs, page, running, jobs = [], recording, talk, voice, hint = "", canTalk = false, down = false, refused = "", sent = "", held = 0 }: Facts): Box {
   const need = needs[0];
   const about = need && page?.parts?.find((p) => p.item === need.id);
   // One thing that needs the owner is named by its own subject, so only a count of more than one stands over it.
   const counted = needs.length === 1 ? "" : `${needsYou(needs.length)}.`;
   // What could not be done stands in the head row when that is free, and otherwise under what is shown.
   const under = notice || pressed || need;
-  const box: Box = { lead: notice || pressed ? "" : refused && !under ? refused : down ? "June is not running. Start June, then ask again." : counted, quiet: refused && under ? refused : sent ? sent : running ? `${running} ${running === 1 ? "job is" : "jobs are"} running.` : "", answers: false, recording, waiting: "", hint, canTalk };
+  // A running job is shown by its name where that is known, and the rest are counted.
+  const named = jobs.filter((j) => j.state === "running" && j.title).slice(0, JOBS_NAMED).map((j) => ({ id: j.id, title: j.title ?? "", doing: j.doing ?? "" }));
+  const rest = running - named.length;
+  const box: Box = { lead: notice || pressed ? "" : refused && !under ? refused : down ? "June is not running. Start June, then ask again." : counted, quiet: refused && under ? refused : sent ? sent : rest > 0 ? `${rest} ${named.length ? "more " : ""}${rest === 1 ? "job is" : "jobs are"} running.` : "", jobs: named, answers: false, recording, waiting: "", hint, canTalk };
   if (voice) return { ...box, lead: "", quiet: "", voice };
   // A notice still to be answered comes first; anything else waits behind the conversation.
   // A refusal is said under the answer, and the Done line counts the notices that wait with what needs the owner.

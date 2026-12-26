@@ -8,6 +8,8 @@ export interface Job {
   state: "queued" | "running" | "done" | "stuck" | "failed";
   /** What the job is for. */
   title?: string;
+  /** What it does now, in the daemon's own line, when it has said. */
+  doing?: string;
   moves: number;
 }
 
@@ -58,6 +60,8 @@ export type Need = Ask & {
   draft?: string;
   say?: boolean;
   review?: Review | null;
+  /** The daemon refused to approve this review as it stands. */
+  refused?: boolean;
 };
 
 /** What needs the owner, in the daemon's order: every item the page names in `needs`, with June's line about it. */
@@ -75,10 +79,10 @@ const JOB_PREFIX = "job:";
 const under = (j: Job) => j.state === "queued" || j.state === "running";
 
 /** The jobs after one "code" event. Done and stuck blocks stay while another job is queued or running, a failed one stays until the box has shown it, and a stopped one drops out. */
-export function jobMoved(jobs: Job[], event: { id: string; state: string; goal?: string }): Job[] {
+export function jobMoved(jobs: Job[], event: { id: string; state: string; goal?: string; last?: string }): Job[] {
   const old = jobs.find((j) => j.id === event.id);
   let next: Job | undefined;
-  if (event.state === "queued" || event.state === "running") next = { id: event.id, state: event.state, moves: (old?.moves ?? 0) + 1, title: event.goal };
+  if (event.state === "queued" || event.state === "running") next = { id: event.id, state: event.state, moves: (old?.moves ?? 0) + 1, title: event.goal, doing: event.last };
   else if ((event.state === "done" || event.state === "stuck" || event.state === "failed") && old) next = { ...old, state: event.state };
   const after = old ? jobs.flatMap((j) => (j !== old ? [j] : next ? [next] : [])) : next ? [...jobs, next] : jobs;
   // A failed block stays until it has been seen.

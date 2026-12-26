@@ -523,7 +523,8 @@ describe("the window the hotkey shows", () => {
     localStorage.clear();
     vi.stubGlobal("ResizeObserver", class { observe() {} });
     const { workList } = await import("./daemon");
-    vi.mocked(workList).mockResolvedValue(paged([]));
+    // The list has the running job as a row that needs nothing.
+    vi.mocked(workList).mockResolvedValue({ ...paged([]), items: [{ id: "job:j1", state: "in_progress", source: "job", title: "Export the prices" }] });
     const { wireWindow } = await import("./main");
     const { shell } = fakeShell();
     let emit: (ev: DaemonEvent) => void = () => {};
@@ -535,14 +536,15 @@ describe("the window the hotkey shows", () => {
     code("running");
     document.getElementById("bar")!.click();
     document.getElementById("surface")!.dispatchEvent(new Event("pointerenter"));
-    await vi.waitFor(() => expect(box.textContent).toContain("1 job is running."));
+    // The running job stands in the box by its name, with its own Stop.
+    await vi.waitFor(() => expect([box.querySelector(".job p")?.textContent, box.querySelector(".job button")?.textContent]).toEqual(["Export the prices", "Stop"]));
     // The job asks while the pointer rests on the box: nothing was in front, so the question shows at once.
     const asks = { id: "job:j1", title: "Export the prices", question: "Tabs or commas?", state: "needs_you", source: "job", asks: true };
     vi.mocked(workList).mockResolvedValue(paged([asks]));
     code("stuck");
     work();
     await vi.waitFor(() => expect(box.querySelector("h1")?.textContent).toBe("Tabs or commas?"));
-    expect(box.textContent).not.toContain("is running");
+    expect(box.querySelector(".job")).toBeNull();
     // With that question in front another one comes up: the box keeps the first and says in one line that something else waits.
     const other = { id: "job:j2", title: "Parser", question: "Merge it?", state: "needs_you", source: "job", asks: true };
     vi.mocked(workList).mockResolvedValue(paged([other, asks]));

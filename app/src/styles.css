@@ -69,6 +69,11 @@ body.away #surface { visibility: hidden; }
 #box .acts button { min-height: 36px; padding: 0 15px; border: 0; border-radius: 18px; background: var(--well); color: inherit; font: 500 15px var(--body); cursor: pointer; }
 #box .acts button.yes { background: var(--fg); color: var(--surface); }
 #box .acts button.later { background: none; color: var(--mute); }
+/* A running job: its name with what it does now, and a quiet Stop at the end of its line. */
+#box .job { display: flex; align-items: center; justify-content: space-between; gap: 12px; margin-top: 10px; }
+#box .job p { min-width: 0; margin: 0; font-size: 14.5px; line-height: 1.45; }
+#box .job small { margin-top: 0; }
+#box .job button { flex: none; min-height: 30px; padding: 0 10px; border: 0; background: none; color: var(--mute); font: 500 13px var(--body); cursor: pointer; }
 #box .quiet { margin: 15px 0 0; font-size: 15px; color: var(--mute); }
 #box form { position: relative; margin: 12px 0 0; }
 #box textarea { width: 100%; max-height: 156px; margin-top: 12px; padding: 9px 16px; border: 1px solid var(--line); border-radius: 21px; background: transparent; color: inherit; font: 16px/1.42 var(--body); resize: none; outline: 0; }
