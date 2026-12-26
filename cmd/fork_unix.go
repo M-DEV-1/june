@@ -4,7 +4,6 @@ package cmd
 
 import (
 	"errors"
-	"fmt"
 	"log/slog"
 	"os"
 	"os/exec"
@@ -40,46 +39,18 @@ func spawnReplacement(oldPid int, extra ...string) (*os.Process, error) {
 	return startDetachedDaemon(args...)
 }
 
-// scopeStartWait bounds how long startInOwnScope waits for systemd-run to make the scope and become June. Making a scope is one call to the user's service manager, well under a second.
-const scopeStartWait = 5 * time.Second
-
-// startInOwnScope starts this program with args in a systemd scope of its own (systemd-run --user --scope), detached as startDetachedDaemon does. Output: the started process, which is June by the time this returns, or why it could not be started there: no systemd-run, no user service manager to make the scope, or one that did not answer in time.
-// systemd-run makes the scope and then becomes June in the same process, or exits with an error when it cannot make it, so which of the two happened is told by the program that process is running.
+// startInOwnScope starts this program with args in a systemd scope of its own, with the environment this process was started with. Output: the started process, or why it could not be started there.
 func startInOwnScope(args []string) (*os.Process, error) {
-	run, err := exec.LookPath("systemd-run")
-	if err != nil {
-		return nil, err
-	}
-	runExe, err := filepath.EvalSymlinks(run)
-	if err != nil {
-		return nil, err
-	}
 	exe, err := os.Executable()
 	if err != nil {
 		return nil, err
 	}
-	cmd := exec.Command(run, append([]string{"--user", "--scope", "--collect", "--quiet", "--", exe}, args...)...)
+	cmd := exec.Command(exe, args...)
 	cmd.Env = util.StartupEnviron()
-	util.Detach(cmd)
-	if err := cmd.Start(); err != nil {
+	if err := util.StartInScope(cmd, ""); err != nil {
 		return nil, err
 	}
-	exeLink := filepath.Join("/proc", strconv.Itoa(cmd.Process.Pid), "exe")
-	deadline := time.Now().Add(scopeStartWait)
-	for {
-		if target, err := os.Readlink(exeLink); err == nil && target != runExe {
-			return cmd.Process, nil
-		}
-		if !processRunning(cmd.Process.Pid) {
-			return nil, fmt.Errorf("systemd-run could not make a scope for June: %v", cmd.Wait())
-		}
-		if !time.Now().Before(deadline) {
-			cmd.Process.Kill()
-			cmd.Wait()
-			return nil, fmt.Errorf("systemd-run did not start June within %s", scopeStartWait)
-		}
-		time.Sleep(20 * time.Millisecond)
-	}
+	return cmd.Process, nil
 }
 
 // startDetachedDaemon starts this program with args in a session of its own, with the environment this process was started with (see util.StartupEnviron). Output: the started process, which the caller releases or keeps, or the error from starting it.
@@ -103,7 +74,7 @@ func startDetachedDaemon(args ...string) (*os.Process, error) {
 func waitProcessExit(pid int, bound time.Duration) bool {
 	deadline := time.Now().Add(bound)
 	for {
-		if !processRunning(pid) {
+		if !util.ProcessRunning(pid) {
 			return true
 		}
 		if !time.Now().Before(deadline) {
@@ -111,21 +82,6 @@ func waitProcessExit(pid int, bound time.Duration) bool {
 		}
 		time.Sleep(100 * time.Millisecond)
 	}
-}
-
-// processRunning reports whether pid names a live process, a zombie counting as exited.
-func processRunning(pid int) bool {
-	if err := syscall.Kill(pid, 0); errors.Is(err, syscall.ESRCH) {
-		return false
-	}
-	stat, err := os.ReadFile(filepath.Join("/proc", strconv.Itoa(pid), "stat"))
-	if err != nil {
-		return true
-	}
-	// The state is the first field after the command name, which is in parentheses and may itself hold spaces or parentheses.
-	s := string(stat)
-	fields := strings.Fields(s[strings.LastIndexByte(s, ')')+1:])
-	return len(fields) == 0 || fields[0] != "Z"
 }
 
 // systemdRestartEnv is the variable a systemd unit sets to "1" to say it restarts June on a failing exit (Restart=on-failure), so a restart is the unit's to make (see supervisedBySystemd).
