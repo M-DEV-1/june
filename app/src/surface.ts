@@ -1,10 +1,10 @@
 /** The one dark surface behind the bar and the card. It springs to the size of whatever is laid out on it, so every change of state is the same object growing or shrinking. */
 
-/** The design's two springs, one for the open box and one for the pill. */
-const OPEN = { k: 430, d: 36 };
+/** The two springs, one for the open box and one for the pill. The box's is critically damped and is within a hundredth of its size, sideways and down together, 170 ms after it starts. */
+const OPEN = { k: 1600, d: 80 };
 const PILL = { k: 560, d: 46 };
 /** The contents start to show this long after a change begins, and take this long. */
-const ENTER = { delay: 100, duration: 240 };
+const ENTER = { delay: 50, duration: 140 };
 const LEAVE_MS = 80;
 
 export interface Surface {
