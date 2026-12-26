@@ -24,6 +24,21 @@ type Routine struct {
 	LastRun    time.Time
 	LastAnswer string
 	Created    time.Time
+	// Habit says the instruction was written by a model from a habit of the owner's, so it may only read. Place is the habit's web address without its scheme, or "".
+	Habit bool
+	Place string
+}
+
+const selectRoutines = `SELECT r.id, r.text, r.schedule, r.enabled, r.last_run, r.last_answer, r.created_at, h.id IS NOT NULL, COALESCE(h.place, '') FROM routines r LEFT JOIN habits h ON h.routine_id = r.id `
+
+// HabitQuestion is what a habit's routine asks, and the only links the ask may open.
+func (r Routine) HabitQuestion() (question string, links []string) {
+	question = r.Text
+	if r.Place != "" {
+		links = []string{"https://" + r.Place}
+		question += "\n\nThe page this is about: " + links[0]
+	}
+	return question + RoutineSuffix, links
 }
 
 // AddRoutine stores a new routine, enabled from the moment it is created. Input: the instruction and its schedule, both required. Output: the new routine's id.
@@ -45,7 +60,7 @@ func (s *Store) AddRoutine(ctx context.Context, text, schedule string) (int64, e
 
 // Routines returns every routine, newest first.
 func (s *Store) Routines(ctx context.Context) ([]Routine, error) {
-	rows, err := s.db.QueryContext(ctx, `SELECT id, text, schedule, enabled, last_run, last_answer, created_at FROM routines ORDER BY id DESC`)
+	rows, err := s.db.QueryContext(ctx, selectRoutines+`ORDER BY r.id DESC`)
 	if err != nil {
 		return nil, fmt.Errorf("routines: %w", err)
 	}
@@ -64,7 +79,7 @@ func (s *Store) Routines(ctx context.Context) ([]Routine, error) {
 
 // RoutineByID reads one routine. An id that matches nothing is an error.
 func (s *Store) RoutineByID(ctx context.Context, id int64) (Routine, error) {
-	row := s.db.QueryRowContext(ctx, `SELECT id, text, schedule, enabled, last_run, last_answer, created_at FROM routines WHERE id = ?`, id)
+	row := s.db.QueryRowContext(ctx, selectRoutines+`WHERE r.id = ?`, id)
 	r, err := scanRoutine(row)
 	if err == sql.ErrNoRows {
 		return Routine{}, fmt.Errorf("no routine with id %d", id)
@@ -84,7 +99,7 @@ type rowScanner interface {
 func scanRoutine(row rowScanner) (Routine, error) {
 	var r Routine
 	var lastRun sql.NullTime
-	if err := row.Scan(&r.ID, &r.Text, &r.Schedule, &r.Enabled, &lastRun, &r.LastAnswer, &r.Created); err != nil {
+	if err := row.Scan(&r.ID, &r.Text, &r.Schedule, &r.Enabled, &lastRun, &r.LastAnswer, &r.Created, &r.Habit, &r.Place); err != nil {
 		return Routine{}, err
 	}
 	if lastRun.Valid {

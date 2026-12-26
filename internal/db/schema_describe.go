@@ -18,8 +18,8 @@ const (
 // indexTableSuffixes are the tables behind the search indexes: the five sqlite creates for a full-text index, and the _vectors tables of embeddings. They hold blobs, sizes and copies of text kept elsewhere, and no question anyone asks is answered by reading them.
 var indexTableSuffixes = []string{"_data", "_idx", "_content", "_docsize", "_config", "_vectors"}
 
-// countingTables are what June learns from by counting. No question is answered from them, and their keys would put folder and repository names into every prompt.
-var countingTables = []string{"presses", "rules"}
+// countingTables are what June learns from by counting. No question is answered from them, and their rows would put the names of folders, repositories and places into every prompt.
+var countingTables = []string{"presses", "rules", "habits"}
 
 // DescribeSchema returns the store's tables, their columns, and — for any column that only ever holds a handful of short values — the values themselves.
 //
