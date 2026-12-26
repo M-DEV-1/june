@@ -141,6 +141,8 @@ type cache struct {
 	Page    *Page              `json:"page"`
 	Written map[string]fact    `json:"written"`
 	Dues    map[string]due     `json:"dues"`
+	// Rules names the instruction the page was written with.
+	Rules uint32 `json:"rules"`
 	// GoalSeq is the highest number a goal's id has had, so an id is never given twice.
 	GoalSeq int `json:"goal_seq"`
 }

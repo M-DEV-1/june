@@ -312,6 +312,13 @@ func TestThePageOutlivesARestart(t *testing.T) {
 			t.Fatal(err)
 		}
 		look(s, 2, "")
+		// A page an older June wrote is written again.
+		s.mu.Lock()
+		s.cache.Rules++
+		s.mu.Unlock()
+		s.save()
+		s = begin()
+		look(s, 3, "")
 	})
 }
 
