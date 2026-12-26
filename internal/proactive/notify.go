@@ -508,6 +508,9 @@ const maxTaskNoticesPerMeeting = 3
 // maxTaskNoticesPerTick caps how many task notices one tick raises across every meeting, so a day of back-to-back meetings never turns into a wall of cards; whatever is over the cap is counted into the last notice's "and N more in Tasks" line and is found in Tasks, not re-announced.
 const maxTaskNoticesPerTick = 5
 
+// taskHeld is how long a new task waits for the page before it is announced without it.
+const taskHeld = time.Hour
+
 // maybeTaskNotices posts one task notice for each of the user's own action items a meeting has newly raised since the last tick, grouped by the meeting that raised them (Source), capped at maxTaskNoticesPerMeeting per meeting and maxTaskNoticesPerTick in all. Input: the tick's context. Output: nothing — a failed read is logged and retried next tick. The very first tick, with no watermark stored yet, announces nothing and only records the highest note id it sees, so a daemon meeting an old store does not raise a notice for every item already open. After that the watermark advances to the highest note id seen among the user's own items, whether or not it was announced, so a closed item is never rescanned; an item another person owned that is later handed to the user by hand (PATCH /tasks/{id}) is already under the watermark and is not announced either.
 func (s *Scheduler) maybeTaskNotices(ctx context.Context) {
 	mark, err := s.store.DiaryEntry(ctx, "", taskNoticeWatermarkKind)
@@ -528,10 +531,13 @@ func (s *Scheduler) maybeTaskNotices(ctx context.Context) {
 		return
 	}
 
-	// A task the page has not been written with yet is held, with every newer one, until it has: only then is it known whether it has a time or a step.
+	// A new task the page has not been written with yet is held, with every newer one, until it has: only then is it known whether it has a time or a step. A page that does not come holds it no longer than taskHeld.
+	unknown := func(a memory.ActionItem) bool {
+		return s.taskKnown != nil && !s.taskKnown(taskItem(strconv.FormatInt(a.NoteID, 10)))
+	}
 	wait := int64(math.MaxInt64)
 	for _, a := range items {
-		if s.taskKnown != nil && !seeding && a.NoteID > watermark && a.Status == memory.StatusOpen && a.NoteID < wait && !s.taskKnown(taskItem(strconv.FormatInt(a.NoteID, 10))) {
+		if !seeding && a.NoteID > watermark && a.NoteID < wait && a.Status == memory.StatusOpen && time.Since(a.Created) < taskHeld && unknown(a) {
 			wait = a.NoteID
 		}
 	}
@@ -568,10 +574,12 @@ func (s *Scheduler) maybeTaskNotices(ctx context.Context) {
 	// Every item held back this tick, by either cap, is counted once and named once, on the last notice posted, so nothing is dropped without the user being told how much waited.
 	var out []Notice
 	held := 0
-	// Only a task with a time the owner set or a step June can take is announced; the rest wait on the page and are not counted as held back.
+	// Only a task with a time the owner set or a step June can take is announced, and one the page never came to; the rest wait on the page and are not counted as held back.
 	if s.taskWorth != nil {
 		for meeting, group := range byMeeting {
-			byMeeting[meeting] = slices.DeleteFunc(group, func(a memory.ActionItem) bool { return !s.taskWorth(taskItem(strconv.FormatInt(a.NoteID, 10))) })
+			byMeeting[meeting] = slices.DeleteFunc(group, func(a memory.ActionItem) bool {
+				return !unknown(a) && !s.taskWorth(taskItem(strconv.FormatInt(a.NoteID, 10)))
+			})
 		}
 	}
 	for _, meeting := range order {

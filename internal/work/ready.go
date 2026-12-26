@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"june/internal/hide"
 	"slices"
 	"strings"
 	"time"
@@ -103,14 +104,6 @@ func (s *Service) Known(item string) bool {
 	return false
 }
 
-// redact drops what must not reach a model from a question, with Redact when it is wired.
-func (s *Service) redact(q string) string {
-	if s.Redact == nil {
-		return q
-	}
-	return s.Redact(q)
-}
-
 // Take takes the step the page names for an item, whatever its kind and whoever pressed it, on the page, in the box or on a notice: a text June writes is made in the background, a coding job is started in the item's project, and a session is opened. Input: the item's id, the label the owner saw, "" when the caller does not know it, and done, which is called once with how a text ended, or nil. Output: nil once it is started; ErrNoStep; ErrStepTaken when it runs, is done, or is no longer the step the owner read; or why it could not start. The step is marked as running under the first lock for every kind, so two presses start one.
 func (s *Service) Take(ctx context.Context, item, label string, done func(Ready, error)) error {
 	s.mu.Lock()
@@ -203,7 +196,7 @@ func (s *Service) finish(ctx context.Context, item string, o *Offer) (Ready, err
 			about = util.Quote(list.Items[i].Title + "\n" + list.Items[i].Question)
 		}
 	}
-	answer, err := s.Asker(ctx, s.redact(o.Goal+"\n"+about)+stepShape)
+	answer, err := s.Asker(ctx, hide.Secrets(o.Goal+"\n"+about)+stepShape)
 	var r Ready
 	if err == nil {
 		r, err = made(answer, o.Label)

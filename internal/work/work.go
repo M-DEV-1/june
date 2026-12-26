@@ -151,8 +151,6 @@ type cache struct {
 type Service struct {
 	// Asker asks June a question the owner did not type, with private values hidden, and returns her answer; nil when steps cannot be run.
 	Asker func(ctx context.Context, question string) (string, error)
-	// Redact drops the lines of a question that name a secret before it goes to a model; nil leaves it as it is.
-	Redact func(string) string
 	// StartJob starts a coding job with a goal in a project folder, as POST /code does; nil when jobs are off.
 	StartJob func(ctx context.Context, goal, dir string) error
 	// stepping holds the items whose step is being taken now, and stepFailed why an item's step last failed.
