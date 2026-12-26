@@ -475,6 +475,14 @@ const ShownHead = "The box showed:"
 // Shown puts what the box said ahead of the owner's message as quoted material. Input: the box's text. Output: the block, ending in a blank line.
 func Shown(text string) string { return ShownHead + "\n" + util.Quote(text) + "\n" }
 
+// underItemKey is the context key WithUnderItem stores under.
+type underItemKey struct{}
+
+// WithUnderItem marks an ask whose words were typed straight under the item the box showed, and not later in the conversation about it. Output: the context carrying the mark.
+func WithUnderItem(ctx context.Context) context.Context {
+	return context.WithValue(ctx, underItemKey{}, true)
+}
+
 type shownItemKey struct{}
 
 // WithShownItem marks a turn the owner started themselves, typed or spoken, and records the work item they are talking about with its question as the box showed it, both "" when there is none. code_job answers a job only in such a turn.

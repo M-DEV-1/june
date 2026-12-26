@@ -242,7 +242,7 @@ describe("the window the hotkey shows", () => {
 
     bar.click();
     const box = document.getElementById("box") as HTMLElement;
-    await vi.waitFor(() => expect(box.querySelector(".need p")?.textContent).toBe("Ship <it>?"));
+    await vi.waitFor(() => expect(box.querySelector("h1")?.textContent).toBe("Ship <it>?"));
     listed(false);
     (box.querySelector("input") as HTMLInputElement).value = "yes";
     box.querySelector("form")?.dispatchEvent(new Event("submit", { bubbles: true, cancelable: true }));
@@ -267,7 +267,7 @@ describe("the window the hotkey shows", () => {
     listed(true, ["Push", "Hold"]);
     await vi.waitFor(() => {
       work();
-      expect(box.querySelector(".need p")?.textContent).toBe("Push it?");
+      expect(box.querySelector("h1")?.textContent).toBe("Push it?");
     });
     expect(box.querySelector("input")!.value).toBe("");
     // Words typed under the new question may go to it, but a follow-up typed after that is June's alone.
@@ -321,7 +321,7 @@ describe("the window the hotkey shows", () => {
     expect(draftPress).toHaveBeenCalledTimes(1);
     vi.mocked(workList).mockResolvedValue(paged([row(2, "draft")]));
     press("send");
-    await vi.waitFor(() => expect(box.querySelector(".need p")?.textContent).toBe("Lunch 2?"));
+    await vi.waitFor(() => expect(box.querySelector("h1")?.textContent).toBe("Lunch 2?"));
     expect(vi.mocked(draftPress).mock.calls).toEqual([["draft:1", "reply", "Yes,\nat two."], ["draft:1", "send", "Yes, at two."]]);
     press("send");
     expect(draftPress).toHaveBeenCalledTimes(2);
@@ -347,7 +347,7 @@ describe("the window the hotkey shows", () => {
     wireWindow({ ...shell, onDaemonEvent: (run) => (emit = run), bar: { monitor: async () => null, clickable: async () => true } });
     const surface = document.getElementById("surface") as HTMLElement;
     const box = document.getElementById("box") as HTMLElement;
-    const says = () => box.querySelector(".need p")?.textContent;
+    const says = () => box.querySelector("h1")?.textContent;
     const news = async () => {
       emit({ id: "work", type: "work", detail: JSON.stringify({ needs_you: 1, ask: null }) } as DaemonEvent);
       await new Promise((r) => setTimeout(r, 0));
@@ -565,6 +565,27 @@ describe("the window the hotkey shows", () => {
     dispatch({ kind: "voiceOff" });
     expect(box.querySelector(".voice")).toBeNull();
     vi.mocked(workList).mockResolvedValue(null);
+    vi.unstubAllGlobals();
+  });
+
+  it("answers a question typed while a card is up in the card's place, and the mouse never gives a button the keyboard", async () => {
+    const daemon = await import("./daemon");
+    vi.mocked(daemon.ask).mockResolvedValue({ id: "q", conversationId: "1" });
+    const { box, send, ask, pressHotkey } = await boxPage();
+    send({ id: "notice", type: "notice", notice: { title: "Water the plants", body: "", place: "", id: "", kind: "brief" } } as unknown as DaemonEvent);
+    await vi.waitFor(() => expect(box.textContent).toContain("Water the plants"));
+    const press = new MouseEvent("mousedown", { bubbles: true, cancelable: true });
+    box.querySelector("button")!.dispatchEvent(press);
+    expect(press.defaultPrevented).toBe(true);
+    await ask("rename the banner");
+    send({ id: "q", type: "answer", text: "Renamed." });
+    send({ id: "q", type: "done" });
+    await vi.waitFor(() => expect(box.querySelector(".ans")?.textContent).toContain("Renamed."));
+    expect(box.textContent).not.toContain("Water the plants");
+    // Done brings the card back.
+    [...box.querySelectorAll("button")].find((b) => b.textContent?.startsWith("Done"))!.click();
+    await vi.waitFor(() => expect(box.textContent).toContain("Water the plants"));
+    pressHotkey();
     vi.unstubAllGlobals();
   });
 

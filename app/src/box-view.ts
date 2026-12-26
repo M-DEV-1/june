@@ -31,13 +31,18 @@ export function boxHtml({ lead, question, offer, quiet, answers, recording, talk
   if (voice) return voiceHtml(voice);
   const button = (data: string, label: string) => `<button type="button" ${data}>${esc(label)}</button>`;
   const replies = question?.replies.map((r) => button(`class="na ${r.look}" data-act="${esc(r.key)}"`, r.label)).join("") ?? "";
-  const need = question ? `<div class="need" data-need="${esc(question.need?.id ?? question.text)}"><p dir="auto">${esc(question.text)}</p>${question.about ? `<p class="about" dir="auto">${esc(question.about)}</p>` : ""}${question.asked ? `<blockquote dir="auto">${esc(question.asked)}</blockquote>` : ""}${question.rest ? fold("The rest of what it asked", `<p dir="auto">${esc(question.rest)}</p>`) : ""}<small dir="auto">${esc(question.where)}</small>${question.draft ? `<textarea dir="auto" rows="1" aria-label="The reply">${esc(question.draft)}</textarea>` : ""}<div class="acts">${replies}</div></div>` : "";
+  // A work item's project stands beside its buttons; a notice's body is text to read, so it comes first.
+  const where = question ? `<small dir="auto">${esc(question.where)}</small>` : "";
+  const need = question ? `<div class="need" data-need="${esc(question.need?.id ?? question.text)}">${question.about ? `<p class="about" dir="auto">${esc(question.about)}</p>` : ""}${question.asked ? `<blockquote dir="auto">${esc(question.asked)}</blockquote>` : ""}${question.rest ? fold("The rest of what it asked", `<p dir="auto">${esc(question.rest)}</p>`) : ""}${question.need ? "" : where}${question.draft ? `<textarea dir="auto" rows="1" aria-label="The reply">${esc(question.draft)}</textarea>` : ""}<div class="row"><div class="acts">${replies}</div>${question.need ? where : ""}</div></div>` : "";
   const make = offer ? `<div class="acts">${button(`class="yes" data-offer`, offer.label)}</div><small dir="auto">${esc(offer.goal)}</small>` : "";
   const stop = recording ? `<div class="acts">${button("data-stop", "Stop recording")}</div>` : "";
   const hint = says || (talk?.job?.question || answers ? "Your answer" : talk ? "Ask a follow-up" : "Ask or tell June");
-  const field = `<form><input dir="auto" aria-label="${hint}" placeholder="${hint}" autocomplete="off" />${canTalk ? `<button type="button" class="talk" data-voice aria-label="Talk to June" title="Talk to June (Shift+Space)"><i></i><i></i><i></i></button>` : ""}</form>`;
+  // The whole list is one press away, at the end of the field; a conversation has its way back under it.
+  const field = `<form><input dir="auto" aria-label="${hint}" placeholder="${hint}" autocomplete="off" />${canTalk ? `<button type="button" class="talk" data-voice aria-label="Talk to June" title="Talk to June (Shift+Space)"><i></i><i></i><i></i></button>` : ""}${talk ? "" : `<button type="button" class="more" aria-label="See everything" title="See everything">→</button>`}</form>`;
   if (talk) return `${talkHtml(talk)}${quiet ? `<p class="quiet" dir="auto">${esc(quiet)}</p>` : ""}${field}<button type="button" class="more" data-back>${esc(waiting ? `Done · ${waiting}` : "Done")}</button>`;
-  return `<div class="head"><canvas aria-hidden="true"></canvas>${lead ? `<h1 dir="auto">${esc(lead)}</h1>` : ""}</div>${need}${quiet ? `<p class="quiet">${esc(quiet)}</p>` : ""}${make}${stop}${field}<button type="button" class="more">See everything</button>`;
+  // The subject sits beside the dots, and a count of several is a quiet word at the end of that row.
+  const title = question ? question.text : lead;
+  return `<div class="head"><canvas aria-hidden="true"></canvas>${title ? `<h1 dir="auto">${esc(title)}</h1>` : ""}${question && lead ? `<small class="count">${esc(lead)}</small>` : ""}</div>${need}${quiet ? `<p class="quiet">${esc(quiet)}</p>` : ""}${make}${stop}${field}`;
 }
 
 /** Makes the draft's field as tall as its text; styles.css stops it at six lines. */
