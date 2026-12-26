@@ -2,7 +2,7 @@
 
 import type { Review } from "../actions";
 import type { Offer, Ready } from "../step";
-import { createAction } from "@reduxjs/toolkit";
+import { createAction, type ThunkDispatch, type UnknownAction } from "@reduxjs/toolkit";
 import { createApi, fetchBaseQuery, type BaseQueryFn, type FetchArgs, type FetchBaseQueryError } from "@reduxjs/toolkit/query/react";
 import { invoke } from "@tauri-apps/api/core";
 
@@ -504,6 +504,21 @@ export function errorMessage(e: unknown): string {
   return text.charAt(0).toUpperCase() + text.slice(1);
 }
 
+/** Moves an item out of what needs the owner in every work list held here, at the press. Input: the item's id, where it stands now, and the mutation's own hooks. A refusal puts it back, and the list is read again either way (see invalidatesTags). */
+async function moveWork(id: string, state: WorkState, { dispatch, getState, queryFulfilled }: { dispatch: ThunkDispatch<any, unknown, UnknownAction>; getState: () => unknown; queryFulfilled: Promise<unknown> }): Promise<void> {
+  const lists = juneApi.util.selectCachedArgsForQuery(getState() as Parameters<typeof juneApi.util.selectCachedArgsForQuery>[0], "work");
+  const patches = lists.map((days) =>
+    dispatch(
+      juneApi.util.updateQueryData("work", days, (draft) => {
+        const item = draft.items.find((i) => i.id === id);
+        if (item) item.state = state;
+        draft.page.needs = draft.page.needs.filter((n) => n !== id);
+      }),
+    ),
+  );
+  await queryFulfilled.catch(() => patches.forEach((p) => p.undo()));
+}
+
 /** Every daemon route the window reads or writes, as one RTK Query API. The daemon wraps its lists in an object named after the list ("conversations", "tasks", "days", "meetings", "brains"), so each list endpoint unwraps that here and components get a plain array. */
 export const juneApi = createApi({
   reducerPath: "june",
@@ -798,6 +813,8 @@ export const juneApi = createApi({
     markWork: build.mutation<unknown, { id: string; mark: "done" | "hidden" | "" }>({
       query: ({ id, mark }) => ({ url: `/work/${encodeURIComponent(id)}/mark`, method: "POST", body: { mark }, responseHandler: "content-type" }),
       invalidatesTags: ["Work"],
+      // Taking a mark back leaves it to the daemon to say where the item stands.
+      onQueryStarted: ({ id, mark }, api) => (mark ? moveWork(id, mark === "done" ? "done" : "set_aside", api) : undefined),
     }),
     /** Opens a session in the owner's terminal. The daemon answers 409 when it is already open there. */
     openWork: build.mutation<unknown, string>({
@@ -812,6 +829,7 @@ export const juneApi = createApi({
     answerCode: build.mutation<unknown, { id: string; text: string; question: string }>({
       query: ({ id, ...body }) => ({ url: `/jobs/${encodeURIComponent(id)}/answer`, method: "POST", body, responseHandler: "content-type" }),
       invalidatesTags: ["Work"],
+      onQueryStarted: ({ id }, api) => moveWork(`job:${id}`, "in_progress", api),
     }),
     /** Does one thing with a reply June wrote. The reply goes along, and the daemon answers 409 when it holds another one. The answer to "reply" is the draft as it is stored. */
     actDraft: build.mutation<{ reply: string } | null, { id: string; action: "reply" | "send" | "yes" | "no"; reply: string }>({

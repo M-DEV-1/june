@@ -290,6 +290,19 @@ test("a refused answer says nothing was sent, beside the question the job asks n
   expect(await screen.findByText(/nothing was sent/)).toBeTruthy();
 });
 
+test("a press moves a question out of the way before the daemon answers, and a refusal brings it back", async () => {
+  renderApp({ work: [ask], page: page("One is stuck", part(ask)) }, { place: "work" });
+  const press = await screen.findByRole("button", { name: "Not now" });
+  const daemon = globalThis.fetch;
+  let refuse = () => {};
+  vi.stubGlobal("fetch", (r: Request) => (r.url.endsWith("/mark") ? new Promise<Response>((done) => (refuse = () => done(new Response("no", { status: 500 })))) : daemon(r)));
+  await userEvent.click(press);
+  await waitFor(() => expect(screen.queryByRole("article")).toBeNull());
+  refuse();
+  expect(await screen.findByRole("heading", { name: "About Export" })).toBeTruthy();
+  expect(await screen.findByText("Could not change that item")).toBeTruthy();
+});
+
 test("putting a question off can be undone", async () => {
   const { calls } = renderApp({ work: [ask] }, { place: "work" });
   await userEvent.click(await screen.findByRole("button", { name: "Not now" }));
