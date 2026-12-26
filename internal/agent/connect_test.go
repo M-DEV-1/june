@@ -1177,3 +1177,180 @@ func TestVoiceInstruction_RepliesInEnglishByDefault(t *testing.T) {
 		t.Error("voice instruction still tells the model to mirror the transcript's language")
 	}
 }
+
+// TestReceiveLoop_EndConversation verifies when June's end_conversation call closes the session: once the speaker has fallen silent, whether or not the turn is marked complete, and not at all when the user said nothing that turn or speaks again before then, whichever of the words and the interruption arrives first.
+func TestReceiveLoop_EndConversation(t *testing.T) {
+	content := func(c genai.LiveServerContent) *genai.LiveServerMessage {
+		return &genai.LiveServerMessage{ServerContent: &c}
+	}
+	heard := func(text string) *genai.LiveServerMessage {
+		return content(genai.LiveServerContent{InputTranscription: &genai.Transcription{Text: text}})
+	}
+	bye, wait := heard("bye june"), heard("wait, one more thing")
+	goodbye := content(genai.LiveServerContent{OutputTranscription: &genai.Transcription{Text: "Goodnight, sleep well."}})
+	farewell := content(genai.LiveServerContent{OutputTranscription: &genai.Transcription{Text: "Goodbye!"}})
+	echo := heard("Goodnight")
+	end := &genai.LiveServerMessage{ToolCall: &genai.LiveServerToolCall{FunctionCalls: []*genai.FunctionCall{{ID: "1", Name: endConversationTool}}}}
+	interrupted := content(genai.LiveServerContent{Interrupted: true})
+	generated := content(genai.LiveServerContent{GenerationComplete: true})
+	done := content(genai.LiveServerContent{TurnComplete: true})
+	for _, tc := range []struct {
+		name   string
+		msgs   []*genai.LiveServerMessage
+		closes bool
+	}{
+		{"goodbye heard", []*genai.LiveServerMessage{bye, goodbye, end, generated, done}, true},
+		{"goodbye heard back through the mic", []*genai.LiveServerMessage{bye, goodbye, end, echo, done, echo}, true},
+		{"goodbye heard back split differently", []*genai.LiveServerMessage{bye, farewell, end, heard("Good "), heard("bye"), done, heard("Good bye.")}, true},
+		{"only punctuation heard", []*genai.LiveServerMessage{bye, goodbye, end, heard("."), done, heard("...")}, true},
+		{"words after the goodbye is heard back", []*genai.LiveServerMessage{bye, farewell, end, heard("Good bye."), heard(" wait, one more thing"), done}, false},
+		{"goodbye that cut off an answer", []*genai.LiveServerMessage{heard("tell me a story"), goodbye, bye, interrupted, done, goodbye, end, done}, true},
+		{"turn never marked complete", []*genai.LiveServerMessage{bye, goodbye, end}, true},
+		{"interrupted turn completes before the call", []*genai.LiveServerMessage{heard("tell me a story"), goodbye, generated, bye, done, goodbye, end}, true},
+		{"words June stayed silent on, then a turn without any", []*genai.LiveServerMessage{heard("see you at lunch"), done, goodbye, end, done}, false},
+		{"user said nothing this turn", []*genai.LiveServerMessage{bye, goodbye, done, goodbye, end, done}, false},
+		{"words before the turn ends", []*genai.LiveServerMessage{bye, goodbye, end, wait, done}, false},
+		{"words while the goodbye plays", []*genai.LiveServerMessage{bye, goodbye, end, generated, done, wait}, false},
+		{"words then interruption", []*genai.LiveServerMessage{bye, goodbye, end, done, wait, interrupted}, false},
+		{"interruption then words", []*genai.LiveServerMessage{bye, goodbye, end, done, interrupted, wait}, false},
+		{"words, the call, then the interruption", []*genai.LiveServerMessage{bye, goodbye, wait, end, interrupted, done}, false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			speaker := &fakeSpeaker{}
+			speaker.setAmplitude(0.5)
+			a := NewAgent(nil, speaker, nil, nil, "")
+			fs := &fakeLiveSession{msgCh: make(chan *genai.LiveServerMessage), responses: make(chan genai.LiveSendToolResponseParameters, 1)}
+			ctx, cancel := context.WithCancel(context.Background())
+			defer cancel()
+			errChan := make(chan error, 3)
+			go a.receiveLoop(ctx, fs, "test-model", errChan)
+			for _, m := range tc.msgs {
+				// A copy, since the loop clears flags on the message it is given.
+				sent := *m
+				if m.ServerContent != nil {
+					c := *m.ServerContent
+					sent.ServerContent = &c
+				}
+				fs.msgCh <- &sent
+			}
+			// The loop takes a message only once it has finished with the one before it.
+			fs.msgCh <- &genai.LiveServerMessage{}
+
+			select {
+			case err := <-errChan:
+				t.Fatalf("the session closed before the audio had played out: %v", err)
+			case <-time.After(3 * goodbyeQuiet):
+			}
+			speaker.setAmplitude(0)
+			select {
+			case err := <-errChan:
+				if err != nil || !tc.closes {
+					t.Fatalf("the session ended with %v, want closes = %v", err, tc.closes)
+				}
+			case <-time.After(10 * goodbyeQuiet):
+				if tc.closes {
+					t.Fatal("the session stayed open after the goodbye")
+				}
+			}
+		})
+	}
+}
+
+// TestSessionOver_LostDuringTheGoodbye_EndsTheConversation verifies a session lost while June is saying goodbye ends the conversation once the goodbye has played, while any other loss is handed back to be redialed.
+func TestSessionOver_LostDuringTheGoodbye_EndsTheConversation(t *testing.T) {
+	speaker := &fakeSpeaker{}
+	speaker.setAmplitude(0.5)
+	a := NewAgent(nil, speaker, nil, nil, "")
+	lost := errors.New("close 1006")
+	if err := a.sessionOver(context.Background(), lost); err != lost {
+		t.Errorf("a session lost mid-conversation gave %v, want %v", err, lost)
+	}
+	a.ending.Store(true)
+	over := make(chan error, 1)
+	go func() { over <- a.sessionOver(context.Background(), lost) }()
+	select {
+	case <-over:
+		t.Fatal("the conversation ended before the goodbye had played out")
+	case <-time.After(3 * goodbyeQuiet):
+	}
+	speaker.setAmplitude(0)
+	if err := <-over; err != nil {
+		t.Errorf("a session lost during the goodbye gave %v, want nil", err)
+	}
+}
+
+// TestReceiveLoop_LostSession_KeepsOnlyAnUntouchedQuestion verifies the words the user said just before a session was lost are told to the next one, including words still arriving, but not once June had begun to reply or run a tool, and not when they were spoken too long ago.
+func TestReceiveLoop_LostSession_KeepsOnlyAnUntouchedQuestion(t *testing.T) {
+	content := func(c genai.LiveServerContent) *genai.LiveServerMessage {
+		return &genai.LiveServerMessage{ServerContent: &c}
+	}
+	heard := func(text string) *genai.LiveServerMessage {
+		return content(genai.LiveServerContent{InputTranscription: &genai.Transcription{Text: text}})
+	}
+	audible := content(genai.LiveServerContent{ModelTurn: &genai.Content{Parts: []*genai.Part{{InlineData: &genai.Blob{Data: []byte{1, 0}}}}}})
+	replying := content(genai.LiveServerContent{OutputTranscription: &genai.Transcription{Text: "On Friday."}})
+	tool := &genai.LiveServerMessage{ToolCall: &genai.LiveServerToolCall{FunctionCalls: []*genai.FunctionCall{{ID: "1", Name: "no_such_tool"}}}}
+	interrupted := content(genai.LiveServerContent{Interrupted: true})
+	done := content(genai.LiveServerContent{TurnComplete: true})
+	goAway := &genai.LiveServerMessage{GoAway: &genai.LiveServerGoAway{}}
+	for _, tc := range []struct {
+		name  string
+		msgs  []*genai.LiveServerMessage
+		later time.Duration
+		want  string
+	}{
+		{"cut off while speaking", []*genai.LiveServerMessage{heard("when does "), heard("the parcel")}, 0, "when does the parcel"},
+		{"spoken over the last answer", []*genai.LiveServerMessage{replying, heard("and the parcel"), interrupted, done}, 0, "and the parcel"},
+		{"reply playing", []*genai.LiveServerMessage{heard("when does it land"), audible}, 0, ""},
+		{"reply transcribed", []*genai.LiveServerMessage{heard("when does it land"), replying}, 0, ""},
+		{"server going away mid-reply", []*genai.LiveServerMessage{heard("when does it land"), replying, goAway}, 0, ""},
+		{"tool already run", []*genai.LiveServerMessage{heard("add milk to my list"), tool}, 0, ""},
+		{"spoken too long ago", []*genai.LiveServerMessage{heard("see you at lunch")}, lostQuestionWindow, ""},
+		{"nothing but noise", []*genai.LiveServerMessage{heard("<noise>")}, 0, ""},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			a := NewAgent(nil, &fakeSpeaker{}, nil, nil, "")
+			fs := &fakeLiveSession{msgCh: make(chan *genai.LiveServerMessage, len(tc.msgs)), closeErr: errors.New("close 1006"), sentContent: make(chan genai.LiveSendClientContentParameters, 1), responses: make(chan genai.LiveSendToolResponseParameters, 1)}
+			for _, m := range tc.msgs {
+				fs.msgCh <- m
+			}
+			close(fs.msgCh)
+			a.receiveLoop(context.Background(), fs, "test-model", make(chan error, 1))
+
+			lost := a.lostQuestion(time.Now().Add(tc.later))
+			if lost != tc.want {
+				t.Fatalf("lost question = %q, want %q", lost, tc.want)
+			}
+			a.redeliverQuestion(fs, lost)
+			if tc.want == "" {
+				if len(fs.sentContent) != 0 {
+					t.Error("the next session was told of a question it owes no answer")
+				}
+				return
+			}
+			if text := (<-fs.sentContent).Turns[0].Parts[0].Text; !strings.Contains(text, tc.want) {
+				t.Errorf("the next session was told %q, want it to carry %q", text, tc.want)
+			}
+		})
+	}
+}
+
+// TestReceiveLoop_LostSession_AgesWordsFromWhenTheyWereSpoken verifies words June stayed silent on keep the time they were spoken, not the time the session was lost.
+func TestReceiveLoop_LostSession_AgesWordsFromWhenTheyWereSpoken(t *testing.T) {
+	a := NewAgent(nil, nil, nil, nil, "")
+	fs := &fakeLiveSession{msgCh: make(chan *genai.LiveServerMessage), closeErr: errors.New("close 1006")}
+	ended := make(chan struct{})
+	go func() {
+		a.receiveLoop(context.Background(), fs, "test-model", make(chan error, 1))
+		close(ended)
+	}()
+	fs.msgCh <- &genai.LiveServerMessage{ServerContent: &genai.LiveServerContent{InputTranscription: &genai.Transcription{Text: "see you at lunch"}}}
+	fs.msgCh <- &genai.LiveServerMessage{}
+	spokenBy := time.Now()
+	time.Sleep(20 * time.Millisecond)
+	close(fs.msgCh)
+	<-ended
+	if words := a.unanswered.Load().(spokenWords); words.at.After(spokenBy) {
+		t.Errorf("the words are dated %v after they were spoken", words.at.Sub(spokenBy))
+	}
+}

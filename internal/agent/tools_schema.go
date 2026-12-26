@@ -47,6 +47,9 @@ func drawParameters() *genai.Schema {
 	}
 }
 
+// endConversationTool is the tool the live model ends a spoken conversation with. No ask is offered it (see askAllowedTools); receiveLoop does the ending.
+const endConversationTool = "end_conversation"
+
 // toolDefinitions returns June's own function declarations for the Live API.
 // Every declaration is NON_BLOCKING. An unset Behavior means BLOCKING, which tells the Live API to freeze the conversation for the whole duration of a tool call — the model stops speaking and stops listening until the result lands, so a two-second memory lookup becomes two seconds of dead air on a voice call. NON_BLOCKING keeps the model talking and listening while the call runs; the result is folded back in later, at the moment picked by scheduleFor in connect.go. June's own tool execution was already off the receive loop (see runToolCall), so this changes nothing about the transport — only the model-level contract.
 func toolDefinitions() []*genai.Tool {
@@ -238,11 +241,12 @@ func toolDefinitions() []*genai.Tool {
 				Behavior: genai.BehaviorNonBlocking,
 				Name:     "query_memory",
 				Description: "Topical search over memory (moments, facts, arcs, period summaries). " +
-					"It searches June's record of what the user has already done: it is not a web search and it never reaches or opens anything, so it can no more find a page than remember one nobody visited. For anything on the screen now, or anywhere to get to, use observe_screen and the screen tools. " +
+					"It searches June's record of what the user has done, seen and been told, including dates and plans still to come: it is not a web search and it never reaches or opens anything, so it can no more find a page than remember one nobody visited. For anything on the screen now, or anywhere to get to, use observe_screen and the screen tools. " +
 					"Moments (screen observations) rank with recency; facts/notes do not expire. " +
 					"Use app to restrict to one application (Slack, Firefox, Code). " +
 					"Whenever the question is anchored to a time, a day, a part of a day, a range, pass since/until: " +
 					"the search then runs and ranks entirely inside that window, whereas without it the best matches can all come from the wrong day, and one busy stretch can drown out the rest of its own day. " +
+					"since/until are when a thing was recorded, never the date it is about: for something still to come, leave them out and search by topic. " +
 					"A part of a day gets timestamp bounds, not the whole day: morning is roughly 06:00-12:00, afternoon 12:00-18:00, evening and night after that. " +
 					"For pure day/timeline questions, or 'what was I just doing', use recall. " +
 					"For what a meeting was about, what it decided, or who was in it, pass kind='meeting': that lists the minutes themselves for the window, newest first, instead of ranking, a ranked search finds screens of the user reading minutes before it finds the minutes.",
@@ -416,6 +420,14 @@ func toolDefinitions() []*genai.Tool {
 					"is the task itself and shares no words with the question, so searching for it finds meetings " +
 					"about meetings instead. This reads the list directly. Each result carries its id, so revise " +
 					"can close one straight afterwards.",
+				Parameters: &genai.Schema{Type: genai.TypeObject, Properties: map[string]*genai.Schema{}},
+			},
+			{
+				Behavior: genai.BehaviorNonBlocking,
+				Name:     endConversationTool,
+				Description: "End this spoken conversation and turn the microphone off. Call it when the user is clearly finished with you: they say goodbye, or that this is all, in any language. " +
+					"Say your goodbye first, then call this last; it closes once your goodbye has been heard. " +
+					"A pause, a thank you or a finished task is not a goodbye: stay open for those.",
 				Parameters: &genai.Schema{Type: genai.TypeObject, Properties: map[string]*genai.Schema{}},
 			},
 			// The code_job tool is declared in codejob_tool.go beside its handler; screen rounds trim to screenRoundTools, so it costs them nothing.

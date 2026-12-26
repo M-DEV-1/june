@@ -447,6 +447,7 @@ const TOOL_STEP = new Map<
       template: (d) => (d ? `Reading ${d}` : ""),
     },
   ],
+  ["end_conversation", { icon: "step", verb: "Saying goodbye" }],
   [
     "list_files",
     {

@@ -1046,6 +1046,12 @@ func (a *Agent) runTool(ctx context.Context, name string, args map[string]any) s
 	case "code_job":
 		return a.codeJob(ctx, args)
 
+	case endConversationTool:
+		if !a.ending.Load() {
+			return toolError("the conversation stays open: only something the user has just said can end it")
+		}
+		return "the conversation closes when you finish speaking; if you have said goodbye, say nothing more"
+
 	default:
 		slog.Warn("unknown tool called", "tool", name)
 		return toolError("there's no tool by that name")
