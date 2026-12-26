@@ -22,7 +22,7 @@ echo "$*" >> "$d/calls"
 case "$*" in
 "api user") echo '{"login":"owner"}' ;;
 *--reviewed-by*) cat "$d/mine" ;;
-*--review-requested*) cat "$d/asked" ;;
+*user-review-requested:@me*) cat "$d/asked" ;;
 "pr view"*) cat "$d/view.${3##*/}" ;;
 esac
 `
@@ -168,5 +168,16 @@ func TestASignedOutOrMissingGHIsSilent(t *testing.T) {
 	h.Look(t.Context())
 	if len(h.reviewed) != 0 || h.changed != 0 {
 		t.Errorf("reviewed %q", h.reviewed)
+	}
+}
+
+func TestNothingIsStartedForAnOwnerWhoNeverAskedForIt(t *testing.T) {
+	h := start(t)
+	h.write("asked", "["+pr(1, "ines", false, time.Hour)+"]")
+	h.shows(1, "OPEN", "a", "")
+	h.PerDay = func() int { return 0 }
+	h.Look(t.Context())
+	if len(h.reviewed) != 0 || h.calls() != "" {
+		t.Errorf("reviewed %q and called gh:\n%s", h.reviewed, h.calls())
 	}
 }

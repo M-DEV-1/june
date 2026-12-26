@@ -37,7 +37,7 @@ type Watcher struct {
 	Review func(ctx context.Context, url string, before *Verdict) (Verdict, bool, error)
 	// Busy reports whether June may start nothing now.
 	Busy func() bool
-	// PerDay is the most reviews in any 24 hours.
+	// PerDay is the most reviews in any 24 hours, 0 while the owner has not asked for any.
 	PerDay func() int
 	// Changed is called when a record was added or removed.
 	Changed func()
@@ -106,9 +106,9 @@ func (w *Watcher) Run(ctx context.Context) {
 	}
 }
 
-// Look removes the records that are dealt with and reviews what waits on the owner, one at a time. Where gh is missing or signed out it does nothing and says nothing.
+// Look removes the records that are dealt with and reviews what waits on the owner, one at a time. Requests made to a team the owner is in do not count. It does nothing and calls no gh while PerDay is 0, and says nothing where gh is missing or signed out.
 func (w *Watcher) Look(ctx context.Context) {
-	if w.Busy() {
+	if w.PerDay() <= 0 || w.Busy() {
 		return
 	}
 	var me login
@@ -117,9 +117,6 @@ func (w *Watcher) Look(ctx context.Context) {
 		return
 	}
 	w.prune(ctx, me.Login)
-	if w.PerDay() <= 0 {
-		return
-	}
 	var since time.Time
 	w.Store.change(func(s *state) {
 		if s.Since.IsZero() {
@@ -132,7 +129,7 @@ func (w *Watcher) Look(ctx context.Context) {
 	for _, list := range []struct {
 		into *[]found
 		by   string
-	}{{&again, "--reviewed-by=@me"}, {&asked, "--review-requested=@me"}} {
+	}{{&again, "--reviewed-by=@me"}, {&asked, "user-review-requested:@me"}} {
 		if err := ghJSON(ctx, list.into, "search", "prs", list.by, "--state=open", "--sort=updated", "--limit=50", "--json", "url,title,number,repository,author,isDraft,updatedAt"); err != nil {
 			slog.Debug("reviews: could not list pull requests", "error", err)
 			return
