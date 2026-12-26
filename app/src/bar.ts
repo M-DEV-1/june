@@ -26,6 +26,8 @@ export interface BarInput {
   jobs?: Job[];
   /** A reply's Send was pressed and can still be taken back. */
   sending?: boolean;
+  /** "Open it" has just taken the owner elsewhere, and the pill offers the way back. */
+  back?: boolean;
   /** The newest question the owner has not closed. */
   ask?: Ask;
 }
@@ -66,6 +68,7 @@ export const STATES: BarState[] = [
   { id: "answer", when: (i) => i.answer === true, px: "wait", fps: 20, moves: 8000, words: said },
   { id: "act", when: (i) => i.acting === true, px: "act", fps: 20, words: said },
   { id: "jobs", when: (i) => (i.jobs?.length ?? 0) > 0, px: "run", fps: 7, words: said },
+  { id: "back", when: (i) => i.back === true, px: "wait", fps: 20, moves: 0 },
   { id: "rest", when: () => true, px: "rest", fps: 20, moves: 1200 },
 ];
 
@@ -162,7 +165,7 @@ export function createBar(el: HTMLElement, levels: () => LevelDetail | undefined
       const words = to.words?.(next) ?? "";
       // A recording and a live voice session or dictation can be stopped on the pill itself.
       const stop = (label: string) => `<button class="stop" type="button" aria-label="${label}">Stop</button>`;
-      const extra = to.id === "send" ? `<button class="undo" type="button">Undo</button>` : to.id === "record" ? `<span class="clock"></span>${stop("Stop recording")}` : next.voice ? stop("Stop voice") : "";
+      const extra = to.id === "send" ? `<button class="undo" type="button">Undo</button>` : to.id === "record" ? `<span class="clock"></span>${stop("Stop recording")}` : next.voice ? stop("Stop voice") : next.back ? `<button class="back" type="button">Back</button>` : "";
       const html = (words ? `<span class="words" dir="auto">${esc(words)}</span>` : "") + extra;
       if (say.dataset.html !== html) say.innerHTML = say.dataset.html = html;
       const rows = D[to.px][1];

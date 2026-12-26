@@ -138,7 +138,7 @@ function showBar(): void {
   const answer = talking && !seen && !boxed && !thinking && !!turn?.a;
   // A live voice session's own words stay on the pill, ahead of a notice.
   const words = (voice ? said : view.notice?.title) ?? (sending ? sending.need.line : thinking || voice === "thinking" ? turn?.q : ask ? needsNow()[0]?.line : answer || acting ? turn?.q : jobs.find((j) => j.state === "running")?.title);
-  const size = bar.show({ notice: view.notice !== undefined, voice, call, done, failed, words, jobs, ask, thinking, acting, answer, sending: sending !== undefined });
+  const size = bar.show({ notice: view.notice !== undefined, voice, call, done, failed, words, jobs, ask, thinking, acting, answer, sending: sending !== undefined, back: backTimer !== undefined });
   if (boxed && boxEl) return boxSized();
   if (barEl && barEl.dataset.state !== shown) {
     shown = barEl.dataset.state;
@@ -251,11 +251,27 @@ let lastFields: (HTMLInputElement | HTMLTextAreaElement)[] = [];
 const SEND_WAIT_MS = 3000;
 /** A prepared reply whose Send was pressed and can still be taken back. The wait lives in this window and nothing has gone to the daemon yet, so closing the window, a crash or a restart sends nothing and the reply is still there to send. */
 let sending: { need: barwork.Need; text: string; timer: ReturnType<typeof setTimeout> } | undefined;
+/** How long the pill offers the way back after "Open it", in milliseconds. */
+const BACK_MS = 30000;
+let backTimer: ReturnType<typeof setTimeout> | undefined;
+
+/** Offers the way back on the pill for a while, or takes it off. */
+function offerBack(on: boolean): void {
+  clearTimeout(backTimer);
+  backTimer = on ? setTimeout(() => offerBack(false), BACK_MS) : undefined;
+  showBar();
+}
+
 /** What needs the owner, without the reply that is on its way out. */
 const needsNow = (): barwork.Need[] => barwork.needs(items, page).filter((n) => n.id !== sending?.need.id);
 
 /** Folds the box into the pill, which counts the wait down and offers Undo, and sends the reply when the wait ends. */
 function holdSend(need: barwork.Need, text: string): void {
+  // One already on its way is not held any longer.
+  if (sending) {
+    clearTimeout(sending.timer);
+    void sendHeld();
+  }
   sending = { need, text, timer: setTimeout(() => void sendHeld(), SEND_WAIT_MS) };
   leaveScreen();
   showBar();
@@ -992,6 +1008,9 @@ export interface Shell {
   raise: () => Promise<void>;
   /** Gives the keyboard back to the window that had it before `raise`. */
   release?: () => Promise<void>;
+  /** Notes the window that has the keyboard and says whether there is one, and brings it to the front again. */
+  remember?: () => Promise<boolean>;
+  back?: () => Promise<void>;
   onToggle: (run: () => void) => void;
   /** Called with true when the daemon is about to photograph the screen and false once it has. June's hover is drawn over whatever the user was looking at, so a picture taken while it is up has June's own card in the middle of the thing the question was about. Optional: a shell that cannot listen for it simply never steps out of the picture. */
   onConceal?: (run: (hiding: boolean) => void) => void;
@@ -1089,6 +1108,7 @@ export function wireWindow(shell: Shell): void {
   };
   const openBox = (keys: boolean): void => {
     boxed = true;
+    offerBack(false);
     read = false;
     document.body.classList.add("boxed");
     drawBox();
@@ -1255,9 +1275,17 @@ export function wireWindow(shell: Shell): void {
     if (!need || act === undefined) return;
     if (act === "") closeAsk(need, true);
     else if (need.source === "draft") void pressDraft(need, act, boxEl.querySelector("textarea")?.value ?? "");
-    else if (need.source === "session") void post(`/work/${encodeURIComponent(need.id)}/open`).then((r) => (r?.ok ? closeAsk(need) : tryAgain(r?.status === 409 ? `It is open in a terminal in ${need.dir.split("/").pop()}, and June could not bring that window forward.` : "Could not open it.")));
+    else if (need.source === "session") void openSession(need);
     else void answerAsk(need, act).then((sent) => void (sent || tryAgain("Could not send. Try again.")));
   });
+  /** Brings a session to the front, with the way back on the pill. */
+  const openSession = async (need: barwork.Need): Promise<void> => {
+    const known = await shell.remember?.();
+    const r = await post(`/work/${encodeURIComponent(need.id)}/open`);
+    if (!r?.ok) return tryAgain(r?.status === 409 ? `It is open in a terminal in ${need.dir.split("/").pop()}, and June could not bring that window forward.` : "Could not open it.");
+    closeAsk(need);
+    offerBack(known === true);
+  };
   /** Asks June in the box, where the answer is written under the question. */
   const ask = (text: string, fresh: boolean): void => {
     if (!text || !boxEl) return;
@@ -1310,6 +1338,10 @@ export function wireWindow(shell: Shell): void {
   // A press on the pill opens the box, the same as the hotkey.
   barEl?.addEventListener("click", (e) => {
     // The pill's one Stop ends what the pill shows: the voice session, the dictation or the recording.
+    if ((e.target as HTMLElement).closest(".back")) {
+      offerBack(false);
+      return void shell.back?.();
+    }
     if ((e.target as HTMLElement).closest(".undo")) {
       undoSend();
       return openBox(true);
@@ -1337,6 +1369,8 @@ try {
     win,
     raise: () => invoke("raise"),
     release: () => invoke("release"),
+    remember: () => invoke("remember"),
+    back: () => invoke("back"),
     bar: {
       monitor: () => primaryMonitor(),
       clickable: (rect) => invoke<boolean>("input_region", { rect }).catch(() => false),

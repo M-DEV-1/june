@@ -157,23 +157,65 @@ fn raise(app: AppHandle) {
     let Some(w) = app.get_webview_window("main") else {
         return;
     };
+    remember(app);
+    to_front(&w);
+}
+
+/// Tauri command: notes the window that has the keyboard, if it is not the hover, for `release` and `back`. Output: whether there is a window to go back to, which only X11 can say.
+#[tauri::command]
+fn remember(app: AppHandle) -> bool {
     #[cfg(target_os = "linux")]
-    if let Some((display, own)) = w.gtk_window().ok().as_ref().and_then(x_window) {
+    if let Some((display, own)) = app.get_webview_window("main").and_then(|w| w.gtk_window().ok()).as_ref().and_then(x_window) {
         let active = active_window(display);
         if active != own {
             PREVIOUS.store(active, Ordering::SeqCst);
         }
+        return PREVIOUS.load(Ordering::SeqCst) != 0;
     }
-    to_front(&w);
+    let _ = app;
+    false
 }
 
-/// Gives a window that is shown the keyboard. On X11 it asks with the server's time now, since a request without one counts as older than the owner's last key and the desktop only says that the window is ready.
+/// Tauri command: brings the window noted last to the front, whichever window is there now.
+#[tauri::command]
+fn back(app: AppHandle) {
+    #[cfg(target_os = "linux")]
+    if let Some((display, _)) = app.get_webview_window("main").and_then(|w| w.gtk_window().ok()).as_ref().and_then(x_window) {
+        activate(display, PREVIOUS.load(Ordering::SeqCst));
+    }
+    let _ = app;
+}
+
+/// Asks the window manager to bring a window to the front with the keyboard. Does nothing for 0.
+#[cfg(target_os = "linux")]
+fn activate(display: *mut x11::xlib::Display, window: u64) {
+    use x11::xlib;
+    if window == 0 {
+        return;
+    }
+    // SAFETY: a plain client message on GDK's live connection. Source 2 is a pager, which the window manager obeys without a user time.
+    unsafe {
+        let mut event: xlib::XEvent = std::mem::zeroed();
+        let client = &mut event.client_message;
+        client.type_ = xlib::ClientMessage;
+        client.window = window;
+        client.message_type = xlib::XInternAtom(display, c"_NET_ACTIVE_WINDOW".as_ptr(), xlib::False);
+        client.format = 32;
+        client.data = xlib::ClientMessageData::from([2 as std::os::raw::c_long, 0, 0, 0, 0]);
+        let mask = xlib::SubstructureRedirectMask | xlib::SubstructureNotifyMask;
+        xlib::XSendEvent(display, xlib::XDefaultRootWindow(display), xlib::False, mask, &mut event);
+        xlib::XFlush(display);
+    }
+}
+
+/// Shows a window and gives it the keyboard. On X11 it asks with the server's time now, and before the window is on the screen when it is new, since a request without one counts as older than the owner's last key and the desktop only says that the window is ready.
 fn to_front(w: &tauri::WebviewWindow) {
     #[cfg(target_os = "linux")]
     {
         use gtk::glib::Cast;
         use gtk::prelude::{GtkWindowExt, WidgetExt};
         if let Ok(gtk_win) = w.gtk_window() {
+            gtk_win.realize();
             if let Some(Ok(x11_win)) = gtk_win.window().map(|g| g.downcast::<gdkx11::X11Window>()) {
                 gtk_win.present_with_time(gdkx11::functions::x11_get_server_time(&x11_win));
                 return;
@@ -248,7 +290,6 @@ fn chime() {
 fn release(app: AppHandle) {
     #[cfg(target_os = "linux")]
     if let Some(gtk_win) = app.get_webview_window("main").and_then(|w| w.gtk_window().ok()) {
-        use x11::xlib;
         let Some((display, own)) = x_window(&gtk_win) else {
             return;
         };
@@ -262,19 +303,7 @@ fn release(app: AppHandle) {
             gtk_win.show();
             return;
         }
-        // SAFETY: a plain client message on GDK's live connection. Source 2 is a pager, which the window manager obeys without a user time.
-        unsafe {
-            let mut event: xlib::XEvent = std::mem::zeroed();
-            let client = &mut event.client_message;
-            client.type_ = xlib::ClientMessage;
-            client.window = previous;
-            client.message_type = xlib::XInternAtom(display, c"_NET_ACTIVE_WINDOW".as_ptr(), xlib::False);
-            client.format = 32;
-            client.data = xlib::ClientMessageData::from([2 as std::os::raw::c_long, 0, 0, 0, 0]);
-            let mask = xlib::SubstructureRedirectMask | xlib::SubstructureNotifyMask;
-            xlib::XSendEvent(display, xlib::XDefaultRootWindow(display), xlib::False, mask, &mut event);
-            xlib::XFlush(display);
-        }
+        activate(display, previous);
     }
     let _ = app;
 }
@@ -299,9 +328,9 @@ fn open_app(app: &AppHandle) {
     let Some(w) = ensure_window(app, "app") else {
         return;
     };
-    let _ = w.show();
     let _ = w.unminimize();
     to_front(&w);
+    let _ = w.show();
 }
 
 /// Where this process records its pid for the desktop hotkey. Input: none. Output: <data dir>/window.pid, or None when no data directory could be resolved.
@@ -714,6 +743,8 @@ pub fn run() {
             system_theme,
             raise,
             release,
+            remember,
+            back,
             chime,
             input_region,
             overlay_layout,

@@ -343,6 +343,17 @@ describe("the window the hotkey shows", () => {
     expect(box.querySelector("textarea")?.value).toBe("Yes, at one.");
     await new Promise((r) => setTimeout(r, 3200));
     expect(draftPress).toHaveBeenCalledTimes(2);
+    // A second Send within the wait lets the first go at once, and only the second can still be taken back.
+    vi.mocked(workList).mockResolvedValue(paged([row(2, "draft"), row(3, "draft")]));
+    press("send");
+    await vi.waitFor(() => expect(undo()).not.toBeNull());
+    (document.getElementById("bar") as HTMLElement).click();
+    await vi.waitFor(() => expect(box.querySelector("h1, .need")?.textContent).toContain("Lunch 3?"));
+    await new Promise((r) => setTimeout(r, 450));
+    press("send");
+    await vi.waitFor(() => expect(vi.mocked(draftPress).mock.calls.slice(2)).toEqual([["draft:2", "send", "Yes, at one."]]));
+    await vi.waitFor(() => expect(undo()).not.toBeNull());
+    undo()!.click();
     vi.mocked(workList).mockResolvedValue(null);
     document.body.className = "";
   });
@@ -595,6 +606,40 @@ describe("the window the hotkey shows", () => {
     confirm({ id: "a2", conversationId: "" });
     await vi.waitFor(() => expect(box.querySelector(".ans")?.textContent).toContain("A spreadsheet."));
     expect(box.textContent).not.toContain("June could not answer that.");
+    vi.unstubAllGlobals();
+  });
+
+  it("offers the way back after a session was opened, until it is used", async () => {
+    document.body.innerHTML = `<div id="surface"><div id="bar"><canvas></canvas><div class="say"></div></div><div id="box"></div></div>`;
+    vi.stubGlobal("ResizeObserver", class { observe() {} });
+    vi.stubGlobal("fetch", vi.fn(async () => new Response(null, { status: 204 })));
+    const { workList } = await import("./daemon");
+    vi.mocked(workList).mockResolvedValue(paged([{ id: "session:a", title: "Tide", question: "Merge it?", state: "needs_you", source: "session" }]));
+    const { wireWindow } = await import("./main");
+    const { shell } = fakeShell();
+    const did: string[] = [];
+    let emit: (ev: DaemonEvent) => void = () => {};
+    wireWindow({ ...shell, onDaemonEvent: (run) => (emit = run), bar: { monitor: async () => null, clickable: async () => true }, remember: async () => did.push("remember") > 0, back: async () => void did.push("back") });
+    emit({ id: "work", type: "work", detail: JSON.stringify({ needs_you: 1, ask: null }) } as DaemonEvent);
+    document.getElementById("bar")!.click();
+    const open = await vi.waitFor(() => {
+      const b = [...document.querySelectorAll<HTMLButtonElement>("#box button")].find((x) => x.textContent === "Open it");
+      expect(b).toBeTruthy();
+      return b!;
+    });
+    vi.mocked(workList).mockResolvedValue(null);
+    open.click();
+    const back = await vi.waitFor(() => {
+      const b = document.querySelector<HTMLButtonElement>("#bar .back");
+      expect(b).toBeTruthy();
+      return b!;
+    });
+    // The window to go back to is noted before the terminal comes up.
+    expect(did).toEqual(["remember"]);
+    back.click();
+    expect(did).toEqual(["remember", "back"]);
+    expect(document.querySelector("#bar .back")).toBeNull();
+    document.querySelector("#box input")!.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true }));
     vi.unstubAllGlobals();
   });
 
