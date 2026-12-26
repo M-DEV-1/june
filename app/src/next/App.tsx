@@ -140,7 +140,7 @@ export default function App() {
     const onShown = () => {
       if (document.visibilityState !== "visible" || Date.now() - last < SHOWN_AGAIN_MS) return;
       last = Date.now();
-      void refreshToken().then(() => dispatch(juneApi.util.invalidateTags(["Conversation", "Task", "Day", "Meeting", "Settings", "Brain", "Usage", "Tracker", "Setup", "Component", "Update", "Work"])));
+      void refreshToken().then(() => dispatch(juneApi.util.invalidateTags(["Conversation", "Task", "Day", "Meeting", "Settings", "Brain", "Usage", "Tracker", "Setup", "Component", "Update", "Work", "Rules"])));
     };
     document.addEventListener("visibilitychange", onShown);
     window.addEventListener("focus", onShown);

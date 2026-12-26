@@ -627,7 +627,7 @@ export const progress = progressSlice.actions;
 export const setupUi = setupSlice.actions;
 
 /** Every tag the window reads, for the moments everything on screen may be stale at once: the stream coming back after a drop, and a restarted daemon. */
-const EVERY_TAG = ["Conversation", "Task", "Day", "Meeting", "Settings", "Brain", "Usage", "Tracker", "Routine", "Job", "Setup", "Component", "Update", "Work"] as const;
+const EVERY_TAG = ["Conversation", "Task", "Day", "Meeting", "Settings", "Brain", "Usage", "Tracker", "Routine", "Job", "Setup", "Component", "Update", "Work", "Rules"] as const;
 
 /** How often a restart is checked on. */
 const RESTART_POLL_MS = 600;

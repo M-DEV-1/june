@@ -328,7 +328,7 @@ describe("the stream coming back", () => {
     store.dispatch(progress.askSent({ conversationId: "c1", question: "a question" }));
 
     reopen?.();
-    await vi.waitFor(() => expect(invalidate).toHaveBeenCalledWith(["Conversation", "Task", "Day", "Meeting", "Settings", "Brain", "Usage", "Tracker", "Routine", "Job", "Setup", "Component", "Update", "Work"]));
+    await vi.waitFor(() => expect(invalidate).toHaveBeenCalledWith(["Conversation", "Task", "Day", "Meeting", "Settings", "Brain", "Usage", "Tracker", "Routine", "Job", "Setup", "Component", "Update", "Work", "Rules"]));
     expect(store.getState().progress.run).toBeUndefined();
     invalidate.mockRestore();
   });

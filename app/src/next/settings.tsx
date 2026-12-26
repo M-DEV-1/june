@@ -12,8 +12,10 @@ import {
   errorStatus,
   errorWord,
   useBrainsQuery,
+  useChangeRuleMutation,
   usePickBrainMutation,
   usePreviewVoiceMutation,
+  useRulesQuery,
   useSaveSettingsMutation,
   useSetCaptureMutation,
   useSetLiveModelMutation,
@@ -247,6 +249,49 @@ function VoiceSection({ geminiKey }: { geminiKey?: boolean }) {
               </Button>
             </div>
           </Row>
+        )}
+      </Group>
+    </section>
+  );
+}
+
+/** The rules June has learned from presses, each with a way to turn it off or on and to forget it. Input: none. Output: the section, or nothing until GET /rules has answered, which on a daemon without the route is never. */
+function LearnedSection() {
+  const dispatch = useAppDispatch();
+  const { data: rules } = useRulesQuery();
+  const [changeRule] = useChangeRuleMutation();
+  if (!rules) return null;
+
+  const change = async (id: number, to: "on" | "off" | "forget") => {
+    try {
+      await changeRule({ id, change: to }).unwrap();
+    } catch {
+      dispatch(ui.noticed({ text: "Could not change that", kind: "error" }));
+    }
+  };
+
+  const quiet = "font-normal text-muted-foreground hover:text-foreground";
+  return (
+    <section className="mt-10">
+      <SectionHeading>What June has learned</SectionHeading>
+      <Group>
+        {rules.length === 0 ? (
+          <p className="px-3.5 py-3 text-ui text-muted-foreground">Nothing yet. June learns from what you press and what you put off.</p>
+        ) : (
+          <div className="divide-y">
+            {rules.map((r) => (
+              <Row key={r.id} label={r.says} hint={r.on ? undefined : "Off"}>
+                <div className="flex gap-1">
+                  <Button variant="ghost" size="sm" className={quiet} onClick={() => void change(r.id, r.on ? "off" : "on")}>
+                    {r.on ? "Turn off" : "Turn on"}
+                  </Button>
+                  <Button variant="ghost" size="sm" className={quiet} onClick={() => void change(r.id, "forget")}>
+                    Forget
+                  </Button>
+                </div>
+              </Row>
+            ))}
+          </div>
         )}
       </Group>
     </section>
@@ -712,6 +757,8 @@ export function SettingsScreen() {
               )}
             </Group>
           </section>
+
+          <LearnedSection />
 
           <VoiceSection geminiKey={setup?.gemini_key} />
 
