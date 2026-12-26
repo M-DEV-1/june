@@ -16,7 +16,7 @@ import { WorkingGrid } from "./working-grid";
 export type Hands = { mark: (item: WorkItem, mark: "done" | "hidden") => void; answered: (item: WorkItem, words: string) => void; drafts: Record<string, string | undefined>; draft: (id: string, text?: string) => void };
 
 export const jobId = (item: WorkItem) => item.id.replace(/^job:/, "");
-const folder = (dir = "") => dir.split(/[\\/]/).filter(Boolean).pop() ?? "";
+export const folder = (dir = "") => dir.split(/[\\/]/).filter(Boolean).pop() ?? "";
 /** The one button of a card that is filled. */
 export const MAIN = "bg-foreground text-background hover:bg-foreground/85";
 const PILL = "h-auto min-h-10 max-w-full shrink rounded-full px-4 py-2 text-base wrap-anywhere whitespace-normal";
@@ -49,13 +49,11 @@ function CopyResume({ command }: { command: string }) {
   );
 }
 
-/** The answers June suggests for a job's question, each sent when pressed, and the field for any other. */
+/** The answers June suggests for a job's question, each sent when pressed, the way to put it off, and one field for any other answer. */
 function Answer({ item, replies, hands }: { item: WorkItem; replies: string[]; hands: Hands }) {
   const dispatch = useAppDispatch();
   const [answer, { isLoading }] = useAnswerCodeMutation();
-  const [own, setOwn] = useState(false);
   const text = hands.drafts[item.id] ?? "";
-  const typing = own || text !== "" || replies.length === 0;
   const send = (said: string) => {
     if (!said.trim() || isLoading) return;
     answer({ id: jobId(item), text: said.trim(), question: item.question ?? "" })
@@ -67,31 +65,25 @@ function Answer({ item, replies, hands }: { item: WorkItem; replies: string[]; h
       .catch((e) => dispatch(ui.noticed({ text: errorStatus(e) === 409 ? "The job is not asking that any more, so nothing was sent" : "Could not send that answer", kind: "error" })));
   };
   return (
-    <div className="flex flex-col gap-2 py-1">
-      {replies.length > 0 ? (
-        <div className="flex flex-wrap gap-2">
-          {replies.map((r, n) => (
-            <Button key={r} variant="secondary" className={`${PILL} ${n === 0 ? MAIN : ""}`} disabled={isLoading} onClick={() => send(r)}>
-              {r}
-            </Button>
-          ))}
-          {typing ? null : (
-            <Button variant="ghost" className="h-10 px-2 text-base font-normal text-muted-foreground" onClick={() => setOwn(true)}>
-              Other
-            </Button>
-          )}
-        </div>
-      ) : null}
-      {typing ? (
-        <form
-          onSubmit={(e) => {
-            e.preventDefault();
-            send(text);
-          }}
-        >
-          <Input autoFocus={own} value={text} onChange={(e) => hands.draft(item.id, e.target.value)} aria-label={`Answer for ${item.title}`} placeholder="Your answer, then Enter" className="h-10 px-3 text-base md:text-base" />
-        </form>
-      ) : null}
+    <div className="flex flex-col gap-3 py-1">
+      <div className="flex flex-wrap items-center gap-2">
+        {replies.map((r, n) => (
+          <Button key={r} variant="secondary" className={`${PILL} ${n === 0 ? MAIN : ""}`} disabled={isLoading} onClick={() => send(r)}>
+            {r}
+          </Button>
+        ))}
+        <Button variant="ghost" className="h-10 px-2 text-base font-normal text-muted-foreground" onClick={() => hands.mark(item, "hidden")}>
+          Not now
+        </Button>
+      </div>
+      <form
+        onSubmit={(e) => {
+          e.preventDefault();
+          send(text);
+        }}
+      >
+        <Input value={text} onChange={(e) => hands.draft(item.id, e.target.value)} aria-label={`Answer for ${item.title}`} placeholder={replies.length > 0 ? "Or type your answer, then Enter" : "Your answer, then Enter"} className="h-10 px-3 text-base md:text-base" />
+      </form>
     </div>
   );
 }
@@ -137,7 +129,7 @@ function Draft({ item, hands }: { item: WorkItem; hands: Hands }) {
 }
 
 /** Whether an item is a reply June wrote or her question about a chat, which only its own buttons settle. */
-export const prepared = (item: WorkItem) => item.source === "draft" || item.source === "chat";
+const prepared = (item: WorkItem) => item.source === "draft" || item.source === "chat";
 /** Whether an item is the owner's own task or promise. */
 const own = (item: WorkItem) => item.source === "task" || item.source === "meeting";
 
@@ -155,7 +147,7 @@ export function Act({ item, replies = [], hands }: { item: WorkItem; replies?: s
 }
 
 /** What is behind an item: where it comes from, and the ways to put it away. */
-export function Detail({ item, hands }: { item: WorkItem; hands: Hands }) {
+function Detail({ item, hands }: { item: WorkItem; hands: Hands }) {
   const dispatch = useAppDispatch();
   const openLink = useOpenLink();
   const [stop] = useStopCodeMutation();
@@ -173,7 +165,7 @@ export function Detail({ item, hands }: { item: WorkItem; hands: Hands }) {
     ]);
   if (kind === "job" && item.running) acts.push(["Stop", () => void stop(jobId(item)).unwrap().catch(() => dispatch(ui.noticed({ text: "Could not stop that job", kind: "error" })))]);
   if (item.state !== "done" && !prepared(item) && !own(item)) acts.push(["Mark done", () => hands.mark(item, "done")]);
-  if (item.state === "needs_you" && !prepared(item)) acts.push(["Set aside", () => hands.mark(item, "hidden")]);
+  if (item.state === "needs_you" && !prepared(item) && !item.asks) acts.push(["Set aside", () => hands.mark(item, "hidden")]);
   const about = [folder(item.dir), item.source === "meeting" ? "from a meeting" : "", `${waited(item.last_at)} ago`].filter(Boolean);
   return (
     <div className="animate-in pb-1 text-base break-words duration-200 fade-in">

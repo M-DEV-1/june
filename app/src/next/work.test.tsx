@@ -16,7 +16,7 @@ afterEach(() => {
 
 const at = new Date(Date.now() - 60_000).toISOString();
 const item = (id: string, over: Partial<WorkItem> = {}): WorkItem => ({ id, state: "in_progress", source: "session", title: id, last_at: new Date(Date.now() - 3600_000).toISOString(), ...over });
-const ask = item("job:j1", { state: "needs_you", source: "job", title: "Export", question: "Tabs?", asks: true });
+const ask = item("job:j1", { state: "needs_you", source: "job", title: "Export", question: "Tabs?", asks: true, dir: "/code/harbour" });
 const part = (i: WorkItem, over: Partial<PagePart> = {}): PagePart => ({ text: `About ${i.title}`, item: i.id, tier: "now", why: ["blocks", "Stopped until you answer"], ...over });
 
 /** A page whose parts for now are what needs the owner, as the daemon names them. */
@@ -27,15 +27,16 @@ test("the count is how many can be gone through, one at a time, and it goes down
   const quiet = item("session:o", { state: "needs_you", question: "Go on?" });
   const { calls } = renderApp({ work: [ask, other, quiet], page: page("Two wait", part(ask, { replies: ["Use tabs"] }), part(other), part(quiet, { tier: "next" })) }, { place: "work" });
   expect(await screen.findByRole("heading", { name: "About Export" })).toBeTruthy();
-  expect(screen.getByText("Two need you")).toBeTruthy();
+  expect(screen.getByRole("img", { name: "Two need you" })).toBeTruthy();
+  expect(screen.getByText("About Export").closest("article")?.textContent).toContain("harbour");
   expect(screen.queryByText("About session:o")).toBeNull();
   await userEvent.click(screen.getByRole("button", { name: "Use tabs" }));
   expect(await screen.findByRole("heading", { name: "About Parser" })).toBeTruthy();
-  expect(screen.getByText("One needs you")).toBeTruthy();
+  expect(screen.getByRole("img", { name: "One needs you" })).toBeTruthy();
   expect(screen.getByText("Sent: Use tabs")).toBeTruthy();
   await userEvent.click(screen.getByRole("button", { name: "Not now" }));
-  expect(await screen.findByRole("heading", { name: "Nothing needs you." })).toBeTruthy();
-  expect(screen.queryByText(/needs? you$/)).toBeNull();
+  expect(await screen.findByRole("img", { name: "Nothing needs you" })).toBeTruthy();
+  expect(screen.queryByRole("article")).toBeNull();
   expect(calls).toContainEqual({ method: "POST", path: "/work/job%3Aj2/mark", body: { mark: "hidden" } });
   await userEvent.click(screen.getByRole("button", { name: "Everything" }));
   expect(screen.getByText("Go on?")).toBeTruthy();

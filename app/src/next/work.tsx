@@ -8,11 +8,11 @@ import { useMarkWorkMutation, useWorkQuery, type PagePart, type Work, type WorkI
 import { Composer } from "./chat-composer";
 import { Blank, Scroller, MEASURE } from "./parts";
 import { needsYou } from "../box";
-import { dots, type PixelId } from "../pixels";
+import { D, paint } from "../pixels";
 import { isJobLive } from "../shared/job";
 import { SidebarNotice } from "./sidebar";
 import { DRAFT_CHAT, ui, useAppDispatch, useAppSelector } from "./store";
-import { Act, Press, QUIET, Row, type Hands } from "./work-row";
+import { Act, folder, Press, QUIET, Row, type Hands } from "./work-row";
 import { WorkingGrid } from "./working-grid";
 
 /** How far back the page looks at first and when asked for more, in days. */
@@ -55,37 +55,64 @@ type Cleared = { item: WorkItem; words: string; undo?: () => void };
 
 /** How often the dots are drawn again, in milliseconds. */
 const DOTS_MS = 50;
+/** The dot field in dots, the square one waiting item has in it, how far apart the squares start, and how far apart the dots are in pixels. */
+const [COLS, ROWS, SQUARE, STEP, PITCH] = [61, 9, 7, 9, 7];
+/** How long a square takes to form, and how long the tick of one dealt with stays, in seconds. */
+const [FORMS, LEAVES] = [0.4, 1.1];
 
-/** The bar's moving dots, as the page's one picture. */
-function Dots({ id }: { id: PixelId }) {
+/** One waiting item's square: where it is now in columns, when it formed, and when it was dealt with. */
+type Square = { id: string; x: number; born: number; gone?: number };
+
+/** The page's picture: one rippling square of the bar's dots for each thing that waits, the first one brightest. One dealt with turns into a tick and fades while the rest move up, and with none waiting a slow wave crosses the field. It stands still for a reader who asked for less motion and is not drawn while the page is hidden. */
+function Field({ needs }: { needs: string[] }) {
   const canvas = useRef<HTMLCanvasElement>(null);
+  const squares = useRef<Square[]>([]);
+  const waiting = useRef(needs);
+  waiting.current = needs;
+  const listed = needs.join(" ");
   useEffect(() => {
-    const began = Date.now();
-    const draw = () => canvas.current && dots(canvas.current, id, (Date.now() - began) / 1000);
+    const still = typeof matchMedia === "function" && matchMedia("(prefers-reduced-motion: reduce)").matches;
+    const draw = () => {
+      if (!canvas.current || document.hidden) return;
+      const t = Date.now() / 1000;
+      const ids = waiting.current;
+      const kept = squares.current.filter((s) => (s.gone === undefined ? true : !still && t - s.gone < LEAVES));
+      for (const s of kept) if (s.gone === undefined && !ids.includes(s.id)) s.gone = t;
+      ids.forEach((id, n) => kept.some((s) => s.id === id && s.gone === undefined) || kept.push({ id, x: n * STEP, born: still ? 0 : t }));
+      for (const s of kept) if (s.gone === undefined) s.x = still ? ids.indexOf(s.id) * STEP : s.x + (ids.indexOf(s.id) * STEP - s.x) * 0.2;
+      squares.current = still ? kept.filter((s) => s.gone === undefined) : kept;
+      const at = still ? 1.2 : t;
+      paint(canvas.current, COLS, ROWS, (c, r) => {
+        for (const s of squares.current) {
+          const [x, y] = [c - Math.round(s.x), r - 1];
+          if (x < 0 || x >= SQUARE || y < 0 || y >= SQUARE) continue;
+          if (s.gone !== undefined) return y < 1 || y > 5 ? [0, "g"] : [D.done[2](x, y - 1, t - s.gone)[0] * (1 - (t - s.gone) / LEAVES), "g"];
+          const first = ids[0] === s.id;
+          return [D.wait[2](x, y, first ? at : 1.2)[0] * (first ? 1 : 0.45) * Math.min(1, (t - s.born) / FORMS), "a"];
+        }
+        return squares.current.length > 0 ? [0, "v"] : [0.1 + 0.5 * Math.max(0, Math.sin(c * 0.3 - at * 0.8 + Math.sin(r * 0.7 + at * 0.4))) ** 2, "v"];
+      }, PITCH);
+    };
     draw();
+    if (still) return;
     const timer = setInterval(draw, DOTS_MS);
     return () => clearInterval(timer);
-  }, [id]);
-  return <canvas ref={canvas} aria-hidden="true" />;
+  }, [listed]);
+  return <canvas ref={canvas} role="img" aria-label={needsYou({ needs })} className="max-w-full" />;
 }
 
-/** One thing that needs the owner: June's line, the item's own words behind a fold, and the answer given right here. */
+/** One thing that needs the owner: where it is, June's line, the item's own words behind a fold, and the answer given right here. */
 function Front({ part, item, hands }: { part: PagePart; item: WorkItem; hands: Hands }) {
-  const where = [item.title, item.dir?.split(/[\\/]/).pop()].filter(Boolean).join(" · ");
   return (
-    <article key={item.id} className="w-full animate-in duration-300 fade-in slide-in-from-right-8">
-      <h1 className="text-title text-pretty wrap-anywhere">{part.text}</h1>
-      <details className="my-3 text-base text-muted-foreground">
+    <article className="w-full animate-in duration-300 fade-in slide-in-from-right-8">
+      <p className="text-base font-medium">{folder(item.dir) || item.title}</p>
+      <h1 className="my-2 text-title text-pretty wrap-anywhere">{part.text}</h1>
+      <details className="mb-3 text-base text-muted-foreground">
         <summary className="w-fit cursor-pointer rounded-sm">What it asked</summary>
         <p className="pt-2 text-pretty wrap-anywhere text-foreground">{item.question}</p>
-        <p className="pt-1 wrap-anywhere">{where}</p>
+        <p className="pt-1 wrap-anywhere">{item.title}</p>
       </details>
       <Act item={item} replies={part.replies} hands={hands} />
-      {item.asks ? (
-        <Button variant="ghost" className={`-ml-2 ${QUIET}`} onClick={() => hands.mark(item, "hidden")}>
-          Not now
-        </Button>
-      ) : null}
     </article>
   );
 }
@@ -175,7 +202,7 @@ export function WorkScreen() {
           ) : null}
         </span>
       </header>
-      <Scroller bodyClassName="pt-8 pb-10">
+      <Scroller bodyClassName="pt-8 pb-40">
         {!shown || down ? (
           <div className={MEASURE}>
             <Blank up={!down} loading={!down} empty="Looking…" />
@@ -183,11 +210,9 @@ export function WorkScreen() {
         ) : (
           <>
             <div className="mx-auto flex w-full max-w-[640px] flex-col items-start gap-4 px-6 pt-[8vh]">
-              <Dots id={front ? "wait" : "rest"} />
-              <p role="status" className="text-base text-muted-foreground">
-                {front ? needsYou(shown.page) : ""}
-              </p>
-              {part && front ? <Front key={front.id} part={part} item={front} hands={hands} /> : <h1 className="animate-in text-title duration-500 fade-in">Nothing needs you.</h1>}
+              <Field needs={front ? needs : []} />
+              {/* With nothing waiting the dots say so, and June's own sentence stands if she wrote one. */}
+              {part && front ? <Front key={front.id} part={part} item={front} hands={hands} /> : <h1 className="animate-in text-title text-pretty duration-500 fade-in">{shown.page.lead}</h1>}
               <p role="status" className="flex min-h-8 items-center gap-1 text-base text-muted-foreground">
                 {last ? <span className="truncate">{last.words}</span> : null}
                 {last?.undo ? (
@@ -215,8 +240,8 @@ export function WorkScreen() {
           <SidebarNotice live={liveNotice} notice={notice} now={new Date()} />
         </div>
       ) : null}
-      {/* The same box as a new chat: June answers, and starts whatever it is asked to start. */}
-      <Composer draftKey={DRAFT_CHAT} fresh wide={false} railed={false} />
+      {/* The same box as a new chat. A job's question in front has its own answer field, which is then the only one. */}
+      {front?.asks ? null : <Composer draftKey={DRAFT_CHAT} fresh wide={false} railed={false} />}
     </div>
   );
 }
