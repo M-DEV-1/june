@@ -83,6 +83,13 @@ test("a step that lacks something takes the words typed on the page as what was 
   await userEvent.type(field, "{Enter}");
   await waitFor(() => expect(calls).toContainEqual({ method: "POST", path: "/work/task%3A3/step", body: { label: "Draft the reply", told: "Thursday at ten" } }));
   expect(calls.some((c) => c.path === "/ask")).toBe(false);
+  cleanup();
+  // The same when the item is the one in front.
+  const waits = { ...task, state: "needs_you" as const };
+  const front = renderApp({ work: [waits], page: page("", { ...lacking, ready: { label: "Draft the reply", text: "", note: "I need the date.", at } }) }, { place: "work" });
+  await userEvent.type(await screen.findByPlaceholderText("Tell June what is missing"), "Friday{Enter}");
+  await waitFor(() => expect(front.calls).toContainEqual({ method: "POST", path: "/work/task%3A3/step", body: { label: "Draft the reply", told: "Friday" } }));
+  expect(front.calls.some((c) => c.path === "/ask")).toBe(false);
 });
 
 test("the page at rest names June's own running jobs, two by name and the rest as a count, and a press opens everything", async () => {

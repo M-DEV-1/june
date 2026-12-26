@@ -314,11 +314,11 @@ export function WorkScreen() {
   const front = part && items.get(part.item);
   // What is in front, as the box would say it, goes with what is typed.
   const box = shown && boxModel({ needs: front && need ? [need] : [], page: shown.page, running: 0 });
-  // At rest, a step that came back lacking something takes the words as what was missing and runs again in its place.
-  const resting = !front && shown ? shown.page.parts.find((p) => stepStage(p)) : undefined;
-  const stage = resting && stepStage(resting);
+  // A step that came back lacking something, on the thing in front or at rest, takes the words as what was missing and runs again in its place.
+  const stepped = front ? part : shown?.page.parts.find((p) => stepStage(p));
+  const stage = stepped && stepStage(stepped);
   // A job's question with no replies to press is answered by the words themselves. What the words are for is settled when they are begun.
-  const bind = () => (begun.current = { picked, id: front?.id, said: box && boxSaid(box), answers: box?.answers ? front : undefined, lacks: resting && stageLacks(stage) ? { item: resting.item, ready: stage.ready } : undefined });
+  const bind = () => (begun.current = { picked, id: front?.id, said: box && boxSaid(box), answers: box?.answers ? front : undefined, lacks: !box?.answers && stepped && stageLacks(stage) ? { item: stepped.item, ready: stage.ready } : undefined });
   if (!under) bind();
   const [answer] = useAnswer(hands);
   const { answers: asked, lacks } = begun.current;
