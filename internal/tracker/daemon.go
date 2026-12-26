@@ -623,6 +623,7 @@ func (d *Daemon) tieredCapture(ctx context.Context, act Activity, lastA11yText, 
 	}
 	if desc == "" && ocrDue {
 		if d.ocrBudget.known(window, now) && grab.sum == d.ocrBudget.reads[window].sum {
+			d.ocrBudget.read(window, now, grab.sum)
 			return withURL(captureOut{})
 		}
 		ocrCtx, cancelOCR := context.WithTimeout(ctx, d.bounds.ocr)

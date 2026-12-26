@@ -77,3 +77,27 @@ func TestTieredCapture_ASecondBlindWindowIsRead(t *testing.T) {
 		t.Error("the next try put off the ordinary read")
 	}
 }
+
+// TestTieredCapture_AStillWindowIsNotReadAgain checks that a window whose pixels stay the same is read by OCR once, however long it stays in front.
+func TestTieredCapture_AStillWindowIsNotReadAgain(t *testing.T) {
+	d := NewDaemon(nil, time.Second, time.Second, nil, nil)
+	t.Cleanup(func() { watching.Store(nil) })
+	d.text = func() (screenRead, error) { return screenRead{}, nil }
+	d.media = func(context.Context) bool { return false }
+	d.screenshot = func(context.Context, string) (windowShot, error) { return windowShot{png: []byte("pic"), sum: 1}, nil }
+	reads := 0
+	d.ocr = func(context.Context, []byte) string { reads++; return "text" }
+	var a11y, vision string
+	var limiter time.Time
+	window := ocrWindow{"App", "a title"}
+	for range 5 {
+		d.tieredCapture(context.Background(), Activity{App: window.app, Title: window.title}, &a11y, &vision, &limiter)
+		// The next read comes recaptureInterval later.
+		last := d.ocrBudget.reads[window]
+		last.at = last.at.Add(-recaptureInterval)
+		d.ocrBudget.reads[window] = last
+	}
+	if reads != 1 {
+		t.Errorf("OCR read the same pixels %d times, want once", reads)
+	}
+}
