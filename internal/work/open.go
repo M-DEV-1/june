@@ -98,7 +98,7 @@ func holder(liveDir, tool, uuid, dir string) int {
 // startWait is how long a terminal that was started is watched for a bad exit before the session counts as opened.
 const startWait = time.Second
 
-// Open brings the session in front of the owner and puts its question off until the session moves again. A session that is open in a terminal has that terminal's window raised, found by walking up from the session's process to one that owns a window, and when no window is found the answer is ErrOpen with the folder it is open in. Any other session has its own tool started on it in the desktop's terminal, in the session's folder. The id, the tool and the folder are the ones June read from the session file, and each reaches the terminal as its own argument.
+// Open brings the session in front of the owner and, once it is there, puts its question off until the session moves again. A session that is open in a terminal has that terminal's window raised, found by walking up from the session's process to one that owns a window, and when no window is found the answer is ErrOpen with the folder it is open in. Any other session has its own tool started on it in the desktop's terminal, in the session's folder. The id, the tool and the folder are the ones June read from the session file, and each reaches the terminal as its own argument.
 func (s *Service) Open(ctx context.Context, id string) error {
 	var args []string
 	dir, liveDir := "", ""
@@ -114,12 +114,9 @@ func (s *Service) Open(ctx context.Context, id string) error {
 		return ErrNoSession
 	}
 	if pid := holder(liveDir, args[0], args[2], dir); pid > 0 {
-		if err := s.Mark(ctx, id, MarkHidden); err != nil {
-			return err
-		}
 		for ok := s.Raise != nil; ok && pid > 1; pid, _, ok = stat(pid) {
 			if raised, _ := s.Raise(ctx, uint32(pid)); raised {
-				return nil
+				return s.Mark(ctx, id, MarkHidden)
 			}
 		}
 		return fmt.Errorf("%w, in %s", ErrOpen, dir)
