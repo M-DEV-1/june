@@ -37,7 +37,7 @@ func PostCard(ctx context.Context, noteID int64, name string) bool {
 		return false
 	}
 	identity := s.store.Identity(ctx)
-	var mine, owed []string
+	var mine, unsure, owed []string
 	for _, a := range items {
 		if a.Status != memory.StatusOpen {
 			continue
@@ -45,6 +45,8 @@ func PostCard(ctx context.Context, noteID int64, name string) bool {
 		switch a.OwnerClass(identity) {
 		case memory.OwnerMe:
 			mine = append(mine, sentence(a.Text))
+		case memory.OwnerUnclear:
+			unsure = append(unsure, sentence(a.Text))
 		case memory.OwnerThem:
 			if namesUser(a.Text, identity) {
 				owed = append(owed, a.Owner+" owes you: "+sentence(a.Text))
@@ -53,11 +55,10 @@ func PostCard(ctx context.Context, noteID int64, name string) bool {
 	}
 	var lines []string
 	if len(mine) > 0 {
-		line := fmt.Sprintf("You owe %d. %s", len(mine), strings.Join(mine[:min(len(mine), maxCardOwed)], " "))
-		if more := len(mine) - maxCardOwed; more > 0 {
-			line += fmt.Sprintf(" And %d more.", more)
-		}
-		lines = append(lines, line)
+		lines = append(lines, fmt.Sprintf("You owe %d. %s", len(mine), firstFew(mine)))
+	}
+	if len(unsure) > 0 {
+		lines = append(lines, "Perhaps yours: "+firstFew(unsure))
 	}
 	lines = append(lines, owed...)
 	if len(lines) == 0 {
@@ -67,6 +68,15 @@ func PostCard(ctx context.Context, noteID int64, name string) bool {
 	slog.Info("notice card", "kind", cardKind, "id", id, "action", "posted")
 	s.say(Notice{Title: "From the call: " + name, Body: strings.Join(lines, "\n"), Place: "meetings", ID: id, Kind: cardKind, Actions: cardActions})
 	return true
+}
+
+// firstFew joins the first maxCardOwed sentences and says how many more there are.
+func firstFew(items []string) string {
+	line := strings.Join(items[:min(len(items), maxCardOwed)], " ")
+	if more := len(items) - maxCardOwed; more > 0 {
+		line += fmt.Sprintf(" And %d more.", more)
+	}
+	return line
 }
 
 // pressCard applies one card button from the stored minutes and items, so it works hours later and after a restart.
@@ -100,7 +110,7 @@ func (s *Scheduler) pressCard(ctx context.Context, id, action string) error {
 	for _, a := range items {
 		// "Right" after "Not mine" has to bring the items back, so an item already marked by hand is judged on what the minutes said.
 		a.OwnerOverride = ""
-		if a.Status == memory.StatusOpen && a.OwnerClass(identity) == memory.OwnerMe {
+		if a.Status == memory.StatusOpen && a.OwnerClass(identity) != memory.OwnerThem {
 			if err := s.store.SetOwnerClass(ctx, a.NoteID, class); err != nil {
 				return err
 			}

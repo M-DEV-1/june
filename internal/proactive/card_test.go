@@ -21,6 +21,7 @@ Platform sync, 10:00
 - **Me** — review Ravi's PR
 - **Asha** — send you the staging keys
 - **Ravi** — rotate the certificates for Asha
+- **Owner unclear** — book the room for Monday
 `
 
 // fileCardMeeting files the minutes and their items the way the recorder does, with the task-notice watermark already seeded.
@@ -52,7 +53,7 @@ func TestAfterCallCard_OneNoticeForTheWholeCall(t *testing.T) {
 	if f.count() != 1 {
 		t.Fatalf("posted %d notices, want the card alone", f.count())
 	}
-	want := "You owe 2. Send the latency table by Thursday. Review Ravi's PR.\nAsha owes you: Send you the staging keys."
+	want := "You owe 2. Send the latency table by Thursday. Review Ravi's PR.\nPerhaps yours: Book the room for Monday.\nAsha owes you: Send you the staging keys."
 	if got := f.sent[0]; got.title != "From the call: Platform sync" || got.body != want {
 		t.Fatalf("card = %q / %q, want body %q", got.title, got.body, want)
 	}
@@ -73,5 +74,18 @@ func TestAfterCallCard_NotMineWorksOnAFreshScheduler(t *testing.T) {
 	}
 	if len(open) != 0 {
 		t.Fatalf("still on the user's list: %v", open)
+	}
+}
+
+// "Right" puts what was perhaps the user's on their list.
+func TestAfterCallCard_RightClaimsTheUnclear(t *testing.T) {
+	s, store, _ := testScheduler(t)
+	id := fileCardMeeting(t, store)
+	if err := s.Act(t.Context(), cardKind, strconv.FormatInt(id, 10), "", "", actionRight); err != nil {
+		t.Fatal(err)
+	}
+	open, err := store.OpenActionItems(t.Context())
+	if err != nil || len(open) != 3 {
+		t.Fatalf("%d items on the user's list, want 3 (error %v)", len(open), err)
 	}
 }
