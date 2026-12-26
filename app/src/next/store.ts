@@ -627,7 +627,7 @@ export const progress = progressSlice.actions;
 export const setupUi = setupSlice.actions;
 
 /** Every tag the window reads, for the moments everything on screen may be stale at once: the stream coming back after a drop, and a restarted daemon. */
-const EVERY_TAG = ["Conversation", "Task", "Day", "Meeting", "Settings", "Brain", "Usage", "Tracker", "Routine", "Job", "Setup", "Component", "Update", "Work", "Rules"] as const;
+const EVERY_TAG = ["Conversation", "Task", "Day", "Meeting", "Settings", "Brain", "Usage", "Tracker", "Routine", "Job", "Setup", "Component", "Update", "Work", "Rules", "Habits"] as const;
 
 /** How often a restart is checked on. */
 const RESTART_POLL_MS = 600;
@@ -640,6 +640,8 @@ const RESTART_UNSEEN_MS = 180_000;
 function reactToNotice(n: Notice, api: { dispatch: AppDispatch }): void {
   // A meeting's moments ("Recording saved", "Transcribing meeting", "Meeting summary ready") are the only word this window gets that minutes were filed and their action items lifted, and the meetings list is subscribed for the life of the window, so nothing else would read it again until the window lost and regained focus.
   if (n.kind === "meeting" || n.kind === "card") api.dispatch(juneApi.util.invalidateTags(["Meeting", "Task", "Day"]));
+  // An offer to prepare something has its own card on the Work page, so it is read again and not shown a second time as a notice.
+  if (n.kind === "habit") return void api.dispatch(juneApi.util.invalidateTags(["Habits"]));
   if (!n.action) {
     api.dispatch(uiSlice.actions.liveNoticeSet({ kind: n.kind, id: n.id, title: n.title, body: n.body, actions: n.actions, expires: n.expires, at: Date.now() }));
     return;

@@ -13,6 +13,8 @@ import {
   errorWord,
   useBrainsQuery,
   useChangeRuleMutation,
+  useChangeHabitMutation,
+  useHabitsQuery,
   usePickBrainMutation,
   usePreviewVoiceMutation,
   useRulesQuery,
@@ -255,27 +257,27 @@ function VoiceSection({ geminiKey }: { geminiKey?: boolean }) {
   );
 }
 
-/** The rules June has learned from presses, each with a way to turn it off or on and to forget it. Input: none. Output: the section, or nothing until GET /rules has answered, which on a daemon without the route is never. */
+/** The rules June has learned from presses, each with a way to turn it off or on and to forget it, and under them the habits June prepares for, each with a way to turn it off and to forget it. Input: none. Output: the section, or nothing until GET /rules has answered, which on a daemon without the route is never. */
 function LearnedSection() {
   const dispatch = useAppDispatch();
   const { data: rules } = useRulesQuery();
   const [changeRule] = useChangeRuleMutation();
+  const { data: habits } = useHabitsQuery();
+  const [changeHabit] = useChangeHabitMutation();
   if (!rules) return null;
+  // The daemon gives a refused habit and a turned-off one the same state, so only those that are on are listed.
+  const on = habits?.filter((h) => h.state === "on") ?? [];
 
-  const change = async (id: number, to: "on" | "off" | "forget") => {
-    try {
-      await changeRule({ id, change: to }).unwrap();
-    } catch {
-      dispatch(ui.noticed({ text: "Could not change that", kind: "error" }));
-    }
-  };
+  const failed = () => dispatch(ui.noticed({ text: "Could not change that", kind: "error" }));
+  const change = (id: number, to: "on" | "off" | "forget") => changeRule({ id, change: to }).unwrap().catch(failed);
+  const changed = (id: number, to: "off" | "forget") => changeHabit({ id, change: to }).unwrap().catch(failed);
 
   const quiet = "font-normal text-muted-foreground hover:text-foreground";
   return (
     <section className="mt-10">
       <SectionHeading>What June has learned</SectionHeading>
       <Group>
-        {rules.length === 0 ? (
+        {rules.length === 0 && on.length === 0 ? (
           <p className="px-3.5 py-3 text-ui text-muted-foreground">Nothing yet. June learns from what you press and what you put off.</p>
         ) : (
           <div className="divide-y">
@@ -286,6 +288,18 @@ function LearnedSection() {
                     {r.on ? "Turn off" : "Turn on"}
                   </Button>
                   <Button variant="ghost" size="sm" className={quiet} onClick={() => void change(r.id, "forget")}>
+                    Forget
+                  </Button>
+                </div>
+              </Row>
+            ))}
+            {on.map((h) => (
+              <Row key={`habit:${h.id}`} label={h.says} hint={`${h.where}, ${h.when}`}>
+                <div className="flex gap-1">
+                  <Button variant="ghost" size="sm" className={quiet} onClick={() => void changed(h.id, "off")}>
+                    Turn off
+                  </Button>
+                  <Button variant="ghost" size="sm" className={quiet} onClick={() => void changed(h.id, "forget")}>
                     Forget
                   </Button>
                 </div>

@@ -45,3 +45,37 @@ test("a daemon without the route gets no section", async () => {
   await screen.findByRole("heading", { name: "About June" });
   expect(screen.queryByRole("heading", { name: "What June has learned" })).toBeNull();
 });
+
+const habits = [
+  { id: 2, says: "The orders due today", where: "shop.example.com", when: "every day at 7:46", state: "offered" as const },
+  { id: 1, says: "Notes on new pull requests", where: "code.example.com", when: "every day at 9:15", state: "on" as const },
+];
+
+test("an offer at rest is answered by one press, Yes or No", async () => {
+  for (const [name, route] of [["Yes", "yes"], ["No", "no"]]) {
+    const { calls } = renderApp({ habits }, { place: "work" });
+    const card = within(await screen.findByRole("region", { name: "June's offer" }));
+    expect(card.getByText("shop.example.com, every day at 7:46")).toBeTruthy();
+    await userEvent.click(card.getByRole("button", { name }));
+    await waitFor(() => expect(screen.queryByRole("region", { name: "June's offer" })).toBeNull());
+    expect(calls.filter((c) => c.method === "POST").map((c) => c.path)).toContain(`/habits/2/${route}`);
+    cleanup();
+  }
+});
+
+test("something that needs the owner comes before an offer", async () => {
+  const ask = { id: "job:j1", state: "needs_you" as const, source: "job" as const, title: "Export", question: "Tabs?", asks: true, last_at: new Date().toISOString() };
+  const page = { at: ask.last_at, lead: "One is stuck", needs: [ask.id], parts: [{ item: ask.id, tier: "now" as const, text: "About Export", why: ["blocks", "Stopped until you answer"] as ["blocks", string] }] };
+  renderApp({ habits, work: [ask], page }, { place: "work" });
+  await screen.findByRole("heading", { name: "About Export" });
+  expect(screen.queryByRole("region", { name: "June's offer" })).toBeNull();
+});
+
+test("Settings lists the habits that are on, to turn off or forget", async () => {
+  const { calls } = renderApp({ rules: [], habits }, { place: "settings" });
+  await screen.findByText(habits[1].says);
+  expect(screen.queryByText(habits[0].says)).toBeNull();
+  await userEvent.click(row(habits[1].says).getByRole("button", { name: "Turn off" }));
+  await waitFor(() => expect(screen.queryByText(habits[1].says)).toBeNull());
+  expect(calls.some((c) => c.method === "POST" && c.path === "/habits/1/off")).toBe(true);
+});

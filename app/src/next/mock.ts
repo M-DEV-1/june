@@ -16,6 +16,7 @@ import type {
   Notice,
   Routine,
   Rule,
+  Habit,
   SettingsView,
   SetupView,
   Task,
@@ -59,6 +60,8 @@ export type Canned = {
   routines?: Routine[];
   /** What GET /rules starts out saying; left out, the route answers 404, as a daemon that learns nothing does. */
   rules?: Rule[];
+  /** What GET /habits starts out saying; left out, the route answers 404, as an older daemon does. */
+  habits?: Habit[];
   /** One entry per job id, the answer to GET /act/{id}. */
   jobs?: Record<string, ActJob>;
   /** A job already under way when the page opens, for ?mock=1 to show a running job without a click: the conversation it is shown beside, its goal, and the steps it has taken so far. Read by installMock alone — daemonFetch answers GET /act/{id} from `jobs` regardless of this, and a test that wants a live job in the store dispatches progress.jobSent/jobAccepted/eventArrived itself, the same way it does for a live ask. */
@@ -299,6 +302,7 @@ export function daemonFetch(canned: Canned = {}, calls: Call[] = [], emit?: (ev:
   let tasks = [...(canned.tasks ?? [])];
   let routines = [...(canned.routines ?? [])];
   let rules = canned.rules?.map((r) => ({ ...r }));
+  let habits = canned.habits?.map((h) => ({ ...h }));
   let nextRoutineID = routines.length + 1;
   // What a tick on either screen last set a task to, kept apart from `tasks` itself because a dropped item falls out of that list — GET /tasks would not return it either — but a day that raised it still needs to say so.
   const statusById = new Map<string, { done: boolean; status: string }>();
@@ -362,6 +366,7 @@ export function daemonFetch(canned: Canned = {}, calls: Call[] = [], emit?: (ev:
     const noticeAction = /^\/notices\/[^/]+\/[^/]+\/action$/.exec(path);
     const routineID = /^\/routines\/([^/]+)$/.exec(path);
     const ruleChange = /^\/rules\/(\d+)\/(on|off|forget)$/.exec(path);
+    const habitChange = /^\/habits\/(\d+)\/(yes|no|off|forget)$/.exec(path);
     const jobID = /^\/act\/([^/]+)$/.exec(path);
     const jobPause = /^\/act\/([^/]+)\/pause$/.exec(path);
     const jobResume = /^\/act\/([^/]+)\/resume$/.exec(path);
@@ -628,6 +633,13 @@ export function daemonFetch(canned: Canned = {}, calls: Call[] = [], emit?: (ev:
     }
     // The rail line's own Done/1h/Evening/Tomorrow buttons; nothing here fires the "notice" event the real Act does, since a fixture that wants to show one arriving already dispatches progress.eventArrived directly (see store.test.ts).
     if (method === "POST" && noticeAction) return { status: 200, body: null };
+    if (method === "GET" && path === "/habits" && habits) return { status: 200, body: habits };
+    if (method === "POST" && habitChange && habits) {
+      const [, id, change] = habitChange;
+      if (!habits.some((h) => h.id === Number(id))) return { status: 404, body: null };
+      habits = change === "forget" ? habits.filter((h) => h.id !== Number(id)) : habits.map((h) => (h.id === Number(id) ? { ...h, state: change === "yes" ? "on" : "off" } : h));
+      return { status: 204, body: null };
+    }
     if (method === "GET" && path === "/rules" && rules) return { status: 200, body: rules };
     if (method === "POST" && ruleChange && rules) {
       const [, id, change] = ruleChange;
@@ -778,6 +790,10 @@ function moment(n: number): { work: WorkItem[]; page?: WorkPage; day?: Day[] } {
 
 export const demo: Canned = {
   ...moment(1),
+  habits: [
+    { id: 2, says: "The orders that came in since yesterday and what is due today", where: "shop.example.com/orders", when: "every day at 7:46", state: "offered" },
+    { id: 1, says: "Notes on the pull requests opened since yesterday", where: "code.example.com/pulls", when: "every weekday at 9:15", state: "on" },
+  ],
   rules: [
     { id: 3, says: "acme/widgets: June no longer reviews its pull requests ahead. You put off or left the last 5.", on: true },
     { id: 2, says: "lantern: June no longer gets ahead on the coding sessions there. You put off or left the last 5.", on: true },

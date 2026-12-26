@@ -145,6 +145,9 @@ export type DayView = {
   heading: string;
 };
 
+/** One thing June offers to prepare because the owner does it often, on GET /habits. Mirrors ipc.HabitView; says is June's own words. */
+export type Habit = { id: number; says: string; where: string; when: string; state: "offered" | "on" | "off" };
+
 /** One thing June has learned to do less of, on GET /rules. Mirrors rules.Rule; says is the daemon's own sentence. */
 export type Rule = {
   id: number;
@@ -503,7 +506,7 @@ export function errorMessage(e: unknown): string {
 export const juneApi = createApi({
   reducerPath: "june",
   baseQuery: baseQueryWithFreshToken,
-  tagTypes: ["Conversation", "Task", "Day", "Meeting", "Settings", "Brain", "Usage", "Tracker", "Routine", "Job", "Voice", "Setup", "Component", "Update", "Work", "Rules"],
+  tagTypes: ["Conversation", "Task", "Day", "Meeting", "Settings", "Brain", "Usage", "Tracker", "Routine", "Job", "Voice", "Setup", "Component", "Update", "Work", "Rules", "Habits"],
   endpoints: (build) => ({
     /** The 50 most recently touched conversations, newest first. The list is tagged with an id of its own so it can be read again without every open conversation being read again with it: an invalidation naming the type alone still matches this, which is what every mutation below relies on. */
     conversations: build.query<ConversationSummary[], void>({
@@ -724,6 +727,16 @@ export const juneApi = createApi({
     changeRule: build.mutation<void, { id: number; change: "on" | "off" | "forget" }>({
       query: ({ id, change }) => ({ url: `/rules/${id}/${change}`, method: "POST" }),
       invalidatesTags: ["Rules"],
+    }),
+    /** What June offers to prepare and what the owner said yes to, newest first. A daemon without the route answers 404 and nothing is drawn. */
+    habits: build.query<Habit[], void>({
+      query: () => "/habits",
+      providesTags: ["Habits"],
+    }),
+    /** Answers an offer, or turns a habit off or forgets it; the daemon answers 204, and 404 for an id that is not there. */
+    changeHabit: build.mutation<void, { id: number; change: "yes" | "no" | "off" | "forget" }>({
+      query: ({ id, change }) => ({ url: `/habits/${id}/${change}`, method: "POST" }),
+      invalidatesTags: ["Habits"],
     }),
     /** Every routine the user has written. */
     routines: build.query<Routine[], void>({
@@ -964,6 +977,8 @@ export const {
   usePauseForMutation,
   useRulesQuery,
   useChangeRuleMutation,
+  useHabitsQuery,
+  useChangeHabitMutation,
   useRoutinesQuery,
   useCreateRoutineMutation,
   useDeleteRoutineMutation,

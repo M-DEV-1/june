@@ -5,7 +5,7 @@ import { useEffect, useRef, useState } from "react";
 
 import { Button } from "@/components/ui/button";
 import { useSidebar } from "@/components/ui/sidebar";
-import { errorStatus, useMarkWorkMutation, useNameGoalMutation, useStepWorkMutation, useWorkQuery, type PageGoal, type PagePart, type Work, type WorkItem } from "./api";
+import { errorStatus, useChangeHabitMutation, useHabitsQuery, useMarkWorkMutation, useNameGoalMutation, useStepWorkMutation, useWorkQuery, type PageGoal, type PagePart, type Work, type WorkItem } from "./api";
 import { Composer } from "./chat-composer";
 import { Blank, Scroller, MEASURE, useOpenLink } from "./parts";
 import { needs as needing } from "../barwork";
@@ -18,7 +18,7 @@ import { Face, useJuneState } from "./face";
 import { isJobLive } from "../shared/job";
 import { SidebarNotice } from "./sidebar";
 import { DRAFT_CHAT, ui, useAppDispatch, useAppSelector } from "./store";
-import { Act, folder, QUIET, Row, useAnswer, type Hands } from "./work-row";
+import { Act, folder, MAIN, QUIET, Row, useAnswer, type Hands } from "./work-row";
 import { WorkingDots } from "./working-dots";
 
 /** How far back the page looks at first and when asked for more, in days. */
@@ -89,6 +89,32 @@ function Said({ text, goals, open, onOpen }: { text: string; goals: PageGoal[]; 
   );
 }
 
+/** The one thing June offers to prepare, with what she noticed and a Yes and a No. It stays until answered. */
+function HabitOffer() {
+  const dispatch = useAppDispatch();
+  const { data } = useHabitsQuery();
+  const [change, { isLoading }] = useChangeHabitMutation();
+  const offer = data?.find((h) => h.state === "offered");
+  if (!offer) return null;
+  const answer = (to: "yes" | "no") => void change({ id: offer.id, change: to }).unwrap().catch(() => dispatch(ui.noticed({ text: "Could not send that answer", kind: "error" })));
+  return (
+    <section aria-label="June's offer" className="mt-6 max-w-[640px] rounded-2xl border border-hairline-strong bg-card px-5 py-4">
+      <p className="text-ui text-muted-foreground wrap-anywhere">
+        {offer.where}, {offer.when}
+      </p>
+      <p className="mt-1 text-base text-pretty wrap-anywhere">{offer.says}</p>
+      <div className="mt-3 flex gap-2">
+        <Button variant="secondary" className={`h-10 rounded-full px-4 text-base ${MAIN}`} disabled={isLoading} onClick={() => answer("yes")}>
+          Yes
+        </Button>
+        <Button variant="ghost" className="h-10 px-2 text-base font-normal text-muted-foreground" disabled={isLoading} onClick={() => answer("no")}>
+          No
+        </Button>
+      </div>
+    </section>
+  );
+}
+
 /** The page at rest: one sentence from June on what the owner is getting done, one quiet line on the jobs of hers that run, one on what she has ready, and under them the items of the goal that was opened from the sentence or from its hill. */
 function Rest({ work, items, open, onOpen, onAll, hands }: { work: Work; items: Map<string, WorkItem>; open?: string; onOpen: (goal?: string) => void; onAll: () => void; hands: Hands }) {
   const { lead, ahead, goals = [] } = work.page;
@@ -140,6 +166,7 @@ function Rest({ work, items, open, onOpen, onAll, hands }: { work: Work; items: 
           {goal.items.flatMap((id) => (items.has(id) ? [<Row key={id} item={items.get(id)!} hands={hands} />] : []))}
         </div>
       ) : null}
+      <HabitOffer />
     </div>
   );
 }
