@@ -71,6 +71,7 @@ func TestText(t *testing.T) {
 		"Accuracy went from 0.8123 to 0.8457 after 120000 steps",
 		"npm warn deprecated inflight@1.0.6: this module is not supported",
 		"The password is wrong and the token expired",
+		"MAX_TOKENS=4096 TESTS_PASSED: 2140 BYPASS_CACHE=true KEYWORDS=alpha",
 		"The card game keeps a key: value list and reads 1500 tokens: enough to pass",
 	} {
 		if sent, _ := hidden(text, nil, nil); sent != text {

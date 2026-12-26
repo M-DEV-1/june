@@ -30,7 +30,7 @@ var rules = []struct {
 	{"Secret", regexp.MustCompile(`\b(?:sk-|gh[pousr]_|github_pat_|glpat-|xox[abprs]-|AKIA|AIza)[\w-]{12,}|\beyJ[\w-]+\.[\w-]+\.[\w-]*`)},
 	{"Secret", regexp.MustCompile(`://[^\s:/@]*:([^\s/@]+)@`)},
 	{"Secret", regexp.MustCompile(`(?i)(?:\b|_)(?:password|passcode|passwd|pwd|secret|token|api[_ -]?key|access[_ -]?key)["']?\s*[:=]\s*["']?([^\s"',;]{4,})`)},
-	{"Secret", regexp.MustCompile(`\b[A-Z0-9_]*(?:KEY|PASS|SECRET|TOKEN|CREDENTIAL)[A-Z0-9_]*["']?\s*[:=]\s*["']?([^\s"',;]{4,})`)},
+	{"Secret", regexp.MustCompile(`\b(?:[A-Z0-9]+_)*(?:KEY|PASS|SECRET|TOKEN|CREDENTIALS?)(?:_[A-Z0-9]+)*["']?\s*[:=]\s*["']?([^\s"',;]{4,})`)},
 	{"Secret", regexp.MustCompile(`(?i)\bbearer\s+([\w.~+/=-]*\d[\w.~+/=-]*|[\w.~+/=-]{16,})`)},
 	{"Secret", regexp.MustCompile(`(?i)\b(?:password|passcode|pwd|secret|token|api key|otp|pin|cvv|cvc)\b\s*(?:is\b|hai\b|[:=])?\s*([^\s"',;]*\d[^\s"',;]*)`)},
 	{"Email", regexp.MustCompile(`[\w.+-]+@[A-Za-z][\w-]*(?:\.[\w-]+)*`)},
