@@ -23,8 +23,8 @@ import (
 
 // voiceRunner is the part of a live *agent.Agent a voice session drives: the blocking session loop, the two channels the agent already writes everything it hears, says and calls to, and what the turn that just finished cost. Narrowed to an interface so the tests run the whole session against a fake instead of dialing Gemini and opening the user's microphone.
 type voiceRunner interface {
-	// Run holds one live session open until it fails or its context is cancelled, reading microphone audio from mic. It returns nil when June ended the conversation herself.
-	Run(ctx context.Context, mic <-chan []byte) error
+	// Run holds one live session open until it fails or its context is cancelled, reading microphone audio from mic, and calls opened once the session is up. It returns nil when June ended the conversation herself.
+	Run(ctx context.Context, mic <-chan []byte, opened func()) error
 	// Text carries the user's transcribed speech (Sender "you"), June's own transcribed speech (no sender), her thoughts, and the end-of-turn marker.
 	Text() <-chan agent.ResponseChunk
 	// Tools carries a started/finished pair for every tool call the model makes.
@@ -36,10 +36,12 @@ type voiceRunner interface {
 // liveAgent adapts a real *agent.Agent to voiceRunner. The agent exposes its channels as fields rather than methods, so this is the whole adaptation.
 type liveAgent struct{ a *agent.Agent }
 
-func (l liveAgent) Run(ctx context.Context, mic <-chan []byte) error { return l.a.Connect(ctx, mic) }
-func (l liveAgent) Text() <-chan agent.ResponseChunk                 { return l.a.TextResponseChan }
-func (l liveAgent) Tools() <-chan agent.ToolActivity                 { return l.a.ToolActivityChan }
-func (l liveAgent) Usage() agent.TokenUsage                          { return l.a.VoiceUsage() }
+func (l liveAgent) Run(ctx context.Context, mic <-chan []byte, opened func()) error {
+	return l.a.Connect(ctx, mic, opened)
+}
+func (l liveAgent) Text() <-chan agent.ResponseChunk { return l.a.TextResponseChan }
+func (l liveAgent) Tools() <-chan agent.ToolActivity { return l.a.ToolActivityChan }
+func (l liveAgent) Usage() agent.TokenUsage          { return l.a.VoiceUsage() }
 
 // voiceReconnectDelay is how long a dropped live session waits before its first redial. Each further failure in the same run of retries doubles it (see voiceBackoff), up to voiceMaxReconnectDelay, so a stretch of bad luck is retried patiently rather than hammered. A variable only so a test can shrink it.
 var voiceReconnectDelay = 500 * time.Millisecond
@@ -55,6 +57,16 @@ var voiceHealthyRun = 2 * time.Minute
 
 // voiceStopTimeout bounds how long POST /voice/stop waits for the session goroutine to return before closing the audio devices anyway, so a wedged session cannot hang the request.
 var voiceStopTimeout = 5 * time.Second
+
+// What a "line" event says about the connection to the voice model.
+const (
+	lineConnecting   = "connecting"
+	lineOpen         = "open"
+	lineReconnecting = "reconnecting"
+)
+
+// nothingHeardAfter is how long June may be listening without making out a word before a "nothing_heard" event says so.
+const nothingHeardAfter = 8 * time.Second
 
 // levelTickInterval is how often a running voice session samples the microphone's and the speaker's amplitude for the window's waveform.
 const levelTickInterval = 50 * time.Millisecond
@@ -72,6 +84,9 @@ func (v *VoiceSession) levels(ctx context.Context, id string, mic audio.Micropho
 		case <-ctx.Done():
 			return
 		case <-ticker.C:
+			if r, ok := mic.(audio.MicReporter); ok {
+				v.setPart(id, "mic", &v.micState, r.MicState())
+			}
 			m, s := mic.CurrentAmplitude(), speaker.CurrentAmplitude()
 			select {
 			case playing <- s:
@@ -96,14 +111,21 @@ type VoiceSession struct {
 	// touch tells the server a conversation began or ended (see Server.LastUse), so a restart June makes on its own account does not land the moment one has hung up. nil tells nobody.
 	touch func()
 
-	mu      sync.Mutex
-	seq     int
-	id      string
-	state   string
-	cancel  context.CancelFunc
-	done    chan struct{}
-	mic     audio.Microphone
-	speaker audio.Speaker
+	mu    sync.Mutex
+	seq   int
+	id    string
+	state string
+	// line and micState are the last "line" and "mic" events sent, for a window that opens mid-session. micState is "" on a microphone that cannot say.
+	line     string
+	micState string
+	// opened is when the line last opened.
+	opened time.Time
+	// quietAfter is nothingHeardAfter, a field so a test can shrink it.
+	quietAfter time.Duration
+	cancel     context.CancelFunc
+	done       chan struct{}
+	mic        audio.Microphone
+	speaker    audio.Speaker
 }
 
 // noVoiceKeySentence is what POST /voice/start answers with when there is no Gemini key, which the hover shows as it is.
@@ -120,7 +142,7 @@ var errNoVoiceKey = errors.New("no Gemini API key")
 
 // NewVoice builds the daemon's voice session. Input: the server whose hub the session broadcasts on and whose live activity buffer the handshake reads, the store the agent uses as its memory and the session files each turn's token count in, the Gemini API key, and the way a spoken chain of work reaches the job runner — ActJobs.Spoken in the daemon, nil for a session that cannot start one, which makes the do tool say so. Output: the session, idle; register its Start, Stop and Status methods on the mux (see cmd/daemon.go for the route names).
 func NewVoice(s *Server, store *db.Store, apiKey string, runJob func(context.Context, agent.JobRequest) (string, error)) *VoiceSession {
-	v := &VoiceSession{hub: s.hub, store: store, state: "idle", touch: s.use.touch}
+	v := &VoiceSession{hub: s.hub, store: store, state: "idle", touch: s.use.touch, quietAfter: nothingHeardAfter}
 	v.open = func() (audio.Microphone, audio.Speaker, voiceRunner, error) {
 		// Checked before either device is touched, so a machine with no key never has its microphone opened for a session that cannot connect.
 		if strings.TrimSpace(apiKey) == "" {
@@ -187,6 +209,28 @@ func (v *VoiceSession) setState(id, state string) {
 	v.emit(id, "state", state)
 }
 
+// setPart records what one part of the session is doing and broadcasts it as an event of type typ, only when it changed and only while id is still the running session. Input: part is v.line or v.micState.
+func (v *VoiceSession) setPart(id, typ string, part *string, now string) {
+	v.mu.Lock()
+	if v.id != id || *part == now {
+		v.mu.Unlock()
+		return
+	}
+	*part = now
+	v.mu.Unlock()
+	v.emit(id, typ, now)
+}
+
+// quietSince is when a stretch of hearing nothing began. Input: the session and when June last heard or did anything. Output: that time or when the line opened, whichever is later, and false while the line is down.
+func (v *VoiceSession) quietSince(id string, busy time.Time) (time.Time, bool) {
+	v.mu.Lock()
+	defer v.mu.Unlock()
+	if v.opened.After(busy) {
+		busy = v.opened
+	}
+	return busy, v.id == id && v.line == lineOpen
+}
+
 // Start handles POST /voice/start. Input: no body. Output: 405 for any method but POST — a GET would otherwise open the microphone; 202 with JSON {"id": string} once the microphone, the speaker and the live session are up, or 409 when a session is already running (or was stopped while this call was still opening its hardware), 503 with a plain sentence when there is no Gemini API key and so nothing to talk to, or 500 when the audio devices cannot be opened. The session then runs in the background and everything it hears and says arrives on /events under that id.
 //
 // The lock is held only to claim the id and to install the opened hardware, never across v.open or mic.StartCapture themselves — those reach real devices and can take a while, and Status and Stop must keep answering while they do, the same shape Dictation.Start already uses. The claim is a reservation under v.id with state "starting": Status sees a session already turning on, a second Start sees one already running, and a Stop landing during the reservation clears v.id, which the check after opening the hardware reads back to know its own start was cancelled out from under it.
@@ -203,7 +247,7 @@ func (v *VoiceSession) Start(w http.ResponseWriter, r *http.Request) {
 	}
 	v.seq++
 	id := fmt.Sprintf("voice-%d", v.seq)
-	v.id, v.state = id, "starting"
+	v.id, v.state, v.line, v.micState = id, "starting", "", ""
 	v.mu.Unlock()
 
 	mic, speaker, run, err := v.open()
@@ -249,6 +293,7 @@ func (v *VoiceSession) Start(w http.ResponseWriter, r *http.Request) {
 
 	slog.Info("voice session started", "id", id)
 	v.emit(id, "state", "listening")
+	v.setPart(id, "line", &v.line, lineConnecting)
 	v.touched()
 	playing := make(chan float64)
 	go v.watch(ctx, id, run, playing)
@@ -293,7 +338,12 @@ func (v *VoiceSession) dial(ctx context.Context, id string, run voiceRunner, mic
 	for {
 		slog.Info("daemon voice session dialing", "id", id, "failures_so_far", failures)
 		started := time.Now()
-		err := run.Run(ctx, micChan)
+		err := run.Run(ctx, micChan, func() {
+			v.mu.Lock()
+			v.opened = time.Now()
+			v.mu.Unlock()
+			v.setPart(id, "line", &v.line, lineOpen)
+		})
 		if ctx.Err() != nil {
 			return
 		}
@@ -301,6 +351,7 @@ func (v *VoiceSession) dial(ctx context.Context, id string, run voiceRunner, mic
 			v.finish(id, "June ended the conversation")
 			return
 		}
+		v.setPart(id, "line", &v.line, lineReconnecting)
 		// A run that ended on the server's GoAway closed itself so it could be resumed before the server's deadline: it is redialed at once and counts for nothing, since a conversation that has merely lasted long is not failing.
 		if errors.Is(err, agent.ErrGoAway) {
 			slog.Info("live session ended on GoAway, resuming", "id", id)
@@ -338,7 +389,7 @@ func (v *VoiceSession) finish(id, reason string) {
 		return
 	}
 	cancel, mic, speaker := v.cancel, v.mic, v.speaker
-	v.id, v.state, v.cancel, v.done, v.mic, v.speaker = "", "idle", nil, nil, nil, nil
+	v.id, v.state, v.line, v.micState, v.cancel, v.done, v.mic, v.speaker = "", "idle", "", "", nil, nil, nil, nil
 	v.mu.Unlock()
 
 	if cancel != nil {
@@ -413,7 +464,7 @@ func (t *voiceTranscript) file(role string, held *strings.Builder) {
 // voiceQuietAfter is how long the speaker must be silent before the session is shown as listening, so a pause between two sentences does not count.
 const voiceQuietAfter = 700 * time.Millisecond
 
-// watch turns the agent's own channels into events on the hub for as long as the session runs: what the user said becomes "heard", what June said becomes "said", each tool call becomes "tool", and the session's state changes become "state". It also files the conversation as voice turns, and files what is left when the session ends.
+// watch turns the agent's own channels into events on the hub for as long as the session runs: what the user said becomes "heard", some seconds of hearing nothing "nothing_heard", what June said becomes "said", each tool call becomes "tool", and the session's state changes become "state". It also files the conversation as voice turns, and files what is left when the session ends.
 func (v *VoiceSession) watch(ctx context.Context, id string, run voiceRunner, playing <-chan float64) {
 	transcript := &voiceTranscript{store: v.store}
 	defer transcript.flush()
@@ -421,6 +472,8 @@ func (v *VoiceSession) watch(ctx context.Context, id string, run voiceRunner, pl
 	thinking, lastAudible := false, time.Now()
 	// replyOver is whether the last thing June said is finished or cut off, so what she says next needs a space before it.
 	replyOver := false
+	// busy is when June last heard or did anything, and told the start of the quiet stretch "nothing_heard" was last sent for.
+	var busy, told time.Time
 	settle := func() {
 		if time.Since(lastAudible) < voiceQuietAfter {
 			return
@@ -442,15 +495,23 @@ func (v *VoiceSession) watch(ctx context.Context, id string, run voiceRunner, pl
 			} else {
 				settle()
 			}
+			if thinking || level > agent.SpeakerAudible {
+				busy = time.Now()
+			} else if since, open := v.quietSince(id, busy); open && since != told && time.Since(since) >= v.quietAfter {
+				told = since
+				v.emit(id, "nothing_heard", "")
+			}
 		case chunk := <-run.Text():
 			switch {
 			case chunk.TurnBoundary:
+				busy = time.Now()
 				transcript.flush()
 				replyOver = true
 				thinking, lastAudible = false, time.Now()
 				// The end-of-turn marker is the one thing the live session sends per turn, so it is where the turn's token count is read and filed.
 				v.recordTurnUsage(run.Usage())
 			case chunk.Sender == agent.SenderYou:
+				busy = time.Now()
 				transcript.heard(chunk.Text)
 				v.emit(id, "heard", chunk.Text)
 				if isStopPhrase(chunk.Text) {
@@ -525,7 +586,7 @@ func isStopPhrase(text string) bool {
 func (v *VoiceSession) end() {
 	v.mu.Lock()
 	id, cancel, done, mic, speaker := v.id, v.cancel, v.done, v.mic, v.speaker
-	v.id, v.state, v.cancel, v.done, v.mic, v.speaker = "", "idle", nil, nil, nil, nil
+	v.id, v.state, v.line, v.micState, v.cancel, v.done, v.mic, v.speaker = "", "idle", "", "", nil, nil, nil, nil
 	v.mu.Unlock()
 
 	if cancel != nil {
@@ -567,13 +628,13 @@ func (v *VoiceSession) Stop(w http.ResponseWriter, r *http.Request) {
 	util.WriteJSON(w, map[string]any{"active": false})
 }
 
-// Status handles GET /voice/status. Output: JSON {"active": bool, "id": string, "state": string}, where state is "idle" when nothing is running and otherwise "listening", "speaking" or "thinking".
+// Status handles GET /voice/status. Output: JSON {"active": bool, "id": string, "state": string, "line": string, "mic": string}, where state is "idle" when nothing is running and otherwise "listening", "speaking" or "thinking", line is "connecting", "open" or "reconnecting", and mic is one of the audio.Mic constants or "" when it cannot be told. line and mic are "" when nothing is running.
 func (v *VoiceSession) Status(w http.ResponseWriter, r *http.Request) {
 	v.mu.Lock()
-	active, id, state := v.id != "", v.id, v.state
+	active, id, state, line, mic := v.id != "", v.id, v.state, v.line, v.micState
 	v.mu.Unlock()
 
-	util.WriteJSON(w, map[string]any{"active": active, "id": id, "state": state})
+	util.WriteJSON(w, map[string]any{"active": active, "id": id, "state": state, "line": line, "mic": mic})
 }
 
 // emptyUsage reports whether a turn's usage carries no count of any kind, which is what a boundary that arrived between snapshots looks like. Input: the usage. Output: true when every field the ledger stores is zero.

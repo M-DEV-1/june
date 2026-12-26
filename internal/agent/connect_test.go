@@ -1128,7 +1128,7 @@ func TestConnect_UnansweredHandshake_FailsWithinTheBoundEachTime(t *testing.T) {
 	a := NewAgent(nil, nil, &toolTestBrain{}, nil, "key")
 	for attempt := 1; attempt <= 2; attempt++ {
 		started := time.Now()
-		err := a.Connect(context.Background(), nil)
+		err := a.Connect(context.Background(), nil, nil)
 		if err == nil || !strings.Contains(err.Error(), "no answer within") {
 			t.Fatalf("attempt %d: Connect error = %v, want the timeout", attempt, err)
 		}
@@ -1158,7 +1158,7 @@ func TestConnect_StuckContextRead_DoesNotHoldTheDial(t *testing.T) {
 
 	a := NewAgent(nil, nil, &hangingContextBrain{}, nil, "key")
 	started := time.Now()
-	err := a.Connect(context.Background(), nil)
+	err := a.Connect(context.Background(), nil, nil)
 	if err == nil || !strings.Contains(err.Error(), "websocket handshake failed") {
 		t.Fatalf("Connect error = %v, want the dial to be reached and refused", err)
 	}

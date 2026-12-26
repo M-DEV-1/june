@@ -26,6 +26,18 @@ type voiceFakeMic struct {
 	closed   atomic.Bool
 	ampMu    sync.Mutex
 	amp      float64
+	state    string
+}
+
+func (m *voiceFakeMic) MicState() string {
+	m.ampMu.Lock()
+	defer m.ampMu.Unlock()
+	return m.state
+}
+func (m *voiceFakeMic) setState(s string) {
+	m.ampMu.Lock()
+	m.state = s
+	m.ampMu.Unlock()
 }
 
 func (m *voiceFakeMic) StartCapture(ctx context.Context) (<-chan []byte, error) {
@@ -86,7 +98,7 @@ func newVoiceFakeRunner() *voiceFakeRunner {
 	}
 }
 
-func (f *voiceFakeRunner) Run(ctx context.Context, mic <-chan []byte) error {
+func (f *voiceFakeRunner) Run(ctx context.Context, mic <-chan []byte, opened func()) error {
 	f.running <- struct{}{}
 	<-ctx.Done()
 	f.ended <- struct{}{}
@@ -108,7 +120,7 @@ type voiceFailingRunner struct {
 	goAways int64
 }
 
-func (f *voiceFailingRunner) Run(ctx context.Context, mic <-chan []byte) error {
+func (f *voiceFailingRunner) Run(ctx context.Context, mic <-chan []byte, opened func()) error {
 	if f.calls.Add(1) <= f.goAways {
 		return agent.ErrGoAway
 	}
@@ -276,6 +288,7 @@ func TestVoiceEvents_HeardSaidAndStateReachASubscriber(t *testing.T) {
 
 	want := []struct{ typ, text string }{
 		{"state", "listening"},
+		{"line", lineConnecting},
 		{"heard", "what was I doing"},
 		{"state", "speaking"},
 		{"said", "the API doc"},
@@ -532,7 +545,7 @@ type voiceDroppingRunner struct {
 	calls atomic.Int64
 }
 
-func (f *voiceDroppingRunner) Run(ctx context.Context, mic <-chan []byte) error {
+func (f *voiceDroppingRunner) Run(ctx context.Context, mic <-chan []byte, opened func()) error {
 	if f.calls.Add(1) > f.drops {
 		<-ctx.Done()
 		return ctx.Err()
@@ -726,4 +739,70 @@ func TestVoiceDial_AGoAwayRedialsAtOnceAndIsNotAFailure(t *testing.T) {
 	if took := time.Since(started); took > 700*time.Millisecond {
 		t.Errorf("the run took %v, want the GoAway redials not to wait out the backoff", took)
 	}
+}
+
+// voiceDropOnCueRunner is a voiceFakeRunner whose run opens on a value from up and fails on one from drop.
+type voiceDropOnCueRunner struct {
+	*voiceFakeRunner
+	up   chan struct{}
+	drop chan error
+}
+
+func (f voiceDropOnCueRunner) Run(ctx context.Context, mic <-chan []byte, opened func()) error {
+	for {
+		select {
+		case <-f.up:
+			opened()
+		case err := <-f.drop:
+			return err
+		case <-ctx.Done():
+			return ctx.Err()
+		}
+	}
+}
+
+// TestVoiceEvents_SayWhyNothingIsHeard verifies the window is told when the line opens, drops and comes back, when the microphone's state changes, and once when nothing has been heard for a while on an open line only.
+func TestVoiceEvents_SayWhyNothingIsHeard(t *testing.T) {
+	origDelay := voiceReconnectDelay
+	voiceReconnectDelay = time.Millisecond
+	t.Cleanup(func() { voiceReconnectDelay = origDelay })
+
+	srv, v, mic, spk, fake := newVoiceServer(t)
+	run := voiceDropOnCueRunner{fake, make(chan struct{}), make(chan error)}
+	v.quietAfter = 200 * time.Millisecond
+	v.open = func() (audio.Microphone, audio.Speaker, voiceRunner, error) { return mic, spk, run, nil }
+	events, closeSSE := readSSE(t, srv)
+	defer closeSSE()
+	want := func(typ, text string) {
+		t.Helper()
+		for deadline := time.After(3 * time.Second); ; {
+			select {
+			case ev := <-events:
+				if ev.Type != "line" && ev.Type != "mic" && ev.Type != "nothing_heard" {
+					continue
+				}
+				if ev.Type != typ || ev.Text != text {
+					t.Fatalf("event = %s %q, want %s %q", ev.Type, ev.Text, typ, text)
+				}
+				return
+			case <-deadline:
+				t.Fatalf("no %s %q event", typ, text)
+			}
+		}
+	}
+
+	voicePost(t, srv, "/voice/start").Body.Close()
+	want("line", lineConnecting)
+	time.Sleep(2 * v.quietAfter)
+	run.up <- struct{}{}
+	want("line", lineOpen)
+	want("nothing_heard", "")
+	mic.setState(audio.MicMuted)
+	want("mic", audio.MicMuted)
+	run.drop <- errors.New("connection reset by peer")
+	want("line", lineReconnecting)
+	run.up <- struct{}{}
+	want("line", lineOpen)
+	want("nothing_heard", "")
+	voicePost(t, srv, "/voice/stop").Body.Close()
 }

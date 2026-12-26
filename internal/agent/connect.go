@@ -283,8 +283,8 @@ func matchesRecentJuneSpeech(recent []juneUtterance, candidate string, arrived t
 	return false
 }
 
-// Connect holds one live session open. Output: nil when June ended the conversation herself, otherwise why the session was lost.
-func (a *Agent) Connect(ctx context.Context, micChan <-chan []byte) error {
+// Connect holds one live session open. Input: the conversation's context, the microphone, and what to call once the session is up and taking the microphone. Output: nil when June ended the conversation herself, otherwise why the session was lost.
+func (a *Agent) Connect(ctx context.Context, micChan <-chan []byte, opened func()) error {
 	// Every tool call this session makes shares one screen state, the way every tool call of a typed ask shares the ask's. Without it each call got a throwaway: look recorded its picture into something discarded the moment it returned, and the draw that followed answered "I need to look at the screen first", so the model looked again and the two went round forever (a real session did exactly that on 2026-09-07).
 	ctx = a.voiceScreenScope(ctx)
 
@@ -442,6 +442,7 @@ func (a *Agent) Connect(ctx context.Context, micChan <-chan []byte) error {
 		question = a.unheard.question()
 	}
 	go a.audioSendLoop(sessCtx, session, question, micChan, errChan)
+	opened()
 
 	select {
 	case err := <-errChan:
