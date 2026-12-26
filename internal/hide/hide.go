@@ -1,4 +1,4 @@
-// Package hide replaces private values in text with stand-ins such as "Person_1" before background text goes to a hosted model, and puts the real values back into the answer. The table that links the two lives in memory for one call and is never logged.
+// Package hide replaces private values in text with stand-ins such as "Person_1" before background text goes to a hosted model, and puts the real values back into the answer. The table that links the two lives in memory for one call or ask and is never logged.
 package hide
 
 import (
@@ -12,6 +12,7 @@ import (
 	"regexp"
 	"slices"
 	"strings"
+	"sync"
 	"sync/atomic"
 	"unicode"
 	"unicode/utf8"
@@ -40,8 +41,16 @@ var rules = []struct {
 	{"Person", regexp.MustCompile(`\b(?:TODO|FIXME|HACK|XXX)\(@?([\p{L}\w.-]+)\)`)},
 }
 
-// standIn matches a stand-in exactly as Text writes it, so ordinary words such as "account 2" are never taken for one.
-var standIn = regexp.MustCompile(`(?:Secret|Email|Account|Phone|Person|Address|Birthday)_\d+`)
+// standIn matches a stand-in as Hide writes it, so ordinary words such as "account 2" are never taken for one. The letter tells the spellings of one person apart.
+var standIn = regexp.MustCompile(`(?:Secret|Email|Account|Phone|Person|Address|Birthday)_\d+[a-z]*`)
+
+// unsafe matches what JSON writes with a backslash. It is never part of a value, so that values fit into JSON and prose alike.
+var unsafe = regexp.MustCompile(`\\(?:u[0-9A-Fa-f]{4}|["\\/bfnrt])?|["\x00-\x1f]`)
+
+// escapes are the characters JSON writes in a longer form that would hide the start of a word.
+var escapes = map[string]rune{`\n`: '\n', `\r`: '\r', `\t`: '\t', `\u0026`: '&'}
+
+var wordRun = regexp.MustCompile(`^[0-9A-Za-z]*`)
 
 var nameWord = regexp.MustCompile(`[\p{L}\p{M}\p{N}_]+`)
 
@@ -51,10 +60,19 @@ type span struct {
 	kind       string
 }
 
-// fold drops the invisible format characters of text and writes the digits of every script as 0 to 9. Output: the folded text and, for each of its bytes and its end, the place in text it came from.
+// fold drops the invisible format characters of text, writes the digits of every script as 0 to 9 and undoes escapes. Output: the folded text and, for each of its bytes and its end, the place in text it came from.
 func fold(text string) (string, []int) {
 	out, at := make([]byte, 0, len(text)), make([]int, 0, len(text)+1)
-	for i, r := range text {
+	for i, size := 0, 0; i < len(text); i += size {
+		var r rune
+		r, size = utf8.DecodeRuneInString(text[i:])
+		if r == '\\' {
+			for long, short := range escapes {
+				if strings.HasPrefix(text[i:], long) {
+					r, size = short, len(long)
+				}
+			}
+		}
 		if unicode.Is(unicode.Cf, r) {
 			continue
 		}
@@ -104,67 +122,167 @@ func anywhere(text string, names []string) []span {
 	return spans
 }
 
-// Text replaces every private value the rules find in text, the people named, and the spans that find, when it is not nil, returns for the folded text. Output: the text to send and the table of stand-in to real value. The same value always gets the same stand-in, and a stand-in the text already contains is never used.
-func Text(text string, people []string, find func(string) ([]span, error)) (string, map[string]string, error) {
+// Table hides the texts of one call or ask and restores what comes back. Each spelling of a value has its own stand-in in all of them, so a restored text is exactly what was hidden. A nil Table changes nothing.
+type Table struct {
+	mu sync.Mutex
+	// find returns the private spans of a folded text. It is nil without the name-finding model.
+	find func(string) ([]span, error)
+	// words are hidden wherever they stand, and people are the names hidden so far.
+	words, people []string
+	// values holds the real value of each stand-in, names the stand-in of each value, and persons the first stand-in of each person by full name.
+	values, names, persons map[string]string
+	count                  map[string]int
+}
+
+func newTable(words []string, find func(string) ([]span, error)) *Table {
+	return &Table{find: find, words: words, values: map[string]string{}, names: map[string]string{}, persons: map[string]string{}, count: map[string]int{}}
+}
+
+// Hide replaces every private value the rules find in text, the names of people known or found earlier, and what find returns. Output: the text to send, or ErrNotSent.
+func (t *Table) Hide(text string) (string, error) {
+	if t == nil || text == "" {
+		return text, nil
+	}
+	t.mu.Lock()
+	defer t.mu.Unlock()
 	original := text
 	text, at := fold(text)
 	var spans []span
-	if find != nil {
-		found, err := find(text)
-		if err != nil {
-			return "", nil, err
+	if t.find != nil {
+		var err error
+		if spans, err = t.find(text); err != nil {
+			return "", fmt.Errorf("%w: %w", ErrNotSent, err)
 		}
-		spans = found
-		for _, s := range found {
-			if s.kind == "Person" {
-				people = append(people, nameWord.FindAllString(text[s.start:s.end], -1)...)
-			}
+	}
+	people := t.words
+	for _, s := range spans {
+		if s.kind == "Person" {
+			people = append(people, nameWord.FindAllString(text[s.start:s.end], -1)...)
 		}
 	}
 	// One and two letters are too short to be hidden wherever they stand, except in Chinese and Japanese names.
 	people = slices.DeleteFunc(slices.Compact(slices.Sorted(slices.Values(people))), func(n string) bool {
 		return utf8.RuneCountInString(n) < 3 && !(utf8.RuneCountInString(n) == 2 && len(n) == 6)
 	})
+	t.words = people
 	spans = append(spans, anywhere(text, people)...)
 	for _, r := range rules {
 		for _, m := range r.find.FindAllStringSubmatchIndex(text, -1) {
 			spans = append(spans, span{m[len(m)-2], m[len(m)-1], r.kind})
 		}
 	}
-	spans = join(text, spans)
+	// Words that already look like a stand-in are hidden themselves, so they come back as they were.
+	for _, m := range standIn.FindAllStringIndex(text, -1) {
+		kind, _, _ := strings.Cut(text[m[0]:m[1]], "_")
+		spans = append(spans, span{m[0], m[1], kind})
+	}
+	// Each span is widened to the end of its run of letters and digits, so that no stand-in runs into the text after it.
 	for i, s := range spans {
-		spans[i].start, spans[i].end = at[s.start], at[s.end]
+		spans[i].start, spans[i].end = at[s.start], at[s.end+len(wordRun.FindString(text[s.end:]))]
 	}
 	text = original
-
-	taken := map[string]bool{}
-	for _, s := range standIn.FindAllString(text, -1) {
-		taken[s] = true
-	}
-	people = nil
+	spans = pieces(text, spans)
 	for _, s := range spans {
-		if v := text[s.start:s.end]; s.kind == "Person" && !slices.Contains(people, v) {
-			people = append(people, v)
+		if v := text[s.start:s.end]; s.kind == "Person" && !slices.Contains(t.people, v) {
+			t.people = append(t.people, v)
 		}
 	}
-	table, names, count := map[string]string{}, map[string]string{}, map[string]int{}
+	// A person first met by a short name is still the same one when the full name turns up.
+	for _, short := range t.people {
+		if full := fullName(short, t.people); t.persons[full] == "" && t.persons[short] != "" {
+			t.persons[full] = t.persons[short]
+		}
+	}
 	var out strings.Builder
 	done := 0
 	for _, s := range spans {
-		value := text[s.start:s.end]
-		if s.kind == "Person" {
-			value = fullName(value, people)
-		}
-		name := names[value]
-		for name == "" || taken[name] {
-			count[s.kind]++
-			name = fmt.Sprintf("%s_%d", s.kind, count[s.kind])
-		}
-		names[value], table[name] = name, value
-		out.WriteString(text[done:s.start] + name)
+		out.WriteString(text[done:s.start] + t.name(s.kind, text[s.start:s.end]))
 		done = s.end
 	}
-	return out.String() + text[done:], table, nil
+	return out.String() + text[done:], nil
+}
+
+// letters mark the further spellings of a person. There is no "s", which a model adds for a plural.
+const letters = "bcdefghijklmnopqrtuvwxyz"
+
+// name returns the stand-in of value. A new spelling of a known person gets that person's stand-in with the next free letter.
+func (t *Table) name(kind, value string) string {
+	name, full := t.names[value], ""
+	if name != "" {
+		return name
+	}
+	if kind == "Person" {
+		full = fullName(value, t.people)
+		if first := t.persons[full]; first != "" {
+			for _, l := range letters {
+				if n := first + string(l); name == "" && t.values[n] == "" {
+					name = n
+				}
+			}
+		}
+	}
+	if name == "" {
+		t.count[kind]++
+		name = fmt.Sprintf("%s_%d", kind, t.count[kind])
+	}
+	if full != "" && t.persons[full] == "" {
+		t.persons[full] = name
+	}
+	t.names[value], t.values[name] = name, value
+	return name
+}
+
+// pieces joins spans and leaves out what is unsafe.
+func pieces(text string, spans []span) []span {
+	var out []span
+	for _, s := range join(text, spans) {
+		from := s.start
+		for _, m := range append(unsafe.FindAllStringIndex(text[s.start:s.end], -1), []int{s.end - s.start, 0}) {
+			if s.start+m[0] > from {
+				out = append(out, span{from, s.start + m[0], s.kind})
+			}
+			from = s.start + m[1]
+		}
+	}
+	return out
+}
+
+// Restore puts the real values back into what a model wrote, and a plural "s" stays. The error names a stand-in that the model made up.
+func (t *Table) Restore(text string) (string, error) {
+	if t == nil {
+		return text, nil
+	}
+	t.mu.Lock()
+	defer t.mu.Unlock()
+	var err error
+	text = standIn.ReplaceAllStringFunc(text, func(name string) string {
+		if value := t.values[name]; value != "" {
+			return value
+		}
+		if one := strings.TrimSuffix(name, "s"); t.values[one] != "" {
+			return t.values[one] + "s"
+		}
+		err = fmt.Errorf("%s does not exist", name)
+		return name
+	})
+	return text, err
+}
+
+// RestoreArgs is Restore for the arguments of a tool call.
+func (t *Table) RestoreArgs(args map[string]any) (map[string]any, error) {
+	if t == nil {
+		return args, nil
+	}
+	written, err := json.Marshal(args)
+	if err != nil {
+		return nil, err
+	}
+	text, err := t.Restore(string(written))
+	if err != nil {
+		return nil, err
+	}
+	var restored map[string]any
+	return restored, json.Unmarshal([]byte(text), &restored)
 }
 
 // join sorts spans and merges those that overlap, and those of one kind with only spaces between them.
@@ -181,7 +299,7 @@ func join(text string, spans []span) []span {
 	return out
 }
 
-// fullName returns the one longer name in people that contains name as whole words, so "Asha" and "Asha Rao" share a stand-in. With no such name, or two people called Asha, it returns name.
+// fullName returns the one longer name in people that contains name as whole words, so "Asha" and "Asha Rao" count as one person. With no such name, or two people called Asha, it returns name.
 func fullName(name string, people []string) string {
 	full := name
 	for _, p := range people {
@@ -193,48 +311,6 @@ func fullName(name string, people []string) string {
 		}
 	}
 	return full
-}
-
-// Restore puts the real values of table back in place of their stand-ins. Inside a JSON object or list, alone or in the middle of prose, the values are escaped so it still parses.
-// A bracket that opens no JSON makes the rest of its line prose, and after 100 of those the rest of the text is, so a text full of brackets costs no more than a plain one.
-func Restore(text string, table map[string]string) string {
-	var out strings.Builder
-	for misses := 0; misses < 100; {
-		start := strings.IndexAny(text, "{[")
-		if start < 0 {
-			break
-		}
-		out.WriteString(putBack(text[:start], table, false))
-		text = text[start:]
-		var v json.RawMessage
-		dec := json.NewDecoder(strings.NewReader(text))
-		inJSON := dec.Decode(&v) == nil
-		size := int(dec.InputOffset())
-		if !inJSON {
-			misses++
-			if size = strings.IndexByte(text, '\n'); size < 0 {
-				break
-			}
-		}
-		out.WriteString(putBack(text[:size], table, inJSON))
-		text = text[size:]
-	}
-	return out.String() + putBack(text, table, false)
-}
-
-// putBack is Restore for a piece of text that is all JSON or all prose.
-func putBack(text string, table map[string]string, inJSON bool) string {
-	return standIn.ReplaceAllStringFunc(text, func(name string) string {
-		value, ok := table[name]
-		if !ok {
-			return name
-		}
-		if inJSON {
-			quoted, _ := json.Marshal(value)
-			value = string(quoted[1 : len(quoted)-1])
-		}
-		return value
-	})
 }
 
 // Local is what the daemon lends this package: the server of the name-finding model, and the people June already knows.
@@ -270,11 +346,11 @@ func Ready(cfg config.JuneConfig) bool {
 	return ok
 }
 
-// Call sends prompt to a hosted model with its private values hidden and returns the answer with them restored. With the hide_private setting off the prompt goes as it is. While the name-finding model is not installed only the format rules and the people June knows are hidden, which the log says once.
-func Call(ctx context.Context, prompt string, send func(string) (string, error)) (string, error) {
+// NewTable returns an empty table, or nil with the hide_private setting off. While the name-finding model is not installed only the format rules and the people June knows are hidden, which the log says once.
+func NewTable(ctx context.Context) *Table {
 	cfg, _ := config.ReadConfig()
 	if !cfg.Brain.HidesPrivate() {
-		return send(prompt)
+		return nil
 	}
 	var people []string
 	var find func(string) ([]span, error)
@@ -294,10 +370,17 @@ func Call(ctx context.Context, prompt string, send func(string) (string, error))
 	if find == nil && !warned.Swap(true) {
 		slog.Warn("the model that finds names is not installed, so names and addresses leave with background text")
 	}
-	hidden, table, err := Text(prompt, people, find)
+	return newTable(people, find)
+}
+
+// Call sends prompt to a hosted model with its private values hidden and returns the answer with them restored.
+func Call(ctx context.Context, prompt string, send func(string) (string, error)) (string, error) {
+	table := NewTable(ctx)
+	hidden, err := table.Hide(prompt)
 	if err != nil {
-		return "", fmt.Errorf("%w: %w", ErrNotSent, err)
+		return "", err
 	}
 	answer, err := send(hidden)
-	return Restore(answer, table), err
+	answer, _ = table.Restore(answer)
+	return answer, err
 }

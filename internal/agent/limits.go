@@ -2,6 +2,7 @@ package agent
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"slices"
 	"strings"
@@ -10,6 +11,7 @@ import (
 	"google.golang.org/genai"
 
 	"june/internal/browser"
+	"june/internal/hide"
 	"june/internal/util"
 )
 
@@ -41,7 +43,62 @@ func (a *Agent) AskToPrepare(ctx context.Context, question string, links []strin
 	// The page gets no task, so that a link to a private address stays closed.
 	l := &limits{tools: prepareTools, links: links, tab: a.Browser.NewTab("")}
 	defer l.tab.Close()
-	return a.AskText(context.WithValue(ctx, limitsKey{}, l), question)
+	return a.AskUnattended(context.WithValue(ctx, limitsKey{}, l), question)
+}
+
+type (
+	unattendedKey struct{}
+	hidingKey     struct{}
+)
+
+// AskUnattended is AskText for a question the owner did not just ask: private values in all that a hosted model reads are hidden, and its tool calls and answer get the real ones back. It gets no pictures of the screen.
+func (a *Agent) AskUnattended(ctx context.Context, question string) (TurnTrace, error) {
+	return a.AskText(context.WithValue(ctx, unattendedKey{}, true), question)
+}
+
+// hiding is the one table of an unattended ask, and stop ends the ask when a text cannot be hidden. The zero hiding changes nothing.
+type hiding struct {
+	table *hide.Table
+	stop  context.CancelCauseFunc
+}
+
+func hidingFrom(ctx context.Context) hiding {
+	h, _ := ctx.Value(hidingKey{}).(hiding)
+	return h
+}
+
+// askHidden runs ask with the question hidden and returns its trace with the answer restored. Everything else in the trace keeps the stand-ins.
+func askHidden(ctx context.Context, question string, ask func(context.Context, string) (TurnTrace, error)) (TurnTrace, error) {
+	ctx, stop := context.WithCancelCause(ctx)
+	defer stop(nil)
+	h := hiding{hide.NewTable(ctx), stop}
+	question = h.hide(question)
+	if ctx.Err() != nil {
+		return TurnTrace{}, context.Cause(ctx)
+	}
+	tr, err := ask(context.WithValue(ctx, hidingKey{}, h), question)
+	if cause := context.Cause(ctx); errors.Is(cause, hide.ErrNotSent) {
+		return tr, cause
+	}
+	if err == nil {
+		tr.Answer, err = h.table.Restore(tr.Answer)
+	}
+	return tr, err
+}
+
+// hide returns text as a hosted model may read it. When that fails the ask ends and the text is "".
+func (h hiding) hide(text string) string {
+	hidden, err := h.table.Hide(text)
+	if err != nil {
+		h.stop(err)
+	}
+	return hidden
+}
+
+// show returns text with the real values.
+func (h hiding) show(text string) string {
+	text, _ = h.table.Restore(text)
+	return text
 }
 
 // preparing reports whether ctx belongs to an AskToPrepare.
@@ -57,6 +114,9 @@ func (a *Agent) offered(ctx context.Context) []*genai.FunctionDeclaration {
 
 // refuse says why a limited ask or job may not run a tool, or "".
 func (a *Agent) refuse(ctx context.Context, name string, args map[string]any) string {
+	if name == "look" && hidingFrom(ctx).table != nil {
+		return toolError("there are no pictures in this ask, because names in them cannot be hidden; use observe_screen")
+	}
 	l := a.askState(ctx).limits
 	if l == nil {
 		return ""

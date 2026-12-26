@@ -355,13 +355,7 @@ func (a *Agent) askAgy(ctx context.Context, newProc func() agySessionRunner, mod
 	instruction := a.LeanPrompt(ctx)
 	var handshake []string
 
-	recallCtx, cancelRecall := context.WithTimeout(ctx, recallTimeout)
-	injected, err := a.brain.RetrieveRelevant(recallCtx, question, 2)
-	cancelRecall()
-	if err != nil {
-		slog.Warn("AskAgy retrieve relevant failed, continuing without inject", "error", err)
-		injected = nil
-	}
+	injected := a.recalled(ctx, question)
 
 	modelLabel := ProviderAgy
 	if model != "" {

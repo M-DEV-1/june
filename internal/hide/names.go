@@ -15,6 +15,7 @@ import (
 	"slices"
 	"strings"
 	"sync"
+	"time"
 )
 
 // head is the model's last layer as little-endian float32: 384 weights for each label, then one bias for each label.
@@ -38,8 +39,13 @@ var wordPattern = regexp.MustCompile(`[^\s\p{Z}\p{C}]+`)
 // piece is one token of the text: its id and the bytes it covers.
 type piece struct{ id, start, end int }
 
+// classifyWithin is how long the model may take over one text. It reads about 20 KB a second on an idle laptop.
+var classifyWithin = time.Minute
+
 // classify labels every token of text on the server at url and returns the private spans, each widened to whole words.
 func classify(ctx context.Context, url, text string) ([]span, error) {
+	ctx, cancel := context.WithTimeout(ctx, classifyWithin)
+	defer cancel()
 	at := wordPattern.FindAllStringIndex(text, -1)
 	words := make([]string, len(at))
 	for i, w := range at {

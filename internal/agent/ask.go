@@ -170,7 +170,23 @@ func questionFrom(ctx context.Context) string {
 
 // withAsk is the first thing every ask loop does with its context: it carries the ask's question and a fresh look state, so each tool the ask runs reads this ask's own words and screen state. Input: the ask's context and its question. Output: the context to run the ask's tools under, including through the tool server a command-line brain calls back into.
 func withAsk(ctx context.Context, question string) context.Context {
-	return WithQuestion(withAskLookState(ctx), question)
+	return WithQuestion(withAskLookState(ctx), hidingFrom(ctx).show(question))
+}
+
+// recalled looks up the memory lines closest to a question, to send along with it. Without a store that answers in time there are none.
+func (a *Agent) recalled(ctx context.Context, question string) []string {
+	h := hidingFrom(ctx)
+	recallCtx, cancel := context.WithTimeout(ctx, recallTimeout)
+	defer cancel()
+	lines, err := a.brain.RetrieveRelevant(recallCtx, h.show(question), 2)
+	if err != nil {
+		slog.Warn("ask: retrieve relevant failed, continuing without inject", "error", err)
+		return nil
+	}
+	for i := range lines {
+		lines[i] = h.hide(lines[i])
+	}
+	return lines
 }
 
 // screenTargetPtr reads the agent's remembered screen target (see tools.go's screenTarget) as the pointer TurnTrace.LastTarget carries, nil when nothing has been pointed at or acted on yet.
@@ -262,7 +278,7 @@ func (a *Agent) understandingBlock(ctx context.Context) string {
 	if doc == "" {
 		return ""
 	}
-	return "Your standing understanding of them, which you rewrite every night from their days; it is yours to lean on when tailoring anything to how they work, not something to look up or deny knowing:\n" + doc
+	return "Your standing understanding of them, which you rewrite every night from their days; it is yours to lean on when tailoring anything to how they work, not something to look up or deny knowing:\n" + hidingFrom(ctx).hide(doc)
 }
 
 // LeanPrompt builds the system instruction a text ask sends: the same skeleton, tool guidance and stop line HandshakePrompt builds, but with no personal-context block and no retrieved-memory block. The user's decision behind it: only voice needs memory pushed ahead of time, because voice has to be proactive with no chance to reach for a tool mid-turn; a text ask can call query_memory, recall or personal_context when it actually needs a fact, so paying for the roughly nine thousand tokens of memory context on every question is waste the tools already recover for free. Output: the instruction text.
@@ -484,6 +500,12 @@ func (a *Agent) AskTextWith(ctx context.Context, history History, question strin
 func (a *Agent) askRouted(ctx context.Context, need Need, history History, question string) (TurnTrace, error) {
 	// Which providers can answer, and in what order, is the router's decision (see router.go): it drops the ones this machine cannot run and the ones known to be out of allowance, then orders what is left by preference — Gemini first because it is cheapest, Claude last because it is also the user's coding workhorse. The fixed chain of ifs this replaces routed on liveness alone, so a question reached a provider that was merely alive rather than one that could answer it.
 	order := Route(need)
+	// The owner's own server is always asked alone, so what goes to it needs no hiding.
+	if ctx.Value(unattendedKey{}) != nil && !(slices.Equal(order, []string{ProviderServer}) && ConfiguredServer().Near()) {
+		return askHidden(context.WithValue(ctx, unattendedKey{}, nil), question, func(ctx context.Context, question string) (TurnTrace, error) {
+			return a.askRouted(ctx, need, history, question)
+		})
+	}
 	if preparing(ctx) {
 		// agy's own web search cannot be refused, so it could carry the owner's memory out on another person's words.
 		order = slices.DeleteFunc(order, func(id string) bool { return id == ProviderAgy })
@@ -611,19 +633,13 @@ func (a *Agent) askText(ctx context.Context, model string, history []*genai.Cont
 	defer span.End()
 	// Carried on ctx so a screen tool deep in the loop can tell whether this very question named the window it now finds in front or consented to the step it is about to take, and so a concurrent ask never shares this one's screenshot or what the pictures cost.
 	ctx = withAsk(ctx, question)
-	if !strings.HasSuffix(question, db.RoutineSuffix) {
+	if !strings.HasSuffix(questionFrom(ctx), db.RoutineSuffix) {
 		a.stopWalk()
 	}
 	instruction := a.plainAskPrompt(ctx)
 	var handshake []string
 
-	recallCtx, cancel := context.WithTimeout(ctx, recallTimeout)
-	injected, err := a.brain.RetrieveRelevant(recallCtx, question, 2)
-	cancel()
-	if err != nil {
-		slog.Warn("AskText retrieve relevant failed, continuing without inject", "error", err)
-		injected = nil
-	}
+	injected := a.recalled(ctx, question)
 
 	// Built before the client so a call that failed before it sent anything still comes back naming the model and the provider it was going to, which is what the token ledger files it under.
 	tr := TurnTrace{
@@ -649,6 +665,7 @@ func (a *Agent) askText(ctx context.Context, model string, history []*genai.Cont
 	tr.LessonsShown = shownLessons
 	// A bare "it", "that" or "again" names nothing of its own — see the night of 2026-09-05, when "draw a circle around it" resolved against a fresh screen listing instead of the button turn 1 had just ringed. When this ask remembers a screen target and the question is one of those bare references, one sentence naming it goes in ahead of the question, the same way the act-reference block above does.
 	if remembered, ok := a.screenTarget(); ok && isBareReference(question) && hintApplies(remembered, a.frontWindowNow(ctx)) {
+		remembered.Label, remembered.Window = hidingFrom(ctx).hide(remembered.Label), hidingFrom(ctx).hide(remembered.Window)
 		turn = WithLastTargetHint(remembered, turn)
 	}
 	var trail []*genai.Content
@@ -1139,10 +1156,19 @@ func (a *Agent) evalExecute(ctx context.Context, name string, args map[string]an
 	if !a.evalWrites && !subtaskAllowedTools[name] && !askAllowedTools[name] && !(jobAllowedTools[name] && inJob(ctx)) {
 		return fmt.Sprintf("error: tool %q %s", name, askGateMark)
 	}
+	h := hidingFrom(ctx)
+	if name == "branch" {
+		// Its words go to a web search, so they keep the stand-ins, and what it finds may hold them too.
+		return h.hide(h.show(a.executeTool(ctx, name, args)))
+	}
+	args, err := h.table.RestoreArgs(args)
+	if err != nil {
+		return toolError(err.Error())
+	}
 	if refusal := a.refuse(ctx, name, args); refusal != "" {
 		return refusal
 	}
-	return a.executeTool(ctx, name, args)
+	return h.hide(a.executeTool(ctx, name, args))
 }
 
 // ExecuteAskTool runs one tool exactly as an ask's own tool loop would: the same gate, the same stop line, the same screen tools. It is exported so a long-running computer-use job (internal/actjob) drives its steps through this one path rather than a second copy of the rules about what may be clicked and what may not. Input: the tool's name and arguments. Output: the tool's result, or the gate's refusal.

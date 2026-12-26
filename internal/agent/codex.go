@@ -315,13 +315,7 @@ func (a *Agent) askWithTools(ctx context.Context, c toolModel, history History, 
 		slog.Warn("askCodex: personal context fetch failed, continuing without it on screen rounds", "error", err)
 	}
 
-	recallCtx, cancelRecall := context.WithTimeout(ctx, recallTimeout)
-	injected, err := a.brain.RetrieveRelevant(recallCtx, question, 2)
-	cancelRecall()
-	if err != nil {
-		slog.Warn("AskCodex retrieve relevant failed, continuing without inject", "error", err)
-		injected = nil
-	}
+	injected := a.recalled(ctx, question)
 
 	decls := a.offered(ctx)
 	tools := codexTools(decls)
@@ -373,7 +367,7 @@ func (a *Agent) askWithTools(ctx context.Context, c toolModel, history History, 
 			offered, offeredNames = tools, declNames(decls)
 			if screenPrompt == "" {
 				screenPrompt = screenTaskInstruction()
-				if personal := screenPersonalContext(personalEntries, frontFromToolHops(tr.ToolHops)); personal != "" {
+				if personal := hidingFrom(ctx).hide(screenPersonalContext(personalEntries, frontFromToolHops(tr.ToolHops))); personal != "" {
 					screenPrompt = personal + "\n\n" + screenPrompt
 				}
 			}
@@ -389,7 +383,8 @@ func (a *Agent) askWithTools(ctx context.Context, c toolModel, history History, 
 		// Shapes drawn while the model was still writing the call they belong to, keyed by the stream item that carried it. Drawing marks the screen and changes nothing else, so doing it early costs nothing if the round then fails; the call itself draws only what is left (see streamDrawnFrom).
 		early := map[string][]streamDrawn{}
 		onShape := func(itemID string, shape map[string]any) {
-			if a.Draw == nil {
+			// With names hidden the finished call draws, once it has the real words.
+			if a.Draw == nil || hidingFrom(ctx).table != nil {
 				return
 			}
 			// The stream stops at maxDrawShapes: a call over the limit has its first maxDrawShapes shapes inked from here, and the finished call then refuses the rest through drawShapeList while still reporting these as drawn (see the early block in executeTool's draw case), so the model hears exactly what is on screen.
