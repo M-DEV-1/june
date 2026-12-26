@@ -320,12 +320,21 @@ fn ensure_window(app: &AppHandle, label: &str) -> Option<tauri::WebviewWindow> {
     }
     let config = app.config().app.windows.iter().find(|w| w.label == label)?;
     let builder = tauri::WebviewWindowBuilder::from_config(app, config).ok()?;
+    // Before its first picture the main window has the page's own colour, one of the two next.html starts with, and does not flash white in the dark look.
+    #[cfg(target_os = "linux")]
+    let builder = match label {
+        "app" if linux_theme() == "dark" => builder.background_color(tauri::window::Color(0x0a, 0x0a, 0x0d, 0xff)),
+        "app" => builder.background_color(tauri::window::Color(0xff, 0xff, 0xff, 0xff)),
+        _ => builder,
+    };
     builder.build().map_err(|e| eprintln!("june: could not create the {label} window: {e}")).ok()
 }
 
-/// Shows the main app window and puts the focus on it, creating it first if it was closed. Input: the app handle. Output: nothing.
+/// How long a new main window waits for its page to place it before it is shown as it is.
+const PLACED_WITHIN: std::time::Duration = std::time::Duration::from_secs(1);
+
+/// Shows the main app window and puts the focus on it, creating it first if it was closed. A new one is shown by `placed`, or after PLACED_WITHIN. Input: the app handle. Output: nothing.
 fn open_app(app: &AppHandle) {
-    #[cfg(target_os = "linux")]
     let new = app.get_webview_window("app").is_none();
     let Some(w) = ensure_window(app, "app") else {
         return;
@@ -343,9 +352,30 @@ fn open_app(app: &AppHandle) {
             gtk::glib::Propagation::Proceed
         });
     }
+    if !new {
+        return reveal(&w);
+    }
+    let app = app.clone();
+    std::thread::spawn(move || {
+        std::thread::sleep(PLACED_WITHIN);
+        let handle = app.clone();
+        let _ = app.run_on_main_thread(move || placed(handle));
+    });
+}
+
+/// Puts the main window on the screen with the keyboard.
+fn reveal(w: &tauri::WebviewWindow) {
     let _ = w.unminimize();
-    to_front(&w);
+    to_front(w);
     let _ = w.show();
+}
+
+/// Tauri command: the main window's page has put the window where it was, so it can be seen. One that is on the screen already is left alone.
+#[tauri::command]
+fn placed(app: AppHandle) {
+    if let Some(w) = app.get_webview_window("app").filter(|w| !w.is_visible().unwrap_or(false)) {
+        reveal(&w);
+    }
 }
 
 /// Where this process records its pid for the desktop hotkey. Input: none. Output: <data dir>/window.pid, or None when no data directory could be resolved.
@@ -792,6 +822,7 @@ pub fn run() {
             system_theme,
             raise,
             release,
+            placed,
             remember,
             back,
             chime,

@@ -71,6 +71,8 @@ export async function rememberWindow(): Promise<void> {
       /* the compositor refused the placement, which Wayland does; the window keeps whatever it opened at */
     }
   }
+  // The window has been hidden until here, so it is first seen at its own size and place.
+  void import("@tauri-apps/api/core").then(({ invoke }) => invoke("placed")).catch(() => {});
 
   let timer: ReturnType<typeof setTimeout> | undefined;
   const record = () => {

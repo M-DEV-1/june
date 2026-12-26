@@ -401,7 +401,8 @@ export function WorkScreen() {
       </header>
       <Scroller bodyClassName="pt-8 pb-40">
         {!shown || down ? (
-          <div className={MEASURE}>
+          // The list is here in a moment, so "Looking…" is said only when it is not.
+          <div className={`${MEASURE} ${down ? "" : "animate-in delay-700 fill-mode-backwards fade-in"}`}>
             <Blank up={!down} loading={!down} empty="Looking…" />
           </div>
         ) : (
