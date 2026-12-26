@@ -28,24 +28,23 @@ const MONTH = 30;
 /** How long after the pointer last moved over something that can be pressed the page may change again, in milliseconds. */
 const HAND_RESTS_MS = 3000;
 
-/** What to draw: the newest list and page, held back while the owner is typing or pointing at something, unless an item that needs them has changed. */
+/** What to draw: the newest list and page, held back while the owner is typing or pointing at something, unless an item that needs them has changed, and never while the page shows nothing that waits. */
 function useCalmWork(data: Work | undefined) {
   const [shown, setShown] = useState<Work>();
-  const [typing, setTyping] = useState(false);
+  // The words in the field are the store's, so a field emptied by sending is empty here too.
+  const typing = useAppSelector((s) => Boolean(s.ui.ask[DRAFT_CHAT]));
   const [pointing, setPointing] = useState(false);
   const rest = useRef<ReturnType<typeof setTimeout>>(undefined);
   useEffect(() => () => clearTimeout(rest.current), []);
   useEffect(() => {
     if (!data || data === shown) return;
+    // A page that shows nothing waiting has nothing a change could disturb, so it never holds anything back.
+    const waits = shown?.items.some((i) => i.state === "needs_you");
     const holds = shown?.items.every((i) => i.state !== "needs_you" || data.items.some((d) => d.id === i.id && d.state === i.state && d.question === i.question && d.draft === i.draft));
-    if (holds && (typing || pointing)) return;
+    if (waits && holds && (typing || pointing)) return;
     setShown(data);
   }, [data, shown, typing, pointing]);
-  const field = (e: { target: EventTarget }) => setTyping((e.target as HTMLInputElement).value?.length > 0);
   const hand = {
-    onInput: field,
-    onFocus: field,
-    onBlur: () => setTyping(false),
     onPointerMove: (e: React.PointerEvent) => {
       if (!(e.target as Element).closest("button, a, input, textarea")) return;
       setPointing(true);

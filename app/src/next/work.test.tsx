@@ -257,3 +257,16 @@ test("a notice closed in the bar goes from the app", async () => {
   act(() => void window.dispatchEvent(new StorageEvent("storage", { key, newValue: localStorage.getItem(key) })));
   expect(screen.queryByRole("group", { name: "Notice from June" })).toBeNull();
 });
+
+test("a page with nothing waiting on it shows what is new at once, even with words in the field", async () => {
+  const { store } = renderApp({ work: [] }, { place: "work" });
+  await userEvent.type(await screen.findByPlaceholderText("Ask June, or give it something to do"), "one more thing");
+  const daemon = globalThis.fetch;
+  vi.stubGlobal("fetch", async (input: Request | string, init?: RequestInit) => {
+    const url = typeof input === "string" ? input : input.url;
+    if (!url.includes("/work?")) return daemon(input, init);
+    return Response.json({ items: [ask], page: page("One is stuck", part(ask, { text: "The export waits on tabs or spaces" })) });
+  });
+  act(() => void store.dispatch(juneApi.util.invalidateTags(["Work"])));
+  expect(await screen.findByText("The export waits on tabs or spaces")).toBeTruthy();
+});
