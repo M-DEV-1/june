@@ -1,5 +1,5 @@
 import { primaryMonitor, getCurrentWindow } from "@tauri-apps/api/window";
-import { approve, NOT_IN_FRONT, replyOf, say, type Posted } from "./actions";
+import { approve, NOT_IN_FRONT, replyOf, say, type Posted, hold } from "./actions";
 import { stageLacks, stepStage, stepTell } from "./step";
 import { invoke } from "@tauri-apps/api/core";
 import { applyTheme, readTheme, themeChoice } from "./shared/theme";
@@ -284,10 +284,8 @@ let lastFields: (HTMLInputElement | HTMLTextAreaElement)[] = [];
 /** Posts to the daemon and gives the status and the answer's text, or status 0 when nothing answered. */
 const posted = (path: string, body?: object): Promise<Posted> => post(path, body).then(async (r) => ({ status: r?.status ?? 0, text: (await r?.text().catch(() => "")) ?? "" }));
 
-/** How long a pressed Send can be taken back, in milliseconds. */
-const SEND_WAIT_MS = 3000;
 /** A prepared reply whose Send was pressed and can still be taken back. The wait lives in this window and nothing has gone to the daemon yet, so closing the window, a crash or a restart sends nothing and the reply is still there to send. */
-let sending: { need: barwork.Need; text: string; timer: ReturnType<typeof setTimeout> } | undefined;
+let sending: { need: barwork.Need; text: string; undo: () => void } | undefined;
 /** How long the pill offers the way back after "Open it", in milliseconds. */
 const BACK_MS = 10 * 60_000;
 let backTimer: ReturnType<typeof setTimeout> | undefined;
@@ -310,10 +308,13 @@ const headOf = (n: barwork.Need): string => (n.review?.verdict as { head?: strin
 function holdSend(need: barwork.Need, text: string): void {
   // One already on its way is not held any longer.
   if (sending) {
-    clearTimeout(sending.timer);
+    sending.undo();
     void sendHeld();
   }
-  sending = { need, text, timer: setTimeout(() => void sendHeld(), SEND_WAIT_MS) };
+  // The wait and the rule that one press sends once are the same as the page's.
+  const undo = hold(need.id, () => void sendHeld());
+  if (!undo) return;
+  sending = { need, text, undo };
   leaveScreen();
   showBar();
 }
@@ -339,7 +340,7 @@ async function sendHeld(): Promise<void> {
 /** Takes the held reply back: nothing is sent, and the box shows it again as it was when Send was pressed. */
 function undoSend(): void {
   if (!sending) return;
-  clearTimeout(sending.timer);
+  sending.undo();
   const { need, text } = sending;
   sending = undefined;
   if (text) items = items.map((r) => (r.id === need.id ? { ...r, draft: text } : r));
@@ -1698,7 +1699,7 @@ if (devBar) {
   }
   if (devBar === "done") done = true;
   if (devBar === "jobs") jobs = [{ id: "a", state: "done", moves: 1 }, { id: "b", state: "done", moves: 1 }, { id: "c", state: "running", moves: 2 }, { id: "d", state: "running", moves: 5 }, { id: "e", state: "queued", moves: 0 }];
-  if (devBar === "send") sending = { need: { id: "draft:1", line: "Tell Tomas that Thursday still works", about: "", title: "", question: "", dir: "", asks: false }, text: "", timer: setTimeout(() => {}, 0) };
+  if (devBar === "send") sending = { need: { id: "draft:1", line: "Tell Tomas that Thursday still works", about: "", title: "", question: "", dir: "", asks: false }, text: "", undo: () => {} };
   if (devBar === "ask") asked = { id: "job:a", title: "Fix the login bug", question: "The login fix works, but it changes the database. Ship it?", dir: "/home/me/june" };
   if (devBar === "notice") view = { ...view, notice: { title: "The login fix works, but it changes the database.", body: "Ship it now, or hold it for review.", place: "", id: "", kind: "brief", actions: [{ key: "default", label: "Open" }, { key: "hour", label: "In an hour" }] } };
 }
