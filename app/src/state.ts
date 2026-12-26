@@ -191,7 +191,7 @@ export function errorLine(text: string): { line: string; detail?: string } {
 }
 
 /** Turns an RFC3339 timestamp into a short readable date and leaves anything else untouched. Input: one part of an evidence meta line. Output: "31 Aug 2026" for a timestamp, the part unchanged otherwise. */
-export function shortDate(part: string): string {
+function shortDate(part: string): string {
   const t = Date.parse(part);
   if (!/^\d{4}-\d{2}-\d{2}T/.test(part) || Number.isNaN(t)) return part;
   return new Date(t).toLocaleDateString("en-GB", {
