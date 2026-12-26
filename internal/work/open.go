@@ -60,25 +60,35 @@ func stat(pid int) (parent int, start string, ok bool) {
 	return parent, f[19], true
 }
 
-// holder returns the process that has the session open now, or 0. A tool that keeps a file for each running session in liveDir names it exactly: the file's session id is uuid and its process still has the start time the file gives. Only pid, sessionId and procStart are read from such a file. For any other tool it is a process of that name whose folder is dir.
-// ponytail: without such files two sessions of one tool in one folder are not told apart, and only Linux is read.
-func holder(liveDir, tool, uuid, dir string) int {
-	if files, err := filepath.Glob(filepath.Join(liveDir, "*.json")); liveDir != "" && err == nil && len(files) > 0 {
-		for _, file := range files {
-			var live struct {
-				Pid       int    `json:"pid"`
-				SessionID string `json:"sessionId"`
-				ProcStart string `json:"procStart"`
-			}
-			b, _ := os.ReadFile(file)
-			if json.Unmarshal(b, &live) != nil || live.SessionID != uuid {
-				continue
-			}
-			if _, start, ok := stat(live.Pid); ok && start == live.ProcStart {
-				return live.Pid
-			}
+// running reads the files a tool keeps in liveDir, one for each session that is running, and returns each session's process. The file names it exactly: its process still has the start time the file gives. Only pid, sessionId and procStart are read from such a file. It is nil when the tool keeps none.
+func running(liveDir string) map[string]int {
+	files, _ := filepath.Glob(filepath.Join(liveDir, "*.json"))
+	if liveDir == "" || len(files) == 0 {
+		return nil
+	}
+	pids := map[string]int{}
+	for _, file := range files {
+		var live struct {
+			Pid       int    `json:"pid"`
+			SessionID string `json:"sessionId"`
+			ProcStart string `json:"procStart"`
 		}
-		return 0
+		b, _ := os.ReadFile(file)
+		if json.Unmarshal(b, &live) != nil {
+			continue
+		}
+		if _, start, ok := stat(live.Pid); ok && start == live.ProcStart {
+			pids[live.SessionID] = live.Pid
+		}
+	}
+	return pids
+}
+
+// holder returns the process that has the session open now, or 0. Input: the processes running returned for its tool, the tool, the session's id and its folder. Without the first it is a process of the tool's name whose folder is dir.
+// ponytail: without such files two sessions of one tool in one folder are not told apart, and only Linux is read.
+func holder(live map[string]int, tool, uuid, dir string) int {
+	if live != nil {
+		return live[uuid]
 	}
 	procs, _ := filepath.Glob(filepath.Join(procRoot, "[0-9]*", "cwd"))
 	for _, cwd := range procs {
@@ -95,29 +105,33 @@ func holder(liveDir, tool, uuid, dir string) int {
 	return 0
 }
 
+// find returns the file, the tool's own id and the folder of the session an item stands for, or "" three times when June has read no such session.
+func (s *Service) find(item string) (path, uuid, dir string) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	for path, f := range s.cache.Files {
+		uuid := sessionID.FindString(strings.TrimSuffix(filepath.Base(path), ".jsonl"))
+		if uuid != "" && s.readerOf(path).add != nil && f.Dir != "" && "session:"+uuid == item {
+			return path, uuid, f.Dir
+		}
+	}
+	return "", "", ""
+}
+
 // startWait is how long a terminal that was started is watched for a bad exit before the session counts as opened.
 const startWait = time.Second
 
-// Open brings the session in front of the owner and, once it is there, puts its question off until the session moves again. A session that is open in a terminal has that terminal's window raised, found by walking up from the session's process to one that owns a window, and when no window is found the answer is ErrOpen with the folder it is open in. Any other session has its own tool started on it in the desktop's terminal, in the session's folder. The id, the tool and the folder are the ones June read from the session file, and each reaches the terminal as its own argument.
+// Open brings the session in front of the owner and, once it is there, puts its question off until the session moves again. A session that is open in a terminal is shown there (see show), and when it cannot be the answer is ErrOpen with the folder it is open in. Any other session has its own tool started on it in the desktop's terminal, in the session's folder. The id, the tool and the folder are the ones June read from the session file, and each reaches the terminal as its own argument.
 func (s *Service) Open(ctx context.Context, id string) error {
-	var args []string
-	dir, liveDir := "", ""
-	s.mu.Lock()
-	for path, f := range s.cache.Files {
-		uuid := sessionID.FindString(strings.TrimSuffix(filepath.Base(path), ".jsonl"))
-		if r := s.readerOf(path); uuid != "" && r.add != nil && f.Dir != "" && "session:"+uuid == id {
-			args, dir, liveDir = []string{r.tool, r.resume, uuid}, f.Dir, r.live
-		}
-	}
-	s.mu.Unlock()
-	if args == nil {
+	path, uuid, dir := s.find(id)
+	if path == "" {
 		return ErrNoSession
 	}
-	if pid := holder(liveDir, args[0], args[2], dir); pid > 0 {
-		for ok := s.Raise != nil; ok && pid > 1; pid, _, ok = stat(pid) {
-			if raised, _ := s.Raise(ctx, uint32(pid)); raised {
-				return s.Mark(ctx, id, MarkHidden)
-			}
+	r := s.readerOf(path)
+	args := []string{r.tool, r.resume, uuid}
+	if pid := holder(running(r.live), r.tool, uuid, dir); pid > 0 {
+		if s.show(ctx, pid) {
+			return s.Mark(ctx, id, MarkHidden)
 		}
 		return fmt.Errorf("%w, in %s", ErrOpen, dir)
 	}
