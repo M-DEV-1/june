@@ -660,10 +660,10 @@ export function dispatch(event: Parameters<typeof step>[1]): void {
   if (event.kind === "dictated" && field) field.value = view.input;
   // What has just ended leaves the box too, wherever the pointer is.
   if (event.kind !== "type") drawBox(held || mine());
-  // Typed words go back in the field once, when June fails on them.
+  // Typed words go back in an empty field once, when June fails on them.
   const last = (v: typeof view) => v.matters[v.current]?.turns.slice(-1)[0];
   const typed = boxEl?.querySelector("input");
-  if (typed && !last(before)?.failed && last(view)?.failed) typed.value = last(view)?.q ?? "";
+  if (typed && !typed.value && !last(before)?.failed && last(view)?.failed) typed.value = last(view)?.q ?? "";
   if (boxEl && view.voice) animateDots(boxEl, levels);
   if (result.effect?.kind === "openNotice") openNotice(result.effect.place, result.effect.id);
   if (result.effect?.kind === "noticeAct") actOnNotice(result.effect.notice, result.effect.act);
