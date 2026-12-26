@@ -121,6 +121,9 @@ func (s *Service) find(item string) (path, uuid, dir string) {
 // startWait is how long a terminal that was started is watched for a bad exit before the session counts as opened.
 const startWait = time.Second
 
+// seenWait is how long a session started in a terminal is waited for, to bring its window forward. It is a variable so a test need not wait that long.
+var seenWait = 5 * time.Second
+
 // Open brings the session in front of the owner and, once it is there, puts its question off until the session moves again. A session that is open in a terminal is shown there (see show), and when it cannot be the answer is ErrOpen with the folder it is open in. Any other session has its own tool started on it in the desktop's terminal, in the session's folder. The id, the tool and the folder are the ones June read from the session file, and each reaches the terminal as its own argument.
 func (s *Service) Open(ctx context.Context, id string) error {
 	path, uuid, dir := s.find(id)
@@ -156,6 +159,13 @@ func (s *Service) Open(ctx context.Context, id string) error {
 			return fmt.Errorf("the terminal closed at once: %w", err)
 		}
 	case <-time.After(startWait):
+	}
+	// The desktop can leave a window that June's daemon opened behind the others, so it is raised once the session runs in it.
+	for end := time.Now().Add(seenWait); r.live != "" && time.Now().Before(end); time.Sleep(boxEvery) {
+		if pid := running(r.live)[uuid]; pid > 0 {
+			s.show(ctx, pid)
+			break
+		}
 	}
 	return s.SetMark(ctx, id, MarkHidden)
 }

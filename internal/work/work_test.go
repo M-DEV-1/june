@@ -373,6 +373,9 @@ func TestOpenBringsTheSessionForwardOnce(t *testing.T) {
 	if err := s.Open(t.Context(), "session:"+uuid); err != nil || !slices.Equal(asked, []uint32{4242, 4200, 4100}) || state() != SetAside {
 		t.Fatalf("an open session: error %v, windows asked for %v", err, asked)
 	}
+	oldSeen := seenWait
+	seenWait = 200 * time.Millisecond
+	t.Cleanup(func() { seenWait = oldSeen })
 	window = 0
 	if err := s.Open(t.Context(), "session:"+uuid); !errors.Is(err, ErrOpen) || !strings.Contains(err.Error(), folder) || state() != NeedsYou {
 		t.Fatalf("a session whose window could not be raised was taken off the list: %v", err)
@@ -396,6 +399,16 @@ func TestOpenBringsTheSessionForwardOnce(t *testing.T) {
 		if want := strings.Join([]string{folder, "-e", filepath.Join(bin, "claude"), "--resume", uuid, ""}, "\n"); string(got) != want {
 			t.Errorf("the terminal got %q, want %q", got, want)
 		}
+	}
+	// The window of a session June started is raised once the session runs in it.
+	asked, window, seenWait = nil, 4100, 5*time.Second
+	file(filepath.Join(root, "sessions", "4242.json"), "{}")
+	go func() {
+		time.Sleep(200 * time.Millisecond)
+		_ = os.WriteFile(filepath.Join(root, "sessions", "4242.json"), fmt.Appendf(nil, `{"pid":4242,"sessionId":%q,"procStart":"777"}`, uuid), 0o600)
+	}()
+	if err := s.Open(t.Context(), "session:"+uuid); err != nil || !slices.Contains(asked, 4100) {
+		t.Errorf("a session June started: error %v, windows asked for %v", err, asked)
 	}
 }
 
