@@ -1203,6 +1203,7 @@ func TestReceiveLoop_EndConversation(t *testing.T) {
 	}
 	bye, wait := heard("bye june"), heard("wait, one more thing")
 	goodbye := content(genai.LiveServerContent{OutputTranscription: &genai.Transcription{Text: "Goodnight, sleep well."}})
+	farewell := content(genai.LiveServerContent{OutputTranscription: &genai.Transcription{Text: "Goodbye!"}})
 	echo := heard("Goodnight")
 	end := &genai.LiveServerMessage{ToolCall: &genai.LiveServerToolCall{FunctionCalls: []*genai.FunctionCall{{ID: "1", Name: endConversationTool}}}}
 	interrupted := content(genai.LiveServerContent{Interrupted: true})
@@ -1215,6 +1216,9 @@ func TestReceiveLoop_EndConversation(t *testing.T) {
 	}{
 		{"goodbye heard", []*genai.LiveServerMessage{bye, goodbye, end, generated, done}, true},
 		{"goodbye heard back through the mic", []*genai.LiveServerMessage{bye, goodbye, end, echo, done, echo}, true},
+		{"goodbye heard back split differently", []*genai.LiveServerMessage{bye, farewell, end, heard("Good "), heard("bye"), done, heard("Good bye.")}, true},
+		{"only punctuation heard", []*genai.LiveServerMessage{bye, goodbye, end, heard("."), done, heard("...")}, true},
+		{"words after the goodbye is heard back", []*genai.LiveServerMessage{bye, farewell, end, heard("Good bye."), heard(" wait, one more thing"), done}, false},
 		{"goodbye that cut off an answer", []*genai.LiveServerMessage{heard("tell me a story"), goodbye, bye, interrupted, done, goodbye, end, done}, true},
 		{"turn not over", []*genai.LiveServerMessage{bye, end, generated}, false},
 		{"user said nothing this turn", []*genai.LiveServerMessage{bye, goodbye, done, goodbye, end, done}, false},

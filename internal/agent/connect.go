@@ -253,6 +253,15 @@ func textsNearDuplicate(a, b string) bool {
 	return float64(commonSubsequenceLength(wordsA, wordsB))/float64(shorter) >= 0.8
 }
 
+// addsNothing reports whether words heard during June's goodbye are no reason to stay open. Input: everything heard so far and what June said. Output: true when there are no words, when June's words contain them with spaces and punctuation ignored ("Good bye" in "Goodbye!"), or when at least 80% of them appear in hers in order. Unlike textsNearDuplicate it is false for her goodbye heard back with new words after it.
+func addsNothing(heard, june string) bool {
+	heardWords, juneWords := normalizeToWords(heard), normalizeToWords(june)
+	if strings.Contains(strings.Join(juneWords, ""), strings.Join(heardWords, "")) {
+		return true
+	}
+	return float64(commonSubsequenceLength(heardWords, juneWords)) >= 0.8*float64(len(heardWords))
+}
+
 // isEchoOfJuneSpeech reports whether a transcript the mic just picked up is June's own voice coming back through the speaker rather than something the user said. Input: what June said and when she finished, plus the candidate transcript and when it arrived. Output: true when the candidate arrived within echoWindow of June finishing and is a near-duplicate of what she said (see textsNearDuplicate).
 func isEchoOfJuneSpeech(june juneUtterance, candidate string, arrived time.Time) bool {
 	gap := arrived.Sub(june.end)
@@ -716,10 +725,13 @@ func (a *Agent) receiveLoop(ctx context.Context, session liveSession, model stri
 		}
 	}
 
-	// isEcho reports whether words from the mic are June's own, from what she said lately or is saying now.
-	isEcho := func(words string) bool {
-		now := time.Now()
-		return matchesRecentJuneSpeech(recentJuneSpeech, words, now) || isEchoOfJuneSpeech(juneUtterance{outputTranscriptBuf.String(), now}, words, now)
+	// justSaid is June's last finished utterance and whatever she is saying now.
+	justSaid := func() string {
+		said := outputTranscriptBuf.String()
+		if n := len(recentJuneSpeech); n > 0 {
+			said = recentJuneSpeech[n-1].text + " " + said
+		}
+		return said
 	}
 
 	// turnUsage accumulates the Live API's own token counts for the turn currently in progress, the same way askVoice's eval loop does with TurnTrace.Usage — most server messages of a turn carry no UsageMetadata and addLive is then a no-op, so this only grows on the messages that do. Session-scoped in the same way as the buffers above.
@@ -821,7 +833,7 @@ func (a *Agent) receiveLoop(ctx context.Context, session liveSession, model stri
 			if !isNonSpeechTranscript(it.Text) {
 				lastHeard = time.Now()
 				clock.userSpoke(lastHeard)
-				if !isEcho(inputTranscriptBuf.String()) {
+				if !addsNothing(inputTranscriptBuf.String(), justSaid()) {
 					talkedOver = outputTranscriptBuf.Len() > 0
 					keepOpen()
 				}
