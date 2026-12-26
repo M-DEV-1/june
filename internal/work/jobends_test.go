@@ -84,7 +84,7 @@ func TestStoredJobsAreRetriedOnceAndPutAway(t *testing.T) {
 	s := stepService(t, t.TempDir())
 	s.cache.Page = nil
 	save := func(id, state, checkpoint string) {
-		if err := s.store.SaveActJob(ctx, db.ActJobRow{ID: db.CodeJobPrefix + id, Goal: "Fix the export", Brain: "claude", State: state, Checkpoint: []byte(checkpoint)}); err != nil {
+		if err := s.store.SaveActJob(ctx, db.ActJobRow{ID: db.CodeJobPrefix + id, Goal: "Fix the export\nKeep the old names.", Brain: "claude", State: state, Checkpoint: []byte(checkpoint)}); err != nil {
 			t.Fatal(err)
 		}
 	}
@@ -102,6 +102,10 @@ func TestStoredJobsAreRetriedOnceAndPutAway(t *testing.T) {
 		page := s.dress(arrange(nil, nil, list.Items, time.Now()), list.Items)
 		parts = map[string]*Ready{}
 		for _, p := range page.Parts {
+			// A job is named by the first line of its goal.
+			if p.Text != "Fix the export" {
+				t.Fatalf("a job is called %q", p.Text)
+			}
 			parts[p.Item] = p.Ready
 		}
 		return page.Needs, parts
@@ -130,7 +134,7 @@ func TestStoredJobsAreRetriedOnceAndPutAway(t *testing.T) {
 	if err := s.Take(ctx, failed, "Try again", nil); err != nil {
 		t.Fatal(err)
 	}
-	if err := s.Take(ctx, failed, "Try again", nil); err == nil || started != 1 || !strings.Contains(goal, "june/code-f") {
+	if err := s.Take(ctx, failed, "Try again", nil); err == nil || started != 1 || !strings.Contains(goal, "june/code-f") || !strings.Contains(goal, "Keep the old names.") {
 		t.Fatalf("a second press: %v, %d starts, goal %q", err, started, goal)
 	}
 	if needs, parts = shown(); slices.Contains(needs, failed) {

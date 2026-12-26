@@ -71,7 +71,7 @@ func fitSentences(text string, most int) string {
 	return strings.TrimSpace(text[:end])
 }
 
-// retry is the step that tries a failed job again: the same goal in the same project. Take tells the new job where the earlier commits are.
+// retry is the step that tries a failed job again in the same project. It is shown by the job's title; Take gives the new job the whole goal and tells it where the earlier commits are.
 func retry(it Item) *Offer {
 	return &Offer{Kind: StepJob, Label: "Try again", Goal: it.Title, Dir: it.Dir}
 }
@@ -152,6 +152,7 @@ func (s *Service) Take(ctx context.Context, item, label string, done func(Ready,
 	if err == ErrNoStep && failed != nil && !s.stepping[item] {
 		if _, done := s.cache.Ready[item]; !done {
 			o, err = retry(*failed), nil
+			o.Goal = failed.goal
 		}
 	}
 	if err == nil && label != "" && label != o.Label {

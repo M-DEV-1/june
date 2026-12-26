@@ -108,6 +108,8 @@ type Item struct {
 	said string
 	// more is the raw words behind an item's question, shown behind the fold, and say what a finished job of June's reported it did.
 	more, say string
+	// goal is all that a job of June's was told to do, of which the title is the first line.
+	goal string
 	// ended is when a finished job of June's stopped, and left whether a failed one brought commits back on its branch.
 	ended time.Time
 	left  bool
@@ -652,7 +654,7 @@ func (s *Service) build(ctx context.Context, days int) (List, error) {
 		if c.Review {
 			continue
 		}
-		it := Item{ID: "job:" + j.ID, Title: j.Goal, Source: "job", Tool: j.Brain, Dir: c.Repo, Branch: c.Branch, LastAt: j.Started}
+		it := Item{ID: "job:" + j.ID, Title: util.FirstLine(j.Goal), goal: j.Goal, Source: "job", Tool: j.Brain, Dir: c.Repo, Branch: c.Branch, LastAt: j.Started}
 		switch j.State {
 		case "stuck":
 			it.State, it.Question, it.Asks = NeedsYou, c.Question, true
