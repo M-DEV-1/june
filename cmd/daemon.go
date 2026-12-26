@@ -713,6 +713,10 @@ func startDaemonServices(ctx context.Context, listener net.Listener) (stop func(
 	meetingRecorder.AddStateObserver(func() {
 		ipcServer.Announce("recording", onOff(meetingRecorder.Active()))
 		if meetingRecorder.Active() {
+			// June's bar shows a running call by itself, so the desktop is told only when no window is there.
+			if !ipcServer.Subscribed(time.Minute) {
+				go proactive.Notify("audio-input-microphone", "Recording meeting", "June is recording. Stop it from the tray when the call ends.")
+			}
 			go ipcServer.StreamMeetingLevels(meetingRecorder)
 		}
 	})

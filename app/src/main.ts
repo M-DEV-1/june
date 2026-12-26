@@ -35,7 +35,7 @@ import {
 // The key a clicked notice's target is left under is defined beside the code in the app window that reads it, so there is one spelling of it rather than two.
 import { OPEN_AT_KEY } from "./app/state";
 import { isJobLive } from "./shared/job";
-import { closeNotice, onNoticeClosed } from "./shared/notice";
+import { closeNotice, nameOf, onNoticeClosed } from "./shared/notice";
 import { costLine } from "./next/format";
 import type { DaemonEvent, Notice } from "./shared/wire";
 import { FACE_TICK_MS, face } from "./shared/faces";
@@ -384,9 +384,13 @@ function daemonUpAfter(probed: boolean): boolean {
 function onDaemonEvent(ev: DaemonEvent): void {
   // June speaking first, which is nobody's answer and belongs to no session: taken before every filter below, all of which are about matching an event to something this window asked for.
   if (ev.type === "notice" && ev.notice) {
-    // One that asks for an answer in time is shown at once, and nothing takes its place.
+    if (ev.notice.action) waiting = waiting.filter((n) => nameOf(n) !== nameOf(ev.notice!));
+    // One that asks for an answer in time is shown at once, and nothing takes its place. The card it covers comes back after it.
     if (!ev.notice.action && (view.notice?.expires || (busy() && !ev.notice.expires))) waiting.push(ev.notice);
-    else dispatch({ kind: "notice", notice: ev.notice });
+    else {
+      if (ev.notice.expires && !ev.notice.action && view.notice && !view.notice.action) waiting.unshift(view.notice);
+      dispatch({ kind: "notice", notice: ev.notice });
+    }
     return;
   }
   if (ev.type === "code") {

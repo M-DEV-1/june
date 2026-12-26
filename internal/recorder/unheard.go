@@ -124,5 +124,5 @@ func unheardNote(transcript string) string {
 	if len(gaps) == 0 {
 		return ""
 	}
-	return "\n\n_June missed speech " + strings.Join(gaps, ", ") + "._\n"
+	return "\n\nJune missed speech " + strings.Join(gaps, ", ") + ".\n"
 }

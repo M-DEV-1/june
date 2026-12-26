@@ -18,7 +18,8 @@ export function noticeActionSuffix(
 const CLOSED_KEY = "june-notice-closed";
 
 type Named = { kind: string; id: string; title: string };
-const nameOf = (n: Named) => [n.kind, n.id, n.title].join(" ");
+/** What a notice is told apart by: a press on it comes back as a copy with the same name. */
+export const nameOf = (n: Named) => [n.kind, n.id, n.title].join(" ");
 
 /** Tells June's other window that the owner closed this notice. The time makes the same notice news again another day. */
 export function closeNotice(n: Named): void {

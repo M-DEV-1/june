@@ -2,7 +2,7 @@
 
 import { truncateAtWord } from "./shared/errorline";
 import { clockTime } from "./shared/clock";
-import { noticeActionSuffix } from "./shared/notice";
+import { nameOf, noticeActionSuffix } from "./shared/notice";
 import {type JuneState} from "./shared/faces";
 import { isJobLive, jobGoal, parseActDetail } from "./shared/job";
 import { THEME_KEY, themeChoice, type Theme } from "./shared/theme";
@@ -914,6 +914,8 @@ export function step(
 
     // A notice is June speaking first, so every case below touches the notice fields and nothing else: a brief landing while a question is being answered must leave that question, its steps and the input exactly as they were.
     case "notice":
+      // The follow-up to a press on a card that is no longer up says nothing about the card that took its place.
+      if (event.notice.action && view.notice && nameOf(view.notice) !== nameOf(event.notice)) return { view };
       // A follow-up whose action has no line of its own is an answer to a button the notice named for itself ("dropped", "record"): it only says the card is dealt with, so the card goes.
       if (event.notice.action && noticeActionLine(event.notice, new Date()) === undefined)
         return { view: { ...view, notice: undefined, noticeHeld: false } };
