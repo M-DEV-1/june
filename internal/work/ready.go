@@ -71,11 +71,11 @@ func fitSentences(text string, most int) string {
 	return strings.TrimSpace(text[:end])
 }
 
-// retry is the step that tries a failed job again: the same goal in the same project, going on from what the failed attempt left on its branch.
+// retry is the step that tries a failed job again: the same goal in the same project, going on from the branch of the failed attempt when that left commits there.
 func retry(it Item) *Offer {
 	goal := it.Title
-	if it.Branch != "" {
-		goal += "\nAn earlier attempt at this stopped. Go on from what it left on the branch " + it.Branch + "."
+	if it.Branch != "" && it.left {
+		goal += "\nAn earlier attempt at this stopped and left its commits on the branch " + it.Branch + " of this repository. If your copy does not have that branch, fetch it from origin, then go on from there."
 	}
 	return &Offer{Kind: StepJob, Label: "Try again", Goal: goal, Dir: it.Dir}
 }
@@ -123,7 +123,7 @@ func (s *Service) Take(ctx context.Context, item, label string, done func(Ready,
 	var failed *Offer
 	if strings.HasPrefix(item, "job:") {
 		if list, err := s.build(ctx, DefaultDays); err == nil {
-			if n := slices.IndexFunc(list.Items, func(it Item) bool { return it.ID == item && it.failed }); n >= 0 {
+			if n := slices.IndexFunc(list.Items, func(it Item) bool { return it.ID == item && it.failed && it.State == NeedsYou }); n >= 0 {
 				failed = retry(list.Items[n])
 			}
 		}
@@ -184,7 +184,14 @@ func (s *Service) Take(ctx context.Context, item, label string, done func(Ready,
 		if err := s.StartJob(ctx, o.Goal, o.Dir); err != nil {
 			return fail(err)
 		}
-		s.keep(item, Ready{Label: o.Label, Note: "Started as a job of mine.", At: time.Now()})
+		// A new attempt stands for the failed job, which is dealt with from the moment the new one has started.
+		if o == failed {
+			if err := s.store.SetWorkMark(ctx, item, MarkDone); err != nil {
+				slog.Warn("a retried job could not be marked as dealt with", "item", item, "error", err)
+			}
+		} else {
+			s.keep(item, Ready{Label: o.Label, Note: "Started as a job of mine.", At: time.Now()})
+		}
 		s.mu.Lock()
 		s.mark(item, false, "")
 		s.mu.Unlock()
@@ -366,7 +373,7 @@ func (s *Service) dress(page *Page, items []Item) *Page {
 			if items[n].Branch != "" {
 				note = "It left its work on the branch " + items[n].Branch + "."
 			}
-			part.Ready, part.Offer = &Ready{Label: "Finished", Text: util.Runes(items[n].say, readyRunes), Note: note, At: items[n].LastAt}, nil
+			part.Ready, part.Offer = &Ready{Label: "Finished", Text: util.Runes(items[n].say, readyRunes), Note: note, At: items[n].ended}, nil
 			continue
 		}
 		// A failed job can be tried again before the page has been written about it.

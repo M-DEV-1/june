@@ -51,7 +51,7 @@ const reportFor = 48 * time.Hour
 
 // reports says whether a finished job of June's still shows what it did.
 func (it Item) reports(now time.Time) bool {
-	return it.Source == "job" && it.State == Done && it.say != "" && now.Sub(it.LastAt) < reportFor
+	return it.Source == "job" && it.State == Done && it.say != "" && now.Sub(it.ended) < reportFor
 }
 
 // place says where one item belongs from what is known about it, without a model, and gives it its own words.

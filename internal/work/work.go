@@ -108,6 +108,9 @@ type Item struct {
 	said string
 	// more is the raw words behind an item's question, shown behind the fold, and say what a finished job of June's reported it did.
 	more, say string
+	// ended is when a finished job of June's stopped, and left whether a failed one brought commits back on its branch.
+	ended time.Time
+	left  bool
 	// failed means the item is a job that ended in an error.
 	failed bool
 }
@@ -639,6 +642,9 @@ func (s *Service) build(ctx context.Context, days int) (List, error) {
 	for _, j := range jobs {
 		var c struct {
 			Repo, Branch, Question, Err, Say string
+			Commits                          int
+			Arrived                          bool
+			Ended                            time.Time `json:"ended_at"`
 			Review                           bool
 		}
 		_ = json.Unmarshal(j.Checkpoint, &c)
@@ -656,6 +662,8 @@ func (s *Service) build(ctx context.Context, days int) (List, error) {
 			}
 			// The job's own error can be raw text, so the owner reads the kind of failure when it is known and that it stopped otherwise, with the raw words kept for the fold.
 			it.State, it.failed, it.Question, it.more = NeedsYou, true, s.stopped(c.Err), util.OneLine(util.Runes(c.Err, askTailRunes))
+			// Only an attempt whose commits came back into the repository left something to go on from.
+			it.left = c.Arrived && c.Commits > 0
 			it = settle(it, now)
 		case "running":
 			it.State, it.Running = InProgress, true
@@ -665,7 +673,11 @@ func (s *Service) build(ctx context.Context, days int) (List, error) {
 			if j.Started.Before(since) {
 				continue
 			}
-			it.State, it.say = Done, strings.TrimSpace(c.Say)
+			it.State, it.say, it.ended = Done, strings.TrimSpace(c.Say), c.Ended
+			// A job that ended before end times were kept is shown by when it started.
+			if it.ended.IsZero() {
+				it.ended = j.Started
+			}
 		default:
 			continue
 		}
@@ -754,6 +766,10 @@ func (s *Service) build(ctx context.Context, days int) (List, error) {
 		// Work that went on after it was marked belongs in the list again.
 		if it.LastAt.After(mark.At) {
 			mark.Mark = ""
+		}
+		// A finished job the owner pressed Done or Not now on has said what it did.
+		if mark.Mark != "" {
+			it.say = ""
 		}
 		switch mark.Mark {
 		case MarkHidden:

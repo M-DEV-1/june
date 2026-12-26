@@ -62,6 +62,8 @@ type CodeJob struct {
 	Ask       Ask       `json:"ask,omitzero"`
 	Report    string    `json:"report,omitempty"`
 	StartedAt time.Time `json:"started_at"`
+	// EndedAt is when the job last stopped running: done, failed or with a question.
+	EndedAt time.Time `json:"ended_at,omitzero"`
 	// Counted is the input, cached and output tokens filed so far, for a tool that reports those of the whole session.
 	Counted [3]int `json:"counted"`
 
@@ -569,7 +571,7 @@ func (r *Runner) finish(j *CodeJob, res result, runErr error, stderr string) {
 		r.mu.Unlock()
 		return
 	}
-	j.PID, j.Next = 0, ""
+	j.PID, j.Next, j.EndedAt = 0, "", time.Now()
 	switch {
 	case res.Status == "question":
 		j.State, j.Question = Stuck, res.Text

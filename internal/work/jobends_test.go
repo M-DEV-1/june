@@ -1,10 +1,15 @@
 package work
 
 import (
+	"context"
+	"encoding/json"
+	"errors"
 	"slices"
 	"strings"
 	"testing"
 	"time"
+
+	"june/internal/db"
 )
 
 // A failed job of June's counts among what needs the owner, says why in one plain sentence with the raw words behind the fold, and can be tried again before the page has been written about it: the same goal in the same project, going on from its branch.
@@ -21,7 +26,7 @@ func TestAFailedJobNeedsTheOwnerAndCanBeTriedAgain(t *testing.T) {
 		}
 		return ""
 	}
-	it := Item{ID: "job:code-9", Source: "job", State: NeedsYou, failed: true, Title: "Fix the export", Dir: "/w/ledger", Branch: "june/code-9", Question: s.stopped(raw), more: raw, LastAt: now}
+	it := Item{ID: "job:code-9", Source: "job", State: NeedsYou, failed: true, Title: "Fix the export", Dir: "/w/ledger", Branch: "june/code-9", Question: s.stopped(raw), more: raw, left: true, LastAt: now}
 	if it.Question != "The model's login has expired." || strings.Contains(it.Question, "raw-cause") {
 		t.Fatalf("question %q", it.Question)
 	}
@@ -35,6 +40,12 @@ func TestAFailedJobNeedsTheOwnerAndCanBeTriedAgain(t *testing.T) {
 	s.mu.Unlock()
 	if o == nil || o.Kind != StepJob || o.Label != "Try again" || o.Dir != "/w/ledger" || !strings.HasPrefix(o.Goal, "Fix the export") || !strings.Contains(o.Goal, "june/code-9") {
 		t.Fatalf("offer %+v", o)
+	}
+	// An attempt that left nothing is tried again with no word of a branch.
+	bare := it
+	bare.left = false
+	if strings.Contains(retry(bare).Goal, "branch") {
+		t.Fatalf("goal %q", retry(bare).Goal)
 	}
 	// A step the page wrote for it stands in place of the plain one.
 	page.Parts[0].Offer = &Offer{Kind: StepAsk, Label: "Look into why", Goal: "Why did it fail?"}
@@ -50,10 +61,10 @@ func TestAFailedJobNeedsTheOwnerAndCanBeTriedAgain(t *testing.T) {
 func TestAFinishedJobShowsWhatItDid(t *testing.T) {
 	now := time.Now()
 	s := stepService(t, t.TempDir())
-	done := Item{ID: "job:code-4", Source: "job", State: Done, Title: "Add a packing list", Branch: "june/code-4", say: "Added the packing list and two tests. All 31 tests pass.", LastAt: now.Add(-time.Hour)}
-	silent := Item{ID: "job:code-5", Source: "job", State: Done, Title: "Tidy", LastAt: now.Add(-time.Hour)}
+	done := Item{ID: "job:code-4", Source: "job", State: Done, Title: "Add a packing list", Branch: "june/code-4", say: "Added the packing list and two tests. All 31 tests pass.", LastAt: now.Add(-3 * time.Hour), ended: now.Add(-time.Hour)}
+	silent := Item{ID: "job:code-5", Source: "job", State: Done, Title: "Tidy", LastAt: now.Add(-time.Hour), ended: now.Add(-time.Hour)}
 	old := done
-	old.ID, old.LastAt = "job:code-6", now.Add(-reportFor-time.Hour)
+	old.ID, old.ended = "job:code-6", now.Add(-reportFor-time.Hour)
 	items := []Item{done, silent, old}
 	page := arrange(nil, nil, items, now)
 	if len(page.Parts) != 1 || page.Parts[0].Item != "job:code-4" || len(page.Needs) != 0 {
@@ -62,7 +73,76 @@ func TestAFinishedJobShowsWhatItDid(t *testing.T) {
 	s.mu.Lock()
 	p := s.dress(page, items).Parts[0]
 	s.mu.Unlock()
-	if p.Ready == nil || p.Ready.Label != "Finished" || p.Ready.Text != done.say || !strings.Contains(p.Ready.Note, "june/code-4") || !p.Ready.At.Equal(done.LastAt) || p.Offer != nil {
+	if p.Ready == nil || p.Ready.Label != "Finished" || p.Ready.Text != done.say || !strings.Contains(p.Ready.Note, "june/code-4") || !p.Ready.At.Equal(done.ended) || p.Offer != nil {
 		t.Fatalf("part %+v, ready %+v", p, p.Ready)
+	}
+}
+
+// With jobs in the store: a press on "Try again" starts exactly one job and the failed one leaves what needs the owner at once, and only when the new one has started; Done and Not now each take a finished job's part away.
+func TestStoredJobsAreRetriedOnceAndPutAway(t *testing.T) {
+	ctx := context.Background()
+	s := stepService(t, t.TempDir())
+	s.cache.Page = nil
+	save := func(id, state, checkpoint string) {
+		if err := s.store.SaveActJob(ctx, db.ActJobRow{ID: db.CodeJobPrefix + id, Goal: "Fix the export", Brain: "claude", State: state, Checkpoint: []byte(checkpoint)}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	save("f", "failed", `{"repo":"/w/ledger","branch":"june/code-f","err":"no disk","arrived":true,"commits":2}`)
+	ended, _ := json.Marshal(time.Now().Add(-time.Minute))
+	save("d1", "done", `{"repo":"/w/ledger","branch":"june/code-d1","say":"Fixed it.","ended_at":`+string(ended)+`}`)
+	save("d2", "done", `{"repo":"/w/ledger","branch":"june/code-d2","say":"Fixed it too.","ended_at":`+string(ended)+`}`)
+	shown := func() (needs []string, parts map[string]*Ready) {
+		list, err := s.build(ctx, DefaultDays)
+		if err != nil {
+			t.Fatal(err)
+		}
+		s.mu.Lock()
+		defer s.mu.Unlock()
+		page := s.dress(arrange(nil, nil, list.Items, time.Now()), list.Items)
+		parts = map[string]*Ready{}
+		for _, p := range page.Parts {
+			parts[p.Item] = p.Ready
+		}
+		return page.Needs, parts
+	}
+	failed, d1, d2 := "job:"+db.CodeJobPrefix+"f", "job:"+db.CodeJobPrefix+"d1", "job:"+db.CodeJobPrefix+"d2"
+	needs, parts := shown()
+	if !slices.Contains(needs, failed) || parts[d1] == nil || parts[d2] == nil || time.Since(parts[d1].At) > 2*time.Minute {
+		t.Fatalf("needs %v, parts %v", needs, parts)
+	}
+	started, fail := 0, true
+	var goal string
+	s.StartJob = func(_ context.Context, g, dir string) error {
+		if fail {
+			return errors.New("no room")
+		}
+		started, goal = started+1, g
+		return nil
+	}
+	if err := s.Take(ctx, failed, "Try again", nil); err == nil {
+		t.Fatal("a start that failed was told as started")
+	}
+	if needs, _ = shown(); !slices.Contains(needs, failed) {
+		t.Fatal("the failed job left before a new one had started")
+	}
+	fail = false
+	if err := s.Take(ctx, failed, "Try again", nil); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.Take(ctx, failed, "Try again", nil); err == nil || started != 1 || !strings.Contains(goal, "june/code-f") {
+		t.Fatalf("a second press: %v, %d starts, goal %q", err, started, goal)
+	}
+	if needs, parts = shown(); slices.Contains(needs, failed) {
+		t.Fatalf("the failed job still needs the owner: %v", needs)
+	}
+	if err := s.Mark(ctx, d1, MarkDone); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.Mark(ctx, d2, MarkHidden); err != nil {
+		t.Fatal(err)
+	}
+	if _, parts = shown(); parts[d1] != nil || parts[d2] != nil {
+		t.Fatalf("after Done and Not now: %v", parts)
 	}
 }
