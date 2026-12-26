@@ -1087,7 +1087,8 @@ export function wireWindow(shell: Shell): void {
   });
   // The mouse never gives a button the keyboard, so a space typed after a press cannot press what has come up in its place.
   boxEl?.addEventListener("mousedown", (e) => {
-    if ((e.target as HTMLElement).closest("button, summary")) e.preventDefault();
+    // The second press of a double click selects no word in what has just come up either.
+    if ((e.target as HTMLElement).closest("button, summary") || (e.detail > 1 && draws !== drawsAtPress)) e.preventDefault();
   });
   boxEl?.addEventListener("input", () => {
     held = true;
