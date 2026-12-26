@@ -59,7 +59,9 @@ import { barPlacement, usableArea, threadMaxHeight, type MonitorLike, type WinLi
 
 const reduce = matchMedia("(prefers-reduced-motion: reduce)").matches;
 /** How long the pointer rests on the pill before the box opens, and is away before it closes. */
-const HOVER_OPEN_MS = 110;
+const HOVER_OPEN_MS = 300;
+/** The states of the pill that wait for the owner. */
+const WAITS = ["notice", "ask", "answer"];
 const HOVER_CLOSE_MS = 320;
 /** How long June says it is recording before it leaves the screen for the rest of the call. */
 const ANNOUNCE_MS = 4000;
@@ -106,13 +108,15 @@ let shellEvents = false;
 const bar: Bar | undefined = barEl ? createBar(barEl, levels, reduce) : undefined;
 
 const surfaceEl = document.getElementById("surface");
-const surface: Surface | undefined = surfaceEl ? createSurface(surfaceEl, document.getElementById("sheet") as HTMLElement, reduce) : undefined;
+/** Tells the shell where the open box takes clicks. The surface calls it whenever what is laid out on it changes size, whatever changed it. */
+const boxSized = (): void => void (boxed && boxEl && barShown({ width: boxEl.offsetWidth, height: boxEl.offsetHeight }, false));
+const surface: Surface | undefined = surfaceEl ? createSurface(surfaceEl, document.getElementById("sheet") as HTMLElement, reduce, boxSized) : undefined;
 let shown: string | undefined;
 
 /** When June leaves the screen for the call under way, and whether the hotkey has brought it back for one use. */
 let quietFrom = 0;
 let summoned = false;
-const away = () => call !== undefined && !summoned && Date.now() >= quietFrom;
+const away = () => call !== undefined && !view.voice && !view.dictating && !summoned && Date.now() >= quietFrom;
 /** Closes whatever is open. Set by the shell wiring. */
 let leaveScreen: () => void = () => {};
 
@@ -132,9 +136,10 @@ function showBar(): void {
   const said = voice === "speaking" ? turn?.a : voice === "listening" ? turn?.q : undefined;
   // An answer that came while the box was closed waits on the pill, under its question, until it is read.
   const answer = talking && !seen && !boxed && !thinking && !!turn?.a;
-  const words = view.notice?.title ?? said ?? (thinking || voice === "thinking" ? turn?.q : ask ? barwork.needs(items, page)[0]?.line : answer || acting ? turn?.q : jobs.find((j) => j.state === "running")?.title);
+  // A live voice session's own words stay on the pill, ahead of a notice.
+  const words = (voice ? said : view.notice?.title) ?? (thinking || voice === "thinking" ? turn?.q : ask ? barwork.needs(items, page)[0]?.line : answer || acting ? turn?.q : jobs.find((j) => j.state === "running")?.title);
   const size = bar.show({ notice: view.notice !== undefined, voice, call, done, failed, words, jobs, ask, thinking, acting, answer });
-  if (boxed && boxEl) return barShown({ width: boxEl.offsetWidth, height: boxEl.offsetHeight }, false);
+  if (boxed && boxEl) return boxSized();
   if (barEl && barEl.dataset.state !== shown) {
     shown = barEl.dataset.state;
     surface?.enter(...barEl.children);
@@ -200,7 +205,7 @@ function talkNow(): Talk | undefined {
   const step = [...(turn.steps ?? [])].reverse().find((s) => !s.error);
   const live = turn.job && isJobLive(turn.job.state) ? { paused: turn.job.state === "paused", question: turn.job.question ?? "" } : undefined;
   const sources = (turn.evidence ?? []).map((e) => ({ title: e.title, meta: e.meta, body: e.body ?? "" }));
-  return { q: turn.q, doing: step ? stepLabel(step.name, step.detail) : "Thinking", a: turn.a, failed: turn.failed === true, direct: turn.failed === true && typedUnder !== undefined, detail: turn.detail ?? "", sources, spend: turn.job?.spend ? costLine(turn.job.spend) : "", job: live };
+  return { long: turns.length > 1 && view.conversationId !== undefined, q: turn.q, doing: step ? stepLabel(step.name, step.detail) : "Thinking", a: turn.a, failed: turn.failed === true, direct: turn.failed === true && typedUnder !== undefined, detail: turn.detail ?? "", sources, spend: turn.job?.spend ? costLine(turn.job.spend) : "", job: live };
 }
 
 /** The live voice session as the box shows it: the wave, the state word, and the last thing heard and said. */
@@ -239,6 +244,9 @@ function boxNow(): Box {
   return boxModel({ notice: view.notice, pressed, needs: barwork.needs(items, page), page, running, recording: call !== undefined, talk: talkNow(), voice: voiceNow(), refused, held: waiting.length, down: down(), hint: view.dictating || view.hint ? placeholder(view) : "", canTalk: daemonUp });
 }
 
+/** The fields last drawn in the box. */
+let lastFields: (HTMLInputElement | HTMLTextAreaElement)[] = [];
+
 /** The need drawn now, and until when clicks are ignored because another has just taken its place. */
 let shownNeed: string | undefined;
 let deafUntil = 0;
@@ -259,7 +267,9 @@ function drawBox(answer = false): void {
   const now = boxNow();
   const html = boxEl ? boxHtml(now) : "";
   if (boxEl && html !== drawn && (answer || !busy())) {
-    const old = fields();
+    // Voice has no fields, so the last ones are kept for their words until there are fields again.
+    const old = fields().length ? fields() : lastFields;
+    lastFields = old;
     const inside = boxEl.contains(document.activeElement);
     const focused = old.find((f) => f === document.activeElement);
     const active = focused?.tagName;
@@ -289,7 +299,7 @@ function drawBox(answer = false): void {
         if (field.tagName === "INPUT") field.setSelectionRange(caret[0] ?? null, caret[1] ?? null);
       }
     }
-    shownNeed = need;
+    if (!now.voice) shownNeed = need;
     // A pressed button goes with the old markup, so the line for June takes the keyboard it had, and typed words and Escape still reach the box.
     if (inside && !boxEl.contains(document.activeElement)) boxEl.querySelector("input")?.focus();
     draws++;
@@ -338,10 +348,9 @@ let releaseKeyboard: () => void = () => {};
 
 /** Says that a press did not take, after drawing the box again from fresh data. */
 async function tryAgain(line: string): Promise<void> {
+  refused = line;
   await syncPage();
-  drawn = "";
   drawBox(true);
-  boxEl?.insertAdjacentHTML("beforeend", `<p class="quiet nf">${line}</p>`);
 }
 
 /** Sends a drafted reply, or decides on a chat. */
@@ -480,6 +489,9 @@ function onDaemonEvent(ev: DaemonEvent): void {
   dispatch({ kind: "daemonEvent", ev });
 }
 
+/** The last read of the token and the daemon's state, which a question waits for. */
+let connecting: Promise<void> | undefined;
+
 /** Re-reads the daemon's token (it changes on every daemon restart), probes it and opens the event stream once. Input: none. Output: nothing; leaves daemonUp set and the view rendered either way. This is everything the hotkey waits on before the window is shown, and the probe is the only call in it with a network round trip — what fills the card in (the matters, a live session) runs after the window is up, see hydrate. */
 async function connect(): Promise<void> {
   try {
@@ -530,7 +542,8 @@ async function syncVoice(): Promise<void> {
 
 /** What the hotkey runs before the window is shown: the probe and the event stream, then the slower reads fired off behind them. Input: none. Output: a promise that settles as soon as the window can be put on screen. */
 async function beforeShow(): Promise<void> {
-  await connect();
+  connecting = connect();
+  await connecting;
   hydrate();
 }
 
@@ -598,8 +611,8 @@ function actOnNotice(n: Notice, act: string): void {
 
 /** Says in the box that a notice's button did not take. */
 function noticeFailed(): void {
-  if (!boxEl?.querySelector(".nf"))
-    boxEl?.insertAdjacentHTML("beforeend", `<p class="quiet nf">Could not do that</p>`);
+  refused = "Could not do that";
+  drawBox(true);
 }
 
 /** How long a notice stays up (NOTICE_MS). Input: the view. Output: nothing; the timer is cleared and started again from the top whenever the notice itself changes, and left cleared while the pointer is over the card, which is what pauses it — the card then gets its full six seconds again when the pointer leaves. The card is asked directly whether the pointer is on it rather than only reading noticeHeld, because a notice landing under a pointer that is already there fires no pointerenter of its own, so the flag would say the card is free while the user is reading it (a tick can post five notices in a row; see maybeTaskNotices in internal/proactive/notify.go). */
@@ -654,8 +667,13 @@ export function dispatch(event: Parameters<typeof step>[1]): void {
   // Only the notice's own events restart its time.
   if (event.kind.startsWith("notice")) armNotice(view);
   if (result.effect?.kind === "close") hide();
-  // Voice and dictation show in the box, however they were started.
-  if ((view.voice && !before.voice) || (view.dictating && !before.dictating)) showBox();
+  // Voice and dictation stay on the pill, so an open box folds into it; the box opens when there are dictated words to see.
+  if (view.voice && !before.voice) {
+    // A conversation on screen goes on after it.
+    seen = false;
+    hide();
+  }
+  if (event.kind === "dictated" && view.input) showBox();
   const field = boxEl?.querySelector("input");
   if (event.kind === "dictated" && field) field.value = view.input;
   // What has just ended leaves the box too, wherever the pointer is.
@@ -691,8 +709,8 @@ function startAsk(q: string, conversation: string | undefined): void {
     // Only the newest ask may name itself, so a late reply to an older one changes nothing.
     const sent = ++asksSent;
     // Read again for each question, since the box can stay open while the window behind it changes.
-    void onScreen()
-      .then((screen) => ask(q, screen, conversation, said.text, said.item, said.question))
+    void Promise.all([onScreen(), connecting])
+      .then(([screen]) => ask(q, screen, conversation, said.text, said.item, said.question))
       .then((res) => {
         if (sent !== asksSent) return;
         askId = res.id;
@@ -840,7 +858,8 @@ async function toggleVoice(): Promise<void> {
 
 /** Ends the live voice session and returns the window to its resting look. Input: none. Output: a promise for when the daemon has released the microphone. */
 async function stopVoice(): Promise<void> {
-  await voiceStop();
+  // A June that cannot be reached is not listening either.
+  await voiceStop().catch((e) => console.error("june: could not stop voice", e));
   dispatch({ kind: "voiceOff" });
 }
 
@@ -952,6 +971,8 @@ export function wireWindow(shell: Shell): void {
   /** Whether this system can pass clicks through part of a window. If it can, one window is placed once and never hidden, moved or resized, and the bar and the card are both drawn in it. If it cannot, the window is only as big as the pill or the card, and is hidden while there is nothing to show. */
   let passes = false;
   let placed = "";
+  /** The window being sized and shown where it is not always up, which a raise waits for. */
+  let showing: Promise<unknown> = Promise.resolve();
   /** Sizes the window and centres it under the main monitor's top bar. The height is the work area's when none is given. Does nothing when nothing changed. */
   const place = async (width: number, height?: number): Promise<void> => {
     const monitor = await shell.bar?.monitor();
@@ -974,7 +995,7 @@ export function wireWindow(shell: Shell): void {
       void shell.bar?.clickable([Math.round((HOVER_WIDTH - pill.width) / 2), Math.round(top), Math.ceil(pill.width), height]);
       return;
     }
-    void (async () => {
+    showing = (async () => {
       if (resting) return win.hide();
       // The open box keeps the room its shadow falls in.
       await place(pill.width + (boxed ? BOX_GUTTER : 0), pill.height + BAR_MARGIN + (boxed ? BOX_GUTTER / 2 : 0));
@@ -1016,8 +1037,9 @@ export function wireWindow(shell: Shell): void {
   const takeKeys = async (): Promise<void> => {
     if (hasKeys) return;
     hasKeys = held = true;
-    // The screen is read before this window takes the keyboard.
-    await beforeShow();
+    // The window takes the keyboard at once, so the first keys land in the field; the daemon's state is read beside it.
+    void beforeShow();
+    await showing;
     if (!hasKeys) return;
     await shell.raise();
     if (!hasKeys) return shell.release?.();
@@ -1061,7 +1083,8 @@ export function wireWindow(shell: Shell): void {
     over = true;
     clearTimeout(closing);
     dispatch({ kind: "noticeHold" });
-    if (!boxed) opening = setTimeout(() => openBox(false), HOVER_OPEN_MS);
+    // A pointer that stays opens the pill only when something on it waits for the owner; otherwise it takes a press or the hotkey.
+    if (!boxed && WAITS.includes(barEl?.dataset.state ?? "")) opening = setTimeout(() => openBox(false), HOVER_OPEN_MS);
   });
   surfaceEl?.addEventListener("pointerleave", () => {
     over = false;
@@ -1074,9 +1097,6 @@ export function wireWindow(shell: Shell): void {
   });
   surfaceEl?.addEventListener("pointermove", (e) => {
     pointerY = e.clientY - surfaceEl.getBoundingClientRect().top;
-    // A box held tall under the pointer follows it up.
-    const kept = parseFloat(boxEl?.style.minHeight ?? "");
-    if (boxEl && kept > pointerY + 22) boxEl.style.minHeight = `${pointerY + 22}px`;
   });
   window.addEventListener("blur", () => {
     held = hasKeys = false;
@@ -1118,12 +1138,21 @@ export function wireWindow(shell: Shell): void {
     // A press on a question that has only just taken another's place is not meant for it, and neither is the second press of a double click when the first one changed what is under the pointer.
     if ((t.closest(".need") && Date.now() < deafUntil) || (e.detail > 1 && draws !== drawsAtPress)) return;
     drawsAtPress = draws;
+    // What could not be done was said about the last press.
+    if (button) refused = "";
     // The box keeps its height under the pointer while an answer changes what is in it, until the pointer leaves or, with no button under it, for a moment.
     boxEl.style.minHeight = over ? `${pointerY + 22}px` : "";
     clearTimeout(lettingGo);
     lettingGo = setTimeout(() => boxEl.querySelector("button:hover") || (boxEl.style.minHeight = ""), TALL_MS);
     if (button?.matches("[data-voice]")) return void toggleVoice();
     if (button?.matches("[data-hush]")) return void stopVoice();
+    if (button?.matches("[data-window]")) {
+      // The whole conversation goes on in the main window, in the same thread.
+      const thread = view.conversationId ?? "";
+      talking = false;
+      closeBox();
+      return openNotice("chats", thread);
+    }
     if (button?.matches("[data-back]")) {
       talking = false;
       drawBox(true);
@@ -1234,7 +1263,8 @@ export function wireWindow(shell: Shell): void {
   });
   // A press on the pill opens the box, the same as the hotkey.
   barEl?.addEventListener("click", (e) => {
-    if ((e.target as HTMLElement).closest(".stop")) void meetingStop();
+    // The pill's one Stop ends what the pill shows: the voice session, the dictation or the recording.
+    if ((e.target as HTMLElement).closest(".stop")) void (view.voice ? stopVoice() : view.dictating ? endDictation() : meetingStop());
     else openBox(true);
   });
   // The resting pill's target is taller than the surface, so a press just outside it is a press on the pill.

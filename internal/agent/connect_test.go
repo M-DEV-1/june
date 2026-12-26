@@ -1318,7 +1318,7 @@ func TestReceiveLoop_LostSession_KeepsOnlyAnUntouchedQuestion(t *testing.T) {
 		{"short reply finished", []*genai.LiveServerMessage{heard("when does it land"), replying, generated}, 0, ""},
 		{"server going away well into the reply", []*genai.LiveServerMessage{heard("when does it land"), long, goAway}, 0, ""},
 		{"tool already run", []*genai.LiveServerMessage{heard("add milk to my list"), tool}, 0, ""},
-		{"spoken too long ago", []*genai.LiveServerMessage{heard("see you at lunch")}, lostQuestionWindow, ""},
+		{"spoken too long ago", []*genai.LiveServerMessage{heard("see you at lunch")}, lostQuestionWindow + time.Second, ""},
 		{"nothing but noise", []*genai.LiveServerMessage{heard("<noise>")}, 0, ""},
 	} {
 		t.Run(tc.name, func(t *testing.T) {

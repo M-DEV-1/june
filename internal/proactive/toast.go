@@ -54,6 +54,9 @@ func toastCommand(ctx context.Context, title, body string) *exec.Cmd {
 
 // toast shows a Windows toast notification and waits up to notifySendTimeout for PowerShell to post it. Input: the title and body. Output: nothing; a failure is logged, since a missing notification must never take down the work that produced it.
 func toast(title, body string) {
+	if util.DesktopOff() {
+		return
+	}
 	ctx, cancel := context.WithTimeout(context.Background(), notifySendTimeout)
 	defer cancel()
 	if out, err := toastCommand(ctx, title, body).CombinedOutput(); err != nil {

@@ -14,7 +14,8 @@ export interface Surface {
   leave(...els: Element[]): Promise<unknown>;
 }
 
-export function createSurface(el: HTMLElement, sheet: HTMLElement, reduce: boolean): Surface {
+/** Input: the surface, the sheet laid out on it, whether motion is reduced, and who is told each time the sheet has changed size. */
+export function createSurface(el: HTMLElement, sheet: HTMLElement, reduce: boolean, sized: () => void = () => {}): Surface {
   const at = [0, 0, 0];
   const speed = [0, 0, 0];
   let to = [0, 0, 0];
@@ -53,6 +54,7 @@ export function createSurface(el: HTMLElement, sheet: HTMLElement, reduce: boole
   /** Keeps the current size and speed, so a change of mind midway turns around smoothly. */
   const aim = () => {
     const [width, height] = (full = [sheet.offsetWidth, sheet.offsetHeight]);
+    sized();
     const next = [width, height, Math.min(height / 2, document.body.classList.contains("boxed") ? 24 : height / 2)];
     if (next.every((v, i) => v === to[i])) return paint();
     const boxed = document.body.classList.contains("boxed");

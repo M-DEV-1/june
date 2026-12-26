@@ -8,6 +8,8 @@ import (
 	"unsafe"
 
 	"golang.org/x/sys/windows"
+
+	"june/internal/util"
 )
 
 var (
@@ -67,6 +69,9 @@ func virtualDesktop() image.Rectangle {
 
 // grabVirtual captures every monitor at once with GDI. Output: the picture with its own 0,0 at the top-left, and the desktop point that pixel 0,0 is, which callers add back to turn a picture point into a screen point; or an error when any GDI call fails, which is what happens on the lock screen.
 func grabVirtual() (*image.RGBA, image.Point, error) {
+	if util.DesktopOff() {
+		return nil, image.Point{}, util.ErrDesktopOff
+	}
 	desk := virtualDesktop()
 	w, h := desk.Dx(), desk.Dy()
 	if w <= 0 || h <= 0 {

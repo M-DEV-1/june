@@ -190,17 +190,6 @@ export function errorLine(text: string): { line: string; detail?: string } {
   return more ? { line, detail: text } : { line };
 }
 
-/** Turns an RFC3339 timestamp into a short readable date and leaves anything else untouched. Input: one part of an evidence meta line. Output: "31 Aug 2026" for a timestamp, the part unchanged otherwise. */
-export function shortDate(part: string): string {
-  const t = Date.parse(part);
-  if (!/^\d{4}-\d{2}-\d{2}T/.test(part) || Number.isNaN(t)) return part;
-  return new Date(t).toLocaleDateString("en-GB", {
-    day: "numeric",
-    month: "short",
-    year: "numeric",
-  });
-}
-
 /** What the input's placeholder should say. Input: the view. Output: the listening line while a dictation is open, the one-second hint after a dictation gave nothing back (or after a live voice session's first start), the way out of a live voice session while one runs, the resting line naming both voice keys when the input is empty and nothing is happening, and otherwise the standing invitation to ask. Space alone starts dictation and Shift+Space starts a live voice session — a slipped modifier opens the wrong one silently — so the live line is worded to say plainly that voice is on and how to stop it, not just that something is on. */
 export function placeholder(v: View): string {
   if (v.dictating) return "Listening… Space or Enter to stop";

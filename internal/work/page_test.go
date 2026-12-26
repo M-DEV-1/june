@@ -37,7 +37,7 @@ func TestPageKeepsOnlyWhatIsTrue(t *testing.T) {
 		{"It wants a yes", 0, false, "", 0, ""},
 	} {
 		answer := fmt.Sprintf("Here it is:\n```json\n{\"lead\":\"Hello\",\"bar_item\":1,\"bar\":%q,\"parts\":[{\"text\":%q,\"item\":%d,\"replies\":[\"a\",\"b\",\"c\",\"d\"],\"offer\":{\"label\":\"Do it\",\"goal\":\"All of it\"}}]}\n```", strings.Repeat("x", barRunes+1), c.text, c.item)
-		page, err := check(answer, list, now)
+		page, err := check(answer, list, now, nil, nil, 0)
 		if err != nil || page.Lead != "Hello" || len([]rune(page.Bar)) != barRunes+1 || (len(page.Parts) == 1) != c.kept {
 			t.Fatalf("%q %d: %+v, error %v", c.text, c.item, page, err)
 		}
@@ -144,12 +144,12 @@ func TestDueStandsInTheItem(t *testing.T) {
 	} {
 		it := Item{ID: "a", State: NotStarted, Source: "task", Title: c.title, LastAt: monday}
 		answer := fmt.Sprintf(`{"lead":"Hello","due":[{"item":1,"when":%q,"said":%q}]}`, c.when, c.said)
-		page, err := check(answer, List{Items: []Item{it}}, monday)
+		page, err := check(answer, List{Items: []Item{it}}, monday, nil, nil, 0)
 		if err != nil || len(page.Parts) != 0 {
 			t.Fatalf("%+v, error %v", page, err)
 		}
 		it.due = page.dues["a"]
-		if page, err = check(`{"lead":"Hello"}`, List{Items: []Item{it}}, monday); err != nil || page.dues["a"] != it.due {
+		if page, err = check(`{"lead":"Hello"}`, List{Items: []Item{it}}, monday, nil, nil, 0); err != nil || page.dues["a"] != it.due {
 			t.Errorf("%q lost its time: %v", c.title, err)
 		}
 		if got := place(it, monday); (got.Why[0] == whyTime) != (c.want != "") || c.want != "" && got.Why[1] != c.want {
@@ -167,7 +167,7 @@ func TestPageIsPlainAndShort(t *testing.T) {
 	now, long := time.Now(), strings.Repeat("long ", 1000)
 	list := List{Items: []Item{{ID: "job:a", State: NeedsYou, Question: "May I?", Asks: true, Dir: "/code/a", LastAt: now}}}
 	part := `{"text":"Yes\u202e or\u0007\nno","item":1,"replies":["\u202eyes"],"offer":{"label":"Do\u202e it","goal":"` + long + `"}}`
-	page, err := check(`{"lead":"\u202eHello","parts":[`+part+","+part+`]}`, list, now)
+	page, err := check(`{"lead":"\u202eHello","parts":[`+part+","+part+`]}`, list, now, nil, nil, 0)
 	if err != nil || len(page.Parts) != 1 {
 		t.Fatalf("%+v, error %v; want one part", page, err)
 	}
@@ -354,7 +354,7 @@ func TestUndecidedChatIsNotShownToTheBrain(t *testing.T) {
 		t.Fatal(err)
 	}
 	list, err := s.build(t.Context(), DefaultDays)
-	if err != nil || list.Headline.NeedsYou != 1 || strings.Contains(prompt(list, nil, "", time.Now()), "Maa") {
+	if err != nil || list.Headline.NeedsYou != 1 || strings.Contains(prompt(list, nil, "", time.Now(), nil, nil), "Maa") {
 		t.Errorf("list %+v, error %v", list, err)
 	}
 }
@@ -426,7 +426,7 @@ func TestNeedsIsOneList(t *testing.T) {
 // A suggested reply that asks something is dropped, and an item marked unclear leaves "now" and comes after the clear ones of its tier, ahead of every later tier.
 func TestCheckDropsQuestionRepliesAndKeepsUnclearWithinItsTier(t *testing.T) {
 	list := List{Items: []Item{{ID: "session:a", Title: "One", State: NeedsYou}, {ID: "job:b", Title: "Two", State: NeedsYou, Asks: true, Question: "Drop it?"}, {ID: "session:c", Title: "Three", State: NeedsYou}, {ID: "task:4", Title: "Four", State: NotStarted}}}
-	page, err := check(`{"lead":"Two waits.","parts":[{"item":1,"tier":"now","text":"One waits for an answer.","unclear":true},{"item":4,"tier":"soon","text":"Four can wait."},{"item":3,"tier":"next","text":"Three asks to go on."},{"item":2,"tier":"now","text":"Two asks about dropping.","replies":["Drop it","Why drop it?"]}]}`, list, time.Now())
+	page, err := check(`{"lead":"Two waits.","parts":[{"item":1,"tier":"now","text":"One waits for an answer.","unclear":true},{"item":4,"tier":"soon","text":"Four can wait."},{"item":3,"tier":"next","text":"Three asks to go on."},{"item":2,"tier":"now","text":"Two asks about dropping.","replies":["Drop it","Why drop it?"]}]}`, list, time.Now(), nil, nil, 0)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -443,7 +443,7 @@ func TestCheckDropsQuestionRepliesAndKeepsUnclearWithinItsTier(t *testing.T) {
 func TestPromptGivesTheEndOfAWaitingSessionOnly(t *testing.T) {
 	now := time.Now()
 	list := List{Items: []Item{{ID: "session:a", Title: "One", State: NeedsYou, Question: "Go?", said: "the end of one", LastAt: now}, {ID: "session:b", Title: "Two", State: InProgress, said: "the end of two", LastAt: now}}}
-	p := prompt(list, nil, "", now)
+	p := prompt(list, nil, "", now, nil, nil)
 	if !strings.Contains(p, "the end of one") || strings.Contains(p, "the end of two") {
 		t.Fatal(p)
 	}
@@ -496,10 +496,10 @@ func TestSubjectAndAboutComeFromTheEndOfTheSession(t *testing.T) {
 	for i := range sessionsWhole + 1 {
 		list.Items = append(list.Items, Item{ID: fmt.Sprintf("session:%d", i), Title: "Fix the call list", State: NeedsYou, Question: "Should those be corrected?", said: end, LastAt: now})
 	}
-	if p := prompt(list, nil, "", now); strings.Count(p, `412 gives the wrong reason.\nIt says`) != len(list.Items) || strings.Count(p, "It began here.") != sessionsWhole {
+	if p := prompt(list, nil, "", now, nil, nil); strings.Count(p, `412 gives the wrong reason.\nIt says`) != len(list.Items) || strings.Count(p, "It began here.") != sessionsWhole {
 		t.Fatalf("the first %d waiting items do not have the whole end, or a later one has it", sessionsWhole)
 	}
-	page, err := check(`{"lead":"","parts":[{"item":1,"text":"Stop calling staff 3 times","about":"Pull request 412 names the wrong reason. A yes corrects its title."},{"item":2,"text":"This subject is a whole sentence that goes on for far too many words","about":"It has 99 reasons."}]}`, list, now)
+	page, err := check(`{"lead":"","parts":[{"item":1,"text":"Stop calling staff 3 times","about":"Pull request 412 names the wrong reason. A yes corrects its title."},{"item":2,"text":"This subject is a whole sentence that goes on for far too many words","about":"It has 99 reasons."}]}`, list, now, nil, nil, 0)
 	if err != nil || len(page.Parts) != 2 {
 		t.Fatalf("%+v, error %v", page, err)
 	}

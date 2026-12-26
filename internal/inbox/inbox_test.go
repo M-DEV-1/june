@@ -27,6 +27,8 @@ type harness struct {
 
 func start(t *testing.T, ctx context.Context, store *db.Store, hold bool) *harness {
 	h := &harness{t: t, hold: hold}
+	// One connection, since SQLite waits out a second writer with a sleep that stops the fake clock while the others wait on a mutex, and the test hangs.
+	store.DB().SetMaxOpenConns(1)
 	h.Service = &Service{Store: store, Changed: func() {}}
 	h.Brain = func(_ context.Context, prompt string) (string, error) {
 		if strings.Contains(prompt, "account of") || strings.Contains(prompt, "no review.") {
@@ -222,7 +224,8 @@ func TestAPauseHoldsHerOwnWork(t *testing.T) {
 			t.Fatalf("prepared %+v while paused", d)
 		}
 		paused.Store(false)
-		time.Sleep(settle)
+		// Past the next look at the pause, which would otherwise fall on the same instant as the end of this sleep.
+		time.Sleep(settle + time.Second)
 		synctest.Wait()
 		if d := h.drafts(db.DraftReady); len(d) != 2 || h.count() != 1 {
 			t.Errorf("after the pause: %d judgements, ready %+v", h.count(), d)

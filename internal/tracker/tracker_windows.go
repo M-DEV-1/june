@@ -6,6 +6,8 @@ import (
 	"unsafe"
 
 	"golang.org/x/sys/windows"
+
+	"june/internal/util"
 )
 
 // info dump
@@ -37,6 +39,9 @@ func New() (Tracker, error) {
 }
 
 func (w *winTracker) GetActiveWindow() (*Activity, error) {
+	if util.DesktopOff() {
+		return nil, util.ErrDesktopOff
+	}
 	// get window handle HWND (handle to a window)
 	hwnd, _, _ := procGetForegroundWindow.Call()
 	if hwnd == 0 {

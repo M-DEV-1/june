@@ -10,6 +10,7 @@ import (
 	"june/internal/memory"
 	"june/internal/obs"
 	"log/slog"
+	"strconv"
 	"strings"
 	"time"
 )
@@ -110,6 +111,18 @@ func (s *Store) ActiveThreads(ctx context.Context, limit int) ([]memory.Thread, 
 
 	return s.queryThreads(ctx, span,
 		`SELECT id,subject,kind,IFNULL(state,''),salience,times_seen,last_seen_at,status FROM threads WHERE status = 'active' ORDER BY last_seen_at DESC LIMIT ?`,
+		limit)
+}
+
+// WorkThreads returns up to limit active threads the compiler filed as work, most recently seen first, for the writer of the main page's goals. A thread with more than half of its captures from personal apps, such as a private chat, is left out.
+func (s *Store) WorkThreads(ctx context.Context, limit int) ([]memory.Thread, error) {
+	ctx, span := obs.GetTracer(ctx, "june.db").Start(ctx, "DB.WorkThreads")
+	defer span.End()
+
+	return s.queryThreads(ctx, span,
+		`SELECT id,subject,kind,IFNULL(state,''),salience,times_seen,last_seen_at,status FROM threads WHERE status = 'active' AND kind IN ('work','project','learning')
+		 AND IFNULL((SELECT AVG(IFNULL(e.domain,'') = 'personal') FROM episode_threads et JOIN episodes e ON e.id = et.episode_id WHERE et.thread_id = threads.id), 0) <= 0.5
+		 ORDER BY last_seen_at DESC LIMIT ?`,
 		limit)
 }
 
@@ -264,4 +277,37 @@ func (s *Store) CountThreadEdges(ctx context.Context) (int, error) {
 		return 0, fmt.Errorf("count thread edges: %w", err)
 	}
 	return n, nil
+}
+
+// EpisodeMoment is when one capture was made and the threads it belongs to.
+type EpisodeMoment struct {
+	At      time.Time
+	Threads []int64
+}
+
+// episodeMomentsQuery walks the captures by the index on their time and looks up each one's threads by the link table's key.
+const episodeMomentsQuery = `SELECT e.created_at, IFNULL((SELECT GROUP_CONCAT(thread_id) FROM episode_threads WHERE episode_id = e.id), '') FROM episodes e WHERE e.created_at >= ? AND e.created_at <= ? ORDER BY e.created_at`
+
+// EpisodeMoments returns when each capture in [from, to] was made and the threads the compiler filed it under, oldest first. It reads no app, title or text.
+func (s *Store) EpisodeMoments(ctx context.Context, from, to time.Time) ([]EpisodeMoment, error) {
+	rows, err := s.db.QueryContext(ctx, episodeMomentsQuery, sqliteUTC(from), sqliteUTC(to))
+	if err != nil {
+		return nil, fmt.Errorf("episode moments: %w", err)
+	}
+	defer rows.Close()
+	var out []EpisodeMoment
+	for rows.Next() {
+		var at, ids string
+		if err := rows.Scan(&at, &ids); err != nil {
+			return nil, fmt.Errorf("episode moments: %w", err)
+		}
+		m := EpisodeMoment{At: parseSQLiteTime(at)}
+		for _, id := range strings.Split(ids, ",") {
+			if n, err := strconv.ParseInt(id, 10, 64); err == nil {
+				m.Threads = append(m.Threads, n)
+			}
+		}
+		out = append(out, m)
+	}
+	return out, rows.Err()
 }

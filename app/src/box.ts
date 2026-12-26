@@ -45,6 +45,8 @@ export interface Voice {
 
 /** The question the owner asked in the box and how far June is with it. */
 export interface Talk {
+  /** The conversation has more than one question, so it can be taken to the main window. */
+  long?: boolean;
   q: string;
   /** What June is doing now, while there is no answer. */
   doing: string;
@@ -120,7 +122,9 @@ export function boxModel({ notice, pressed, needs, page, running, recording, tal
   const about = need && page?.parts?.find((p) => p.item === need.id);
   // One thing that needs the owner is named by its own subject, so only a count of more than one stands over it.
   const counted = needs.length === 1 ? "" : `${needsYou(needs.length)}.`;
-  const box: Box = { lead: notice || pressed ? "" : refused ? refused : down ? "June is not running. Start June, then ask again." : counted, quiet: running ? `${running} ${running === 1 ? "job is" : "jobs are"} running.` : "", answers: false, recording, waiting: "", hint, canTalk };
+  // What could not be done stands in the head row when that is free, and otherwise under what is shown.
+  const under = notice || pressed || need;
+  const box: Box = { lead: notice || pressed ? "" : refused && !under ? refused : down ? "June is not running. Start June, then ask again." : counted, quiet: refused && under ? refused : running ? `${running} ${running === 1 ? "job is" : "jobs are"} running.` : "", answers: false, recording, waiting: "", hint, canTalk };
   if (voice) return { ...box, lead: "", quiet: "", voice };
   // A notice still to be answered comes first; anything else waits behind the conversation.
   // A refusal is said under the answer, and the Done line counts the notices that wait with what needs the owner.

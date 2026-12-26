@@ -185,6 +185,15 @@ func arrange(words *Page, written map[string]fact, items []Item, now time.Time) 
 	if says {
 		page.Lead = words.Lead
 	}
+	// The goals stand until she writes again, without the items that are gone; what she has ready is said only while its item is there, ready and unchanged.
+	page.Goals = []Goal{}
+	for _, g := range words.Goals {
+		g.Items = slices.DeleteFunc(slices.Clone(g.Items), func(id string) bool { return !slices.ContainsFunc(items, func(it Item) bool { return it.ID == id }) })
+		page.Goals = append(page.Goals, g)
+	}
+	if i := slices.IndexFunc(items, func(it Item) bool { return it.ID == words.AheadItem }); i >= 0 && ready(items[i]) && written[words.AheadItem] == items[i].fact() {
+		page.Ahead, page.AheadItem = words.Ahead, words.AheadItem
+	}
 	// The pill's line is about one item, so it stands only while that item is as it was when she wrote it and no other needs the owner first.
 	if words.BarItem != "" && (len(page.Needs) == 0 || page.Needs[0] == words.BarItem) && written[words.BarItem] == factsOf(items)[words.BarItem] {
 		page.Bar = words.Bar
