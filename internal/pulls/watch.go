@@ -26,7 +26,7 @@ const (
 	firstLook = 24 * time.Hour
 	// within bounds one review.
 	within = 30 * time.Minute
-	// tellAgain is how long the owner is not told again that no review can start.
+	// tellAgain is how long the owner is not told the same reason again.
 	tellAgain = 7 * 24 * time.Hour
 )
 
@@ -44,8 +44,9 @@ type Watcher struct {
 	PerDay func() int
 	// Changed is called when a record was added or removed.
 	Changed func()
-	// Blocked is called with the reason when a review cannot start, at most once in tellAgain, also when June is started again.
-	Blocked func(error)
+	// Why says in one sentence what keeps a review from starting, and Tell gives it to the owner, at most once in tellAgain while it stays the same, also when June is started again.
+	Why  func(error) string
+	Tell func(string)
 
 	// looked is when each pull request had last been touched at the look that dealt with it. It is Look's alone.
 	looked map[string]time.Time
@@ -236,18 +237,18 @@ func (w *Watcher) review(ctx context.Context, p found, me string, before *Verdic
 	defer cancel()
 	v, private, err := w.Review(ctx, p.URL, before)
 	if errors.Is(err, ErrCannotStart) {
-		tell := false
+		tell, why := false, w.Why(err)
 		delete(w.looked, p.URL)
 		w.Store.change(func(s *state) {
-			if tell = time.Since(s.Told) > tellAgain; tell {
-				s.Told = time.Now()
+			if tell = why != s.Why || time.Since(s.Told) > tellAgain; tell {
+				s.Told, s.Why = time.Now(), why
 			}
 			delete(s.Tried, p.URL)
 			s.Starts = s.Starts[:max(len(s.Starts)-1, 0)]
 		})
+		slog.Warn("reviews: waiting until one can start", "error", err)
 		if tell {
-			slog.Warn("reviews: waiting until one can start", "error", err)
-			w.Blocked(err)
+			w.Tell(why)
 		}
 		return err
 	}

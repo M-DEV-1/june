@@ -78,7 +78,7 @@ var ErrCannotStart = errors.New("no review can start now")
 // ErrNoRoom means the disk is too full to start a review.
 var ErrNoRoom = fmt.Errorf("%w: too little free disk space", ErrCannotStart)
 
-// state is the file's content. Since is how far back the first look reached, Starts when the reviews of the last day began, Tried the head last started on for each address, so a review that failed is not begun again, and Told when the owner last heard that none can start.
+// state is the file's content. Since is how far back the first look reached, Starts when the reviews of the last day began, Tried the head last started on for each address, so a review that failed is not begun again, and Told when the owner last heard why none can start, with Why the sentence they heard.
 type state struct {
 	Since   time.Time         `json:"since"`
 	LastID  int64             `json:"last_id"`
@@ -86,6 +86,7 @@ type state struct {
 	Tried   map[string]string `json:"tried"`
 	Records []Record          `json:"records"`
 	Told    time.Time         `json:"told,omitzero"`
+	Why     string            `json:"why,omitempty"`
 }
 
 // Store keeps the watcher's state in a private file.

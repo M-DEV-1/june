@@ -45,7 +45,7 @@ func start(t *testing.T) *harness {
 	t.Setenv("PATH", h.dir+string(os.PathListSeparator)+os.Getenv("PATH"))
 	h.write("mine", "[]")
 	h.write("asked", "[]")
-	h.Watcher = &Watcher{Busy: func() bool { return false }, PerDay: func() int { return 2 }, Changed: func() { h.changed++ }, Blocked: func(error) { h.blocked++ }}
+	h.Watcher = &Watcher{Busy: func() bool { return false }, PerDay: func() int { return 2 }, Changed: func() { h.changed++ }, Why: error.Error, Tell: func(string) { h.blocked++ }}
 	h.restart()
 	h.Review = func(_ context.Context, url string, before *Verdict) (Verdict, bool, error) {
 		n := url[strings.LastIndex(url, "/")+1:]
@@ -131,7 +131,7 @@ func TestABlockedStartIsNotCounted(t *testing.T) {
 	if begun != 3 || h.blocked != 1 {
 		t.Errorf("begun %d times, told %d times", begun, h.blocked)
 	}
-	// One that does not fit on the disk does not hold up a smaller one, and the owner is not told again.
+	// One that does not fit on the disk does not hold up a smaller one, and the owner is told this other reason.
 	h.Review = func(ctx context.Context, url string, before *Verdict) (Verdict, bool, error) {
 		if strings.HasSuffix(url, "/1") {
 			return Verdict{}, false, ErrNoRoom
@@ -139,7 +139,7 @@ func TestABlockedStartIsNotCounted(t *testing.T) {
 		return works(ctx, url, before)
 	}
 	h.Look(t.Context())
-	if !slices.Equal(h.reviewed, []string{"2"}) || h.blocked != 1 {
+	if !slices.Equal(h.reviewed, []string{"2"}) || h.blocked != 2 {
 		t.Errorf("reviewed %q, told %d times", h.reviewed, h.blocked)
 	}
 	// June starting again does not tell the owner again.
@@ -147,8 +147,8 @@ func TestABlockedStartIsNotCounted(t *testing.T) {
 	h.restart()
 	h.Review = stuck
 	h.Look(t.Context())
-	if h.blocked != 1 {
-		t.Errorf("told %d times after a restart, want 1", h.blocked)
+	if h.blocked != 2 {
+		t.Errorf("told %d times after a restart, want 2", h.blocked)
 	}
 	h.Review = works
 	h.Look(t.Context())
