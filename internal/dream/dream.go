@@ -117,6 +117,11 @@ type Store interface {
 	SearchEpisodesSince(ctx context.Context, query string, since time.Time) ([]db.MemoryHit, error)
 	SetActionDone(ctx context.Context, noteID int64, doneSource string) error
 
+	// The places the owner goes to on many days, and the one offer to prepare for one of them.
+	Places(ctx context.Context, now time.Time, leaveOut func(string) bool) ([]db.Place, error)
+	OfferStands(ctx context.Context, now time.Time) (bool, error)
+	OfferHabit(ctx context.Context, h db.Habit, now time.Time) error
+
 	// The two retention passes the pruning stage runs, and the counts of what each one's policy held back, so the night can log what it kept as well as what it took.
 	ProtectedConversations(ctx context.Context, olderThan time.Duration) (int64, error)
 	PruneEmptyConversations(ctx context.Context, olderThan time.Duration) (int64, error)
@@ -135,6 +140,8 @@ type Store interface {
 type Runner struct {
 	// OnNight, when set, is told when a night's run begins (true) and when it ends however it ends (false), so a window can show that June is dreaming.
 	OnNight func(running bool)
+	// Blocked, when set, says which app or web address the owner has kept June out of. No habit is made of one.
+	Blocked func(name string) bool
 	store   Store
 	brain   brain.Brain
 	probes  Probes
@@ -480,6 +487,10 @@ func (r *Runner) dream(ctx context.Context, night string, run db.DreamRun, exist
 
 	if hypErr != nil {
 		return hypErr
+	}
+	// Last before the report and with no token of its own, because it does nothing while an offer stands. A failure costs the night nothing.
+	if err := r.habitsStage(ctx, night); err != nil {
+		slog.Warn("dreaming: could not look for a habit", "night", night, "error", err)
 	}
 	if err := r.finish(ctx, night, r.now().Sub(started), hyp, undRan, comp, replay, notes); err != nil {
 		slog.Warn("dreaming: finishing the night failed", "night", night, "error", err)
