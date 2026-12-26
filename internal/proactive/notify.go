@@ -303,7 +303,7 @@ func (s *Scheduler) chose(ctx context.Context, n Notice, key string) {
 			slog.Warn("could not apply a notice's own button", "kind", n.Kind, "id", n.ID, "error", err)
 			// The banner is gone by now, so a step refused there is said in a new notice.
 			if n.Kind != cardKind {
-				s.say(Notice{Title: "That suggestion has changed", Body: n.Body, Place: "work", ID: taskItem(n.ID), Kind: "note", Actions: openOnlyActions})
+				s.say(Notice{Title: "That suggestion was taken or has changed", Body: n.Body, Place: "work", ID: taskItem(n.ID), Kind: "note", Actions: openOnlyActions})
 			}
 		}
 		return

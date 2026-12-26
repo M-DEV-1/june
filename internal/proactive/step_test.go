@@ -98,7 +98,7 @@ func TestTaskNoticeLeadsWithItsStepAndSaysHowItEnded(t *testing.T) {
 		t.Fatalf("a press that names no step: %v", err)
 	}
 	s.chose(t.Context(), Notice{Kind: "task", ID: "7", Body: "Send Mira the numbers"}, actionStep+"Draft the letter")
-	if wait(4); len(said) != 4 || said[3].Title != "That suggestion has changed" {
+	if wait(4); len(said) != 4 || said[3].Title != "That suggestion was taken or has changed" {
 		t.Fatalf("said %+v", said)
 	}
 	if err := press(actionStep + "Draft the letter"); err == nil {
