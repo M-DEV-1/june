@@ -202,9 +202,12 @@ export function WorkScreen() {
   const [markWork] = useMarkWorkMutation();
   const [cleared, setCleared] = useState<Cleared[]>([]);
   const [drafts, setDrafts] = useState<Hands["drafts"]>({});
-  // The page in front of the owner has been seen, which puts out the pill's lit dot for what was new on it.
+  // The page in front of the owner has been seen, which puts out the pill's lit dot for what was new on it: when it is drawn in a window in use, and when its window is come back to.
   useEffect(() => {
-    if (shown && !document.hidden && document.hasFocus()) markPageSeen();
+    const seen = () => shown && !document.hidden && document.hasFocus() && markPageSeen();
+    seen();
+    window.addEventListener("focus", seen);
+    return () => window.removeEventListener("focus", seen);
   }, [shown]);
   const [goal, setGoal] = useState<string>();
   const [all, setAll] = useState(false);

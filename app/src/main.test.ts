@@ -197,7 +197,7 @@ describe("the window the hotkey shows", () => {
 
   it("places the window once where clicks pass, and ends where the presses say however fast they come", async () => {
     document.body.innerHTML = `<div id="bar"><canvas></canvas><div class="say"></div></div><div id="box"></div>`;
-    const { wireWindow } = await import("./main");
+    const { wireWindow, REVEAL_MS } = await import("./main");
     const { shell, calls, pressHotkey, screen } = fakeShell();
     let conceal: (hiding: boolean) => void = () => {};
     const release = vi.fn(async () => {});
@@ -217,6 +217,15 @@ describe("the window the hotkey shows", () => {
     expect(document.body.style.opacity).toBe("0");
     conceal(false);
     expect(document.body.style.opacity).toBe("");
+    // A picture whose end is never told lets the hover come back by itself.
+    vi.useFakeTimers();
+    conceal(true);
+    expect(document.body.style.opacity).toBe("0");
+    vi.advanceTimersByTime(REVEAL_MS - 1);
+    expect(document.body.style.opacity).toBe("0");
+    vi.advanceTimersByTime(1);
+    expect(document.body.style.opacity).toBe("");
+    vi.useRealTimers();
     conceal(true);
     expect(document.body.style.opacity).toBe("0");
     conceal(false);

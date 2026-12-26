@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { askedParts, boxModel, boxSaid, boxText, shownQuestion, whereOf } from "./box";
+import { askedParts, boxModel, boxSaid, boxShowsToRead, boxText, shownQuestion, whereOf } from "./box";
 import { boxHtml } from "./box-view";
 import { esc } from "./markdown";
 
@@ -112,5 +112,19 @@ describe("a step June offers, in the box", () => {
     const missing = { item: "owed:1", tier: "next", text: "Price", replies: [], offer: null, ready: { label: "Write to Olu", text: "", note: "Give me the price.", at: "" } };
     expect(boxSaid(boxModel({ needs: [], running: 0, page: { lead: "", parts: [missing] } }))).toMatchObject({ item: "owed:1", text: expect.stringContaining("June said: Give me the price.") });
     expect(boxOf({ offer: null })).not.toContain("data-step");
+  });
+});
+
+describe("what the pill's lit dot is for, in the box", () => {
+  it("counts as shown only when the box holds a step's result, a prepared reply or a review", () => {
+    const parts = (over: object) => ({ lead: "", parts: [{ item: "task:9", tier: "later", text: "", ...over }] });
+    const made = { label: "", text: "Hello", note: "", at: "" };
+    expect(boxShowsToRead(boxModel({ needs: [], running: 0, page: parts({ ready: made }) }))).toBe(true);
+    expect(boxShowsToRead(boxModel({ needs: [{ ...need, source: "draft", draft: "Dear Olu" }], page, running: 0 }))).toBe(true);
+    expect(boxShowsToRead(boxModel({ needs: [{ ...need, source: "review" }], page, running: 0 }))).toBe(true);
+    // Opened for a question, an offer not yet pressed or nothing at all, it has shown none of them.
+    expect(boxShowsToRead(boxModel({ needs: [need], page, running: 0 }))).toBe(false);
+    expect(boxShowsToRead(boxModel({ needs: [], running: 0, page: parts({ offer: { kind: "ask", label: "Draft it", goal: "g", dir: "" } }) }))).toBe(false);
+    expect(boxShowsToRead(boxModel({ needs: [], running: 0 }))).toBe(false);
   });
 });

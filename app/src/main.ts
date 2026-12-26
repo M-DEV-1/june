@@ -53,7 +53,7 @@ import { renderLevelEvent, type LevelDetail } from "./waveform";
 import { animateDots, createBar, leavesPicture, type Bar, type BarInput } from "./bar";
 import { markPageSeen, pageSeen, SEEN_KEY } from "./shared/seen";
 import { boxStep } from "./box-step";
-import { type Box, boxModel, boxSaid, DEAF_MS, type Page, type Said, type Talk, type Voice } from "./box";
+import { type Box, boxModel, boxSaid, boxShowsToRead, DEAF_MS, type Page, type Said, type Talk, type Voice } from "./box";
 import { boxHtml, endOfField, fitDraft } from "./box-view";
 import { createSurface, type Surface } from "./surface";
 import * as barwork from "./barwork";
@@ -121,6 +121,8 @@ let summoned = false;
 const away = () => call !== undefined && !sending && !view.voice && !view.dictating && !summoned && Date.now() >= quietFrom;
 /** Closes whatever is open. Set by the shell wiring. */
 let leaveScreen: () => void = () => {};
+/** How long after being told to leave a picture the hover comes back by itself, in milliseconds, when it is never told the picture is done. */
+export const REVEAL_MS = 3000;
 /** Takes the hover out of a picture June is taking right now, if it has come to show something to read. Set once the window is wired. */
 let leaveIfRead: () => void = () => {};
 
@@ -143,8 +145,8 @@ function showBar(): void {
   // A live voice session's own words stay on the pill, ahead of a notice.
   const words = (voice ? said : view.notice?.title) ?? (sending ? sending.need.line : thinking || voice === "thinking" ? turn?.q : ask ? needsNow()[0]?.line : answer || acting ? turn?.q : jobs.find((j) => j.state === "running")?.title);
   const size = bar.show({ notice: view.notice !== undefined, voice, call, done, failed, words, jobs, ask, thinking, acting, answer, sending: sending !== undefined, back: backTimer !== undefined, ready: barwork.toRead(items, page, pageSeen()) })
-  // The open box shows the page, so what was new on it has been seen. Words or a box that appear while June takes her picture leave at once.
-  if (boxed) markPageSeen();
+  // The open box showing what the lit dot is for means it has been seen. Words or a box that appear while June takes her picture leave at once.
+  if (boxed && boxShowsToRead(boxNow())) markPageSeen();
   leaveIfRead();;
   if (boxed && boxEl) return boxSized();
   if (barEl && barEl.dataset.state !== shown) {
@@ -1085,10 +1087,15 @@ export function wireWindow(shell: Shell): void {
   // The daemon takes the hover off the screen for the moment it photographs the screen, and puts it back only if it was up in the first place. Nothing else about the window changes: no re-placing, no re-sizing, so it comes back where it was rather than where it would be opened.
   let concealed = false;
   let picturing = false;
-  shell.onConceal?.((hiding) => {
+  let overdue: ReturnType<typeof setTimeout> | undefined;
+  const pictured = (hiding: boolean) => {
+    clearTimeout(overdue);
     picturing = hiding;
     stepOut(hiding);
-  });
+    // A picture whose end is never told must not keep the hover away.
+    if (hiding) overdue = setTimeout(() => pictured(false), REVEAL_MS);
+  };
+  shell.onConceal?.(pictured);
   leaveIfRead = () => picturing && stepOut(true);
   const stepOut = (hiding: boolean) => {
     // A pill of dots has nothing a picture could read, so it stays; only the open box or a pill with any text leaves.

@@ -168,6 +168,9 @@ export interface Said {
   question: string;
 }
 
+/** Whether the box shows one of the things the pill's lit dot is for: a step's result, a prepared reply or a finished review. Opening it for anything else leaves the dot lit. */
+export const boxShowsToRead = (box: Box): boolean => box.step?.stage.at === "ready" || !!box.question?.draft || box.question?.need?.source === "review";
+
 export const boxSaid = (box: Box): Said => ({ text: boxText(box), item: box.question?.need?.id ?? box.step?.item ?? "", question: box.question?.need?.question ?? "" });
 
 /** What comes before the question in what the box said. */
