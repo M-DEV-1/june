@@ -4,6 +4,11 @@
     <meta charset="UTF-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1.0" />
     <title>June</title>
+    <!-- The first frame has the page's colour before the stylesheet and the script arrive. It follows the system's look and holds the two --background values of src/shared/tokens.css; a look picked in Settings shows once the script has run. -->
+    <style>
+      html { background: #ffffff; }
+      @media (prefers-color-scheme: dark) { html { background: #0a0a0d; } }
+    </style>
     <script type="module" src="/src/next/main.tsx"></script>
   </head>
 
