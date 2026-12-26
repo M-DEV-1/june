@@ -51,7 +51,7 @@ import {
 import { dictationKey } from "./dictate";
 import { renderLevelEvent, type LevelDetail } from "./waveform";
 import { animateDots, createBar, type Bar, type BarInput } from "./bar";
-import { type Box, boxModel, boxText, type Page, type Talk, type Voice } from "./box";
+import { type Box, boxModel, boxSaid, type Page, type Said, type Talk, type Voice } from "./box";
 import { boxHtml, fitDraft } from "./box-view";
 import { createSurface, type Surface } from "./surface";
 import * as barwork from "./barwork";
@@ -692,7 +692,7 @@ export function dispatch(event: Parameters<typeof step>[1]): void {
 }
 
 /** What the box said when the owner typed the question about to be sent, and the work item they are talking about with its question, which stay through the follow-ups. */
-let boxSaid = { text: "", item: "", question: "" };
+let boxSays: Said = { text: "", item: "", question: "" };
 /** The question without choices the owner typed under, which their words can still be sent to directly when June fails. */
 let typedUnder: barwork.Need | undefined;
 
@@ -704,8 +704,8 @@ function startAsk(q: string, conversation: string | undefined): void {
     askId = undefined;
     askPending = true;
     early = [];
-    const said = boxSaid;
-    boxSaid = { ...said, text: "" };
+    const said = boxSays;
+    boxSays = { ...said, text: "" };
     // Only the newest ask may name itself, so a late reply to an older one changes nothing.
     const sent = ++asksSent;
     // Read again for each question, since the box can stay open while the window behind it changes.
@@ -1221,7 +1221,7 @@ export function wireWindow(shell: Shell): void {
     const input = boxEl.querySelector("input");
     if (input) input.value = "";
     const box = shownBox ?? boxNow();
-    if (!box.talk) boxSaid = { text: boxText(box), item: box.question?.need?.id ?? "", question: box.question?.need?.question ?? "" };
+    if (!box.talk) boxSays = boxSaid(box);
     // Only words typed directly under a job's question, with or without choices, can still go to that job.
     typedUnder = !box.talk && box.question?.need?.asks ? box.question.need : undefined;
     talking = true;

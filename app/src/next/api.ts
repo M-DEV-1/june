@@ -4,6 +4,7 @@ import { createAction } from "@reduxjs/toolkit";
 import { createApi, fetchBaseQuery, type BaseQueryFn, type FetchArgs, type FetchBaseQueryError } from "@reduxjs/toolkit/query/react";
 import { invoke } from "@tauri-apps/api/core";
 
+import type { Said } from "../box";
 import { TOKEN_HEADER, devToken } from "../shared/token";
 import { openStream, type DaemonEvent, type Evidence, type Spend } from "../shared/wire";
 import { DAEMON_HOST_PORT } from "./daemon-url";
@@ -514,11 +515,11 @@ export const juneApi = createApi({
       invalidatesTags: (_result, _error, { id }) => ["Conversation", { type: "Conversation" as const, id }],
     }),
     /** Posts a question. The daemon answers 202 straight away with the id to watch on the event stream and the conversation the question landed in — the one named, or a fresh one the daemon opens for a question that named none, which is how a new chat's first message is what actually creates it. The list is told to read itself again straight away rather than waiting for the answer to finish, so a fresh conversation shows up in the sidebar the moment it exists. */
-    ask: build.mutation<{ id: string; conversation_id: string }, { question: string; conversation_id?: string; brain?: string; context?: string }>({
-      query: ({ question, conversation_id, brain, context }) => ({
+    ask: build.mutation<{ id: string; conversation_id: string }, { question: string; conversation_id?: string; brain?: string; context?: string; said?: Said }>({
+      query: ({ question, conversation_id, brain, context, said }) => ({
         url: "/ask",
         method: "POST",
-        body: { question, conversation_id: conversation_id ?? "", brain: brain ?? "", context: context ?? "" },
+        body: { question, conversation_id: conversation_id ?? "", brain: brain ?? "", context: context ?? "", ...(said && { shown: said.text, item: said.item, item_question: said.question }) },
       }),
       invalidatesTags: ["Conversation"],
     }),

@@ -48,20 +48,20 @@ describe("the bar", () => {
     const rows = [
       { id: "job:b", state: "needs_you", source: "job", title: "Parser", question: "Remove it?", asks: true },
       { id: "job:a", state: "needs_you", source: "job", title: "Login", question: "Ship it?", asks: true },
-      { id: "session:c", state: "needs_you", source: "session", question: "Go on?" },
+      { id: "session:c", state: "needs_you", source: "session", question: "Carry on?" },
     ];
     const offer = { label: "Draft it", goal: "draft", dir: "/x" };
     const parts = [{ text: "The login fix can ship", tier: "now", item: "job:a", replies: ["Ship"], offer }, { text: "The old parser can go", tier: "now", item: "job:b", replies: null, offer: null }, { text: "The rename can go on", tier: "now", item: "session:c", replies: null, offer: null }];
     const notice = { title: "Brief", body: "", place: "", id: "", kind: "brief", actions: [{ key: "default", label: "Open" }] };
     const boxes = [["job:a", "job:b"], ["job:b"], ["session:c"], []].map((ids) => {
-      const page = { lead: "Two things.", bar: "", parts, needs: ids };
+      const page = { lead: "Two things.", parts, needs: ids };
       return boxModel({ running: 0, page, needs: needs(rows, page) });
     });
-    expect(boxModel({ running: 0, page: { lead: "", bar: "", parts, needs: ["job:a"] }, needs: [], notice }).question?.need).toBeUndefined();
+    expect(boxModel({ running: 0, page: { lead: "", parts, needs: ["job:a"] }, needs: [], notice }).question?.need).toBeUndefined();
     expect(boxes.map((b) => [b.lead, b.question?.text, b.question?.asked, b.question?.replies.map((r) => r.label)])).toEqual([
       ["Two need you.", "The login fix can ship", "Ship it?", ["Ship", "Not now"]],
       ["", "The old parser can go", "Remove it?", ["Not now"]],
-      ["", "The rename can go on", "Go on?", ["Open it", "Not now"]],
+      ["", "The rename can go on", "Carry on?", ["Open it", "Not now"]],
       ["Nothing needs you.", undefined, undefined, undefined],
     ]);
     expect([boxes[1].answers, boxes[2].answers, boxes[3].offer]).toEqual([true, false, offer]);

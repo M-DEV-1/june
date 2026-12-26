@@ -8,7 +8,7 @@ import { useMarkWorkMutation, useNameGoalMutation, useWorkQuery, type PageGoal, 
 import { Composer } from "./chat-composer";
 import { Blank, Scroller, MEASURE, useOpenLink } from "./parts";
 import { needs as needing } from "../barwork";
-import { askedParts, needsYou, pullNumber } from "../box";
+import { askedParts, boxModel, boxSaid, needsYou, pullNumber } from "../box";
 import { DayField } from "./day-field";
 import { Face, useJuneState } from "./face";
 import { isJobLive } from "../shared/job";
@@ -112,20 +112,16 @@ function Rest({ work, items, open, onOpen, hands }: { work: Work; items: Map<str
 }
 
 /** A line reduced to its letters and digits, to compare what two lines say. */
-const plain = (line: string) => line.toLowerCase().replace(/[^\p{L}\p{N}]+/gu, " ").trim();
-/** Whether a question in its own words says more than the subject above it, so the same sentence is not shown twice. */
-const saysMore = (asked: string, subject: string) => !plain(subject).includes(plain(asked));
-
 /** One thing that needs the owner: its project and pull request, its subject, what it is about, its question in its own words with a fold only for what is too long, and the answer given right here. */
 function Front({ part, item, hands }: { part: PagePart; item: WorkItem; hands: Hands }) {
   const openLink = useOpenLink();
   const pull = pullNumber(item.pr);
-  const [asked, rest] = askedParts(item.question ?? "");
+  const [asked, rest] = askedParts(item.question ?? "", part.text);
   return (
     <article className="w-full max-w-[640px] animate-in rounded-2xl border border-hairline-strong bg-card px-5 pt-4 pb-4 shadow-lg duration-300 fade-in slide-in-from-bottom-2">
       <h1 className="text-title text-pretty wrap-anywhere">{part.text}</h1>
       {part.about ? <p className="mt-2 text-base text-pretty wrap-anywhere">{part.about}</p> : null}
-      {asked && saysMore(asked, part.text) ? <blockquote className="mt-2 border-l-2 border-hairline-strong pl-3 text-base text-pretty wrap-anywhere text-muted-foreground">{asked}</blockquote> : null}
+      {asked ? <blockquote className="mt-2 border-l-2 border-hairline-strong pl-3 text-base text-pretty wrap-anywhere text-muted-foreground">{asked}</blockquote> : null}
       {rest ? (
         <details className="mt-2 text-base text-muted-foreground">
           <summary className="w-fit cursor-pointer rounded-sm">The rest of what it asked</summary>
@@ -219,6 +215,8 @@ export function WorkScreen() {
   const need = waiting.find((n) => n.id === picked) ?? waiting[0];
   const part = shown?.page.parts.find((p) => p.item === need?.id);
   const front = part && items.get(part.item);
+  // What is in front, as the box would say it, goes with what is typed.
+  const box = front && need && boxModel({ needs: [need], page: shown?.page, running: 0 });
   const last = cleared[cleared.length - 1];
 
   return (
@@ -303,7 +301,7 @@ export function WorkScreen() {
         </div>
       ) : null}
       {/* The same box as a new chat, always there: what is typed in it goes to June with the question in front, so she can pass an answer on, and the buttons on the thing in front answer it directly. */}
-      <Composer draftKey={DRAFT_CHAT} fresh wide={false} railed={false} placeholder={front?.asks ? "Your answer" : undefined} context={front?.asks && part ? `Question: ${part.text}\nItem: ${front.id}` : undefined} />
+      <Composer draftKey={DRAFT_CHAT} fresh wide={false} railed={false} placeholder={box?.answers ? "Your answer" : undefined} said={box && boxSaid(box)} />
     </div>
   );
 }

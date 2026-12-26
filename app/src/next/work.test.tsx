@@ -55,8 +55,10 @@ test("a suggested answer goes to the job, and the one field on the page is where
   await userEvent.click(await screen.findByRole("button", { name: "Use tabs" }));
   await waitFor(() => expect(calls).toContainEqual({ method: "POST", path: "/jobs/j1/answer", body: { text: "Use tabs", question: "Tabs?" } }));
   cleanup();
-  renderApp({ work: [ask] }, { place: "work" });
-  expect(await screen.findByPlaceholderText("Your answer")).toBeTruthy();
+  const typed = renderApp({ work: [ask], page: page("One is stuck", part(ask)) }, { place: "work" });
+  await userEvent.type(await screen.findByPlaceholderText("Your answer"), "Tabs, please{Enter}");
+  // June is told which item the words are about, with the question it asked.
+  await waitFor(() => expect(typed.calls.find((c) => c.path === "/ask")?.body).toMatchObject({ question: "Tabs, please", item: "job:j1", item_question: "Tabs?", shown: expect.stringContaining("Item: job:j1") }));
   expect(screen.queryByRole("textbox", { name: "Answer for Export" })).toBeNull();
 });
 
