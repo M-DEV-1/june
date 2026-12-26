@@ -29,8 +29,8 @@ func Observe(ctx context.Context) (app, title string, nodes []act.Node, err erro
 		return "", "", nil, errors.New("no window is in front to read")
 	}
 	app = trimExe(w.exe)
-	if Blocklisted(app) {
-		return "", "", nil, fmt.Errorf("%s is on this machine's blocklist, so its windows are not read or pictured", app)
+	if err := blockedErr(app, w.title); err != nil {
+		return "", "", nil, err
 	}
 	r, err := uiaCall(ctx, uiaRequest{Op: "walk", Hwnd: int64(w.hwnd), MS: uiaObserveWalkMS})
 	if err != nil {

@@ -28,7 +28,7 @@ type Tracker interface {
 // June looking at June is never the user's activity, so this is the one rule the tracker, the capture loop and the /context reads all filter by.
 func IsJuneWindow(app, title string) bool {
 	app = strings.TrimSpace(app)
-	return strings.EqualFold(app, "june") || strings.EqualFold(app, "june-window") || strings.EqualFold(app, "junew") || (app == "mutter-x11-frames" && strings.TrimSpace(title) == "June")
+	return strings.EqualFold(app, "june") || strings.EqualFold(app, "june-window") || strings.EqualFold(app, "junew") || (app == x11Frames && strings.TrimSpace(title) == "June")
 }
 
 // storeApps holds, lowercased, every application name a window has been read for inside a Windows store app's frame (see winPid). Only the Windows readers fill it; nothing on Linux is framed this way.

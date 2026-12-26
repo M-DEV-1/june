@@ -1,0 +1,66 @@
+package tracker
+
+import (
+	"image"
+	"testing"
+)
+
+// The titles are the ones Chrome, Brave and Firefox gave on a test page, and what their translations make of them.
+func TestIsPrivateWindow(t *testing.T) {
+	const chrome, brave, firefox = "Google Chrome", "Brave Browser", "Firefox"
+	for _, c := range []struct {
+		app, title string
+		want       bool
+	}{
+		{chrome, "Test page - Google Chrome (Incognito)", true},
+		{chrome, "Test page - Google Chrome (anonym)", true},
+		{chrome, "Test page - Google Chrome（无痕）", true},
+		{chrome, "„Test page– „Google Chrome““ (Inkognito)", true},
+		{chrome, "Test page - Chrome (시크릿 모드)", true},
+		{brave, "Test page - Brave (Private)", true},
+		{brave, "Test page: Brave (Приватно)", true},
+		{x11Frames, "Test page — Mozilla Firefox Private Browsing", true},
+		{firefox, "Test page — Mozilla Firefox Private Browsing", true},
+		{firefox, "Mozilla Firefox Privater Modus", true},
+		{firefox, "Test page — Navigation privée de Mozilla Firefox", true},
+		{firefox, "Test page — Mozilla Firefox — tryb prywatny", true},
+		{firefox, "Test page — Mozilla Firefox-privénavigatie", true},
+
+		{chrome, "Test page - Google Chrome", false},
+		{chrome, "Test page (Incognito) - Google Chrome", false},
+		{chrome, "Test page - Google Chrome - Work (new)", false},
+		{chrome, "Inbox (3)", false},
+		{brave, "Test page - Brave", false},
+		{firefox, "Test page — Mozilla Firefox", false},
+		{firefox, "Mozilla Firefox", false},
+		{firefox, "About Firefox Private Browsing — Mozilla Firefox", false},
+		{firefox, "Test page — Work — Firefox Developer Edition", false},
+		{firefox, "Picture-in-Picture", false},
+		{"Alacritty", "notes - Google Chrome (Incognito)", false},
+		{"Code", "notes — Mozilla Firefox Private Browsing", false},
+	} {
+		if got := IsPrivateWindow(c.app, c.title); got != c.want {
+			t.Errorf("IsPrivateWindow(%q, %q) = %v", c.app, c.title, got)
+		}
+	}
+}
+
+func TestPrivateWindowIsLeftAloneByEveryReader(t *testing.T) {
+	const app, plain, private = "Google-chrome", "Test page - Google Chrome", "Test page - Google Chrome (Incognito)"
+	d := NewDaemon(nil, 0, 0, nil, nil)
+	d.noteWindow(Activity{App: app, Title: private})
+	if d.skipReason(Activity{App: app, Title: private}) == "" || d.lastReal.Load() != nil {
+		t.Error("the private window was taken for the user's activity")
+	}
+	if !d.movedOn(Activity{App: app, Title: plain}) {
+		t.Error("text read while a private window of the same browser came to the front was kept")
+	}
+	window := deskWindow{id: 1, app: app, name: private, rect: image.Rect(0, 0, 500, 500)}
+	under := deskWindow{id: 2, app: "Code", name: "notes", rect: image.Rect(100, 100, 900, 900)}
+	dialog := withParent(deskWindow{id: 3, app: app, name: "Save file", rect: image.Rect(0, 0, 300, 300), parent: 1}, window)
+	for name, front := range map[string]deskWindow{"in front": window, "over the window in front": under, "under its own dialog": dialog} {
+		if _, _, err := mayPicture(front, []deskWindow{window, under}); err == nil {
+			t.Errorf("a private window %s was pictured", name)
+		}
+	}
+}

@@ -56,13 +56,13 @@ func Observe(ctx context.Context) (app, title string, nodes []act.Node, err erro
 		// The watcher only learns focus from activation events after the daemon starts, so a fresh daemon, or one that has only seen June's own hover come and go, has nothing to walk. Fall back to the desktop tree and take the window with the most actionable nodes.
 		return observeDesktop(ctx, w.conn)
 	}
-	if Blocklisted(app) {
-		return "", "", nil, blockedErr(app)
-	}
 	title, err = readName(ctx, w.conn, ref)
 	if err != nil {
 		w.state.clear(ref)
 		return "", "", nil, fmt.Errorf("the focused window is gone: %w", err)
+	}
+	if err := blockedErr(app, title); err != nil {
+		return "", "", nil, err
 	}
 	visited := 0
 	nodes = observeWalk(ctx, w.conn, ref, 0, &visited, nil)
@@ -186,10 +186,10 @@ func observeDesktop(ctx context.Context, conn *dbus.Conn) (app, title string, no
 	return app, title, nodes, nil
 }
 
-// skipWindow reports whether observeDesktop should leave a window out of the running: the shell's own windows, June's, which must never be what June describes back to the user, and any application on the blocklist, whose contents — a password manager's entry names reach the listing as ordinary list item labels — must not go to a brain.
+// skipWindow reports whether observeDesktop should leave a window out of the running: the shell's own windows, June's, which must never be what June describes back to the user, and any window that is off limits, whose contents — a password manager's entry names reach the listing as ordinary list item labels — must not go to a brain.
 // The title has to be part of the decision. On this desktop June's window reaches the accessibility bus twice over: once as the application "june", and once as "mutter-x11-frames" — the compositor's frame process — with "June" as the title. The application name alone identifies only the first of those. Pass "" for the title to make the cheap application-level check before any window is read.
 func skipWindow(app, title string) bool {
-	return app == "gnome-shell" || IsJuneWindow(app, title) || Blocklisted(app)
+	return app == "gnome-shell" || IsJuneWindow(app, title) || offLimits(app, title) != ""
 }
 
 // typableRoles mirrors the roles act.Filter keeps without a label, because an empty box to type in is still a target. Kept here because act does not export it.

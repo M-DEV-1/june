@@ -96,7 +96,7 @@ func (t *linuxTracker) atspiWindow() (*Activity, error) {
 	if app == "" && title == "" && !accessibilityUp() {
 		return nil, errors.New("the accessibility bus is not reachable")
 	}
-	return Normalize(app, title), nil
+	return Normalize(app, accessibleTitle(app, title)), nil
 }
 
 func (t *linuxTracker) GetActiveWindow() (*Activity, error) {
@@ -142,7 +142,7 @@ func (t *linuxTracker) swayWindow() (*Activity, error) {
 	if app == "" {
 		app = node.WindowProperties.Class
 	}
-	return Normalize(app, node.Name), nil
+	return Normalize(app, accessibleTitle(app, node.Name)), nil
 }
 
 type swayNode struct {
@@ -218,5 +218,5 @@ func (t *linuxTracker) hyprWindow() (*Activity, error) {
 	if err := json.Unmarshal(data, &win); err != nil {
 		return Normalize("Unknown", "Unknown"), nil
 	}
-	return Normalize(win.Class, win.Title), nil
+	return Normalize(win.Class, accessibleTitle(win.Class, win.Title)), nil
 }

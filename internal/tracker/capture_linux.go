@@ -270,7 +270,7 @@ func (w *focusWatcher) run(sigs chan *dbus.Signal) {
 		defer cancel()
 		app := getName(ctx, w.conn, getParent(ctx, w.conn, ref))
 		title := getName(ctx, w.conn, ref)
-		if app == "mutter-x11-frames" {
+		if app == x11Frames {
 			// An X11 window's activation is announced by the compositor's frame process, not by the app inside it: the frame's own Name is already the window's title, which title holds, but there is no cheaper way from AT-SPI alone to reach the real client's name. Logged once so it is visible without repeating for every such window, and at Debug because the title is often a mail subject or a document name — the same reason WriteEpisode keeps the title off its trace span.
 			frameAppLogged.Do(func() {
 				slog.Debug("an X11 window activated through its mutter frame; reporting the frame as the app name since the accessibility bus does not expose the real client here", "title", title)
@@ -364,7 +364,10 @@ func atspiExtract(ctx context.Context) (screenRead, error) {
 
 	// Read the window the desktop last activated. Choosing by STATE_ACTIVE instead pulls in windows that have lost focus but kept the bit, which is how a Teams tab's text ended up filed against whatever the user was really doing.
 	if w := focus(); w != nil {
-		if ref, _, ok := w.state.get(); ok {
+		if ref, app, ok := w.state.get(); ok {
+			if offLimits(app, getName(ctx, conn, ref)) != "" {
+				return screenRead{}, nil
+			}
 			tree := walkWindow(ctx, conn, ref)
 			return screenRead{text: trimText(documentText(tree)), url: pageURL(tree)}, nil
 		}
@@ -396,7 +399,7 @@ func atspiExtract(ctx context.Context) (screenRead, error) {
 			if ctx.Err() != nil {
 				break
 			}
-			if !hasState(ctx, conn, win, stateActive) {
+			if !hasState(ctx, conn, win, stateActive) || offLimits(getName(ctx, conn, app), getName(ctx, conn, win)) != "" {
 				continue
 			}
 			// found the focused window — walk its subtree, then apply documentText's role-aware rule: browser chrome lives outside any DOCUMENT_WEB node, so keep only that when present; native apps have none and fall back to the full tree.
@@ -582,6 +585,9 @@ func scanWindowTitle(ctx context.Context, app string) string {
 		}
 		for _, w := range wins {
 			t := strings.TrimSpace(getName(ctx, conn, w))
+			if IsPrivateWindow(name, t) {
+				continue
+			}
 			// A call has just been joined, so its window is the one in front.
 			if active, _ := activeAndFocused(ctx, conn, w); active && t != "" {
 				return t

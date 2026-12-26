@@ -127,7 +127,7 @@ func xActivity(pastJune bool) (*Activity, error) {
 	return Normalize(w.app, w.name), nil
 }
 
-// xFront reads the window in front. A helper, such as a small bar kept on top, is passed over for the window the user works in, unless it is a blocked application's. Input: the connection, and whether to pass over June's own windows as well. Output: the window, joined with the one it is a dialog of; the zero one when none is in front; or an error when X did not answer.
+// xFront reads the window in front. A helper, such as a small bar kept on top, is passed over for the window the user works in, unless that helper is off limits. Input: the connection, and whether to pass over June's own windows as well. Output: the window, joined with the one it is a dialog of; the zero one when none is in front; or an error when X did not answer.
 func xFront(conn *xgb.Conn, pastJune bool) (deskWindow, error) {
 	root := xproto.Setup(conn).DefaultScreen(conn).Root
 	active, err := xNumbers(conn, root, "_NET_ACTIVE_WINDOW")
@@ -138,7 +138,7 @@ func xFront(conn *xgb.Conn, pastJune bool) (deskWindow, error) {
 	switch june := IsJuneWindow(front.app, front.name); {
 	case june && !pastJune:
 		return front, nil
-	case june, front.helper && !Blocklisted(front.app):
+	case june, front.helper && offLimits(front.app, front.name) == "":
 		showing, err := xShowing(conn)
 		if err != nil {
 			return deskWindow{}, err
@@ -243,6 +243,7 @@ func readXWindow(conn *xgb.Conn, root, win xproto.Window) deskWindow {
 	if parts := splitNull(x11RawProp(conn, win, "WM_CLASS", "STRING")); len(parts) > 0 {
 		w.app = parts[min(1, len(parts)-1)]
 	}
+	w.name = accessibleTitle(w.app, w.name)
 	// Only a dialog names a parent. The root window stands for "every window of the program", which is no parent to picture.
 	if parent, _ := xNumbers(conn, win, "WM_TRANSIENT_FOR"); len(parent) > 0 && parent[0] != uint32(root) && parent[0] != uint32(win) {
 		w.parent = uintptr(parent[0])

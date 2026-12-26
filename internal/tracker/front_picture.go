@@ -26,7 +26,7 @@ type deskWindow struct {
 	above, helper bool
 }
 
-// withParent joins a dialog and the window it belongs to into one: the parent's application, both titles, and the rectangle around both. A blocked dialog keeps its own application, so it is still refused.
+// withParent joins a dialog and the window it belongs to into one: the parent's application, both titles, or a private parent's alone so that it is still known as private, and the rectangle around both. A blocked dialog keeps its own application, so it is still refused.
 func withParent(dialog, parent deskWindow) deskWindow {
 	joined := dialog
 	joined.parts = []image.Rectangle{dialog.rect, parent.rect}
@@ -34,13 +34,15 @@ func withParent(dialog, parent deskWindow) deskWindow {
 	if parent.app != "" && !Blocklisted(dialog.app) {
 		joined.app = parent.app
 	}
-	if parent.name != "" && parent.name != dialog.name {
+	if IsPrivateWindow(parent.app, parent.name) {
+		joined.name = parent.name
+	} else if parent.name != "" && parent.name != dialog.name {
 		joined.name = parent.name + " · " + dialog.name
 	}
 	return joined
 }
 
-// blockedOver names a blocked application that a picture of front would show. Input: the window to picture, the zero one for the whole screen, and the windows showing, the top one first. Output: the application, or "" when none would be in the picture.
+// blockedOver names what a picture of front would show that is off limits. Input: the window to picture, the zero one for the whole screen, and the windows showing, the top one first. Output: its name from offLimits, or "" when none would be in the picture.
 func blockedOver(front deskWindow, showing []deskWindow) string {
 	own := map[uintptr]bool{front.id: true}
 	if front.parent != 0 {
@@ -51,17 +53,18 @@ func blockedOver(front deskWindow, showing []deskWindow) string {
 			delete(own, w.id)
 			continue
 		}
-		if !Blocklisted(w.app) {
+		off := offLimits(w.app, w.name)
+		if off == "" {
 			continue
 		}
 		if front.id == 0 {
-			return w.app
+			return off
 		}
 		over := w.rect.Intersect(front.rect)
 		// Below the window, or below both a dialog and its parent, it is hidden wherever one of them covers it.
 		hidden := len(own) == 0 && (over.In(front.rect) && len(front.parts) == 0 || slices.ContainsFunc(front.parts, over.In))
 		if !over.Empty() && !hidden {
-			return w.app
+			return off
 		}
 	}
 	return ""
@@ -70,17 +73,9 @@ func blockedOver(front deskWindow, showing []deskWindow) string {
 // errFrontUnknown is the refusal of a picture when nothing can name the window in front.
 var errFrontUnknown = errors.New("I can't tell which window is in front, and it could be one I was told not to look at, so I took no picture")
 
-// blockedErr is the refusal of a picture of an application on the blocklist, nil for any other.
-func blockedErr(app string) error {
-	if !Blocklisted(app) {
-		return nil
-	}
-	return fmt.Errorf("%s is on this machine's blocklist, so its windows are not read or pictured", app)
-}
-
 // mayPicture decides whether the window in front may be pictured. Input: that window, the zero one when none is in front, and the windows showing, the top one first. Output: its application and rectangle, both empty for the whole screen, or an error in June's words when it is blocked, a blocked one would be in the picture, or it cannot be named or placed.
 func mayPicture(front deskWindow, showing []deskWindow) (string, image.Rectangle, error) {
-	if err := blockedErr(front.app); err != nil {
+	if err := blockedErr(front.app, front.name); err != nil {
 		return "", image.Rectangle{}, err
 	}
 	if over := blockedOver(front, showing); over != "" {

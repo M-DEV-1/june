@@ -49,16 +49,16 @@ var frontOnScreen = func(ctx context.Context) (string, image.Rectangle, error) {
 		other, _ = t.hyprWindow()
 	}
 	if w := focus(); w != nil {
-		if _, app, ok := w.state.get(); ok && app != "" {
+		if ref, app, ok := w.state.get(); ok && app != "" {
 			rect, _ := frontWindowRect(ctx)
 			if rect.Dx() < minLookSide || rect.Dy() < minLookSide {
 				rect = image.Rectangle{}
 			}
-			return app, rect, blockedErr(app)
+			return app, rect, blockedErr(app, accessibleTitle(app, getName(ctx, w.conn, ref)))
 		}
 	}
 	if other != nil && other.App != "Unknown" && !IsJuneWindow(other.App, other.Title) {
-		return other.App, image.Rectangle{}, blockedErr(other.App)
+		return other.App, image.Rectangle{}, blockedErr(other.App, other.Title)
 	}
 	return "", image.Rectangle{}, errFrontUnknown
 }

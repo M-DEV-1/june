@@ -3,6 +3,7 @@
 package tracker
 
 import (
+	"cmp"
 	"context"
 	"log/slog"
 	"strings"
@@ -144,6 +145,48 @@ func trimText(s string) string {
 func getName(ctx context.Context, conn *dbus.Conn, ref aref) string {
 	name, _ := readName(ctx, conn, ref)
 	return name
+}
+
+// accessibleTitleWait bounds the look for a private window, which every poll of a Chromium window waits for.
+const accessibleTitleWait = 300 * time.Millisecond
+
+// accessibleTitle finds out whether a Chromium window is private when its title came from X or the compositor, which are given it without the mark. Input: the application and that title. Output: the title of the private window on the accessibility bus that shows the same page, else the title as it was. An ordinary window on the same page as a private one is taken for private, because nothing here tells them apart.
+// ponytail: when the browser is not on the accessibility bus nothing marks the window, and it is read like any other.
+func accessibleTitle(app, title string) string {
+	if app != x11Frames && !chromiumApp.MatchString(app) || IsPrivateWindow(app, title) {
+		return title
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), accessibleTitleWait)
+	defer cancel()
+	return cmp.Or(withBudget(ctx, func() string {
+		w := focus()
+		if w == nil {
+			return ""
+		}
+		apps, _ := getChildren(ctx, w.conn, registryRoot)
+		for _, a := range apps {
+			name := getName(ctx, w.conn, a)
+			if !chromiumApp.MatchString(name) {
+				continue
+			}
+			windows, _ := getChildren(ctx, w.conn, a)
+			for _, win := range windows {
+				if t := getName(ctx, w.conn, win); IsPrivateWindow(name, t) && samePage(title, t) {
+					return t
+				}
+			}
+		}
+		return ""
+	}), title)
+}
+
+// samePage reports whether two titles of a Chromium window name the same page: what is before the browser's name in the first starts the second.
+func samePage(title, accessible string) bool {
+	if i := strings.LastIndexAny(title, "-–—:"); i >= 0 {
+		title = title[:i]
+	}
+	const wrapping = "\u200e\u200f\u202a\u202b„“\""
+	return strings.HasPrefix(strings.TrimLeft(accessible, wrapping), strings.TrimLeft(title, wrapping))
 }
 
 // readName is getName with the error kept, for callers that need to tell "this window is called nothing" apart from "this window is gone".

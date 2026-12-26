@@ -193,7 +193,7 @@ func normalizeAppIdentifier(s string) string {
 	return s
 }
 
-// skipReason names why the window just polled is not the user's activity, or "" when it is one to record. The cases: a window nothing could identify, which carries zero information and would pollute every later summary with "Unknown | Unknown" lines; a surface of the Windows shell (see windowsShell), which the user passes through on the way to a window; June's own window, because recording the hover files the assistant as an episode and pushes the window the user came from out of the live buffer, so /context answers with June itself; and an application on the blocklist.
+// skipReason names why the window just polled is not the user's activity, or "" when it is one to record. The cases: a window nothing could identify, which carries zero information and would pollute every later summary with "Unknown | Unknown" lines; a surface of the Windows shell (see windowsShell), which the user passes through on the way to a window; June's own window, because recording the hover files the assistant as an episode and pushes the window the user came from out of the live buffer, so /context answers with June itself; an application on the blocklist; and a private browser window.
 // screenLocked reports whether the session's lock screen is up, giving the probe d.bounds.lock to answer. Input: none. Output: true only when the probe answered and said locked; a probe that has not answered in time reads as unlocked, because wrongly refusing to capture is the harmful direction to fail in.
 func (d *Daemon) screenLocked() bool {
 	if sessionLocked == nil {
@@ -214,6 +214,8 @@ func (d *Daemon) skipReason(act Activity) string {
 		return "june"
 	case MatchesBlocklist(act.App, d.blocklist):
 		return "blocked"
+	case IsPrivateWindow(act.App, act.Title):
+		return "private"
 	}
 	return ""
 }
@@ -399,15 +401,15 @@ func (d *Daemon) captureAndEmit(ctx context.Context, ev Activity, capture func(A
 	return true
 }
 
-// movedOn reports whether the user left the window a capture was started for while that capture was running. Input: the activity the capture was started for. Output: true only when the tick loop has since polled a different, named application; no poll yet, or one that could not name what it found, reports false, because "cannot tell" must not throw away a capture that is probably fine.
+// movedOn reports whether the user left the window a capture was started for while that capture was running. Input: the activity the capture was started for. Output: true only when the tick loop has since polled a different, named application, or a private window of the same one; no poll yet, or one that could not name what it found, reports false, because "cannot tell" must not throw away a capture that is probably fine.
 // It reads the tick loop's own latest poll rather than asking the window reader again: the loop polls every couple of seconds regardless, so its answer is at most one interval stale, and a second reader would put two goroutines on a Tracker that is only ever called from one.
-// Only the application is compared. A title that changed under the same application is the same application's text, which is a page named a little wrongly rather than another program's contents filed under this one.
+// Otherwise only the application is compared. A title that changed under the same application is the same application's text, which is a page named a little wrongly rather than another program's contents filed under this one.
 func (d *Daemon) movedOn(ev Activity) bool {
 	now := d.lastSeen.Load()
 	if now == nil || now.App == "" || now.App == "Unknown" {
 		return false
 	}
-	return now.App != ev.App
+	return now.App != ev.App || d.skipReason(*now) != ""
 }
 
 // noteWindow records the window the tick loop just polled, whether or not it is one worth recording. Input: the polled activity, empty when the poll failed. Output: none. A window that is about to be skipped is exactly the one a capture in flight needs to know about, so this runs before skipReason.

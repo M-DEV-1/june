@@ -25,7 +25,7 @@ var grabDesktop = func(context.Context) (image.Image, image.Point, float64, erro
 var frontOnScreen = func(context.Context) (string, image.Rectangle, error) {
 	read := func(h windows.HWND, app string) deskWindow {
 		frame, _ := windowFrame(h)
-		return deskWindow{id: uintptr(h), app: app, rect: frame.Intersect(virtualDesktop())}
+		return deskWindow{id: uintptr(h), app: app, name: winTitle(h), rect: frame.Intersect(virtualDesktop())}
 	}
 	var showing []deskWindow
 	for _, h := range topWindows() {
@@ -40,7 +40,7 @@ var frontOnScreen = func(context.Context) (string, image.Rectangle, error) {
 		if w, ok := frontWindow(); ok {
 			front = read(w.hwnd, trimExe(w.exe))
 		}
-	} else if !Blocklisted(front.app) && (front.rect.Dx() < minLookSide || front.rect.Dy() < minLookSide) {
+	} else if offLimits(front.app, front.name) == "" && (front.rect.Dx() < minLookSide || front.rect.Dy() < minLookSide) {
 		front = deskWindow{}
 	}
 	return mayPicture(front, showing)
