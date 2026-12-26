@@ -142,7 +142,14 @@ func TestABlockedStartIsNotCounted(t *testing.T) {
 	if !slices.Equal(h.reviewed, []string{"2"}) || h.blocked != 1 {
 		t.Errorf("reviewed %q, told %d times", h.reviewed, h.blocked)
 	}
+	// June starting again does not tell the owner again.
+	stuck := h.Review
 	h.restart()
+	h.Review = stuck
+	h.Look(t.Context())
+	if h.blocked != 1 {
+		t.Errorf("told %d times after a restart, want 1", h.blocked)
+	}
 	h.Review = works
 	h.Look(t.Context())
 	if want := []string{"2", "1"}; !slices.Equal(h.reviewed, want) {

@@ -26,6 +26,8 @@ const (
 	firstLook = 24 * time.Hour
 	// within bounds one review.
 	within = 30 * time.Minute
+	// tellAgain is how long the owner is not told again that no review can start.
+	tellAgain = 7 * 24 * time.Hour
 )
 
 // ErrMoved means the pull request is not as it was reviewed, or the verdict does not allow an approval, and nothing was done.
@@ -42,12 +44,11 @@ type Watcher struct {
 	PerDay func() int
 	// Changed is called when a record was added or removed.
 	Changed func()
-	// Blocked is called with the reason when a review cannot start, once while June runs.
+	// Blocked is called with the reason when a review cannot start, at most once in tellAgain, also when June is started again.
 	Blocked func(error)
 
-	// looked is when each pull request had last been touched at the look that dealt with it, and blocked that one could not start was told. Both are Look's alone.
-	looked  map[string]time.Time
-	blocked bool
+	// looked is when each pull request had last been touched at the look that dealt with it. It is Look's alone.
+	looked map[string]time.Time
 	// approving lets one press be acted on at a time.
 	approving sync.Mutex
 }
@@ -235,16 +236,19 @@ func (w *Watcher) review(ctx context.Context, p found, me string, before *Verdic
 	defer cancel()
 	v, private, err := w.Review(ctx, p.URL, before)
 	if errors.Is(err, ErrCannotStart) {
-		if !w.blocked {
-			slog.Warn("reviews: waiting until one can start", "error", err)
-			w.Blocked(err)
-		}
-		w.blocked = true
+		tell := false
 		delete(w.looked, p.URL)
 		w.Store.change(func(s *state) {
+			if tell = time.Since(s.Told) > tellAgain; tell {
+				s.Told = time.Now()
+			}
 			delete(s.Tried, p.URL)
 			s.Starts = s.Starts[:max(len(s.Starts)-1, 0)]
 		})
+		if tell {
+			slog.Warn("reviews: waiting until one can start", "error", err)
+			w.Blocked(err)
+		}
 		return err
 	}
 	if err != nil {
