@@ -297,6 +297,16 @@ func TestThePageOutlivesARestart(t *testing.T) {
 		if l, _ := s.List(t.Context(), DefaultDays); l.Items[0].due.At.IsZero() {
 			t.Error("when it is due was forgotten")
 		}
+		// June reading what waits is not the owner looking at the page.
+		s.mu.Lock()
+		s.seen = nil
+		s.mu.Unlock()
+		s.Waits(t.Context())
+		s.mu.Lock()
+		if s.seen != nil {
+			t.Error("reading what waits marked the page as looked at")
+		}
+		s.mu.Unlock()
 		if _, err := store.AddUserTask(t.Context(), "Water the plants", 0); err != nil {
 			t.Fatal(err)
 		}
@@ -450,6 +460,11 @@ func TestArrangeKeepsThePillLineWithItsItemAndAStableOrder(t *testing.T) {
 	words.BarItem = first[1]
 	if got := arrange(words, factsOf(items), items, now).Bar; got != "" {
 		t.Fatalf("a line about the second item was shown for the first: %q", got)
+	}
+	// With nothing to answer, a line about what broke still stands.
+	broke := []Item{{ID: "job:c", State: InProgress, Title: "C", LastAt: now}}
+	if got := arrange(&Page{Bar: "C broke.", BarItem: "job:c"}, factsOf(broke), broke, now); got.Bar != "C broke." || len(got.Needs) != 0 {
+		t.Fatalf("bar = %q with needs %v", got.Bar, got.Needs)
 	}
 	words.BarItem = first[0]
 	rest := slices.DeleteFunc(slices.Clone(items), func(it Item) bool { return it.ID == first[0] })

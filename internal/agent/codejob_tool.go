@@ -36,16 +36,16 @@ var codeJobTool = &genai.FunctionDeclaration{
 	},
 }
 
-// Waiting is one item that waits for the owner's answer: its work-list id, the directory of its project and the question as it stands.
+// Waiting is one job that waits for the owner's answer: its work-list id, the directory of its project and the question as it stands.
 type Waiting struct{ ID, Dir, Question string }
 
-// waitingMost is how many waiting items an ask is told about, about 40 tokens each.
+// waitingMost is how many waiting jobs an ask is told about, about 40 tokens each.
 const waitingMost = 3
 
 // WaitingHead starts the quoted block that tells the model what waits for the owner's answer.
 const WaitingHead = "What waits for their answer, the first in front:"
 
-// WaitingBlock renders what waits for the owner as quoted material to put ahead of a typed question, one item a line with its id, project and question, or "" when nothing waits. Lines that name a secret are dropped.
+// WaitingBlock renders what waits for the owner as quoted material to put ahead of a typed question, one job a line with its id, project and question, or "" when nothing waits. Lines that name a secret are dropped.
 func (a *Agent) WaitingBlock(ctx context.Context) string {
 	if a.Waits == nil {
 		return ""
@@ -122,8 +122,8 @@ func (a *Agent) codeJob(ctx context.Context, args map[string]any) string {
 	// A job of the same project that waits for an answer is named first, so a new one is started on purpose and not in place of an answer.
 	if fresh, _ := args["new"].(bool); arg("action") == "start" && !fresh && a.Waits != nil {
 		for _, w := range a.Waits(ctx) {
-			if id, ok := strings.CutPrefix(w.ID, "job:"); ok && w.Dir != "" && filepath.Clean(w.Dir) == filepath.Clean(arg("dir")) {
-				return fmt.Sprintf("Nothing was started. Job %s in this project waits for an answer to %q. If their words answer that, use action answer with that id and question; to start another job all the same, call start again with new set to true.", id, w.Question)
+			if in, err := filepath.Rel(w.Dir, arg("dir")); err == nil && w.Dir != "" && filepath.IsLocal(in) {
+				return fmt.Sprintf("Nothing was started. Job %s in this project waits for an answer to %q. If their words answer that, use action answer with that id and question; to start another job all the same, call start again with new set to true.", strings.TrimPrefix(w.ID, "job:"), w.Question)
 			}
 		}
 	}

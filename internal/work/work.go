@@ -488,15 +488,18 @@ func settle(it Item, now time.Time) Item {
 	return it
 }
 
-// Waits returns the items that need the owner, in the order of the page's needs, for June to know what a typed answer may be about.
+// Waits returns the jobs that wait for the owner's answer, in the order of the page's needs, for June to know what a typed answer may be about. Reading them does not count as the owner looking at the page.
 func (s *Service) Waits(ctx context.Context) []Item {
-	list, err := s.List(ctx, DefaultDays)
-	if err != nil || list.Page == nil {
+	list, err := s.build(ctx, DefaultDays)
+	if err != nil {
 		return nil
 	}
+	s.mu.Lock()
+	page := arrange(s.cache.Page, s.cache.Written, list.Items, time.Now())
+	s.mu.Unlock()
 	var waits []Item
-	for _, id := range list.Page.Needs {
-		if i := slices.IndexFunc(list.Items, func(it Item) bool { return it.ID == id }); i >= 0 {
+	for _, id := range page.Needs {
+		if i := slices.IndexFunc(list.Items, func(it Item) bool { return it.ID == id && it.Source == "job" }); i >= 0 {
 			waits = append(waits, list.Items[i])
 		}
 	}
