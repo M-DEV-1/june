@@ -59,9 +59,9 @@ func codexCheck() error {
 }
 
 // claudeSettings is the settings file that limits a claude job's commands and file tools to its copy, its Go build cache and the readable paths.
-func claudeSettings(paths []string, clone, cache string) string {
+func claudeSettings(paths []string, clone, cache string, review bool) string {
 	b, _ := json.Marshal(map[string]any{
-		"sandbox": map[string]any{"enabled": true, "failIfUnavailable": true, "autoAllowBashIfSandboxed": true, "allowUnsandboxedCommands": false,
+		"sandbox": map[string]any{"enabled": true, "failIfUnavailable": true, "autoAllowBashIfSandboxed": !review, "allowUnsandboxedCommands": false,
 			"filesystem": map[string]any{"denyRead": []string{"~/"}, "allowRead": append([]string{clone, cache}, paths...), "allowWrite": []string{cache}}},
 		"permissions": map[string]any{"blockReadsOutsideWorkingDirectories": true},
 	})
@@ -69,9 +69,13 @@ func claudeSettings(paths []string, clone, cache string) string {
 }
 
 // codexLimits are the arguments that give a codex job its permission profile. The owner's config is left out because a sandbox_mode in it would switch the profile off, so their model and effort are passed on by hand.
-func codexLimits(paths []string, cache string) []string {
+func codexLimits(paths []string, cache string, review bool) []string {
 	fs := `":minimal"="read",":tmpdir"="write",":slash_tmp"="write",":workspace_roots"={"."="write",".git"="write"}`
 	fs += "," + strconv.Quote(cache) + `="write"`
+	// A review writes nowhere. Codex has no list of allowed commands, so it can still run programs that only read.
+	if review {
+		fs = `":minimal"="read",":workspace_roots"={"."="read"}`
+	}
 	for _, p := range paths {
 		fs += "," + strconv.Quote(p) + `="read"`
 	}
