@@ -299,8 +299,13 @@ describe("the window the hotkey shows", () => {
     submit();
     await vi.waitFor(() => expect(box.textContent).toContain("no longer in front, so nothing was sent"));
     expect([vi.mocked(jobAnswer).mock.calls.length, field().value]).toEqual([0, "yes"]);
-    // The words are B's from here, and the next Enter answers B.
-    vi.mocked(workList).mockResolvedValue(paged([]));
+    // The words are B's from here. A newer thing that comes to the top of the list is not drawn over them, so the next Enter still answers B.
+    field().dispatchEvent(new Event("input", { bubbles: true }));
+    vi.mocked(workList).mockClear().mockResolvedValue(paged([job("c", "Ship C?"), job("b", "Ship B?")]));
+    emit({ id: "work", type: "work", detail: JSON.stringify({ needs_you: 2, ask: job("c", "Ship C?"), ping: false }) } as DaemonEvent);
+    await vi.waitFor(() => expect(vi.mocked(workList)).toHaveBeenCalled());
+    await new Promise((r) => setTimeout(r, 20));
+    expect(box.querySelector("h1")?.textContent).toBe("Ship B?");
     submit();
     await vi.waitFor(() => expect(vi.mocked(jobAnswer).mock.calls).toEqual([["b", "yes", "Ship B?"]]));
     expect(daemonAsk).not.toHaveBeenCalled();

@@ -144,11 +144,11 @@ function showBar(): void {
   // An answer that came while the box was closed waits on the pill, under its question, until it is read.
   const answer = talking && !seen && !boxed && !thinking && !!turn?.a;
   // A live voice session's own words stay on the pill, ahead of a notice.
-  const words = (voice ? said : sent || view.notice?.title) ?? (sending ? sending.need.line : thinking || voice === "thinking" ? turn?.q : ask ? needsNow()[0]?.line : answer || acting ? turn?.q : jobs.find((j) => j.state === "running")?.title);
+  const words = (voice ? said : (!sending && sent) || view.notice?.title) ?? (sending ? sending.need.line : thinking || voice === "thinking" ? turn?.q : ask ? needsNow()[0]?.line : answer || acting ? turn?.q : jobs.find((j) => j.state === "running")?.title);
   const size = bar.show({ notice: view.notice !== undefined, voice, call, done, failed, words, jobs, ask, thinking, acting, answer, sending: sending !== undefined, told: sent !== "" && !voice, back: backTimer !== undefined, ready: barwork.toRead(items, page, pageSeen()) })
   // The open box showing what the lit dot is for means it has been seen. Words or a box that appear while June takes her picture leave at once.
   if (boxed && boxShowsToRead(boxNow())) markPageSeen();
-  leaveIfRead();;
+  leaveIfRead();
   if (boxed && boxEl) return boxSized();
   if (barEl && barEl.dataset.state !== shown) {
     shown = barEl.dataset.state;
@@ -216,7 +216,7 @@ function saySent(says: string): void {
   clearTimeout(sentTimer);
   sentTimer = setTimeout(() => {
     sent = "";
-    drawBox(true);
+    drawBox();
   }, SENT_MS);
   drawBox(true);
 }
@@ -1435,7 +1435,8 @@ export function wireWindow(shell: Shell): void {
     boxEl.style.minHeight = "";
     // Under a job's question with no replies to press the field is the answer, so the words go straight to the job with the question that was shown, and come back when it does not take them.
     // Words go only to the thing they were begun under while it is still the one in front; otherwise nothing is sent, they come back, and from here they are for what is in front now.
-    const front = needsNow()[0]?.id ?? page?.parts?.find((p) => stepStage(p))?.item;
+    // The list can move on while the owner types, so what is drawn counts, and the list only while a card covers it.
+    const front = shownBox?.question?.need?.id ?? shownBox?.step?.item ?? needsNow()[0]?.id ?? page?.parts?.find((p) => stepStage(p))?.item;
     const under = begun?.question?.need?.id ?? begun?.step?.item;
     if (under && under !== front) {
       return void tryAgain(NOT_IN_FRONT).then(() => {
