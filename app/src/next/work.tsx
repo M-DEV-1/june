@@ -13,7 +13,7 @@ import { askedParts, boxModel, boxSaid, DEAF_MS, needsYou, pullNumber, type Said
 import { DayField } from "./day-field";
 import { markPageSeen } from "../shared/seen";
 import { Step } from "./step";
-import { stageLacks, stepStage, stepTell, TELL } from "../step";
+import { stageLacks, stepStage, stepTell, TELL, type Ready } from "../step";
 import { Face, useJuneState } from "./face";
 import { isJobLive } from "../shared/job";
 import { SidebarNotice } from "./sidebar";
@@ -111,6 +111,7 @@ function Rest({ work, items, open, onOpen, onAll, hands }: { work: Work; items: 
       {/* Her first step stands under her words as the one thing to press: the hills are for looking and this is for doing. */}
       {step ? (
         <div className="mt-5">
+          <p className="mb-2 max-w-[60ch] text-lead font-medium text-pretty wrap-anywhere">{step.text}</p>
           <Step
             key={step.item}
             part={step}
@@ -178,8 +179,8 @@ function Front({ part, item, hands }: { part: PagePart; item: WorkItem; hands: H
         <div className="min-w-0 flex-1">
           <Act item={item} replies={part.replies} hands={hands} field={false} />
         </div>
-        <p className="flex max-w-[45%] shrink-0 gap-2 truncate pb-2 text-ui text-muted-foreground">
-          <span>{folder(item.dir) || item.title}</span>
+        <p className={`flex shrink-0 gap-2 truncate pb-2 text-ui text-muted-foreground ${item.review ? "" : "max-w-[45%]"}`}>
+          <span>{folder(item.dir) || (item.title === part.text ? "" : item.title)}</span>
           {item.review?.author ? <span>{item.review.author}</span> : null}
           {pull && item.pr ? (
             <button type="button" className="rounded-sm underline underline-offset-2 outline-none focus-visible:ring-2 focus-visible:ring-ring" onClick={() => openLink(item.pr!)}>
@@ -286,7 +287,7 @@ export function WorkScreen() {
   // What was picked in the bar is in front, and otherwise the first that needs the owner.
   // Words being typed stay with the thing they were begun under, unless another is picked.
   const typed = useAppSelector((s) => Boolean(s.ui.ask[DRAFT_CHAT]));
-  const begun = useRef<{ picked?: string; id?: string; said?: Said; answers?: WorkItem; lacks?: { item: string; label: string } }>({});
+  const begun = useRef<{ picked?: string; id?: string; said?: Said; answers?: WorkItem; lacks?: { item: string; ready: Ready } }>({});
   // Words that came back after a refusal are loose: until the owner types on, they are for whatever is in front.
   const loose = useRef(false);
   const under = typed && !loose.current && begun.current.picked === picked ? begun.current : undefined;
@@ -299,7 +300,7 @@ export function WorkScreen() {
   const resting = !front && shown ? shown.page.parts.find((p) => stepStage(p)) : undefined;
   const stage = resting && stepStage(resting);
   // A job's question with no replies to press is answered by the words themselves. What the words are for is settled when they are begun.
-  const bind = () => (begun.current = { picked, id: front?.id, said: box && boxSaid(box), answers: box?.answers ? front : undefined, lacks: resting && stageLacks(stage) ? { item: resting.item, label: stage.ready.label } : undefined });
+  const bind = () => (begun.current = { picked, id: front?.id, said: box && boxSaid(box), answers: box?.answers ? front : undefined, lacks: resting && stageLacks(stage) ? { item: resting.item, ready: stage.ready } : undefined });
   if (!under) bind();
   const [answer] = useAnswer(hands);
   const { answers: asked, lacks } = begun.current;
@@ -314,7 +315,7 @@ export function WorkScreen() {
   // After any refusal the words are back in the field, and from there they are for what is in front now, as the field's own label says.
   const given = (words: string) => (asked ? toJob(words) : tell(words)).then((took) => (took || (loose.current = true), took));
   const tell = (words: string) =>
-    stepTell(lacks!.item, lacks!.label, words, (path, body) => postStep({ path, body }).unwrap().then(() => ({ status: 202, text: "" }), (e) => ({ status: errorStatus(e) ?? 0, text: typeof e?.data === "string" ? e.data : "" }))).then((says) => {
+    stepTell(lacks!.item, lacks!.ready, words, (path, body) => postStep({ path, body }).unwrap().then(() => ({ status: 202, text: "" }), (e) => ({ status: errorStatus(e) ?? 0, text: typeof e?.data === "string" ? e.data : "" }))).then((says) => {
       if (says) dispatch(ui.noticed({ text: says, kind: "error" }));
       return !says;
     });
@@ -423,7 +424,7 @@ export function WorkScreen() {
               <p role="status" className="flex min-h-8 items-center gap-1 text-base text-muted-foreground">
                 {!notice && (told || last) ? <span className="truncate">{told || last?.words}</span> : null}
                 {!notice && last?.undo ? (
-                  <Button variant="ghost" className="h-8 px-2 text-base" onClick={last.undo}>
+                  <Button variant="ghost" className="h-8 shrink-0 px-2 text-base" onClick={last.undo}>
                     Undo
                   </Button>
                 ) : null}

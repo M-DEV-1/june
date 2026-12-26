@@ -551,6 +551,53 @@ describe("the window the hotkey shows", () => {
     work();
     await vi.waitFor(() => expect(box.querySelector(":scope > p.quiet")?.textContent).toBe("Something else waits."));
     expect(box.querySelector("h1")?.textContent).toBe("Tabs or commas?");
+    // It stays there with the pointer gone too, and the line is the way to the other one.
+    document.getElementById("surface")!.dispatchEvent(new Event("pointerenter"));
+    work();
+    await new Promise((r) => setTimeout(r, 20));
+    expect(box.querySelector("h1")?.textContent).toBe("Tabs or commas?");
+    box.querySelector<HTMLButtonElement>("[data-else]")!.click();
+    expect(box.querySelector("h1")?.textContent).toBe("Merge it?");
+    vi.mocked(workList).mockResolvedValue(null);
+    vi.unstubAllGlobals();
+  });
+
+  it("keeps a finished job in front while another runs, asks and ends under it, and never shows that one as running after", async () => {
+    document.body.innerHTML = `<div id="surface"><div id="bar"><canvas></canvas><div class="say"></div></div><div id="box"></div></div>`;
+    localStorage.clear();
+    vi.stubGlobal("ResizeObserver", class { observe() {} });
+    const { workList } = await import("./daemon");
+    const ready = { label: "Finished", text: "All tidy.", note: "It left its work on the branch june/code-1.", at: "2026-01-01T10:00:00Z" };
+    const told = (needs: string[], ...items: { id: string; state: string; source: string; title: string }[]) => vi.mocked(workList).mockResolvedValue({ ...paged([]), items, page: { needs, parts: [{ item: "job:f", text: "Tidy the list", ready }, ...items.map((i) => ({ item: i.id, text: i.title }))] } } as never);
+    const row = (state: string) => ({ id: "job:r", state, source: "job", title: "Export the prices" });
+    told([], row("in_progress"));
+    const { wireWindow } = await import("./main");
+    const { shell } = fakeShell();
+    let emit: (ev: DaemonEvent) => void = () => {};
+    wireWindow({ ...shell, onDaemonEvent: (run) => (emit = run), bar: { monitor: async () => null, clickable: async () => true } });
+    await new Promise((r) => setTimeout(r, 0));
+    const box = document.getElementById("box") as HTMLElement;
+    const moves = (state: string) => {
+      emit({ id: "", type: "code", detail: JSON.stringify({ id: "r", state, goal: "Export the prices\nAn earlier attempt stopped." }) } as DaemonEvent);
+      emit({ id: "work", type: "work", detail: JSON.stringify({ needs_you: 1, ask: null }) } as DaemonEvent);
+    };
+    moves("running");
+    document.getElementById("bar")!.click();
+    document.getElementById("surface")!.dispatchEvent(new Event("pointerenter"));
+    // The running job is named by the first line of its goal, under what is in front and its buttons.
+    await vi.waitFor(() => expect([box.querySelector("h1")?.textContent, box.querySelector(".need + .job p")?.textContent]).toEqual(["Tidy the list", "Export the prices"]));
+    // The first list after opening has been read, and from here the box keeps what it shows.
+    await new Promise((r) => setTimeout(r, 20));
+    told(["job:r"], row("needs_you"));
+    moves("stuck");
+    await vi.waitFor(() => expect(box.querySelector("[data-else]")?.textContent).toBe("Something else waits."));
+    expect([box.querySelector("h1")?.textContent, box.querySelector(".job")]).toEqual(["Tidy the list", null]);
+    // Once it is dealt with elsewhere, nothing else waits, and the line goes.
+    told([]);
+    moves("done");
+    await vi.waitFor(() => expect(box.querySelector("[data-else]")).toBeNull());
+    expect([box.querySelector("h1")?.textContent, box.querySelector(".job")]).toEqual(["Tidy the list", null]);
+    expect(document.querySelector("#bar .words")?.textContent).toBe("Finished: Export the prices");
     vi.mocked(workList).mockResolvedValue(null);
     vi.unstubAllGlobals();
   });
@@ -1153,35 +1200,23 @@ describe("the window the hotkey shows", () => {
       window.dispatchEvent(new MouseEvent("pointerup", { clientX: 5000, clientY: 5000 }));
       await vi.advanceTimersByTimeAsync(2000);
       expect(isOpen()).toBe(false);
-      // A drag that ends with the pointer back over the box, and no position told, leaves it open.
+      // Words already selected are not picked up by the system's own drag, so the press goes on and the box stays until the button is let go.
       surface.dispatchEvent(new Event("pointerenter"));
       await vi.advanceTimersByTimeAsync(400);
       document.getElementById("box")!.dispatchEvent(new MouseEvent("pointerdown", { bubbles: true }));
-      surface.dispatchEvent(new Event("pointerleave"));
-      surface.dispatchEvent(new Event("pointerenter"));
-      window.dispatchEvent(new Event("dragend"));
-      await vi.advanceTimersByTimeAsync(2000);
-      expect(isOpen()).toBe(true);
-      surface.dispatchEvent(new Event("pointerleave"));
-      await vi.advanceTimersByTimeAsync(2000);
-      expect(isOpen()).toBe(false);
-      // A selection that is dragged becomes the system's own drag: the press is cancelled as it starts, and the box still stays until the drag ends.
-      surface.dispatchEvent(new Event("pointerenter"));
-      await vi.advanceTimersByTimeAsync(400);
-      document.getElementById("box")!.dispatchEvent(new MouseEvent("pointerdown", { bubbles: true }));
-      window.dispatchEvent(new Event("dragstart"));
-      window.dispatchEvent(new Event("pointercancel"));
+      const drag = new Event("dragstart", { cancelable: true });
+      window.dispatchEvent(drag);
+      expect(drag.defaultPrevented).toBe(true);
       surface.dispatchEvent(new Event("pointerleave"));
       shellLeft();
       await vi.advanceTimersByTimeAsync(3000);
       expect(isOpen()).toBe(true);
-      window.dispatchEvent(new Event("dragend"));
+      window.dispatchEvent(new MouseEvent("pointerup", { clientX: 5000, clientY: 5000 }));
       await vi.advanceTimersByTimeAsync(2000);
       expect(isOpen()).toBe(false);
       // A press that ends without its release being told here does not leave the box stuck open, and another button never holds it.
       const ends: [string, () => void][] = [
         ["a menu", () => window.dispatchEvent(new Event("contextmenu"))],
-        ["a drag", () => window.dispatchEvent(new Event("dragend"))],
         ["another window", () => window.dispatchEvent(new Event("blur"))],
         ["a move with no button down", () => window.dispatchEvent(new MouseEvent("pointermove", { buttons: 0, clientX: 5000, clientY: 5000 }))],
         ["the right button", () => {}],

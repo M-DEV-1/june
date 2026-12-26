@@ -46,13 +46,16 @@ test("a step that lacks something is told what is missing and runs again in its 
   expect(stageLacks(stepStage({ item: "task:2", ready: { ...lacking, text: "Thursday at ten." } }))).toBe(false);
   const sent: unknown[] = [];
   const answers = (status: number, text = "") => async (path: string, body: unknown) => (sent.push([path, body]), { status, text });
-  expect(await stepTell("task:1", lacking.label, "Thursday", answers(404))).toBe("June could not take that.");
-  expect(await stepTell("task:1", lacking.label, "hunter2", answers(422, "That looks like a password, so it was not passed on."))).toBe("That looks like a password, so it was not passed on.");
-  expect(await stepTell("task:1", lacking.label, "Thursday", answers(500))).toBe("June could not do that.");
-  expect(await stepTell("task:1", lacking.label, "Thursday", answers(409))).toBe("June is already on it, so that was not added.");
+  expect(await stepTell("task:1", lacking, "Thursday", answers(404))).toBe("June could not take that.");
+  expect(await stepTell("task:1", lacking, "hunter2", answers(422, "That looks like a password, so it was not passed on."))).toBe("That looks like a password, so it was not passed on.");
+  expect(await stepTell("task:1", lacking, "Thursday", answers(500))).toBe("June could not do that.");
+  expect(await stepTell("task:1", lacking, "Thursday", answers(409))).toBe("June is already on it, so that was not added.");
   expect(stepStage(part)?.at).toBe("ready");
-  expect(await stepTell("task:1", lacking.label, "Thursday", answers(202))).toBe("");
+  expect(await stepTell("task:1", lacking, "Thursday", answers(202))).toBe("");
   expect(sent[4]).toEqual(["/work/task%3A1/step", { label: "Draft the reply", told: "Thursday" }]);
   // What it made before is still on the page, and the step shows as running over it.
   expect(stepStage(part)).toEqual({ at: "running", label: "Draft the reply" });
+  // What it made since shows at once, however soon it came.
+  const made = { ...lacking, text: "Thursday at ten.", at: "2026-01-01T10:00:00Z" };
+  expect(stepStage({ ...part, ready: made })).toEqual({ at: "ready", ready: made });
 });

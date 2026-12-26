@@ -55,7 +55,7 @@ import { animateDots, createBar, leavesPicture, type Bar, type BarInput } from "
 import { markPageSeen, pageSeen, SEEN_KEY } from "./shared/seen";
 import { boxStep } from "./box-step";
 import { type Box, boxModel, boxSaid, boxShowsToRead, DEAF_MS, needsYou, type Page, type Said, type Talk, type Voice } from "./box";
-import { boxHtml, endOfField, fitDraft } from "./box-view";
+import { boxHtml, endOfField, fitDraft, jobsHtml } from "./box-view";
 import { createSurface, type Surface } from "./surface";
 import * as barwork from "./barwork";
 import { barPlacement, usableArea, threadMaxHeight, type MonitorLike, type WinLike } from "./winplace";
@@ -144,7 +144,7 @@ function showBar(): void {
   // An answer that came while the box was closed waits on the pill, under its question, until it is read.
   const answer = talking && !seen && !boxed && !thinking && !!turn?.a;
   // A live voice session's own words stay on the pill, ahead of a notice.
-  const words = (voice ? said : (!sending && sent) || view.notice?.title) ?? (sending ? sending.need.line : thinking || voice === "thinking" ? turn?.q : ask ? needsNow()[0]?.line : answer || acting ? turn?.q : (jobs.find((j) => j.state === "running") ?? jobs.find((j) => j.state === "failed") ?? jobs.find((j) => j.state === "done"))?.title);
+  const words = (voice ? said : (!sending && sent) || view.notice?.title) ?? (sending ? sending.need.line : thinking || voice === "thinking" ? turn?.q : (done || failed) && ended ? ended : ask ? needsNow()[0]?.line : answer || acting ? turn?.q : (jobs.find((j) => j.state === "running") ?? jobs.find((j) => j.state === "failed") ?? jobs.find((j) => j.state === "done"))?.title);
   const size = bar.show({ notice: view.notice !== undefined, voice, call, done, failed, words, jobs, ask, thinking, acting, answer, sending: sending !== undefined, told: sent !== "" && !voice, back: backTimer !== undefined, ready: barwork.toRead(items, page, pageSeen()) })
   // The open box showing what the lit dot is for means it has been seen. Words or a box that appear while June takes her picture leave at once.
   if (boxed && boxShowsToRead(boxNow())) markPageSeen();
@@ -160,8 +160,12 @@ function showBar(): void {
 /** Told the pill's size on every change, so the shell can move the clickable area with it. */
 let barShown: (size: { width: number; height: number }, resting: boolean) => void = () => {};
 
-/** Shows the tick for work that finished. */
-function finished(broke = false): void {
+/** What ended last, as the pill says it while its blocks show that. */
+let ended = "";
+
+/** Shows for a moment that a job ended. Input: its title, and whether it failed. */
+function finished(title: string, broke: boolean): void {
+  ended = title && `${broke ? "Stopped" : "Finished"}: ${title}`;
   done = !broke;
   failed = broke;
   clearTimeout(doneTimer);
@@ -205,6 +209,7 @@ let talking = false;
 let seen = false;
 /** Why June could not do what was asked, said in the box until the next question or the box closing. */
 let refused = "";
+let refusedAt = 0;
 /** That an answer or an approval has just gone out, said on the pill and in the box for SENT_MS and no longer. */
 let sent = "";
 const SENT_MS = 4000;
@@ -365,14 +370,31 @@ let given: { need?: string; words: string } | undefined;
 /** What a kept box says when another thing has come up behind what it shows. */
 const ELSE_WAITS = "Something else waits.";
 
-/** Brings the lines of a kept box up to date without moving the rest: its head when that only said how things stand, and one quiet line with how things stand now and whether something else waits. Input: the box as drawn and as it would be drawn now. */
+/** What a box is about: the item, or the words of a notice. */
+const fronts = (b: Box) => b.question?.need?.id ?? b.question?.text ?? b.step?.item;
+
+/** The running jobs as they are drawn in the box. */
+let jobRows = "";
+
+/** Whether the lines of the box were changed since it was last written whole. */
+let patched = false;
+
+/** Brings the lines of a kept box up to date without moving what is above them: its head when that only said how things stand, the running jobs, and one quiet line with how things stand now and a way to whatever else waits. Input: the box as drawn and as it would be drawn now. */
 function refreshLines(was: Box, now: Box): void {
   if (!boxEl || was.talk || was.voice) return;
-  const fronts = (b: Box) => b.question?.need?.id ?? b.question?.text ?? b.step?.item;
+  patched = true;
+  const rows = jobsHtml(now.jobs);
+  if (rows !== jobRows) {
+    if (over) deafUntil = Date.now() + DEAF_MS;
+    boxEl.querySelectorAll(":scope > .job").forEach((row) => row.remove());
+    (boxEl.querySelector(":scope > p.quiet") ?? boxEl.querySelector("form"))?.insertAdjacentHTML("beforebegin", rows);
+    jobRows = rows;
+  }
   const other = fronts(now) !== undefined && fronts(now) !== fronts(was);
   const head = boxEl.querySelector(".head h1");
   if (head && !was.question && !was.step) head.textContent = other ? `${needsYou(Math.max(1, needsNow().length))}.` : now.lead;
-  const says = [now.quiet, other && (was.question || was.step) ? ELSE_WAITS : ""].filter(Boolean).join(" ");
+  const more = other && (was.question || was.step) ? ELSE_WAITS : "";
+  const says = [now.quiet, more].filter(Boolean).join(" ");
   let line = boxEl.querySelector<HTMLElement>(":scope > p.quiet");
   if (!says) return line?.remove();
   if (!line) {
@@ -381,7 +403,14 @@ function refreshLines(was: Box, now: Box): void {
     line.setAttribute("role", "status");
     boxEl.querySelector("form")?.before(line);
   }
-  if (line.textContent !== says) line.textContent = says;
+  if (line.textContent === says) return;
+  line.textContent = says.slice(0, says.length - more.length);
+  if (!more) return;
+  const show = document.createElement("button");
+  show.type = "button";
+  show.dataset.else = "";
+  show.textContent = more;
+  line.append(show);
 }
 
 /** Writes the box when what it says changed. News waits while the owner is at the box, and `answer` marks what follows from their own press, which does not. */
@@ -394,10 +423,14 @@ function drawBox(answer = false): void {
   // A box with nothing in front, no words in its field and no conversation holds nothing the owner could press or type under, so news shows in it at once, wherever the pointer is.
   const idle = !!shownBox && !shownBox.question && !shownBox.step && !shownBox.talk && !shownBox.voice && !fields().some((f) => f.value.trim());
   // Nothing changes between a button going down and coming up, or the press would have nothing to land on.
-  const kept = !!boxEl && html !== drawn && !answer && (pressing || !(moved || idle || !busy()));
+  const differs = html !== drawn || patched;
+  // What is in front stays there while it still waits, wherever the pointer is, so nothing takes the place of what the owner is reading.
+  const front = shownBox && !shownBox.talk && !shownBox.voice ? (shownBox.question?.need?.id ?? shownBox.step?.item) : undefined;
+  const stands = boxed && read && front !== undefined && !now.talk && !now.voice && !!(now.question?.need ?? now.step) && fronts(now) !== front && (needsNow().some((n) => n.id === front) || !!page?.parts?.some((p) => p.item === front && stepStage(p)));
+  const kept = !!boxEl && differs && !answer && (pressing || stands || !(moved || idle || !busy()));
   // What is kept still never says what is no longer true.
   if (kept && shownBox && !pressing) refreshLines(shownBox, now);
-  if (boxEl && html !== drawn && !kept) {
+  if (boxEl && differs && !kept) {
     // What has just come under the pointer is not what a press there was meant for.
     const pressable = (b: Box) => [b.question?.need?.id ?? b.question?.text, b.step?.item, ...(b.jobs ?? []).map((j) => j.id)].join();
     if (boxed && over && shownBox && pressable(now) !== pressable(shownBox)) deafUntil = Date.now() + DEAF_MS;
@@ -418,6 +451,8 @@ function drawBox(answer = false): void {
     // Only new words fade in.
     boxEl.classList.toggle("same", same);
     boxEl.innerHTML = drawn = html;
+    jobRows = jobsHtml(now.jobs);
+    patched = false;
     if (same) boxEl.querySelectorAll("details").forEach((d, i) => (d.open = folds[i] ?? false));
     const ans = boxEl.querySelector(".ans");
     if (same && ans) ans.scrollTop = place;
@@ -487,6 +522,7 @@ let releaseKeyboard: () => void = () => {};
 /** Says that a press did not take, after drawing the box again from fresh data. */
 async function tryAgain(line: string): Promise<void> {
   refused = line;
+  refusedAt = Date.now();
   await syncPage();
   drawBox(true);
 }
@@ -585,7 +621,7 @@ function onDaemonEvent(ev: DaemonEvent): void {
   if (ev.type === "code") {
     const job = JSON.parse(ev.detail ?? "{}");
     jobs = barwork.jobMoved(jobs, job);
-    if (job.state === "failed") finished(true);
+    if (job.state === "failed" || job.state === "done") finished(barwork.titleOf(job.goal), job.state === "failed");
     // The box says how the jobs stand too, so it is drawn with the pill.
     drawBox();
     return;
@@ -1213,6 +1249,8 @@ export function wireWindow(shell: Shell): void {
   };
   const openBox = (keys: boolean): void => {
     boxed = true;
+    // What could not be done a while ago is not about what the box shows now.
+    if (Date.now() - refusedAt > 2 * SENT_MS) refused = "";
     offerBack(false);
     read = false;
     document.body.classList.add("boxed");
@@ -1232,7 +1270,7 @@ export function wireWindow(shell: Shell): void {
   const closeBox = (handing = false): void => {
     if (!boxed) return;
     // A window that is hidden or shrinks away from the pointer hears of no leaving.
-    boxed = held = summoned = over = pressing = leftPressing = dragging = false;
+    boxed = held = summoned = over = pressing = leftPressing = false;
     begun = undefined;
     // A conversation that was read is over; one June still owes an answer to stays.
     if (seen) talking = seen = false;
@@ -1257,16 +1295,15 @@ export function wireWindow(shell: Shell): void {
   });
   // The main mouse button held, as when text is selected by dragging out of the box, keeps the box; the leaving counts at the release if the pointer is outside then.
   let leftPressing = false;
-  // Dragging a selection becomes the system's own drag, which cancels the press as it starts and tells of nothing until it ends.
-  let dragging = false;
   window.addEventListener("pointerdown", (e) => void (e.button === 0 && (pressing = true)), true);
-  window.addEventListener("dragstart", () => (dragging = true), true);
+  // Dragging words already selected would become the system's own drag, which ends the press without saying so. Nothing here is there to be dragged.
+  window.addEventListener("dragstart", (e) => e.preventDefault(), true);
   /** Ends the press. Input: where the pointer is, when that is known. A leaving that came during the press counts now unless the pointer is over the box. */
   let seenAt: { clientX: number; clientY: number } | undefined;
   const released = (e?: Partial<{ clientX: number; clientY: number }>) => {
     // An ending that carries no position, as of a native drag, goes by where the pointer was last seen, so a box it has come back to does not fold under it.
     const at = typeof e?.clientX === "number" && typeof e.clientY === "number" ? { clientX: e.clientX, clientY: e.clientY } : seenAt;
-    if (!pressing || dragging) return;
+    if (!pressing) return;
     pressing = false;
     // News that came during the press shows once its click has been handled.
     setTimeout(drawBox);
@@ -1281,12 +1318,11 @@ export function wireWindow(shell: Shell): void {
   window.addEventListener("pointercancel", (e) => released(e), true);
   // A right click brings the browser's own menu only on a text field; anywhere else it would be a menu about a page there is none of.
   window.addEventListener("contextmenu", (e) => ((e.target as HTMLElement | null)?.closest?.("input, textarea") || e.preventDefault(), released(e)), true);
-  window.addEventListener("dragend", (e) => ((pressing = true), (dragging = false), released(e)), true);
   // The pointer coming back over the box during the press takes the leaving back.
   surfaceEl?.addEventListener("pointerenter", () => void (leftPressing = false));
   window.addEventListener("blur", () => released());
   const left = () => {
-    if (pressing || dragging) return void ((leftPressing = true), (seenAt = undefined));
+    if (pressing) return void ((leftPressing = true), (seenAt = undefined));
     dispatch({ kind: "noticeRelease" });
     // The page and the shell may both tell of the same leaving.
     if (!over) return;
@@ -1391,6 +1427,7 @@ export function wireWindow(shell: Shell): void {
       });
     }
     const job = currentJobView();
+    if (button?.matches("[data-else]")) return drawBox(true);
     if (button?.dataset.halt) return void jobStop(button.dataset.halt);
     if (button?.dataset.job === "stop" && job) return void jobStop(job.id);
     if (button?.dataset.job === "pause" && job) return void actPauseResume(job.id, job.state !== "paused");
@@ -1515,7 +1552,7 @@ export function wireWindow(shell: Shell): void {
     begun = undefined;
     // Under a step that lacks something the words are what was missing: the step runs again with them, in the same place.
     if (!talk && step && stageLacks(step.stage)) {
-      return void stepTell(step.item, step.stage.ready.label, text, posted).then(async (says) => {
+      return void stepTell(step.item, step.stage.ready, text, posted).then(async (says) => {
         await tryAgain(says);
         if (says) giveBack(text);
       });

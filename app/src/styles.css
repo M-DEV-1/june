@@ -75,6 +75,7 @@ body.away #surface { visibility: hidden; }
 #box .job small { margin-top: 0; }
 #box .job button { flex: none; min-height: 30px; padding: 0 10px; border: 0; background: none; color: var(--mute); font: 500 13px var(--body); cursor: pointer; }
 #box .quiet { margin: 15px 0 0; font-size: 15px; color: var(--mute); }
+#box .quiet button { padding: 0; border: 0; background: none; color: inherit; font: inherit; text-decoration: underline; text-underline-offset: 3px; cursor: pointer; }
 #box form { position: relative; margin: 12px 0 0; }
 #box textarea { width: 100%; max-height: 156px; margin-top: 12px; padding: 9px 16px; border: 1px solid var(--line); border-radius: 21px; background: transparent; color: inherit; font: 16px/1.42 var(--body); resize: none; outline: 0; }
 #box input { width: 100%; height: 42px; padding: 0 16px; border: 1px solid var(--line); border-radius: 21px; background: transparent; color: inherit; font: 16px var(--body); outline: 0; }

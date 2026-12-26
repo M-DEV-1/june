@@ -78,11 +78,14 @@ const JOB_PREFIX = "job:";
 
 const under = (j: Job) => j.state === "queued" || j.state === "running";
 
+/** A job is named by the first line of its goal, as on the work list. */
+export const titleOf = (goal = ""): string => goal.trim().split("\n", 1)[0].trim();
+
 /** The jobs after one "code" event. Done and stuck blocks stay while another job is queued or running, a failed one stays until the box has shown it, and a stopped one drops out. */
 export function jobMoved(jobs: Job[], event: { id: string; state: string; goal?: string; last?: string }): Job[] {
   const old = jobs.find((j) => j.id === event.id);
   let next: Job | undefined;
-  if (event.state === "queued" || event.state === "running") next = { id: event.id, state: event.state, moves: (old?.moves ?? 0) + 1, title: event.goal, doing: event.last };
+  if (event.state === "queued" || event.state === "running") next = { id: event.id, state: event.state, moves: (old?.moves ?? 0) + 1, title: titleOf(event.goal), doing: event.last };
   else if ((event.state === "done" || event.state === "stuck" || event.state === "failed") && old) next = { ...old, state: event.state };
   const after = old ? jobs.flatMap((j) => (j !== old ? [j] : next ? [next] : [])) : next ? [...jobs, next] : jobs;
   // A failed block stays until it has been seen.
