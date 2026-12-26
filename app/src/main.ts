@@ -51,7 +51,7 @@ import {
 import { dictationKey } from "./dictate";
 import { renderLevelEvent, type LevelDetail } from "./waveform";
 import { animateDots, createBar, type Bar, type BarInput } from "./bar";
-import { type Box, boxModel, boxSaid, type Page, type Said, type Talk, type Voice } from "./box";
+import { type Box, boxModel, boxSaid, DEAF_MS, type Page, type Said, type Talk, type Voice } from "./box";
 import { boxHtml, fitDraft } from "./box-view";
 import { createSurface, type Surface } from "./surface";
 import * as barwork from "./barwork";
@@ -250,8 +250,6 @@ let lastFields: (HTMLInputElement | HTMLTextAreaElement)[] = [];
 /** The need drawn now, and until when clicks are ignored because another has just taken its place. */
 let shownNeed: string | undefined;
 let deafUntil = 0;
-/** How long a block that has just changed takes no clicks, so a second click does not answer the next question. */
-const DEAF_MS = 400;
 /** How often the box has been written, and how often when it was last pressed. */
 let draws = 0;
 let drawsAtPress = 0;

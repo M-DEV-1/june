@@ -69,7 +69,9 @@ export function DayField({ day, goals, waits, more = 0, front, open, low = false
       for (let i = hills.length - 1; i >= 0; i--) if (rows - r <= top(hills[i], c)) return [hills[i], top(hills[i], c) - (rows - r)];
     };
     /** Works out the hills, the ground and where the sun stands from the day and the time now. */
+    let built = 0;
     const build = () => {
+      built = Date.now();
       const box = cv.parentElement!.getBoundingClientRect();
       const k = devicePixelRatio || 1;
       [cols, rows] = [Math.floor(box.width / PITCH), Math.floor(box.height / PITCH)];
@@ -203,7 +205,7 @@ export function DayField({ day, goals, waits, more = 0, front, open, low = false
       timer = undefined;
       if (document.hidden) return;
       const idle = still || !document.hasFocus();
-      if (theme !== (document.documentElement.dataset.theme ?? "") || Math.floor(cv.parentElement!.clientWidth / PITCH) !== cols || Math.floor(cv.parentElement!.clientHeight / PITCH) !== rows) {
+      if (Date.now() - built > 60_000 || theme !== (document.documentElement.dataset.theme ?? "") || Math.floor(cv.parentElement!.clientWidth / PITCH) !== cols || Math.floor(cv.parentElement!.clientHeight / PITCH) !== rows) {
         build();
         paint();
       }

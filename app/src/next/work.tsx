@@ -8,7 +8,7 @@ import { useMarkWorkMutation, useNameGoalMutation, useWorkQuery, type PageGoal, 
 import { Composer } from "./chat-composer";
 import { Blank, Scroller, MEASURE, useOpenLink } from "./parts";
 import { needs as needing } from "../barwork";
-import { askedParts, boxModel, boxSaid, needsYou, pullNumber } from "../box";
+import { askedParts, boxModel, boxSaid, DEAF_MS, needsYou, pullNumber, type Said } from "../box";
 import { DayField } from "./day-field";
 import { Face, useJuneState } from "./face";
 import { isJobLive } from "../shared/job";
@@ -92,16 +92,19 @@ function Rest({ work, items, open, onOpen, hands }: { work: Work; items: Map<str
       {ahead ? <p className="mt-3 max-w-[60ch] text-lead text-pretty text-muted-foreground">{ahead}</p> : null}
       {goal ? (
         <div className="mt-5 max-w-[640px] rounded-xl bg-background/90 px-3 py-1">
-          {/* The goal's name can be changed here: Enter keeps it, Escape leaves it, and an empty one gives the naming back to June. */}
+          {/* The goal's name can be changed here: Enter or leaving the field keeps it, Escape does not, and an empty one gives the naming back to June. */}
           <input
             key={goal.id + goal.name}
             defaultValue={goal.name}
             aria-label="Name of this goal"
             className="w-full rounded-sm bg-transparent py-2 text-base font-medium outline-none focus-visible:ring-2 focus-visible:ring-ring"
             onKeyDown={(e) => {
-              if (e.key === "Enter") void nameGoal({ id: goal.id, name: e.currentTarget.value.trim() });
               if (e.key === "Escape") e.currentTarget.value = goal.name;
               if (e.key === "Enter" || e.key === "Escape") e.currentTarget.blur();
+            }}
+            onBlur={(e) => {
+              const name = e.currentTarget.value.trim();
+              if (name !== goal.name) void nameGoal({ id: goal.id, name });
             }}
           />
           {goal.items.flatMap((id) => (items.has(id) ? [<Row key={id} item={items.get(id)!} hands={hands} />] : []))}
@@ -111,7 +114,6 @@ function Rest({ work, items, open, onOpen, hands }: { work: Work; items: Map<str
   );
 }
 
-/** A line reduced to its letters and digits, to compare what two lines say. */
 /** One thing that needs the owner: its project and pull request, its subject, what it is about, its question in its own words with a fold only for what is too long, and the answer given right here. */
 function Front({ part, item, hands }: { part: PagePart; item: WorkItem; hands: Hands }) {
   const openLink = useOpenLink();
@@ -212,11 +214,19 @@ export function WorkScreen() {
   const items = new Map([...(shown?.items ?? []), ...deskJobs].map((i) => [i.id, i]));
   const waiting = needing([...items.values()], shown?.page);
   // What was picked in the bar is in front, and otherwise the first that needs the owner.
-  const need = waiting.find((n) => n.id === picked) ?? waiting[0];
+  // Words being typed stay with the thing they were begun under, unless another is picked.
+  const typed = useAppSelector((s) => Boolean(s.ui.ask[DRAFT_CHAT]));
+  const begun = useRef<{ picked?: string; id?: string; said?: Said }>({});
+  const under = typed && begun.current.picked === picked ? begun.current : undefined;
+  const need = waiting.find((n) => n.id === (under?.id ?? picked)) ?? waiting[0];
   const part = shown?.page.parts.find((p) => p.item === need?.id);
   const front = part && items.get(part.item);
   // What is in front, as the box would say it, goes with what is typed.
   const box = front && need && boxModel({ needs: [need], page: shown?.page, running: 0 });
+  if (!under) begun.current = { picked, id: front?.id, said: box && boxSaid(box) };
+  // Another thing that takes the front's place is not pressed by a click meant for the one before.
+  const place = useRef<{ id?: string; at: number }>({ at: 0 });
+  if (front?.id !== place.current.id) place.current = { id: front?.id, at: place.current.id ? Date.now() : 0 };
   const last = cleared[cleared.length - 1];
 
   return (
@@ -278,7 +288,9 @@ export function WorkScreen() {
                   hands={hands}
                 />
               ) : part && front ? (
-                <Front key={front.id} part={part} item={front} hands={hands} />
+                <div className="contents" onClickCapture={(e) => Date.now() - place.current.at < DEAF_MS && e.stopPropagation()}>
+                  <Front key={front.id} part={part} item={front} hands={hands} />
+                </div>
               ) : (
                 <Rest work={shown} items={items} open={goal} onOpen={setGoal} hands={hands} />
               )}
@@ -301,7 +313,7 @@ export function WorkScreen() {
         </div>
       ) : null}
       {/* The same box as a new chat, always there: what is typed in it goes to June with the question in front, so she can pass an answer on, and the buttons on the thing in front answer it directly. */}
-      <Composer draftKey={DRAFT_CHAT} fresh wide={false} railed={false} placeholder={box?.answers ? "Your answer" : undefined} said={box && boxSaid(box)} />
+      <Composer draftKey={DRAFT_CHAT} fresh wide={false} railed={false} placeholder={box?.answers ? "Your answer" : undefined} said={begun.current.said} />
     </div>
   );
 }
