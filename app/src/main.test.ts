@@ -495,6 +495,35 @@ describe("the window the hotkey shows", () => {
     return { box, isOpen, send, ask, pressHotkey, dispatch: main.dispatch };
   }
 
+  it("sends typed words from the end of the field, keeps the keyboard after voice, and hands it to the main window", async () => {
+    const { ask: daemonAsk } = await import("./daemon");
+    const { box, isOpen, dispatch } = await boxPage();
+    const more = () => box.querySelector<HTMLButtonElement>("form .more")!;
+    const field = () => box.querySelector("input")!;
+    expect(more().getAttribute("aria-label")).toBe("See everything");
+    // With words in the field the same place sends them.
+    field().value = "what is the tide table?";
+    field().dispatchEvent(new Event("input", { bubbles: true }));
+    expect(more().getAttribute("aria-label")).toBe("Send");
+    vi.mocked(daemonAsk).mockClear();
+    more().click();
+    await vi.waitFor(() => expect(box.querySelector("h2")?.textContent).toBe("what is the tide table?"));
+    expect(isOpen()).toBe(true);
+    // Half a question is typed when a voice session folds the box into the pill; when it ends the box is back with the words and the keyboard.
+    box.querySelector<HTMLButtonElement>("[data-back]")!.click();
+    field().value = "and the date";
+    field().focus();
+    dispatch({ kind: "voiceOn", id: "v1" });
+    expect(isOpen()).toBe(false);
+    dispatch({ kind: "voiceOff" });
+    await vi.waitFor(() => expect([isOpen(), document.activeElement === field(), field().value]).toEqual([true, true, "and the date"]));
+    field().value = "";
+    // Without words the place opens the whole list, and the keyboard is not given back to the window behind.
+    more().click();
+    expect(isOpen()).toBe(false);
+    vi.unstubAllGlobals();
+  });
+
   it("sends each question with the screen as it is then, not as it was when the box opened", async () => {
     const daemon = await import("./daemon");
     const { send, ask } = await boxPage();

@@ -281,6 +281,10 @@ function undoSend(): void {
   showBar();
 }
 
+/** Whether words were in the field when a voice session folded the box away, so the box comes back with the keyboard when the session ends. */
+let typedBeforeVoice = false;
+/** Opens the box with the keyboard in its field. Set by the shell wiring. */
+let resumeTyping: () => void = () => {};
 /** Whether the box has the keyboard, by a press or the hotkey. */
 let hasKeys = false;
 /** The need drawn now, and until when clicks are ignored because another has just taken its place. */
@@ -703,9 +707,14 @@ export function dispatch(event: Parameters<typeof step>[1]): void {
   if (result.effect?.kind === "close") hide();
   // Voice and dictation stay on the pill, so an open box folds into it; the box opens when there are dictated words to see.
   if (view.voice && !before.voice) {
-    // A conversation on screen goes on after it.
+    // A conversation on screen goes on after it, and so does half a question that was being typed.
     seen = false;
+    typedBeforeVoice = hasKeys && !!boxEl?.querySelector("input")?.value.trim();
     hide();
+  }
+  if (before.voice && !view.voice && typedBeforeVoice) {
+    typedBeforeVoice = false;
+    resumeTyping();
   }
   if (event.kind === "dictated" && view.input) showBox();
   const field = boxEl?.querySelector("input");
@@ -1285,6 +1294,7 @@ export function wireWindow(shell: Shell): void {
   });
   leaveScreen = hide = closeBox;
   showBox = () => void (boxed || openBox(false));
+  resumeTyping = () => (boxed ? void takeKeys() : openBox(true));
   const hotkey = (): void => {
     if (boxed) return closeBox();
     summoned = call !== undefined;
