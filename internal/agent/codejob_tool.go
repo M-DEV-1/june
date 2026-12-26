@@ -39,6 +39,7 @@ func (a *Agent) codeJob(ctx context.Context, args map[string]any) string {
 	arg := func(name string) string { s, _ := args[name].(string); return s }
 	id := arg("id")
 	if arg("action") == "about" {
+		// The end of a session is read for the item the box showed, or for one that waits on the work list, which SessionEnd checks.
 		item := arg("item")
 		if shown, _ := ctx.Value(shownItemKey{}).([2]string); item == "" {
 			item = shown[0]
@@ -52,17 +53,17 @@ func (a *Agent) codeJob(ctx context.Context, args map[string]any) string {
 		}
 		return util.Quote(end)
 	}
-	// An answer goes to the question the owner was shown, the way the box's buttons send one: the box's own item and question when there is one, and otherwise the question the model names, in a turn the owner spoke in. A changed question is refused by the job.
+	// An answer goes out only in a turn the owner started, to the question they were shown: the box's own item and question when there is one, and otherwise the question the model names. A changed question is refused by the job.
 	if arg("action") == "answer" {
-		shown, _ := ctx.Value(shownItemKey{}).([2]string)
+		shown, owner := ctx.Value(shownItemKey{}).([2]string)
+		if !owner {
+			return toolError("a job is answered only when they have just asked for it")
+		}
 		if shown[0] == "" {
 			shown = [2]string{id, arg("question")}
-			if strings.TrimSpace(questionFrom(ctx)) == "" {
-				shown[1] = ""
-			}
 		}
 		if shown[1] == "" || strings.TrimPrefix(shown[0], "job:") != id {
-			return toolError("an answer needs the job's question as they were shown it, in a turn they spoke in")
+			return toolError("an answer needs the job's question as they were shown it")
 		}
 		answer := a.AnswerJob
 		if answer == nil && a.CodeJobs != nil {
@@ -74,7 +75,7 @@ func (a *Agent) codeJob(ctx context.Context, args map[string]any) string {
 		if err := answer(id, arg("text"), shown[1]); err != nil {
 			return toolError(err.Error())
 		}
-		return "Done: answer " + id
+		return fmt.Sprintf("Sent %q as the answer to %q (job %s).", arg("text"), shown[1], id)
 	}
 	if a.CodeJobs == nil {
 		return toolError("this session cannot run code jobs")

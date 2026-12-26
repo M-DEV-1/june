@@ -1,6 +1,7 @@
 package agent
 
 import (
+	"context"
 	"errors"
 	"strings"
 	"testing"
@@ -30,15 +31,20 @@ func TestCodeJobAnswersOnlyTheQuestionShown(t *testing.T) {
 			t.Fatalf("%+v was answered: %q", ctx, out)
 		}
 	}
-	// With no box, as in voice, the job's question has to be named and the owner has to have spoken in the turn.
+	// With no box, as in voice, the job's question has to be named, in a turn the owner started.
 	args["question"] = "Ship it?"
-	spoken := WithQuestion(t.Context(), "yes, ship it")
+	spoken := WithShownItem(WithQuestion(t.Context(), "yes, ship it"), "", "")
 	before := len(got)
-	if out := a.codeJob(spoken, args); strings.HasPrefix(out, "error") || got[len(got)-1] != [3]string{"code-1", "yes", "Ship it?"} {
-		t.Fatalf("a spoken answer was refused: %q", out)
+	if out := a.codeJob(spoken, args); strings.HasPrefix(out, "error") || got[len(got)-1] != [3]string{"code-1", "yes", "Ship it?"} || !strings.Contains(out, "Ship it?") || !strings.Contains(out, "yes") {
+		t.Fatalf("a spoken answer was refused or not named: %q", out)
 	}
-	if out := a.codeJob(t.Context(), args); !strings.HasPrefix(out, "error") || len(got) != before+1 {
-		t.Fatalf("an answer in a turn nobody spoke in went out: %q", out)
+	// A later voice turn the owner did not start still carries a question text, and so does an unattended ask: neither answers a job.
+	later := WithQuestion(t.Context(), "yes, ship it")
+	unattended := WithQuestion(context.WithValue(t.Context(), unattendedKey{}, true), "tell me what is due")
+	for name, ctx := range map[string]context.Context{"a later voice turn": later, "an unattended ask": unattended} {
+		if out := a.codeJob(ctx, args); !strings.HasPrefix(out, "error") || len(got) != before+1 {
+			t.Fatalf("%s answered a job: %q", name, out)
+		}
 	}
 	delete(args, "question")
 	if out := a.codeJob(spoken, args); !strings.HasPrefix(out, "error") || len(got) != before+1 {
