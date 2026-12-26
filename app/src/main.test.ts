@@ -20,7 +20,7 @@ if (!window.matchMedia) {
 }
 
 /** The work list as the daemon answers it when June has a line for every row and each of them needs the owner. */
-const paged = <T extends { id: string; question: string }>(items: T[]) => ({ headline: { ask: null }, items, page: { lead: "", bar: "", needs: items.map((i) => i.id), parts: items.map((i) => ({ item: i.id, tier: "now", text: i.question, replies: null, offer: null })) } });
+const paged = <T extends { id: string; question: string }>(items: T[], replies: string[] | null = null) => ({ headline: { ask: null }, items, page: { lead: "", bar: "", needs: items.map((i) => i.id), parts: items.map((i) => ({ item: i.id, tier: "now", text: i.question, replies, offer: null })) } });
 
 // The daemon itself is not what this test is about: probe resolves true so the ask goes down the live path, and ask() never resolves, so the turn stays "asking" for as long as the test needs it to.
 vi.mock("./daemon", () => ({
@@ -231,7 +231,7 @@ describe("the window the hotkey shows", () => {
     wireWindow({ ...shell, onDaemonEvent: (run) => (emit = run), bar: { monitor: async () => null, clickable: async () => true } });
     const bar = document.getElementById("bar") as HTMLElement;
     const ask = { id: "job:a", title: "Fix login", question: "Ship <it>?", dir: "/x/june" };
-    const listed = (on = true) => vi.mocked(workList).mockResolvedValue(paged(on ? [{ ...ask, state: "needs_you", source: "job", asks: true }] : []));
+    const listed = (on = true, replies: string[] | null = null) => vi.mocked(workList).mockResolvedValue(paged(on ? [{ ...ask, state: "needs_you", source: "job", asks: true }] : [], replies));
     listed();
     const work = () => emit({ id: "work", type: "work", detail: JSON.stringify({ needs_you: 1, ask, ping: false }) } as DaemonEvent);
     await vi.waitFor(() => {
@@ -262,8 +262,9 @@ describe("the window the hotkey shows", () => {
     expect(jobAnswer).toHaveBeenCalledWith("a", "yes", "Ship <it>?");
     expect(box.querySelector("[data-direct]")).toBeNull();
 
+    // The next question has choices to press, and still takes typed words.
     ask.question = "Push it?";
-    listed();
+    listed(true, ["Push", "Hold"]);
     await vi.waitFor(() => {
       work();
       expect(box.querySelector(".need p")?.textContent).toBe("Push it?");
@@ -278,11 +279,13 @@ describe("the window the hotkey shows", () => {
     };
     await type("later");
     expect(box.querySelector("[data-direct]")).not.toBeNull();
+    expect(box.querySelector("input")!.value).toBe("later");
     vi.mocked(daemonAsk).mockRejectedValueOnce(new Error("down"));
     box.querySelector<HTMLButtonElement>("[data-retry]")!.click();
     await vi.waitFor(() => expect(box.querySelector("[data-direct]")).not.toBeNull());
     await type("which project is that?");
     expect(box.querySelector("[data-direct]")).toBeNull();
+    expect(box.querySelector("input")!.value).toBe("which project is that?");
     expect(jobAnswer).toHaveBeenCalledTimes(1);
     box.querySelector<HTMLButtonElement>("[data-back]")!.click();
     listed(false);
@@ -574,8 +577,16 @@ describe("the window the hotkey shows", () => {
     expect(box.querySelector(".ans")?.textContent).toContain("A spreadsheet.");
     const done = box.querySelector<HTMLButtonElement>("[data-back]")!;
     expect(done.textContent).toBe("Done · One needs you");
+    // The pressed button goes with the old markup, and the field has the keyboard after it.
+    done.focus();
     done.click();
     expect(box.textContent).toContain("The brief is ready");
+    expect(document.activeElement).toBe(box.querySelector("input"));
+    // The second press of a double click lands on what moved under the pointer, and does nothing.
+    box.querySelector(".more")!.dispatchEvent(new MouseEvent("click", { bubbles: true, detail: 2 }));
+    expect(document.body.classList.contains("boxed")).toBe(true);
+    document.activeElement!.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true }));
+    expect(document.body.classList.contains("boxed")).toBe(false);
     vi.unstubAllGlobals();
   });
 
@@ -658,6 +669,18 @@ describe("the window the hotkey shows", () => {
       await vi.advanceTimersByTimeAsync(30);
       expect(isOpen()).toBe(false);
       await pointer("pointerenter", 120);
+      // A press keeps the box as tall as the pointer is low, for a moment or until the pointer leaves.
+      const box = document.getElementById("box") as HTMLElement;
+      const tall = () => box.style.minHeight !== "";
+      surface.dispatchEvent(new MouseEvent("pointermove", { clientY: 300 }));
+      box.click();
+      expect(tall()).toBe(true);
+      await vi.advanceTimersByTimeAsync(1300);
+      expect(tall()).toBe(false);
+      box.click();
+      surface.dispatchEvent(new Event("pointerleave"));
+      expect(tall()).toBe(false);
+      surface.dispatchEvent(new Event("pointerenter"));
       document.querySelector("#box input")!.dispatchEvent(new Event("input", { bubbles: true }));
       await pointer("pointerleave", 1000);
       expect(isOpen()).toBe(true);

@@ -244,6 +244,11 @@ let shownNeed: string | undefined;
 let deafUntil = 0;
 /** How long a block that has just changed takes no clicks, so a second click does not answer the next question. */
 const DEAF_MS = 400;
+/** How often the box has been written, and how often when it was last pressed. */
+let draws = 0;
+let drawsAtPress = 0;
+/** How long the box stays as tall as it was under the pointer after a press, in milliseconds. */
+const TALL_MS = 1200;
 
 /** What keeps its place in the box while the words above it change. */
 const GLIDES = ["form", ".more"];
@@ -255,6 +260,7 @@ function drawBox(answer = false): void {
   const html = boxEl ? boxHtml(now) : "";
   if (boxEl && html !== drawn && (answer || !busy())) {
     const old = fields();
+    const inside = boxEl.contains(document.activeElement);
     const focused = old.find((f) => f === document.activeElement);
     const active = focused?.tagName;
     const caret = focused ? [focused.selectionStart, focused.selectionEnd] : [];
@@ -284,6 +290,9 @@ function drawBox(answer = false): void {
       }
     }
     shownNeed = need;
+    // A pressed button goes with the old markup, so the line for June takes the keyboard it had, and typed words and Escape still reach the box.
+    if (inside && !boxEl.contains(document.activeElement)) boxEl.querySelector("input")?.focus();
+    draws++;
   }
   if (boxEl) fitDraft(boxEl);
   const talk = boxed ? shownBox?.talk : undefined;
@@ -651,10 +660,10 @@ export function dispatch(event: Parameters<typeof step>[1]): void {
   if (event.kind === "dictated" && field) field.value = view.input;
   // What has just ended leaves the box too, wherever the pointer is.
   if (event.kind !== "type") drawBox(held || mine());
-  // Words typed as an answer go back in the field once, when June fails on them.
+  // Typed words go back in the field once, when June fails on them.
   const last = (v: typeof view) => v.matters[v.current]?.turns.slice(-1)[0];
   const typed = boxEl?.querySelector("input");
-  if (typedUnder && typed && !last(before)?.failed && last(view)?.failed) typed.value = last(view)?.q ?? "";
+  if (typed && !last(before)?.failed && last(view)?.failed) typed.value = last(view)?.q ?? "";
   if (boxEl && view.voice) animateDots(boxEl, levels);
   if (result.effect?.kind === "openNotice") openNotice(result.effect.place, result.effect.id);
   if (result.effect?.kind === "noticeAct") actOnNotice(result.effect.notice, result.effect.act);
@@ -1003,6 +1012,7 @@ export function wireWindow(shell: Shell): void {
   let pointerY = 0;
   let opening: ReturnType<typeof setTimeout> | undefined;
   let closing: ReturnType<typeof setTimeout> | undefined;
+  let lettingGo: ReturnType<typeof setTimeout> | undefined;
   const takeKeys = async (): Promise<void> => {
     if (hasKeys) return;
     hasKeys = held = true;
@@ -1056,6 +1066,7 @@ export function wireWindow(shell: Shell): void {
   surfaceEl?.addEventListener("pointerleave", () => {
     over = false;
     clearTimeout(opening);
+    if (boxEl) boxEl.style.minHeight = "";
     dispatch({ kind: "noticeRelease" });
     catchUp();
     // A conversation stays open when the pointer drifts off.
@@ -1093,14 +1104,19 @@ export function wireWindow(shell: Shell): void {
     }
     closeBox();
   });
+  // A press on plain words takes the keyboard off the field, so it goes back there.
+  boxEl?.addEventListener("click", () => void (boxed && !boxEl.contains(document.activeElement) && boxEl.querySelector("input")?.focus()));
   boxEl?.addEventListener("click", (e) => {
     const t = e.target as HTMLElement;
     const button = t.closest("button");
     const { question, offer } = shownBox ?? boxNow();
-    // A press on a question that has only just taken another's place is not meant for it.
-    if (t.closest(".need") && Date.now() < deafUntil) return;
-    // The box keeps its height under the pointer while an answer changes what is in it.
+    // A press on a question that has only just taken another's place is not meant for it, and neither is the second press of a double click when the first one changed what is under the pointer.
+    if ((t.closest(".need") && Date.now() < deafUntil) || (e.detail > 1 && draws !== drawsAtPress)) return;
+    drawsAtPress = draws;
+    // The box keeps its height under the pointer while an answer changes what is in it, for a moment or until the pointer leaves.
     boxEl.style.minHeight = over ? `${pointerY + 22}px` : "";
+    clearTimeout(lettingGo);
+    lettingGo = setTimeout(() => (boxEl.style.minHeight = ""), TALL_MS);
     if (button?.matches("[data-voice]")) return void toggleVoice();
     if (button?.matches("[data-hush]")) return void stopVoice();
     if (button?.matches("[data-back]")) {
@@ -1172,8 +1188,8 @@ export function wireWindow(shell: Shell): void {
     if (input) input.value = "";
     const box = shownBox ?? boxNow();
     if (!box.talk) boxSaid = { text: boxText(box), item: box.question?.need?.id ?? "", question: box.question?.need?.question ?? "" };
-    // Only words typed directly under a question without choices can still go to its job.
-    typedUnder = !box.talk && box.answers ? box.question?.need : undefined;
+    // Only words typed directly under a job's question, with or without choices, can still go to that job.
+    typedUnder = !box.talk && box.question?.need?.asks ? box.question.need : undefined;
     talking = true;
     seen = false;
     refused = "";
