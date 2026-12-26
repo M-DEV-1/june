@@ -1,7 +1,6 @@
 package work
 
 import (
-	"cmp"
 	"encoding/json"
 	"fmt"
 	"log/slog"
@@ -256,14 +255,6 @@ func age(d time.Duration) string {
 	return "just now"
 }
 
-// b2i orders false before true.
-func b2i(b bool) int {
-	if b {
-		return 1
-	}
-	return 0
-}
-
 // numberWords are the numbers from two on that a writer spells out. One is left out because it is seldom a count.
 var numberWords = strings.Fields("two three four five six seven eight nine ten eleven twelve")
 
@@ -353,7 +344,15 @@ func check(answer string, list List, now time.Time) (*Page, error) {
 		}
 		page.Parts = append(page.Parts, part)
 	}
-	slices.SortStableFunc(page.Parts, func(a, b Part) int { return cmp.Compare(b2i(a.Unclear), b2i(b.Unclear)) })
+	// The tiers come in their order, and within one the unclear parts come after the clear ones.
+	rank := func(p Part) int {
+		r := 2 * slices.Index(tiers, p.Tier)
+		if p.Unclear {
+			r++
+		}
+		return r
+	}
+	slices.SortStableFunc(page.Parts, func(a, b Part) int { return rank(a) - rank(b) })
 	page.Lead, page.Bar = said(d.Lead, all, leadRunes), said(d.Bar, all, barRunes)
 	if page.Lead == "" && len(page.Parts) == 0 {
 		return nil, fmt.Errorf("nothing in it was true")

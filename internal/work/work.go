@@ -484,6 +484,10 @@ func (s *Service) Said(item string) string {
 	defer s.mu.Unlock()
 	for path, f := range s.cache.Files {
 		if name := strings.TrimSuffix(filepath.Base(path), ".jsonl"); (name == id || sessionID.FindString(name) == id) && f.said() != "" {
+			// Only a session that waits for the owner is read out, as the work list shows it.
+			if it, ok := sessionItem(f, s.cache.PRs[f.PR], time.Now()); !ok || it.State != NeedsYou {
+				return ""
+			}
 			return f.said()
 		}
 	}

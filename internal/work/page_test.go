@@ -357,15 +357,19 @@ func TestAReadyDraftGivesItsWholeReply(t *testing.T) {
 	}
 }
 
-// A suggested reply that asks something is dropped, and an item marked unclear comes after the clear ones.
-func TestCheckDropsQuestionRepliesAndPutsUnclearLast(t *testing.T) {
-	list := List{Items: []Item{{ID: "session:a", Title: "One", State: NeedsYou}, {ID: "job:b", Title: "Two", State: NeedsYou, Asks: true, Question: "Drop it?"}}}
-	page, err := check(`{"lead":"Two waits.","parts":[{"item":1,"tier":"next","text":"One waits for an answer.","unclear":true},{"item":2,"tier":"now","text":"Two asks about dropping.","replies":["Drop it","Why drop it?"]}]}`, list, time.Now())
+// A suggested reply that asks something is dropped, and an item marked unclear leaves "now" and comes after the clear ones of its tier, ahead of every later tier.
+func TestCheckDropsQuestionRepliesAndKeepsUnclearWithinItsTier(t *testing.T) {
+	list := List{Items: []Item{{ID: "session:a", Title: "One", State: NeedsYou}, {ID: "job:b", Title: "Two", State: NeedsYou, Asks: true, Question: "Drop it?"}, {ID: "session:c", Title: "Three", State: NeedsYou}, {ID: "task:4", Title: "Four", State: NotStarted}}}
+	page, err := check(`{"lead":"Two waits.","parts":[{"item":1,"tier":"now","text":"One waits for an answer.","unclear":true},{"item":4,"tier":"later","text":"Four can wait."},{"item":3,"tier":"next","text":"Three asks to go on."},{"item":2,"tier":"now","text":"Two asks about dropping.","replies":["Drop it","Why drop it?"]}]}`, list, time.Now())
 	if err != nil {
 		t.Fatal(err)
 	}
-	if len(page.Parts) != 2 || page.Parts[0].Item != "job:b" || !page.Parts[1].Unclear || !slices.Equal(page.Parts[0].Replies, []string{"Drop it"}) {
-		t.Fatalf("parts = %+v", page.Parts)
+	var order []string
+	for _, p := range page.Parts {
+		order = append(order, p.Item)
+	}
+	if !slices.Equal(order, []string{"job:b", "session:c", "session:a", "task:4"}) || page.Parts[2].Tier != Next || !slices.Equal(page.Parts[0].Replies, []string{"Drop it"}) {
+		t.Fatalf("order = %v, parts = %+v", order, page.Parts)
 	}
 }
 
