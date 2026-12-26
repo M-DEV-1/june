@@ -1,6 +1,6 @@
 /** The one rail every screen shares: New chat, a search over the conversations, the conversations themselves under their date headings with a menu on each row, and the rows at the foot that lead to Tasks, Meetings, Days and Settings. Clicking a conversation from any screen is the way back to Chats, and clicking the lit foot row is the way back too, which is the behaviour the current window settled on. */
 
-import { useEffect, useMemo, useRef, useState } from "react";
+import { Activity, memo, useEffect, useMemo, useRef, useState } from "react";
 import { Calendar, Inbox, ListTodo, MoreHorizontal, Pencil, Plus, Repeat, Search, Settings as SettingsIcon, Trash2, Video, X } from "lucide-react";
 
 import { Button } from "@/components/ui/button";
@@ -59,8 +59,8 @@ function noticeButtons(kind: string, actions: { key: string; label: string }[] |
     .map(({ key, label }) => ({ key, label: NOTICE_LABELS[key] ?? label }));
 }
 
-/** One conversation in the rail: its title, the line saying when it was last touched and what was said, and the menu that renames or deletes it. Input: the conversation, whether it is the one open, whether Chats is the screen showing, and the moment the dates are read against. Output: the row. */
-function ChatRow({ conv, open, onChats, now }: { conv: ConversationSummary; open: boolean; onChats: boolean; now: Date }) {
+/** One conversation in the rail: its title, the line saying when it was last touched and what was said, and the menu that renames or deletes it. Input: the conversation, whether it is the one open, whether it is marked faintly, and the moment the dates are read against. Output: the row, drawn again only when one of these changes. */
+const ChatRow = memo(function ChatRow({ conv, open, faint, now }: { conv: ConversationSummary; open: boolean; faint: boolean; now: Date }) {
   const dispatch = useAppDispatch();
   const line = `${shortWhen(conv.updated, now)}${conv.last ? ` · ${conv.last}` : ""}`;
   return (
@@ -71,7 +71,7 @@ function ChatRow({ conv, open, onChats, now }: { conv: ConversationSummary; open
         data-row-id={conv.id}
         onClick={() => dispatch(ui.conversationOpened(conv.id))}
         // A conversation lit while another screen is showing says which chat is waiting, not which screen you are on, so off Chats it is marked faintly.
-        className={`h-auto flex-col items-start gap-0.5 rounded-sm px-2 py-1.5 data-active:bg-selected ${open && !onChats ? "font-normal data-active:bg-selected/50" : ""}`}
+        className={`h-auto flex-col items-start gap-0.5 rounded-sm px-2 py-1.5 data-active:bg-selected ${faint ? "font-normal data-active:bg-selected/50" : ""}`}
       >
         <span className="w-full truncate text-ui" title={conv.title}>
           {conv.title}
@@ -97,7 +97,7 @@ function ChatRow({ conv, open, onChats, now }: { conv: ConversationSummary; open
       </DropdownMenu>
     </SidebarMenuItem>
   );
-}
+});
 
 /** The grey lines standing in for the chat list while the first read is in flight. Input: none. Output: five rows of skeleton, hidden to a screen reader since there is nothing to read yet. */
 function ChatListSkeleton() {
@@ -122,7 +122,7 @@ function ChatGroup({ group, conversationId, onChats, now }: { group: { label: st
       <SidebarGroupContent>
         <SidebarMenu>
           {group.items.map((c) => (
-            <ChatRow key={c.id} conv={c} open={c.id === conversationId} onChats={onChats} now={now} />
+            <ChatRow key={c.id} conv={c} open={c.id === conversationId} faint={c.id === conversationId && !onChats} now={now} />
           ))}
         </SidebarMenu>
       </SidebarGroupContent>
@@ -248,7 +248,12 @@ function SidebarNav({ place }: { place: Place }) {
 export function AppSidebar() {
   const dispatch = useAppDispatch();
   const { open, isMobile } = useSidebar();
-  const { place, conversationId: lastOpen, chatDraft, query, notice, liveNotice } = useAppSelector((s) => s.ui);
+  const place = useAppSelector((s) => s.ui.place);
+  const lastOpen = useAppSelector((s) => s.ui.conversationId);
+  const chatDraft = useAppSelector((s) => s.ui.chatDraft);
+  const search = useAppSelector((s) => s.ui.query.chats);
+  const notice = useAppSelector((s) => s.ui.notice);
+  const liveNotice = useAppSelector((s) => s.ui.liveNotice);
   // A chat draft keeps the conversation it was opened over in the store (see chatDraft in store.ts), but nothing in the list is open while it shows, so no row is lit for it.
   const conversationId = chatDraft ? undefined : lastOpen;
   const { data: convs = [], isFetching, isLoading, isError } = useConversationsQuery();
@@ -258,15 +263,19 @@ export function AppSidebar() {
 
   const now = new Date();
   const today = now.toDateString();
-  const groups = useMemo(() => groupConversations(chatsShown(convs, query.chats), new Date(today)), [convs, query.chats, today]);
+  // The rows say no more than the minute, so they are drawn again only when that changes.
+  const atMinute = Math.floor(now.getTime() / 60_000);
+  const minute = useMemo(() => new Date(atMinute * 60_000), [atMinute]);
+  const groups = useMemo(() => groupConversations(chatsShown(convs, search), new Date(today)), [convs, search, today]);
   useFollowSelection(list, conversationId);
 
   /** Opens an unsaved draft rather than a conversation the daemon has to be told to make: nothing is posted and nothing appears in the list until the draft's own first message opens a real one, the same way a noticed task's first question does. */
   const newChat = () => dispatch(ui.chatDraftOpened());
 
-  // On the Work page a closed rail is gone altogether, and that page's Menu button brings it back.
-  if (place === "work" && !open && !isMobile) return null;
+  // On the Work page a closed rail is out of sight altogether but kept ready, so that page's Menu button brings it back at once.
+  const away = place === "work" && !open && !isMobile;
   return (
+    <Activity mode={away ? "hidden" : "visible"}>
     <Sidebar collapsible="icon">
       <SidebarHeader className="gap-2 p-2">
         {/* June itself, first: its face and what it is doing, so the rail opens on who is here rather than on a button. The pause sits beside it because this is where a person looks to see whether June is watching. */}
@@ -301,7 +310,7 @@ export function AppSidebar() {
           <Search className="pointer-events-none absolute top-1/2 left-2.5 size-3.5 -translate-y-1/2 text-muted-foreground" />
           <Input
             type="search"
-            value={query.chats}
+            value={search}
             onChange={(e) => dispatch(ui.searched({ list: "chats", text: e.target.value }))}
             placeholder="Search chats"
             aria-label="Search chats"
@@ -309,7 +318,8 @@ export function AppSidebar() {
           />
         </div>
         <RunningNow />
-        <SidebarNotice live={liveNotice} notice={notice} now={now} />
+        {/* The Work page says these itself while the rail is away. */}
+        {away ? null : <SidebarNotice live={liveNotice} notice={notice} now={now} />}
       </SidebarHeader>
 
       <SidebarContent>
@@ -317,9 +327,9 @@ export function AppSidebar() {
         <ScrollArea ref={list} className="h-full [&>[data-radix-scroll-area-viewport]>div]:table-fixed [&>[data-radix-scroll-area-viewport]>div]:w-0 [&>[data-radix-scroll-area-viewport]>div]:min-w-full">
           {isLoading ? <ChatListSkeleton /> : null}
           {groups.map((g) => (
-            <ChatGroup key={g.label} group={g} conversationId={conversationId} onChats={place === "chats"} now={now} />
+            <ChatGroup key={g.label} group={g} conversationId={conversationId} onChats={place === "chats"} now={minute} />
           ))}
-          {!isFetching && groups.length === 0 ? <NoChats up={!isError} total={convs.length} query={query.chats} /> : null}
+          {!isFetching && groups.length === 0 ? <NoChats up={!isError} total={convs.length} query={search} /> : null}
         </ScrollArea>
       </SidebarContent>
 
@@ -327,5 +337,6 @@ export function AppSidebar() {
         <SidebarNav place={place} />
       </SidebarFooter>
     </Sidebar>
+    </Activity>
   );
 }
