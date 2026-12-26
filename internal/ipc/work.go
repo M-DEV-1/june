@@ -3,6 +3,7 @@ package ipc
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"net/http"
 	"strconv"
 
@@ -46,6 +47,22 @@ func WorkMark(svc *work.Service) http.HandlerFunc {
 			return
 		}
 		w.WriteHeader(http.StatusNoContent)
+	}
+}
+
+// WorkOpen handles POST /work/{id}/open: it opens that session in the owner's terminal and answers 204, 409 with the reason when the session is already open there, and 404 for an id that is no session June has read.
+func WorkOpen(svc *work.Service) http.HandlerFunc {
+	return func(w http.ResponseWriter, r *http.Request) {
+		switch err := svc.Open(r.Context(), r.PathValue("id")); {
+		case errors.Is(err, work.ErrOpen):
+			http.Error(w, err.Error(), http.StatusConflict)
+		case errors.Is(err, work.ErrNoSession):
+			http.Error(w, err.Error(), http.StatusNotFound)
+		case err != nil:
+			fail(w, err, http.StatusInternalServerError)
+		default:
+			w.WriteHeader(http.StatusNoContent)
+		}
 	}
 }
 

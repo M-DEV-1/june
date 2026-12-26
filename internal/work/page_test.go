@@ -376,13 +376,18 @@ func TestNeedsIsOneList(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		// June has written about the first reply and a session, and not yet about the second reply.
-		items := append(l.Items, Item{ID: "session:a", State: NeedsYou, Title: "Rename", Question: "Go on?", LastAt: time.Now()})
-		words := &Page{Parts: []Part{{Item: "session:a", Text: "The rename waits"}, {Item: "draft:1", Text: "Tomas gets the report"}}}
-		return arrange(words, factsOf(items), items, time.Now()).Needs
+		// June has written about the first reply and four sessions, and not yet about the second reply or the job, whose own question stands.
+		asked := func(id, resume string, ago time.Duration) Item {
+			return Item{ID: id, State: NeedsYou, Title: id, Question: "Go on?", Resume: resume, LastAt: time.Now().Add(-ago)}
+		}
+		items := append(l.Items, asked("session:a", "claude --resume a", 0), asked("session:old", "claude --resume old", askedFor), asked("session:shut", "", 0), asked("session:vague", "claude --resume vague", 0), Item{ID: "job:j", State: NeedsYou, Asks: true, Question: "Tabs?", LastAt: time.Now()})
+		words := &Page{Parts: []Part{{Item: "session:a", Text: "The rename waits"}, {Item: "draft:1", Text: "Tomas gets the report"}, {Item: "session:old", Text: "Old"}, {Item: "session:shut", Text: "Cannot be opened"}, {Item: "session:vague", Text: "Something waits", Unclear: true}}}
+		got := arrange(words, factsOf(items), items, time.Now()).Needs
+		slices.Sort(got)
+		return slices.DeleteFunc(got, func(id string) bool { return id == "job:j" || id == "session:a" })
 	}
 	if got := needs(); !slices.Equal(got, []string{"draft:1"}) {
-		t.Fatalf("needs %v, want only the reply June wrote about", got)
+		t.Fatalf("besides the job and the fresh session, needs %v, want only the reply June wrote about", got)
 	}
 	if err := New(store, t.TempDir(), dir).Mark(t.Context(), "draft:1", MarkHidden); err != nil {
 		t.Fatal(err)
@@ -391,8 +396,8 @@ func TestNeedsIsOneList(t *testing.T) {
 		t.Errorf("after Not now a new service still names %v", got)
 	}
 	old := time.Now().Add(-activeFor)
-	if reply, job := settle(Item{State: NeedsYou, Draft: "x", LastAt: old}, time.Now()), settle(Item{State: NeedsYou, Asks: true, LastAt: old}, time.Now()); reply.needs() || !job.needs() {
-		t.Errorf("after %v a reply needs the owner: %v, and a job of June's: %v", activeFor, reply.needs(), job.needs())
+	if reply, job := settle(Item{State: NeedsYou, Draft: "x", LastAt: old}, time.Now()), settle(Item{State: NeedsYou, Asks: true, LastAt: old}, time.Now()); reply.needs(time.Now()) || !job.needs(time.Now()) {
+		t.Errorf("after %v a reply needs the owner: %v, and a job of June's: %v", activeFor, reply.needs(time.Now()), job.needs(time.Now()))
 	}
 }
 

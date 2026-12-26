@@ -47,7 +47,9 @@ const jobFailed = "This job failed: "
 const DefaultDays = 7
 
 const (
-	runningFor    = 10 * time.Minute
+	runningFor = 10 * time.Minute
+	// askedFor is how long a question in the owner's own session counts as needing them.
+	askedFor      = 8 * time.Hour
 	activeFor     = 2 * 24 * time.Hour
 	prRecheck     = 10 * time.Minute
 	prTimeout     = 20 * time.Second
@@ -88,7 +90,7 @@ type Item struct {
 	failed bool
 }
 
-// Headline is the count in each state and the newest question from one of June's own jobs. Questions in sessions are only counted, because the user reads those in the session itself.
+// Headline is the count in each state and the first item the page says needs the owner, which the bar's pill shows.
 type Headline struct {
 	NeedsYou   int   `json:"needs_you"`
 	InProgress int   `json:"in_progress"`
@@ -101,6 +103,13 @@ type Headline struct {
 // String says the counts in words, for people and for the brain.
 func (h Headline) String() string {
 	return fmt.Sprintf("%d need you, %d in progress, %d done, %d not started", h.NeedsYou, h.InProgress, h.Done, h.NotStarted)
+}
+
+// front names in the headline the first item page says needs the owner, so the pill and the list show the same one.
+func (l *List) front(page *Page) {
+	if i := slices.IndexFunc(l.Items, func(it Item) bool { return len(page.Needs) > 0 && it.ID == page.Needs[0] }); i >= 0 {
+		l.Headline.Ask = &l.Items[i]
+	}
 }
 
 // List is the headline, every item, newest first, and the page about them.
@@ -374,6 +383,7 @@ func (s *Service) publish(ctx context.Context) {
 	}
 	s.mu.Lock()
 	stale := s.stale(list.Items, time.Now())
+	list.front(arrange(s.cache.Page, s.cache.Written, list.Items, time.Now()))
 	s.mu.Unlock()
 	if s.Listening != nil && s.Listening() && stale {
 		go s.write()
@@ -405,6 +415,7 @@ func (s *Service) List(ctx context.Context, days int) (List, error) {
 	list, err := s.build(ctx, days)
 	if err == nil {
 		list.Page, list.Writing = s.served(list.Items, days == DefaultDays)
+		list.front(list.Page)
 		go s.checkPRs(context.WithoutCancel(ctx), days)
 	}
 	return list, err
@@ -640,9 +651,6 @@ func (s *Service) build(ctx context.Context, days int) (List, error) {
 			it.State, it.Question, it.Asks, it.Running = Done, "", false, false
 		}
 		*count[it.State]++
-		if it.State == NeedsYou && it.Asks && h.Ask == nil {
-			h.Ask = &it
-		}
 		list.Items = append(list.Items, it)
 	}
 	return list, nil
