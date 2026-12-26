@@ -373,7 +373,7 @@ export function BrainChoices({ geminiKey }: { geminiKey: boolean }) {
         </Group>
         {/* Said where the key is offered, not only in the installer's notes: the free tier is the one most people will pick, and Google's terms for it ask that nothing personal be sent — which notes about a screen are. */}
         <p className="mt-2 text-meta text-muted-foreground">
-          With a key, Google also gets your voice while you talk to June, screenshots June can't read as text, and June's notes on what you've been doing. On the free tier, Google may use all of it to improve its products, and people at Google may read it. Turning on billing for the key's Google project stops that.{" "}
+          With a key, Google also gets your voice while you talk to June and June's notes on what you've been doing. It gets a picture of your screen only when you ask June something, Gemini answers, and she has to look. On the free tier, Google may use all of it to improve its products, and people at Google may read it. Turning on billing for the key's Google project stops that.{" "}
           <TextLink onClick={() => openLink(GEMINI_TERMS_URL)}>Google's terms</TextLink>
         </p>
       </section>

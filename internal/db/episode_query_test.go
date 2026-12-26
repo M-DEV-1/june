@@ -10,53 +10,8 @@ import (
 	"time"
 
 	"june/internal/db"
+	"june/internal/db/dbtest"
 )
-
-func TestWriteEpisode_StoresStructureAndJPEG(t *testing.T) {
-	dir := t.TempDir()
-	store, err := db.New(filepath.Join(dir, "db"))
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer store.Close()
-
-	id, err := store.WriteEpisode(context.Background(), db.EpisodeWrite{
-		App:          "Firefox",
-		Title:        "Suits",
-		ScreenText:   "chrome dump",
-		UserActivity: "watching Suits courtroom",
-		VisibleText:  []string{"Harvey: object", "Donna: noted"},
-		ImageJPEG:    []byte("not-a-real-jpeg-but-stored"),
-	})
-	if err != nil {
-		t.Fatal(err)
-	}
-
-	eps, err := store.ListEpisodes(context.Background(), db.EpisodeQuery{Limit: 5, NewestFirst: true})
-	if err != nil {
-		t.Fatal(err)
-	}
-	if len(eps) != 1 {
-		t.Fatalf("got %d episodes", len(eps))
-	}
-	e := eps[0]
-	if e.ID != id || e.UserActivity != "watching Suits courtroom" {
-		t.Fatalf("%+v", e)
-	}
-	if !strings.Contains(e.ScreenText, "watching Suits courtroom") || !strings.Contains(e.ScreenText, "Harvey: object") {
-		t.Fatalf("screen_text=%q", e.ScreenText)
-	}
-	if e.ImagePath != "frames/1.jpg" {
-		t.Fatalf("image_path=%q", e.ImagePath)
-	}
-	body, err := os.ReadFile(filepath.Join(dir, "frames", "1.jpg"))
-	if err != nil {
-		t.Fatal(err)
-	}
-	if string(body) != "not-a-real-jpeg-but-stored" {
-		t.Fatalf("jpeg bytes = %q", body)
-	}
-}
 
 func TestAgeEpisodeImages_DropsOldJPEGsKeepsDescription(t *testing.T) {
 	dir := t.TempDir()
@@ -68,19 +23,19 @@ func TestAgeEpisodeImages_DropsOldJPEGsKeepsDescription(t *testing.T) {
 	ctx := context.Background()
 
 	oldID, err := store.WriteEpisode(ctx, db.EpisodeWrite{
-		App: "Firefox", Title: "lecture", ScreenText: "week 4",
-		UserActivity: "watching lecture week 4", ImageJPEG: []byte("old-jpeg"),
+		App: "Firefox", Title: "lecture", ScreenText: "watching lecture week 4",
 	})
 	if err != nil {
 		t.Fatal(err)
 	}
 	newID, err := store.WriteEpisode(ctx, db.EpisodeWrite{
-		App: "Firefox", Title: "lecture", ScreenText: "week 5",
-		UserActivity: "watching lecture week 5", ImageJPEG: []byte("new-jpeg"),
+		App: "Firefox", Title: "lecture", ScreenText: "watching lecture week 5",
 	})
 	if err != nil {
 		t.Fatal(err)
 	}
+	storeFrame(t, store, dir, oldID)
+	storeFrame(t, store, dir, newID)
 	if _, err := store.DB().ExecContext(ctx,
 		`UPDATE episodes SET created_at = datetime('now', '-20 days') WHERE id = ?`, oldID); err != nil {
 		t.Fatal(err)
@@ -95,7 +50,7 @@ func TestAgeEpisodeImages_DropsOldJPEGsKeepsDescription(t *testing.T) {
 	}
 
 	var oldPath, newPath, activity string
-	if err := store.DB().QueryRow(`SELECT image_path, user_activity FROM episodes WHERE id = ?`, oldID).Scan(&oldPath, &activity); err != nil {
+	if err := store.DB().QueryRow(`SELECT image_path, screen_text FROM episodes WHERE id = ?`, oldID).Scan(&oldPath, &activity); err != nil {
 		t.Fatal(err)
 	}
 	if oldPath != "" {
@@ -143,5 +98,24 @@ func TestWriteEpisode_StoresThePageURL(t *testing.T) {
 	}
 	if urls["Brave"] != "https://github.com/acme/billing/pull/88" || urls["Terminal"] != "" {
 		t.Errorf("page addresses read back as %v", urls)
+	}
+}
+
+// A capture too long to store is cut at its end, and one read off a picture at its start, where a terminal has its oldest lines.
+func TestWriteEpisode_CutsALongCapture(t *testing.T) {
+	store := dbtest.Open(t)
+	text := "first " + strings.Repeat("word ", 5000) + "last"
+	for _, fromPicture := range []bool{false, true} {
+		if _, err := store.WriteEpisode(t.Context(), db.EpisodeWrite{App: "Terminal", Title: "zsh", ScreenText: text, FromPicture: fromPicture}); err != nil {
+			t.Fatal(err)
+		}
+		eps, err := store.ListEpisodes(t.Context(), db.EpisodeQuery{Limit: 1, NewestFirst: true})
+		if err != nil || len(eps) != 1 {
+			t.Fatal(eps, err)
+		}
+		got := eps[0].ScreenText
+		if len(got) >= len(text) || strings.HasPrefix(got, "first") == fromPicture || strings.HasSuffix(got, "last") != fromPicture {
+			t.Errorf("read off a picture = %v: kept %d characters, from %q to %q", fromPicture, len(got), got[:10], got[len(got)-10:])
+		}
 	}
 }

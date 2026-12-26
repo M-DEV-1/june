@@ -373,8 +373,8 @@ func TestOpenBringsTheSessionForwardOnce(t *testing.T) {
 		t.Fatalf("an open session: error %v, windows asked for %v", err, asked)
 	}
 	window = 0
-	if err := s.Open(t.Context(), "session:"+uuid); !errors.Is(err, ErrOpen) || !strings.Contains(err.Error(), folder) || state() != SetAside {
-		t.Fatalf("an open session without a window: %v", err)
+	if err := s.Open(t.Context(), "session:"+uuid); !errors.Is(err, ErrOpen) || !strings.Contains(err.Error(), folder) || state() != NeedsYou {
+		t.Fatalf("a session whose window could not be raised was taken off the list: %v", err)
 	}
 	if _, err := os.Stat(said); err == nil {
 		t.Fatal("a second copy of an open session was started")

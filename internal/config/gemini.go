@@ -91,8 +91,6 @@ const (
 	JobPersonalContext = "personal_context"
 	// JobMeetingMinutes is the one-shot write-up of a finished meeting's transcript.
 	JobMeetingMinutes = "meeting_minutes"
-	// JobScreenSight is the vision call that reads what is on the screen during a capture.
-	JobScreenSight = "screen_sight"
 	// JobDream is the overnight dreaming stages.
 	JobDream = "dream"
 )

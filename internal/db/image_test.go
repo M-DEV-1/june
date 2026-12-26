@@ -2,52 +2,27 @@ package db_test
 
 import (
 	"context"
+	"fmt"
 	"os"
 	"path/filepath"
-	"runtime"
 	"testing"
 	"time"
 
 	"june/internal/db"
 )
 
-// TestWriteEpisode_StoresTheFrameForTheOwnerOnly checks that a frame is written under its episode's id and no other account can read it.
-func TestWriteEpisode_StoresTheFrameForTheOwnerOnly(t *testing.T) {
-	dir := t.TempDir()
-	store, err := db.New(filepath.Join(dir, "db"))
-	if err != nil {
+// storeFrame gives an episode the picture an older version would have stored for it. Input: the folder of the store and the episode's id.
+func storeFrame(t *testing.T, store *db.Store, dir string, id int64) {
+	t.Helper()
+	name := fmt.Sprintf("frames/%d.jpg", id)
+	if err := os.MkdirAll(filepath.Join(dir, "frames"), 0o700); err != nil {
 		t.Fatal(err)
 	}
-	defer store.Close()
-
-	_, err = store.WriteEpisode(context.Background(), db.EpisodeWrite{
-		App: "Zoom", Title: "standup", ScreenText: "call",
-		ImageJPEG: []byte("primary-frame"),
-	})
-	if err != nil {
+	if err := os.WriteFile(filepath.Join(dir, name), []byte("a picture"), 0o600); err != nil {
 		t.Fatal(err)
 	}
-
-	for name, want := range map[string]string{
-		"1.jpg": "primary-frame",
-	} {
-		body, err := os.ReadFile(filepath.Join(dir, "frames", name))
-		if err != nil {
-			t.Fatalf("%s: %v", name, err)
-		}
-		if string(body) != want {
-			t.Fatalf("%s = %q, want %q", name, body, want)
-		}
-		// Windows reports every writable file as 0666, so the owner-only check only means something elsewhere.
-		if runtime.GOOS != "windows" {
-			info, err := os.Stat(filepath.Join(dir, "frames", name))
-			if err != nil {
-				t.Fatal(err)
-			}
-			if info.Mode().Perm() != 0600 {
-				t.Fatalf("%s perms = %v, want 0600", name, info.Mode().Perm())
-			}
-		}
+	if _, err := store.DB().ExecContext(t.Context(), `UPDATE episodes SET image_path = ? WHERE id = ?`, name, id); err != nil {
+		t.Fatal(err)
 	}
 }
 
@@ -63,18 +38,18 @@ func TestAgeEpisodeImages_DeletesExtraMonitorFrames(t *testing.T) {
 
 	oldID, err := store.WriteEpisode(ctx, db.EpisodeWrite{
 		App: "Zoom", Title: "standup", ScreenText: "call",
-		ImageJPEG: []byte("primary"),
 	})
 	if err != nil {
 		t.Fatal(err)
 	}
-	_, err = store.WriteEpisode(ctx, db.EpisodeWrite{
+	newID, err := store.WriteEpisode(ctx, db.EpisodeWrite{
 		App: "Zoom", Title: "retro", ScreenText: "call",
-		ImageJPEG: []byte("primary"),
 	})
 	if err != nil {
 		t.Fatal(err)
 	}
+	storeFrame(t, store, dir, oldID)
+	storeFrame(t, store, dir, newID)
 	for _, name := range []string{"1-b.jpg", "1-c.jpg", "2-b.jpg"} {
 		if err := os.WriteFile(filepath.Join(dir, "frames", name), []byte("another monitor"), 0o600); err != nil {
 			t.Fatal(err)

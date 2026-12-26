@@ -37,6 +37,11 @@ func Runes(s string, n int) string {
 	return s
 }
 
+// LastRunes is Runes from the other end: s itself, or its last n runes.
+func LastRunes(s string, n int) string {
+	return string(LastN([]rune(s), max(n, 0)))
+}
+
 // UTF8Bytes returns s unchanged if it is maxBytes bytes or fewer. Otherwise it returns the longest prefix of s that is at most maxBytes bytes long and does not split a multi-byte UTF-8 rune in half. Input: a string and a byte count cap. Output: s itself, or a UTF-8-safe byte prefix of it; a cap of zero or less gives the empty string.
 func UTF8Bytes(s string, maxBytes int) string {
 	if maxBytes <= 0 {

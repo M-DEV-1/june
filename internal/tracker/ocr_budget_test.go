@@ -16,7 +16,7 @@ func TestOCRBudget_NewWindowsFirstWithinTheLimit(t *testing.T) {
 		t.Errorf("a window just switched to waits %v, want no wait", got)
 	}
 	budget.ran(b, start.Add(5*time.Second), 1)
-	later := start.Add(minVisionInterval + 10*time.Second)
+	later := start.Add(ocrInterval + 10*time.Second)
 	if got := budget.wait(a, later); got == 0 {
 		t.Error("a window read before took the last run, want it left for a new one")
 	}
@@ -24,7 +24,7 @@ func TestOCRBudget_NewWindowsFirstWithinTheLimit(t *testing.T) {
 		t.Errorf("a new window waits %v although a run is left", got)
 	}
 	budget.ran(c, later, 1)
-	if got, want := budget.wait(e, later), start.Add(ocrRuns*minVisionInterval).Sub(later); got != want {
+	if got, want := budget.wait(e, later), start.Add(ocrRuns*ocrInterval).Sub(later); got != want {
 		t.Errorf("with no run left a new window waits %v, want %v", got, want)
 	}
 
@@ -37,7 +37,7 @@ func TestOCRBudget_NewWindowsFirstWithinTheLimit(t *testing.T) {
 			runs++
 		}
 	}
-	if most := int(hour/minVisionInterval) + ocrRuns; runs > most {
+	if most := int(hour/ocrInterval) + ocrRuns; runs > most {
 		t.Errorf("a new window every second got %d runs in an hour, want at most %d", runs, most)
 	}
 }
@@ -47,15 +47,14 @@ func TestTieredCapture_ASecondBlindWindowIsRead(t *testing.T) {
 	d := NewDaemon(nil, time.Second, time.Second, nil, nil)
 	t.Cleanup(func() { watching.Store(nil) })
 	d.text = func() (screenRead, error) { return screenRead{}, nil }
-	d.media = func(context.Context) bool { return false }
+	d.media = func(context.Context, Activity) bool { return false }
 	d.screenshot = func(_ context.Context, app string) (windowShot, error) {
 		return windowShot{png: []byte(app), sum: 1}, nil
 	}
 	d.ocr = func(_ context.Context, pic []byte) string { return "text of " + string(pic) }
-	var a11y, vision string
-	var limiter time.Time
+	var a11y, seen string
 	for i, app := range []string{"One", "Two", "Three", "Four"} {
-		got := d.tieredCapture(context.Background(), Activity{App: app, Title: "a title"}, &a11y, &vision, &limiter).text
+		got := d.tieredCapture(context.Background(), Activity{App: app, Title: "a title"}, &a11y, &seen).text
 		if i < ocrRuns && (got != "text of "+app || d.readAgain.Load() != 0) {
 			t.Errorf("window %s: text %q, want its own", app, got)
 		}
@@ -64,13 +63,11 @@ func TestTieredCapture_ASecondBlindWindowIsRead(t *testing.T) {
 		}
 	}
 
-	// The next try, once a run is free: OCR alone, without a description and without putting off the ordinary read.
-	d.visionFn = func(context.Context, []byte) Sight { t.Error("a try for OCR ran a description"); return Sight{} }
-	limiter = time.Time{}
+	// The next try, once a run is free: OCR alone, without putting off the ordinary read.
 	d.ocrBudget.runs = nil
 	d.readAgain.Store(1)
 	ordinary := d.lastCapture.Load()
-	if got := d.tieredCapture(context.Background(), Activity{App: "Four", Title: "a title"}, &a11y, &vision, &limiter).text; got != "text of Four" {
+	if got := d.tieredCapture(context.Background(), Activity{App: "Four", Title: "a title"}, &a11y, &seen).text; got != "text of Four" {
 		t.Errorf("the next try read %q, want the window's text", got)
 	}
 	if d.lastCapture.Load() != ordinary {
@@ -83,15 +80,14 @@ func TestTieredCapture_AStillWindowIsNotReadAgain(t *testing.T) {
 	d := NewDaemon(nil, time.Second, time.Second, nil, nil)
 	t.Cleanup(func() { watching.Store(nil) })
 	d.text = func() (screenRead, error) { return screenRead{}, nil }
-	d.media = func(context.Context) bool { return false }
+	d.media = func(context.Context, Activity) bool { return false }
 	d.screenshot = func(context.Context, string) (windowShot, error) { return windowShot{png: []byte("pic"), sum: 1}, nil }
 	reads := 0
 	d.ocr = func(context.Context, []byte) string { reads++; return "text" }
-	var a11y, vision string
-	var limiter time.Time
+	var a11y, seen string
 	window := ocrWindow{"App", "a title"}
 	for range 5 {
-		d.tieredCapture(context.Background(), Activity{App: window.app, Title: window.title}, &a11y, &vision, &limiter)
+		d.tieredCapture(context.Background(), Activity{App: window.app, Title: window.title}, &a11y, &seen)
 		// The next read comes recaptureInterval later.
 		last := d.ocrBudget.reads[window]
 		last.at = last.at.Add(-recaptureInterval)
@@ -107,12 +103,11 @@ func TestTieredCapture_ARefusedPictureWaitsForTheNextRead(t *testing.T) {
 	d := NewDaemon(nil, time.Second, time.Second, nil, nil)
 	t.Cleanup(func() { watching.Store(nil) })
 	d.text = func() (screenRead, error) { return screenRead{}, nil }
-	d.media = func(context.Context) bool { return false }
+	d.media = func(context.Context, Activity) bool { return false }
 	d.screenshot = func(context.Context, string) (windowShot, error) { return windowShot{}, errFrontUnknown }
 	d.ocr = func(context.Context, []byte) string { return "" }
-	var a11y, vision string
-	var limiter time.Time
-	d.tieredCapture(context.Background(), Activity{App: "App", Title: "a title"}, &a11y, &vision, &limiter)
+	var a11y, seen string
+	d.tieredCapture(context.Background(), Activity{App: "App", Title: "a title"}, &a11y, &seen)
 	if at := d.readAgain.Load(); at != 0 {
 		t.Errorf("a refused picture set another try at %d, want none", at)
 	}

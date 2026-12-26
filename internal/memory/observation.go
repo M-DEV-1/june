@@ -6,6 +6,7 @@ package memory
 import (
 	"strings"
 	"unicode"
+	"unicode/utf8"
 
 	"june/internal/util"
 )
@@ -28,7 +29,6 @@ const (
 type SignalKind string
 
 const (
-	SignalVision    SignalKind = "vision"
 	SignalA11y      SignalKind = "a11y"
 	SignalTitleOnly SignalKind = "title_only"
 )
@@ -48,6 +48,24 @@ func Opening(text string) string {
 			}
 			words++
 		}
+	}
+	return text
+}
+
+// Closing is the last openingWords words of a capture read off a picture, for the same prompts: in a terminal or a chat the newest lines are at the bottom. Input: the capture's text. Output: the text from that many words before its end, with its line breaks kept.
+func Closing(text string) string {
+	words, inWord := 0, false
+	for i := len(text); i > 0; {
+		r, size := utf8.DecodeLastRuneInString(text[:i])
+		if unicode.IsSpace(r) {
+			inWord = false
+		} else if !inWord {
+			if inWord = true; words == openingWords {
+				return strings.TrimSpace(text[i:])
+			}
+			words++
+		}
+		i -= size
 	}
 	return text
 }
@@ -134,11 +152,6 @@ func extractSignal(raw, title string) (string, SignalKind) {
 		return t, SignalTitleOnly
 	}
 
-	// Prefer a trailing vision-like block when a11y chrome was concatenated ahead of DescribeScreen (daemon does text + "\n" + vtext).
-	if preferred := preferVisionTail(raw); preferred != raw {
-		raw = preferred
-	}
-
 	lines := strings.Split(raw, "\n")
 	kept := make([]string, 0, len(lines))
 	for _, line := range lines {
@@ -158,78 +171,7 @@ func extractSignal(raw, title string) (string, SignalKind) {
 		return t, SignalTitleOnly
 	}
 
-	sk := SignalA11y
-	if looksLikeVision(text) {
-		sk = SignalVision
-	}
-	return text, sk
-}
-
-func preferVisionTail(raw string) string {
-	// Split on blank lines; if the last block is short prose and earlier blocks are huge, prefer the last block (typical vision append).
-	blocks := splitBlocks(raw)
-	if len(blocks) < 2 {
-		return raw
-	}
-	last := blocks[len(blocks)-1]
-	lastWords := wordCount(last)
-	// Counted block by block rather than over their join: the separator is a newline, which is whitespace either way, so the totals agree while the whole head no longer has to be copied into a fresh hundred-kilobyte string just to be measured.
-	headWords := 0
-	for _, b := range blocks[:len(blocks)-1] {
-		headWords += wordCount(b)
-	}
-	if lastWords >= 8 && lastWords <= openingWords && headWords > openingWords && looksLikeVision(last) {
-		return last
-	}
-	return raw
-}
-
-func splitBlocks(s string) []string {
-	var blocks []string
-	var cur []string
-	for _, line := range strings.Split(s, "\n") {
-		if strings.TrimSpace(line) == "" {
-			if len(cur) > 0 {
-				blocks = append(blocks, strings.Join(cur, "\n"))
-				cur = nil
-			}
-			continue
-		}
-		cur = append(cur, line)
-	}
-	if len(cur) > 0 {
-		blocks = append(blocks, strings.Join(cur, "\n"))
-	}
-	return blocks
-}
-
-// looksLikeVision: short-ish prose, high letter ratio, few UI glyph runs.
-func looksLikeVision(s string) bool {
-	s = strings.TrimSpace(s)
-	if s == "" {
-		return false
-	}
-	words := wordCount(s)
-	if words < 5 || words > openingWords+20 {
-		return false
-	}
-	letters, glyphs, total := 0, 0, 0
-	for _, r := range s {
-		if unicode.IsSpace(r) {
-			continue
-		}
-		total++
-		switch {
-		case unicode.IsLetter(r):
-			letters++
-		case isUIGlyph(r):
-			glyphs++
-		}
-	}
-	if total == 0 {
-		return false
-	}
-	return float64(letters)/float64(total) >= 0.55 && float64(glyphs)/float64(total) < 0.05
+	return text, SignalA11y
 }
 
 // isChromeLine drops accessibility / TUI noise that is not language content.
@@ -315,21 +257,6 @@ func stripControls(s string) string {
 		}
 		return r
 	}, s)
-}
-
-// wordCount counts the whitespace-separated words in s. Input: any string. Output: the number of words, counted the same way strings.Fields splits them but without allocating the slice of every word, which on a hundred-kilobyte capture was megabytes of string headers built only to be measured.
-func wordCount(s string) int {
-	n := 0
-	inWord := false
-	for _, r := range s {
-		if unicode.IsSpace(r) {
-			inWord = false
-		} else if !inWord {
-			inWord = true
-			n++
-		}
-	}
-	return n
 }
 
 // isUIGlyph reports braille/box-drawing/block/geometric noise common in TUI and accessibility trees — not natural language content.

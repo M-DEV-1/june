@@ -46,6 +46,10 @@ func TestWindowInFront(t *testing.T) {
 			d.noteWindow(*editor)
 			d.noteWindow(*c.polled)
 			d.paused.Store(c.paused)
+			d.lastPictured.Store(&ocrWindow{app: c.want})
+			if got, ok := d.WindowInFront(context.Background()); got.FromPicture != (ok && got.Title == "") {
+				t.Errorf("WindowInFront says OCR read %+v = %v", got, got.FromPicture)
+			}
 			if got, _ := d.WindowInFront(context.Background()); got.App != c.want {
 				t.Errorf("WindowInFront = %q, want %q", got.App, c.want)
 			}

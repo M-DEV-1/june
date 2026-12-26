@@ -19,34 +19,30 @@ func TestTieredCapture_ReturnsWhenAnOutsideCallNeverAnswers(t *testing.T) {
 			d.text = func() (screenRead, error) { <-forever; return screenRead{}, nil }
 		},
 		"the media player never answers the property read": func(d *Daemon) {
-			d.media = func(context.Context) bool { <-forever; return false }
+			d.media = func(context.Context, Activity) bool { <-forever; return false }
 		},
 		"the screenshot never comes back": func(d *Daemon) {
 			d.screenshot = func(context.Context, string) (windowShot, error) { <-forever; return windowShot{}, nil }
-		},
-		"the vision model never replies": func(d *Daemon) {
-			d.visionFn = func(context.Context, []byte) Sight { <-forever; return Sight{} }
 		},
 	}
 
 	for name, wedge := range cases {
 		t.Run(name, func(t *testing.T) {
 			d := NewDaemon(nil, time.Second, time.Second, nil, nil)
-			d.bounds = captureBounds{text: 20 * time.Millisecond, media: 20 * time.Millisecond, screenshot: 20 * time.Millisecond, vision: 20 * time.Millisecond}
-			// Thin text so the capture escalates past accessibility and reaches the screenshot and the model.
+			d.bounds = captureBounds{text: 20 * time.Millisecond, media: 20 * time.Millisecond, screenshot: 20 * time.Millisecond}
+			// Thin text so the capture escalates past accessibility and reaches the screenshot and OCR.
 			d.text = func() (screenRead, error) { return screenRead{}, nil }
-			d.media = func(context.Context) bool { return false }
+			d.media = func(context.Context, Activity) bool { return false }
 			d.screenshot = func(context.Context, string) (windowShot, error) { return windowShot{png: fakePNG}, nil }
-			d.visionFn = func(context.Context, []byte) Sight { return Sight{UserActivity: "reading"} }
+			d.ocr = func(context.Context, []byte) string { return "" }
 			wedge(d)
 
-			var lastA11y, lastVision string
-			lastVisionTime := time.Time{}
+			var lastA11y, lastOCR string
 
 			done := make(chan time.Duration, 1)
 			go func() {
 				start := time.Now()
-				d.tieredCapture(context.Background(), Activity{App: "Brave", Title: "a page"}, &lastA11y, &lastVision, &lastVisionTime)
+				d.tieredCapture(context.Background(), Activity{App: "Brave", Title: "a page"}, &lastA11y, &lastOCR)
 				done <- time.Since(start)
 			}()
 
