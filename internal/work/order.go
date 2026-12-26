@@ -41,14 +41,22 @@ func (it Item) acts() bool {
 	return it.State == NeedsYou || it.dated()
 }
 
-// needs reports whether the item waits for the owner and can be settled where June shows it: a job of hers that an answer restarts, a reply she has ready to send, a pull request she reviewed, or a session with a folder she can open that asked within askedFor.
+// needs reports whether the item waits for the owner and can be settled where June shows it: a job of hers that an answer restarts or that failed and can be tried again, a reply she has ready to send, a pull request she reviewed, or a session with a folder she can open that asked within askedFor.
 func (it Item) needs(now time.Time) bool {
-	return it.State == NeedsYou && (it.Asks || it.Draft != "" || it.Source == "review" || it.Resume != "" && it.Dir != "" && now.Sub(it.LastAt) < askedFor)
+	return it.State == NeedsYou && (it.Asks || it.failed || it.Draft != "" || it.Source == "review" || it.Resume != "" && it.Dir != "" && now.Sub(it.LastAt) < askedFor)
+}
+
+// reportFor is how long a finished job's account stays on the page unless the owner puts it away first.
+const reportFor = 48 * time.Hour
+
+// reports says whether a finished job of June's still shows what it did.
+func (it Item) reports(now time.Time) bool {
+	return it.Source == "job" && it.State == Done && it.say != "" && now.Sub(it.LastAt) < reportFor
 }
 
 // place says where one item belongs from what is known about it, without a model, and gives it its own words.
 func place(it Item, now time.Time) Part {
-	title, question := plain(it.Title, textRunes), plain(strings.TrimPrefix(it.Question, jobFailed), askTailRunes)
+	title, question := plain(it.Title, textRunes), plain(cmp.Or(it.more, it.Question), askTailRunes)
 	p := Part{Item: it.ID, Text: cmp.Or(title, "No title"), More: question, Tier: Later, Why: [2]string{whyLater, "Yours to start"}, Replies: []string{}}
 	set := func(t Tier, kind, words string) { p.Tier, p.Why = t, [2]string{kind, words} }
 	at := it.due.At
@@ -123,7 +131,8 @@ func arrange(words *Page, written map[string]fact, items []Item, now time.Time) 
 	var rows []row
 	holds, unsaid := 0, len(words.Parts)
 	for _, it := range items {
-		if it.State == Done {
+		// What is done is off the page, except a job of June's that has just finished and says what it did.
+		if it.State == Done && !it.reports(now) {
 			continue
 		}
 		r := row{Part: place(it, now), order: unsaid, since: it.LastAt, known: written[it.ID] == it.fact()}
@@ -141,7 +150,7 @@ func arrange(words *Page, written map[string]fact, items []Item, now time.Time) 
 				r.Replies = w.Replies
 			}
 			if r.order, r.Offer = n, w.Offer; w.Text != "" {
-				r.Text, r.About, r.More, r.needs = w.Text, w.About, plain(strings.TrimPrefix(it.Question, jobFailed), askTailRunes), it.needs(now) && (it.Draft == "" || !w.Unclear)
+				r.Text, r.About, r.More, r.needs = w.Text, w.About, plain(cmp.Or(it.more, it.Question), askTailRunes), it.needs(now) && (it.Draft == "" || !w.Unclear)
 			}
 			// June can move up what the owner can act on, behind what the facts put there, and can move nothing down.
 			if it.acts() && (w.Tier == Now || w.Tier == Next && r.Tier == Later) {

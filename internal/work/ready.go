@@ -71,6 +71,15 @@ func fitSentences(text string, most int) string {
 	return strings.TrimSpace(text[:end])
 }
 
+// retry is the step that tries a failed job again: the same goal in the same project, going on from what the failed attempt left on its branch.
+func retry(it Item) *Offer {
+	goal := it.Title
+	if it.Branch != "" {
+		goal += "\nAn earlier attempt at this stopped. Go on from what it left on the branch " + it.Branch + "."
+	}
+	return &Offer{Kind: StepJob, Label: "Try again", Goal: goal, Dir: it.Dir}
+}
+
 // stepOf returns the step the page names for an item, or an error: ErrNoStep when it names none, ErrStepTaken when it is running or has a result. The caller holds the lock.
 func (s *Service) stepOf(item string) (*Offer, error) {
 	if s.cache.Page != nil {
@@ -111,6 +120,14 @@ func (s *Service) Known(item string) bool {
 
 // Take takes the step the page names for an item, whatever its kind and whoever pressed it, on the page, in the box or on a notice: a text June writes is made in the background, a coding job is started in the item's project, and a session is opened. Input: the item's id, the label the owner saw, "" when the caller does not know it, and done, which is called once with how a text ended, or nil. Output: nil once it is started; ErrNoStep; ErrStepTaken when it runs, is done, or is no longer the step the owner read; or why it could not start. The step is marked as running under the first lock for every kind, so two presses start one.
 func (s *Service) Take(ctx context.Context, item, label string, done func(Ready, error)) error {
+	var failed *Offer
+	if strings.HasPrefix(item, "job:") {
+		if list, err := s.build(ctx, DefaultDays); err == nil {
+			if n := slices.IndexFunc(list.Items, func(it Item) bool { return it.ID == item && it.failed }); n >= 0 {
+				failed = retry(list.Items[n])
+			}
+		}
+	}
 	s.mu.Lock()
 	// A press on a step June is preparing by herself is taken as that press: it runs already, and how it ends is told to this caller too.
 	if running := s.ahead[item]; running != "" {
@@ -127,6 +144,12 @@ func (s *Service) Take(ctx context.Context, item, label string, done func(Ready,
 		return nil
 	}
 	o, err := s.stepOf(item)
+	// A failed job the page names no step for is tried again.
+	if err == ErrNoStep && failed != nil && !s.stepping[item] {
+		if _, done := s.cache.Ready[item]; !done {
+			o, err = failed, nil
+		}
+	}
 	if err == nil && label != "" && label != o.Label {
 		err = ErrStepTaken
 	}
@@ -336,6 +359,20 @@ func (s *Service) dress(page *Page, items []Item) *Page {
 	}
 	for i, p := range page.Parts {
 		part := &page.Parts[i]
+		n := slices.IndexFunc(items, func(it Item) bool { return it.ID == p.Item })
+		// A finished job shows its own account and the branch it left; nothing is asked of a model for it.
+		if n >= 0 && items[n].reports(time.Now()) {
+			note := ""
+			if items[n].Branch != "" {
+				note = "It left its work on the branch " + items[n].Branch + "."
+			}
+			part.Ready, part.Offer = &Ready{Label: "Finished", Text: util.Runes(items[n].say, readyRunes), Note: note, At: items[n].LastAt}, nil
+			continue
+		}
+		// A failed job can be tried again before the page has been written about it.
+		if n >= 0 && items[n].failed && part.Offer == nil {
+			part.Offer = retry(items[n])
+		}
 		// What was put off keeps what June made for when it comes back, and offers nothing meanwhile.
 		if slices.ContainsFunc(items, func(it Item) bool { return it.ID == p.Item && it.State == SetAside }) {
 			part.Offer = nil

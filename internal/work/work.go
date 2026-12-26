@@ -4,6 +4,7 @@ package work
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io/fs"
 	"os"
@@ -41,8 +42,18 @@ const (
 	MarkHidden = "hidden"
 )
 
-// jobFailed comes before the error of a job that failed, in its question.
-const jobFailed = "This job failed: "
+// jobStopped is what the owner reads about a job that failed for a reason nothing names.
+const jobStopped = "This job stopped before it was finished."
+
+// stopped says in one plain sentence why a job failed: the sentence Why names for its error, as for a failed step, and jobStopped when Why is not wired or knows none.
+func (s *Service) stopped(raw string) string {
+	if s.Why != nil && raw != "" {
+		if say := s.Why(errors.New(raw)); say != "" {
+			return say
+		}
+	}
+	return jobStopped
+}
 
 // DefaultDays is how far back the list looks when the caller names no number.
 const DefaultDays = 7
@@ -95,6 +106,8 @@ type Item struct {
 	due due
 	// said is the end of the session's last reply, which the page's writer reads for an item that waits for the owner.
 	said string
+	// more is the raw words behind an item's question, shown behind the fold, and say what a finished job of June's reported it did.
+	more, say string
 	// failed means the item is a job that ended in an error.
 	failed bool
 }
@@ -625,8 +638,8 @@ func (s *Service) build(ctx context.Context, days int) (List, error) {
 	}
 	for _, j := range jobs {
 		var c struct {
-			Repo, Branch, Question, Err string
-			Review                      bool
+			Repo, Branch, Question, Err, Say string
+			Review                           bool
 		}
 		_ = json.Unmarshal(j.Checkpoint, &c)
 		// A review June runs for a request is shown as that request.
@@ -641,7 +654,8 @@ func (s *Service) build(ctx context.Context, days int) (List, error) {
 			if j.Started.Before(since) {
 				continue
 			}
-			it.State, it.failed, it.Question = NeedsYou, true, jobFailed+util.OneLine(util.Runes(c.Err, askTailRunes))
+			// The job's own error can be raw text, so the owner reads the kind of failure when it is known and that it stopped otherwise, with the raw words kept for the fold.
+			it.State, it.failed, it.Question, it.more = NeedsYou, true, s.stopped(c.Err), util.OneLine(util.Runes(c.Err, askTailRunes))
 			it = settle(it, now)
 		case "running":
 			it.State, it.Running = InProgress, true
@@ -651,7 +665,7 @@ func (s *Service) build(ctx context.Context, days int) (List, error) {
 			if j.Started.Before(since) {
 				continue
 			}
-			it.State = Done
+			it.State, it.say = Done, strings.TrimSpace(c.Say)
 		default:
 			continue
 		}
