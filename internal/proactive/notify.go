@@ -300,7 +300,11 @@ func (s *Scheduler) post(n Notice) {
 func (s *Scheduler) chose(ctx context.Context, n Notice, key string) {
 	if n.Kind == cardKind && key != "" || strings.HasPrefix(key, actionStep) {
 		if err := s.Act(ctx, n.Kind, n.ID, n.Title, n.Body, key); err != nil {
-			slog.Warn("could not apply a notice's own button", "kind", n.Kind, "id", n.ID, "key", key, "error", err)
+			slog.Warn("could not apply a notice's own button", "kind", n.Kind, "id", n.ID, "error", err)
+			// The banner is gone by now, so a step refused there is said in a new notice.
+			if n.Kind != cardKind {
+				s.say(Notice{Title: "That suggestion has changed", Body: n.Body, Place: "work", ID: taskItem(n.ID), Kind: "note", Actions: openOnlyActions})
+			}
 		}
 		return
 	}
@@ -678,7 +682,7 @@ func (s *Scheduler) taskActions(noticeID string) []Action {
 
 // takeStep has June take the step of a task notice in the background, with no window opening, and says once how it ended: that the text is ready, with Open to read it, or that it failed. Input: the notice. Output: an error when no step is wired, or when the step runs already, is done, or is no longer the one the notice named.
 func (s *Scheduler) takeStep(n Notice, label string) error {
-	if s.take == nil {
+	if s.take == nil || label == "" {
 		return ErrBadNoticeAction
 	}
 	item := taskItem(n.ID)

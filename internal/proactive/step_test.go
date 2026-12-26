@@ -94,6 +94,13 @@ func TestTaskNoticeLeadsWithItsStepAndSaysHowItEnded(t *testing.T) {
 		t.Fatalf("said %+v", said)
 	}
 	// A button from before the step changed names the old one, and is refused.
+	if err := press(actionStep); err != ErrBadNoticeAction {
+		t.Fatalf("a press that names no step: %v", err)
+	}
+	s.chose(t.Context(), Notice{Kind: "task", ID: "7", Body: "Send Mira the numbers"}, actionStep+"Draft the letter")
+	if wait(4); len(said) != 4 || said[3].Title != "That suggestion has changed" {
+		t.Fatalf("said %+v", said)
+	}
 	if err := press(actionStep + "Draft the letter"); err == nil {
 		t.Fatal("a step the owner did not read was taken")
 	}
