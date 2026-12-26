@@ -70,6 +70,13 @@ func TestMarkUnheard_NoWords(t *testing.T) {
 			t.Errorf("%d s of speech and no words: %d marks, want %d", seconds, got, want)
 		}
 	}
+	var coughs []span
+	for at := time.Duration(0); at < time.Hour; at += 2 * time.Minute {
+		coughs = append(coughs, span{at, at + 2*time.Second})
+	}
+	if got := len(markUnheard(nil, coughs)); got != 0 {
+		t.Errorf("a cough every two minutes: %d marks, want none", got)
+	}
 	short := []Segment{{End: 5 * time.Second, Text: strings.Repeat("word ", 12)}}
 	if got := len(unheard([]span{{0, 5 * time.Second}, {10 * time.Second, 28 * time.Second}}, short)); got != 0 {
 		t.Errorf("18 s lost beside written speech: %d marks, want none", got)

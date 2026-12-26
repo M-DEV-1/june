@@ -79,6 +79,10 @@ func unheard(speech []span, segs []Segment) []span {
 		spoken = 0
 	}
 	for _, s := range speech {
+		// Coughs and the odd word far apart are not one stretch of speech.
+		if s.start-stretch.end > minUnheard {
+			flush()
+		}
 		if s.written(segs) {
 			flush()
 			continue
