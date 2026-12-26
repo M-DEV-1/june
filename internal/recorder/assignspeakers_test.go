@@ -54,7 +54,7 @@ func TestAssignSpeakers_KeepsWordsAndNeverChangesVoiceMidSentence(t *testing.T) 
 		}
 		heard := map[string]bool{speakerCall: true}
 		for _, turn := range turns {
-			heard[callSpeaker(turn.Speaker)] = true
+			heard[voiceLabel(speakerCall, turn.Speaker)] = true
 		}
 
 		got := assignSpeakers(append([]Segment{}, segs...), turns)
@@ -102,7 +102,7 @@ func TestAssignSpeakers_SharesSentencesByTimeSpoken(t *testing.T) {
 
 		fromFirst := 0
 		for _, s := range assignSpeakers([]Segment{seg}, turns) {
-			if s.Speaker == callSpeaker(4) {
+			if s.Speaker == voiceLabel(speakerCall, 4) {
 				fromFirst++
 			}
 		}
@@ -120,7 +120,7 @@ func TestAssignSpeakers_KeepsASentenceCutBetweenSegmentsWhole(t *testing.T) {
 	}
 	turns := []diarTurn{{Start: 0, End: seconds(12), Speaker: 1}, {Start: seconds(12), End: seconds(20), Speaker: 2}}
 	got := assignSpeakers(segs, turns)
-	if len(got) != 1 || got[0].Speaker != callSpeaker(1) || got[0].Text != "we should go to the store tomorrow." {
+	if len(got) != 1 || got[0].Speaker != voiceLabel(speakerCall, 1) || got[0].Text != "we should go to the store tomorrow." {
 		t.Errorf("got %v", got)
 	}
 }
@@ -133,7 +133,7 @@ func TestAssignSpeakers_PooledWhenUnplacedAndBlipsDoNotCount(t *testing.T) {
 	}
 	blip := []diarTurn{{Start: seconds(20), End: seconds(30), Speaker: 1}, {Start: seconds(24), End: seconds(24.4), Speaker: 2}}
 	for _, s := range assignSpeakers([]Segment{seg}, blip) {
-		if s.Speaker != callSpeaker(1) {
+		if s.Speaker != voiceLabel(speakerCall, 1) {
 			t.Errorf("a blip took %v", s)
 		}
 	}
