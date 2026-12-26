@@ -1,6 +1,6 @@
 /** The Settings screen: how the window looks, the hotkey that opens it, what the daemon is allowed to watch, which brain answers and on which model and the Gemini key, the local features downloaded onto this machine, what the daemon is running on it, which version of June this is, and the token ledger. Every value is read off GET /settings, GET /setup, GET /brains, GET /status, GET /components, GET /update and GET /usage, and every control writes through the route that owns the setting, except the theme, which both windows share through localStorage. The page is a stack of grouped cards, the way a desktop settings pane is built, rather than a run of rows under grey capitals. */
 
-import { Fragment } from "react";
+import { Fragment, useDeferredValue } from "react";
 import { Check, ChevronDown, Loader2, Play } from "lucide-react";
 
 import { Button } from "@/components/ui/button";
@@ -556,6 +556,8 @@ export function SettingsScreen() {
   const brains = brainList?.brains ?? [];
   const { data: tracker } = useTrackerQuery();
   const { data: usage } = useUsageQuery();
+  // The ledger is far below what the window shows, so it is drawn after the first screenful.
+  const settled = useDeferredValue(true, false);
   const [pickBrain] = usePickBrainMutation();
   const [setCapture] = useSetCaptureMutation();
   const [saveSettings] = useSaveSettingsMutation();
@@ -803,7 +805,7 @@ export function SettingsScreen() {
           {/* The ledger is the last section of this page rather than a destination of its own, and it opens on the figures and the week's bars rather than on a table. */}
           <section className="mt-10">
             <SectionHeading aside="counts, not prices — the daemon reports no money">Token use</SectionHeading>
-            <UsageLedger usage={usage} up={!isError} />
+            {settled ? <UsageLedger usage={usage} up={!isError} /> : null}
           </section>
         </Reading>
       </Scroller>
