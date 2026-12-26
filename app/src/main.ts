@@ -1550,6 +1550,11 @@ export function wireWindow(shell: Shell): void {
     if (keys) void takeKeys();
     else void beforeShow();
   };
+  /** Shows an item in the app window, or the whole page for "", with the box out of its way. */
+  const showInApp = (id: string): void => {
+    closeBox();
+    openNotice("work", id);
+  };
   const closeBox = (): void => {
     if (!boxed) return;
     // A window that is hidden or shrinks away from the pointer hears of no leaving.
@@ -1613,7 +1618,7 @@ export function wireWindow(shell: Shell): void {
     if (t.closest(".need") && Date.now() < deafUntil) return;
     // The box keeps its height under the pointer while an answer changes what is in it.
     boxEl.style.minHeight = over ? `${pointerY + 22}px` : "";
-    if (button?.matches(".more")) return openNotice("work", "");
+    if (button?.matches(".more")) return showInApp("");
     if (button?.matches("[data-stop]")) {
       button.disabled = true;
       return void meetingStop().then((ok) => void (ok || tryAgain("Could not stop the recording.")));
@@ -1636,7 +1641,7 @@ export function wireWindow(shell: Shell): void {
     if (!need || act === undefined) return;
     if (act === "") closeAsk(need);
     else if (need.source === "draft" || need.source === "chat") void pressDraft(need, act, boxEl.querySelector("textarea")?.value ?? "");
-    else if (act === "open") openNotice("work", need.id);
+    else if (act === "open") showInApp(need.id);
     else void answerAsk(need, act).then((sent) => void (sent || tryAgain("Could not send. Try again.")));
   });
   boxEl?.addEventListener("submit", (e) => {
