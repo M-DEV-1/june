@@ -894,7 +894,11 @@ func startDaemonServices(ctx context.Context, listener net.Listener) (stop func(
 	workList.Reviews = kept.Records
 	ahead := &pulls.Watcher{Store: kept, Changed: func() { go workList.Refresh(ctx) }, PerDay: func() int { return liveConfig.Get().Review.PerDay },
 		Blocked: func(err error) {
-			go proactive.Notify("dialog-warning", "June cannot review pull requests now", cmp.Or(ipc.StepSentence(err), "The disk is too full for it."))
+			says := cmp.Or(ipc.StepSentence(err), "The coding tool did not start. Check that it is installed and up to date.")
+			if errors.Is(err, pulls.ErrNoRoom) {
+				says = "The disk is too full for it."
+			}
+			go proactive.Notify("dialog-warning", "June cannot review pull requests now", says)
 		},
 		Busy: func() bool { return daemon.IsPaused() || meetingRecorder.Active() }}
 	emitCode := ipc.CodeEmitter(ipcServer)
