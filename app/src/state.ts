@@ -736,7 +736,8 @@ export function step(
         view: {
           ...view,
           contextChip: chipLabel(event.ctx.app, event.ctx.title),
-          contextText: event.ctx.text,
+          // The window is named even when there is no text, so the model knows what to look at.
+          contextText: [[event.ctx.app, event.ctx.title].filter(Boolean).join(" · "), event.ctx.text].filter(Boolean).join("\n"),
         },
       };
 

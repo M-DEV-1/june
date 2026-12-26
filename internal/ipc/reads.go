@@ -194,44 +194,22 @@ func contextViewFrom(a tracker.Activity) ContextView {
 	return ContextView{App: a.App, Title: a.Title, Text: util.Runes(text, maxContextText)}
 }
 
-// Context handles GET /context: the app, window title and text of the window in focus right now. It reads the window in focus synchronously first (see readFocused), so the hotkey never names a stale window; that read applies the same refusals the tracker's own capture loop applies (see usersWindow), so the hotkey cannot hand the model a window the episode store would never have held. When the live read fails, times out, or names a window that is not the user's, it falls back to the last window the tracker saw the user in (see SetLastWindow), then to the tracker's live buffer — the same buffer /buffer serves — and then to the newest stored episode when the buffer has just been flushed or no tracker is wired at all. A window named by the live read or the tracker's last window carries no text of its own, so its text is taken from the newest capture of that same window (see contextViewWithText). Text is trimmed to 600 runes.
+// Context handles GET /context: the app, window title and text of the window in front right now, or empty fields when that cannot be told or may not be. It reads the window in focus first (see readFocused). A blocked application in front is left out, and no other window is named in its place. While June's own window or the shell has the focus, or when the read fails, it names the window the tracker's loop last saw the user in, which the loop forgets as soon as it cannot see (see tracker.Daemon.LastWindow).
 func (s *Server) Context(w http.ResponseWriter, r *http.Request) {
 	ctx := r.Context()
-	if a, ok := readFocused(ctx, s.focused); ok && usersWindow(a) {
-		util.WriteJSON(w, s.contextViewWithText(ctx, a))
+	a, ok := readFocused(ctx, s.focused)
+	if ok && tracker.Blocklisted(a.App) {
+		util.WriteJSON(w, ContextView{})
 		return
 	}
-
-	// The hover takes the focus as it shows, so on the hotkey path the live read names June, and the window the user means is the one they were in just before. The tracker's loop records that window the moment the user arrives in it; the buffer below only holds a window once the dwell has passed and its capture has run, so a window the user spent ten seconds in before pressing the hotkey was never there, and an older one was named instead.
-	if s.lastWindow != nil {
-		if a, ok := s.lastWindow(); ok && usersWindow(a) {
-			util.WriteJSON(w, s.contextViewWithText(ctx, a))
-			return
-		}
+	if (!ok || !usersWindow(a)) && s.lastWindow != nil {
+		a, ok = s.lastWindow()
 	}
-
-	if s.screen != nil {
-		// The newest capture is often the June window itself, since the tracker sees it the moment it takes focus; the context the user means is the newest capture of anything else.
-		if a, ok := newestOtherThanJune(s.screen()); ok {
-			util.WriteJSON(w, contextViewFrom(a))
-			return
-		}
-	}
-
-	// Several episodes back, not one: the tracker no longer files June's own window, but episodes recorded before that change are still in the store and answering with one of them tells the user what June was showing rather than what they were doing.
-	eps, err := s.store.ListEpisodes(ctx, db.EpisodeQuery{Limit: 10, NewestFirst: true})
-	if err != nil {
-		fail(w, err, http.StatusInternalServerError)
+	if !ok || !usersWindow(a) {
+		util.WriteJSON(w, ContextView{})
 		return
 	}
-	for _, e := range eps {
-		if tracker.IsJuneWindow(e.App, e.Title) {
-			continue
-		}
-		util.WriteJSON(w, ContextView{App: e.App, Title: e.Title, Text: util.Runes(episodeText(e), maxContextText)})
-		return
-	}
-	util.WriteJSON(w, ContextView{})
+	util.WriteJSON(w, s.contextViewWithText(ctx, a))
 }
 
 // usersWindow reports whether a window read is one the user is working in. Input: the read. Output: false for each window the tracker's own loop skips (skipReason in internal/tracker/daemon.go) — one nothing could name, a surface of the Windows shell, June's own window, and an application on the blocklist — so /context never names a window the episode store would not have held. The shell mattered on its own: with the taskbar, Start or the desktop in front, /context answered app "windows-shell", title "Unknown".
@@ -245,36 +223,20 @@ func usersWindow(a tracker.Activity) bool {
 	return true
 }
 
-// contextTextLookback is how old a stored capture of a window may be and still lend its text to that window on /context. An hour is the longest stretch the compiler's buffer holds before it flushes, and past it a title as generic as "Untitled - Notepad" is as likely to be another document as the one on screen now, which is worse than sending no text: the model then reads the screen itself.
-const contextTextLookback = time.Hour
-
 // contextEpisodeScan is how many of an application's newest episodes are searched for one whose title matches the window /context names.
 const contextEpisodeScan = 20
 
-// contextViewWithText is contextViewFrom for a window read that may carry no text of its own. Input: the request's context and the window. Output: its app and title, with its own text when it has some, and otherwise the text of the newest capture of the same app and title — the compiler's buffer first, then the episodes stored in the last contextTextLookback — or no text when nothing has captured that window yet.
-// The live read and the tracker's last window name a window by app and title alone, because neither reads the screen, which is the slow part. Answered as they came, every ask from the hover went out with no screen text, although the buffer and the store held the captured text of that very window.
+// contextViewWithText is contextViewFrom for a window read that may carry no text of its own. Input: the request's context and the window. Output: its app and title, with its own text when it has some, and otherwise the text of the newest episode of the same app and title stored in the last tracker.RecentCapture, or no text when there is none.
 func (s *Server) contextViewWithText(ctx context.Context, a tracker.Activity) ContextView {
 	view := contextViewFrom(a)
 	if view.Text != "" {
 		return view
 	}
-	if s.screen != nil {
-		buf := s.screen()
-		for i := len(buf) - 1; i >= 0; i-- {
-			if buf[i].App != a.App || buf[i].Title != a.Title {
-				continue
-			}
-			if captured := contextViewFrom(buf[i]); captured.Text != "" {
-				view.Text = captured.Text
-				return view
-			}
-		}
-	}
 	if s.store == nil {
 		return view
 	}
 	// The app filter is a substring match, so the exact app and title are checked again here.
-	eps, err := s.store.ListEpisodes(ctx, db.EpisodeQuery{Since: time.Now().Add(-contextTextLookback), App: a.App, Limit: contextEpisodeScan, NewestFirst: true})
+	eps, err := s.store.ListEpisodes(ctx, db.EpisodeQuery{Since: time.Now().Add(-tracker.RecentCapture), App: a.App, Limit: contextEpisodeScan, NewestFirst: true})
 	if err != nil {
 		return view
 	}
@@ -812,14 +774,4 @@ func attendeeFromBullet(bullet string) (Attendee, bool) {
 		return Attendee{}, false
 	}
 	return Attendee{Name: name}, true
-}
-
-// newestOtherThanJune returns the newest activity in buf whose app is not June's own window, and false when there is none. Input: the tracker buffer, oldest first. Output: the activity and whether one was found.
-func newestOtherThanJune(buf []tracker.Activity) (tracker.Activity, bool) {
-	for i := len(buf) - 1; i >= 0; i-- {
-		if !tracker.IsJuneWindow(buf[i].App, buf[i].Title) {
-			return buf[i], true
-		}
-	}
-	return tracker.Activity{}, false
 }

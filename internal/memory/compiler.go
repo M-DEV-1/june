@@ -130,6 +130,8 @@ type Compiler struct {
 	buffer    []tracker.Activity
 	wordCount int
 	lastFlush time.Time
+	// lastIngest is when the newest activity in buffer arrived.
+	lastIngest time.Time
 }
 
 func NewCompiler(llm Summarizer, store Storage) *Compiler {
@@ -165,6 +167,7 @@ func (c *Compiler) Ingest(ctx context.Context, act tracker.Activity) {
 
 	c.wordCount += incoming
 	c.buffer = append(c.buffer, act)
+	c.lastIngest = time.Now()
 	c.mu.Unlock()
 
 	if flushedBuf != nil {
@@ -338,10 +341,13 @@ func (c *Compiler) ForceFlush(ctx context.Context) {
 	}
 }
 
-// GetCurrentBuffer returns a copy so callers (the /buffer HTTP handler, Agent.Connect) never read a slice that Ingest/flush might be mutating concurrently.
+// GetCurrentBuffer returns what the user is working on now: a copy of the buffer, or nothing when its newest activity is older than tracker.RecentCapture, since the buffer is only flushed when another activity arrives.
 func (c *Compiler) GetCurrentBuffer() []tracker.Activity {
 	c.mu.Lock()
 	defer c.mu.Unlock()
+	if time.Since(c.lastIngest) > tracker.RecentCapture {
+		return nil
+	}
 	buf := make([]tracker.Activity, len(c.buffer))
 	copy(buf, c.buffer)
 	return buf

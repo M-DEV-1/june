@@ -618,6 +618,6 @@ describe("a question asked while the screen context is still being read", () => 
 
     land();
     await new Promise((r) => setTimeout(r, 0));
-    expect(vi.mocked(ask).mock.calls[0][1]).toBe("Invoice 42 is due on Friday.");
+    expect(vi.mocked(ask).mock.calls[0][1]).toBe("Brave · Invoice 42\nInvoice 42 is due on Friday.");
   });
 });

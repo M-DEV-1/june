@@ -692,7 +692,7 @@ func startDaemonServices(ctx context.Context, listener net.Listener) (stop func(
 	}, func(context.Context) (tracker.Activity, bool) {
 		// The tracker's own read has no cancellable form, so a context here can only bound how long the caller waits on it (see ipc.readFocused), not interrupt the call itself.
 		a, err := trackerImpl.GetActiveWindow()
-		if err != nil || a == nil || (a.App == "Unknown" && a.Title == "Unknown") {
+		if err != nil || a == nil || (a.App == "Unknown" && a.Title == "Unknown") || tracker.SessionLocked() {
 			return tracker.Activity{}, false
 		}
 		return *a, true

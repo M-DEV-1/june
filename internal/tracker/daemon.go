@@ -13,7 +13,11 @@ import (
 	"go.opentelemetry.io/otel/attribute"
 )
 
+// recaptureInterval is how often a window that stays in front is read again.
 const recaptureInterval = 5 * time.Minute
+
+// RecentCapture is how old a capture may be and still count as what the screen shows now: one missed recapture. Past it the window may show something else.
+const RecentCapture = 2 * recaptureInterval
 
 // Tiered-capture tuning. AT-SPI/UIA text is tried first (free); vision (screenshot -> LLM) only fires when that text comes up nearly empty, and no more often than minVisionInterval.
 const (
@@ -77,7 +81,7 @@ type Daemon struct {
 	lastCapture atomic.Int64
 	// lastSeen is the window the tick loop most recently polled, including one it went on to skip. It is atomic because a capture goroutine reads it while the loop writes it, and it is what a finished capture checks the text it just read against.
 	lastSeen atomic.Pointer[Activity]
-	// lastReal is the newest window the tick loop did not skip, written the moment the loop sees the user arrive in it, before any dwell. It is atomic because /context reads it from a request goroutine (see LastWindow).
+	// lastReal is the window the user is in, or was in just before June or the shell took the focus, and nil when the tick loop cannot say or may not. It is atomic because /context reads it from a request goroutine (see LastWindow).
 	lastReal atomic.Pointer[Activity]
 	// windowUnread is true while the reader of the window in front fails.
 	windowUnread atomic.Bool
@@ -248,6 +252,7 @@ func (d *Daemon) Start(ctx context.Context) {
 			return
 		case <-ticker.C:
 			if d.paused.Load() {
+				d.lastReal.Store(nil)
 				continue
 			}
 
@@ -255,6 +260,7 @@ func (d *Daemon) Start(ctx context.Context) {
 
 			// A locked screen is not the user's activity: capturing through the shield files the lock clock and "press a key to unlock" as episodes, which then surface in summaries as the day's doings. The pending activity is left alone for the same reason as a skipped window below — the user comes back to the window they locked the screen in.
 			if d.screenLocked() {
+				d.lastReal.Store(nil)
 				span.SetAttributes(attribute.Bool("tracker.locked", true))
 				span.End()
 				continue
@@ -266,6 +272,7 @@ func (d *Daemon) Start(ctx context.Context) {
 				if !d.windowUnread.Swap(true) {
 					slog.Error("tracker: failed to get active window", "error", err)
 				}
+				d.noteWindow(Activity{})
 				span.End()
 				continue
 			}
@@ -283,7 +290,6 @@ func (d *Daemon) Start(ctx context.Context) {
 
 			if changed {
 				lastActivity = activity
-				d.lastReal.Store(&Activity{App: activity.App, Title: activity.Title})
 				pendingActivity = activity
 				pendingSince = time.Now()
 				emittedCurrent = false
@@ -374,10 +380,20 @@ func (d *Daemon) movedOn(ev Activity) bool {
 	return now.App != ev.App
 }
 
-// noteWindow records the window the tick loop just polled, whether or not it is one worth recording. Input: the polled activity. Output: none. A window that is about to be skipped is exactly the one a capture in flight needs to know about, so this runs before skipReason.
-func (d *Daemon) noteWindow(a Activity) { d.lastSeen.Store(&a) }
+// noteWindow records the window the tick loop just polled, whether or not it is one worth recording. Input: the polled activity, empty when the poll failed. Output: none. A window that is about to be skipped is exactly the one a capture in flight needs to know about, so this runs before skipReason.
+func (d *Daemon) noteWindow(a Activity) {
+	d.lastSeen.Store(&a)
+	if IsShell(a.App) || IsJuneWindow(a.App, a.Title) {
+		return
+	}
+	if a.App == "" || d.skipReason(a) != "" {
+		d.lastReal.Store(nil)
+		return
+	}
+	d.lastReal.Store(&Activity{App: a.App, Title: a.Title})
+}
 
-// LastWindow is the last window the user was in that the tick loop would record, for /context to name while June's own window, the shell or a blocked application has the focus. Input: none. Output: its app and title, with no text, and false before the loop has seen one. The compiler's buffer only learns of a window once the dwell has passed and the capture has run, so a window left a few seconds before the hotkey was pressed is in here and nowhere else.
+// LastWindow is the window the user is in, or was in just before June's own window or the shell took the focus, for /context to name. Input: none. Output: its app and title, with no text, and false when the loop has seen none, cannot read the window in front, is paused or locked, or last saw a blocked application. The compiler's buffer only learns of a window once the dwell has passed and the capture has run, so a window left a few seconds before the hotkey was pressed is in here and nowhere else.
 func (d *Daemon) LastWindow() (Activity, bool) {
 	a := d.lastReal.Load()
 	if a == nil {
