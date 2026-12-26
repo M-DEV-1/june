@@ -25,8 +25,8 @@ import (
 const (
 	actionOpen = "default"
 	actionDone = "done"
-	// actionStep is the button that has June take the step the page names for the notice's task.
-	actionStep     = "step"
+	// actionStep starts the key of the button that has June take the step the page names for the notice's task. The button's label follows, so a press says which step was read.
+	actionStep     = "step:"
 	actionHour     = "hour"
 	actionEvening  = "evening"
 	actionTomorrow = "tomorrow"
@@ -298,9 +298,9 @@ func (s *Scheduler) post(n Notice) {
 // chose applies the button the user pressed on a notice. Input: the notice it was posted for, and the pressed button's key — "" for a notification dismissed without pressing anything, which deliberately leaves nothing behind and lets the moment come round again on its own. Output: nothing; a failure is logged, since the notification it would be reported on is already gone.
 // Done and the three snooze buttons go through Act — the exact path POST /notices/{kind}/{id}/action answers through — so a task closed or snoozed from the banner takes the same code, with the same banner-closing side effect, as one closed or snoozed from the window's own rail line. Open has no equivalent on the window's rail line (the window is already open) and a dismissal changes nothing, so both stay here.
 func (s *Scheduler) chose(ctx context.Context, n Notice, key string) {
-	if n.Kind == cardKind && key != "" {
+	if n.Kind == cardKind && key != "" || strings.HasPrefix(key, actionStep) {
 		if err := s.Act(ctx, n.Kind, n.ID, n.Title, n.Body, key); err != nil {
-			slog.Warn("could not apply a card's button", "kind", n.Kind, "id", n.ID, "key", key, "error", err)
+			slog.Warn("could not apply a notice's own button", "kind", n.Kind, "id", n.ID, "key", key, "error", err)
 		}
 		return
 	}
@@ -311,7 +311,7 @@ func (s *Scheduler) chose(ctx context.Context, n Notice, key string) {
 		if s.openWindow != nil {
 			s.openWindow()
 		}
-	case actionDone, actionHour, actionEvening, actionTomorrow, actionStep:
+	case actionDone, actionHour, actionEvening, actionTomorrow:
 		if err := s.Act(ctx, n.Kind, n.ID, n.Title, n.Body, key); err != nil {
 			slog.Warn("could not apply a notification's own button", "kind", n.Kind, "id", n.ID, "key", key, "error", err)
 		}
@@ -418,8 +418,8 @@ func (s *Scheduler) apply(ctx context.Context, n *Notice, action string) error {
 	if n.Kind == cardKind {
 		return s.pressCard(ctx, n.ID, action)
 	}
-	if action == actionStep {
-		return s.takeStep(*n)
+	if label, ok := strings.CutPrefix(action, actionStep); ok {
+		return s.takeStep(*n, label)
 	}
 	// A notice that asked a question of its own is answered by the goroutine waiting on it, whatever its button was called. A key that notice never offered falls through to the switch and is refused there.
 	if deliverAnswer(noticeKey(*n), action) {
@@ -673,21 +673,15 @@ func (s *Scheduler) taskActions(noticeID string) []Action {
 	if label == "" {
 		return noticeActions
 	}
-	return []Action{{actionStep, label}, {actionDone, "Done"}, {actionHour, "In an hour"}}
+	return []Action{{actionStep + label, label}, {actionDone, "Done"}, {actionHour, "In an hour"}}
 }
 
 // takeStep has June take the step of a task notice in the background, with no window opening, and says once how it ended: that the text is ready, with Open to read it, or that it failed. Input: the notice. Output: an error when no step is wired, or when the step runs already, is done, or is no longer the one the notice named.
-func (s *Scheduler) takeStep(n Notice) error {
+func (s *Scheduler) takeStep(n Notice, label string) error {
 	if s.take == nil {
 		return ErrBadNoticeAction
 	}
 	item := taskItem(n.ID)
-	// The label is the one on the button that was pressed, so a step that has changed since is refused.
-	i := slices.IndexFunc(n.Actions, func(a Action) bool { return a.Key == actionStep })
-	if i < 0 {
-		return ErrBadNoticeAction
-	}
-	label := n.Actions[i].Label
 	return s.take(item, label, func(text, note string, err error) {
 		if err != nil {
 			s.say(Notice{Title: "Could not do that", Body: n.Body + "\n" + err.Error(), Place: "work", ID: item, Kind: "note", Actions: openOnlyActions})
