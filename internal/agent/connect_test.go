@@ -1178,22 +1178,7 @@ func TestVoiceInstruction_RepliesInEnglishByDefault(t *testing.T) {
 	}
 }
 
-// drainingSpeaker is a fakeSpeaker still playing until heard is closed.
-type drainingSpeaker struct {
-	fakeSpeaker
-	heard chan struct{}
-}
-
-func (s *drainingSpeaker) Drain(ctx context.Context) error {
-	select {
-	case <-s.heard:
-		return nil
-	case <-ctx.Done():
-		return ctx.Err()
-	}
-}
-
-// TestReceiveLoop_EndConversation verifies when June's end_conversation call closes the session: once her turn has ended and her goodbye has been heard, and not at all when the user said nothing that turn or speaks again before then, whichever of the words and the interruption arrives first.
+// TestReceiveLoop_EndConversation verifies when June's end_conversation call closes the session: once the speaker has fallen silent, whether or not the turn is marked complete, and not at all when the user said nothing that turn or speaks again before then, whichever of the words and the interruption arrives first.
 func TestReceiveLoop_EndConversation(t *testing.T) {
 	content := func(c genai.LiveServerContent) *genai.LiveServerMessage {
 		return &genai.LiveServerMessage{ServerContent: &c}
@@ -1220,7 +1205,9 @@ func TestReceiveLoop_EndConversation(t *testing.T) {
 		{"only punctuation heard", []*genai.LiveServerMessage{bye, goodbye, end, heard("."), done, heard("...")}, true},
 		{"words after the goodbye is heard back", []*genai.LiveServerMessage{bye, farewell, end, heard("Good bye."), heard(" wait, one more thing"), done}, false},
 		{"goodbye that cut off an answer", []*genai.LiveServerMessage{heard("tell me a story"), goodbye, bye, interrupted, done, goodbye, end, done}, true},
-		{"turn not over", []*genai.LiveServerMessage{bye, end, generated}, false},
+		{"turn never marked complete", []*genai.LiveServerMessage{bye, goodbye, end}, true},
+		{"interrupted turn completes before the call", []*genai.LiveServerMessage{heard("tell me a story"), goodbye, generated, bye, done, goodbye, end}, true},
+		{"words June stayed silent on, then a turn without any", []*genai.LiveServerMessage{heard("see you at lunch"), done, goodbye, end, done}, false},
 		{"user said nothing this turn", []*genai.LiveServerMessage{bye, goodbye, done, goodbye, end, done}, false},
 		{"words before the turn ends", []*genai.LiveServerMessage{bye, goodbye, end, wait, done}, false},
 		{"words while the goodbye plays", []*genai.LiveServerMessage{bye, goodbye, end, generated, done, wait}, false},
@@ -1229,7 +1216,7 @@ func TestReceiveLoop_EndConversation(t *testing.T) {
 		{"words, the call, then the interruption", []*genai.LiveServerMessage{bye, goodbye, wait, end, interrupted, done}, false},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			speaker := &drainingSpeaker{heard: make(chan struct{})}
+			speaker := &fakeSpeaker{}
 			speaker.setAmplitude(0.5)
 			a := NewAgent(nil, speaker, nil, nil, "")
 			fs := &fakeLiveSession{msgCh: make(chan *genai.LiveServerMessage), responses: make(chan genai.LiveSendToolResponseParameters, 1)}
@@ -1252,15 +1239,15 @@ func TestReceiveLoop_EndConversation(t *testing.T) {
 			select {
 			case err := <-errChan:
 				t.Fatalf("the session closed before the audio had played out: %v", err)
-			case <-time.After(30 * time.Millisecond):
+			case <-time.After(3 * goodbyeQuiet):
 			}
-			close(speaker.heard)
+			speaker.setAmplitude(0)
 			select {
 			case err := <-errChan:
 				if err != nil || !tc.closes {
 					t.Fatalf("the session ended with %v, want closes = %v", err, tc.closes)
 				}
-			case <-time.After(100 * time.Millisecond):
+			case <-time.After(10 * goodbyeQuiet):
 				if tc.closes {
 					t.Fatal("the session stayed open after the goodbye")
 				}
@@ -1271,7 +1258,8 @@ func TestReceiveLoop_EndConversation(t *testing.T) {
 
 // TestSessionOver_LostDuringTheGoodbye_EndsTheConversation verifies a session lost while June is saying goodbye ends the conversation once the goodbye has played, while any other loss is handed back to be redialed.
 func TestSessionOver_LostDuringTheGoodbye_EndsTheConversation(t *testing.T) {
-	speaker := &drainingSpeaker{heard: make(chan struct{})}
+	speaker := &fakeSpeaker{}
+	speaker.setAmplitude(0.5)
 	a := NewAgent(nil, speaker, nil, nil, "")
 	lost := errors.New("close 1006")
 	if err := a.sessionOver(context.Background(), lost); err != lost {
@@ -1283,9 +1271,9 @@ func TestSessionOver_LostDuringTheGoodbye_EndsTheConversation(t *testing.T) {
 	select {
 	case <-over:
 		t.Fatal("the conversation ended before the goodbye had played out")
-	case <-time.After(30 * time.Millisecond):
+	case <-time.After(3 * goodbyeQuiet):
 	}
-	close(speaker.heard)
+	speaker.setAmplitude(0)
 	if err := <-over; err != nil {
 		t.Errorf("a session lost during the goodbye gave %v, want nil", err)
 	}

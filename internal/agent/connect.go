@@ -6,7 +6,6 @@ import (
 	"encoding/hex"
 	"errors"
 	"fmt"
-	"june/internal/audio"
 	"june/internal/config"
 	"june/internal/obs"
 	"june/internal/tracker"
@@ -523,16 +522,26 @@ func (a *Agent) waitForSpeakerQuiet(limit time.Duration) {
 	}
 }
 
-// goodbyeLimit bounds how long hearGoodbye waits for the speaker, so one that never empties cannot hold the microphone open.
+// goodbyeQuiet is how long the speaker must stay silent for June's goodbye to be over. It leaves room for one she only speaks after her end_conversation call is answered. A variable only so a test can shrink it.
+var goodbyeQuiet = 4 * time.Second
+
+// goodbyeLimit bounds how long hearGoodbye waits, so a speaker that never falls silent cannot hold the microphone open.
 const goodbyeLimit = 20 * time.Second
 
-// hearGoodbye waits until everything June has said has been played, goodbyeLimit passes, or ctx ends.
+// hearGoodbye waits until the speaker has been silent for goodbyeQuiet, goodbyeLimit passes, or ctx ends.
 func (a *Agent) hearGoodbye(ctx context.Context) {
-	if d, ok := a.speaker.(audio.Drainer); ok {
-		drainCtx, cancel := context.WithTimeout(ctx, goodbyeLimit)
-		defer cancel()
-		if err := d.Drain(drainCtx); err != nil {
-			slog.Warn("the goodbye did not finish playing", "error", err)
+	ctx, cancel := context.WithTimeout(ctx, goodbyeLimit)
+	defer cancel()
+	tick := time.NewTicker(goodbyeQuiet / 20)
+	defer tick.Stop()
+	for lastLoud := time.Now(); time.Since(lastLoud) < goodbyeQuiet; {
+		select {
+		case <-ctx.Done():
+			return
+		case <-tick.C:
+			if a.isSpeaking() {
+				lastLoud = time.Now()
+			}
 		}
 	}
 }
@@ -712,8 +721,12 @@ func (a *Agent) receiveLoop(ctx context.Context, session liveSession, model stri
 	// userSpoke is whether the user has said anything in the current turn, without which June may not end the conversation.
 	var userSpoke bool
 
-	// talkedOver is whether the user has spoken since June began her current reply.
-	var talkedOver bool
+	// replied is whether June has spoken or run a tool in the current turn, and talkedOver whether the user has spoken since she did.
+	var replied, talkedOver bool
+	beginReply := func() {
+		replied = true
+		a.unanswered.Store(spokenWords{})
+	}
 
 	// stopClosing cancels closeAfterGoodbye, nil when it is not running. keepOpen calls off an ending, for a user who speaks again.
 	var stopClosing context.CancelFunc
@@ -834,7 +847,7 @@ func (a *Agent) receiveLoop(ctx context.Context, session liveSession, model stri
 				lastHeard = time.Now()
 				clock.userSpoke(lastHeard)
 				if !addsNothing(inputTranscriptBuf.String(), justSaid()) {
-					talkedOver = outputTranscriptBuf.Len() > 0
+					talkedOver = replied
 					keepOpen()
 				}
 				// The late half of a barge-in: an Interrupted came in while June was talking and nothing had been transcribed yet, and this is that speech arriving. Cut her off now rather than letting her talk over the user for the rest of the sentence.
@@ -859,7 +872,7 @@ func (a *Agent) receiveLoop(ctx context.Context, session liveSession, model stri
 			flushInputTranscript()
 			// Strip control-token artifacts here, before the text reaches either consumer below — the log line and the voice channel both read from this one spot, so cleaning it once here is enough for both. A chunk that was nothing but artifacts comes back empty and is dropped rather than logged or spoken as if it were real content.
 			if text := stripControlTokens(msg.ServerContent.OutputTranscription.Text); text != "" {
-				a.unanswered.Store(spokenWords{})
+				beginReply()
 				outputTranscriptBuf.WriteString(text)
 				select {
 				case a.TextResponseChan <- ResponseChunk{Text: text}:
@@ -888,18 +901,18 @@ func (a *Agent) receiveLoop(ctx context.Context, session liveSession, model stri
 				continue
 			}
 			// Whether the user is actually saying anything is the one signal that separates a real interruption from everything else that trips the server's voice detector.
-			userSpoke := flushInputTranscript()
+			interruptedByUser := flushInputTranscript()
 			// Nobody has said anything yet and June's own speaker is audibly running. This is either the room (a ceiling fan produced 47 of these in 17 minutes, every one flushing the audio mid-sentence) or a real interruption whose transcript has not landed yet — the server raises Interrupted on voice detection, and the words follow a few hundred milliseconds later. Hold it open instead of deciding now: the InputTranscription branch above cuts June off if speech arrives inside bargeInConfirmWindow, and nothing happens if it does not.
-			if !userSpoke && a.speaker.CurrentAmplitude() > bargeInEchoAmplitude {
+			if !interruptedByUser && a.speaker.CurrentAmplitude() > bargeInEchoAmplitude {
 				pendingBargeIn = time.Now()
 				slog.Debug("barge-in held open: no user transcript yet while june is speaking")
 				continue
 			}
 			pendingBargeIn = time.Time{}
-			slog.Info("barge-in detected: server interrupted model generation", "user_spoke", userSpoke)
+			slog.Info("barge-in detected: server interrupted model generation", "user_spoke", interruptedByUser)
 			flushJuneSpeech()
 			// With no user speech behind it the interrupt is the room, so the audio already queued is left to finish and no notice is written: it explains a cut-off answer, and it was written 62 times in one day telling the user they interrupted a reply they never touched.
-			if !userSpoke {
+			if !interruptedByUser {
 				continue
 			}
 			a.speaker.Flush()
@@ -946,7 +959,7 @@ func (a *Agent) receiveLoop(ctx context.Context, session liveSession, model stri
 						firstSpan.End(trace.WithTimestamp(heard))
 					}
 					audioBytes += len(part.InlineData.Data)
-					a.unanswered.Store(spokenWords{})
+					beginReply()
 					a.speaker.Play(part.InlineData.Data)
 				}
 			}
@@ -969,13 +982,12 @@ func (a *Agent) receiveLoop(ctx context.Context, session liveSession, model stri
 			// Forgotten before the flush below, which may set it again from speech that arrived after the turn's last word. Only TurnComplete counts: GenerationComplete can arrive part-way through a run of tool calls that is still one turn.
 			if msg.ServerContent.TurnComplete {
 				lastUserSaid = ""
-				talkedOver = false
-				// Words June has not begun on belong to the next turn: the one ending here is the one they interrupted.
-				if words, _ := a.unanswered.Load().(spokenWords); words.text == "" {
-					userSpoke = false
-				}
 			}
 			flushInputTranscript()
+			if msg.ServerContent.TurnComplete {
+				// Words spoken over June's reply belong to the turn that follows it.
+				userSpoke, talkedOver, replied = talkedOver, false, false
+			}
 			flushJuneSpeech()
 			flushTurnUsage()
 			// A barge-in still waiting for its transcript goes with the turn: the turn it would have cut off has already ended on its own.
@@ -983,12 +995,6 @@ func (a *Agent) receiveLoop(ctx context.Context, session liveSession, model stri
 			select {
 			case a.TextResponseChan <- ResponseChunk{TurnBoundary: true}:
 			default:
-			}
-			// Only TurnComplete, since GenerationComplete can come before a goodbye June speaks after the tool's result.
-			if msg.ServerContent.TurnComplete && a.ending.Load() && stopClosing == nil {
-				closeCtx, cancel := context.WithCancel(recvCtx)
-				stopClosing = cancel
-				go a.closeAfterGoodbye(closeCtx, errChan)
 			}
 		}
 
@@ -998,12 +1004,15 @@ func (a *Agent) receiveLoop(ctx context.Context, session liveSession, model stri
 		// One goroutine per MESSAGE, not per call: the calls of one model turn are steps of one plan and run in the order the model gave them. Measured 2026-09-09: click(tab) and press_key Ctrl+W arrived together, the key landed after 62 ms and the click after 666 ms, so the wrong tab closed; click(search box) and type_text arrived together three times and the typing finished before the click landed, so the box stayed empty. Receive() is still never blocked, which is what the goroutine is for.
 		if msg.ToolCall != nil {
 			flushInputTranscript()
-			a.unanswered.Store(spokenWords{})
+			beginReply()
 			calls := msg.ToolCall.FunctionCalls
 			for _, fc := range calls {
 				slog.Info("tool call received", "tool", fc.Name, "args", fc.Args)
-				if fc.Name == endConversationTool && userSpoke {
-					a.ending.Store(true)
+				// The close waits on the speaker rather than on TurnComplete, which may never follow this call.
+				if fc.Name == endConversationTool && userSpoke && !a.ending.Swap(true) {
+					closeCtx, cancel := context.WithCancel(recvCtx)
+					stopClosing = cancel
+					go a.closeAfterGoodbye(closeCtx, errChan)
 				}
 			}
 			toolCtx := WithQuestion(WithTurnID(recvCtx, a.currentTurnID()), lastUserSaid)
