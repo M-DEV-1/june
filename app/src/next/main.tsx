@@ -57,3 +57,6 @@ if (root) {
     </StrictMode>,
   );
 }
+
+// The reply renderer is fetched once the page has settled, so the first chat opened does not show its plain text first.
+setTimeout(() => void import("./chat-markdown").catch(() => {}), 2000);
