@@ -228,6 +228,10 @@ func (a *Agent) executeTool(ctx context.Context, name string, args map[string]an
 		result = toolError(busy)
 	} else {
 		result = a.runTool(ctx, name, args)
+		// The model can answer this itself, so it does not reach the owner as a stop.
+		if strings.Contains(result, sayWhat) {
+			result = toolError(sayWhat)
+		}
 	}
 	outcome := toolOutcome(result)
 	if outcome == OutcomeOK {

@@ -38,7 +38,8 @@ func (a *Agent) clickSequence(ctx context.Context, args map[string]any) string {
 		return toolError(fmt.Sprintf("a click carries at most %d taps in one burst; a longer run is a task, not a burst, so take it one action at a time", maxSequenceSteps))
 	}
 
-	if commits, _ := args["commits"].(string); !strings.EqualFold(strings.TrimSpace(commits), commitsNothing) {
+	commits, _ := args["commits"].(string)
+	if _, nothing := declaredNothing(commits); !nothing {
 		return toolError("a burst cannot carry a step that commits to something; click up to it, then click that one on its own")
 	}
 	window := a.frontWindow(ctx)
