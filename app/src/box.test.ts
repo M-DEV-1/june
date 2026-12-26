@@ -91,7 +91,7 @@ describe("a question as the box shows it", () => {
   it("is whole when it is short, keeps its last sentences when it is long, and names its project and pull request", () => {
     const short = "Do you want me to merge #412 now?";
     expect(askedParts(short)).toEqual([short, ""]);
-    // What is about to be allowed shows from its start, also when the subject says it, with all of it in the fold.
+    // What is about to be allowed shows whole, also when the subject says it.
     const command = `It wants to run this, and needs your yes:\n${"x".repeat(300)} end`;
     expect(askedParts(command, command, true)).toEqual([command, ""]);
     const sentences = Array.from({ length: 9 }, (_, i) => `Sentence ${i} names table ${i * 7} and asks nothing.`);
