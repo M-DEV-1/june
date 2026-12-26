@@ -202,6 +202,9 @@ func (t *Table) Hide(text string) (string, error) {
 	return out.String() + text[done:], nil
 }
 
+// spellings tells the model about stand-ins that mark one person.
+const spellings = "Names were replaced by stand-ins. Those with the same number, with or without a letter behind it, are one person, so name them once."
+
 // letters mark the further spellings of a person. There is no "s", which a model adds for a plural.
 const letters = "bcdefghijklmnopqrtuvwxyz"
 
@@ -379,6 +382,9 @@ func Call(ctx context.Context, prompt string, send func(string) (string, error))
 	hidden, err := table.Hide(prompt)
 	if err != nil {
 		return "", err
+	}
+	if hidden != prompt {
+		hidden = spellings + "\n\n" + hidden
 	}
 	answer, err := send(hidden)
 	answer, _ = table.Restore(answer)

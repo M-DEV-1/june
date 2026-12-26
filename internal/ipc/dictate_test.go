@@ -305,6 +305,9 @@ func TestDictationIntoAQuietRoomKeepsListening(t *testing.T) {
 	if resp.StatusCode != http.StatusOK {
 		t.Fatalf("stop after silence alone = %d, want 200", resp.StatusCode)
 	}
+	if tx.callCount() != 0 {
+		t.Error("whisper was given a recording of nothing")
+	}
 }
 
 // TestDictationTranscribesUnderTheGPULock pins that a dictation's whisper run holds the same lock a meeting transcription holds for the GPU. whisper-medium wants about 2.2 GB on a 4 GB card, so a dictation that starts while a meeting is being transcribed has to queue rather than allocate beside it: on 2026-09-05 three of the four dictations died with "ggml_vulkan: Device memory allocation of size 462323712 failed ... ErrorOutOfDeviceMemory", each one seconds after a meeting-retry ran whisper.

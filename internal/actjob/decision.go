@@ -239,7 +239,7 @@ func stuckQuestion(j Job) string {
 	last := j.Steps[len(j.Steps)-1]
 	q := fmt.Sprintf("I am stuck after %d tries.", stuckAfter)
 	if j.Next != "" {
-		q += " I was trying to " + strings.TrimSuffix(j.Next, ".") + "."
+		q += " The next step was: " + strings.TrimSuffix(j.Next, ".") + "."
 	}
 	return q + " " + lastThing(last) + " What should I do instead?"
 }

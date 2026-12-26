@@ -544,7 +544,7 @@ func (s *Service) build(ctx context.Context, days int) (List, error) {
 	}
 	asked := 0
 	for _, d := range drafts {
-		it := Item{ID: fmt.Sprintf("draft:%d", d.ID), Title: d.Name() + ": " + d.Want, Source: "draft", LastAt: d.Updated}
+		it := Item{ID: fmt.Sprintf("draft:%d", d.ID), Title: d.Want, Source: "draft", LastAt: d.Updated}
 		switch d.State {
 		case db.DraftReady:
 			it.State, it.Question, it.Draft = NeedsYou, strings.TrimSpace(d.Want+" "+d.Note), d.Reply
