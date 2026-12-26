@@ -1,41 +1,113 @@
-/** The Work page, what the window opens on: what needs the owner, what is moving, what is done and what has not started. It reads GET /work, which the daemon's "work" event marks stale. */
+/** The Work page, what the window opens on. June writes it (see WorkPage in api.ts), compose in work-page.ts keeps it true, and this file draws it. */
 
-import { useState } from "react";
+import { useEffect, useRef, useState } from "react";
 
 import { Button } from "@/components/ui/button";
-import { useMarkWorkMutation, useWorkQuery, type WorkItem } from "./api";
-import { workSections } from "./format";
-import { Blank, HEAD, PageHeader, Scroller, SectionHeading, TAIL, MEASURE } from "./parts";
-import { ui, useAppDispatch } from "./store";
-import { NeedsYou, WorkRow, type Mark } from "./work-row";
-import { StartJob } from "./work-start";
+import { useSidebar } from "@/components/ui/sidebar";
+import { useMarkWorkMutation, useStartCodeMutation, useWorkQuery, type WorkItem, type WorkPage } from "./api";
+import { Composer } from "./chat-composer";
+import { keyed } from "./format";
+import { Blank, Scroller, MEASURE } from "./parts";
+import { isJobLive } from "../shared/job";
+import { SidebarNotice } from "./sidebar";
+import { DRAFT_CHAT, ui, useAppDispatch, useAppSelector } from "./store";
+import { compose, plainLines, standings, type Line, type Standings } from "./work-page";
+import { Act, Detail, folder, Press, QUIET, Row, type Hands } from "./work-row";
+import { WorkingGrid } from "./working-grid";
 
-/** How many rows of a list show before "Show all". */
-const FEW = 4;
+/** How far back the page looks at first and when asked for more, in days. */
+const WEEK = 7;
+const MONTH = 30;
 
-/** One titled list of rows, the first few of them until asked for the rest. Nothing is drawn for an empty one. */
-function Section({ title, items, mark, more, onAll }: { title: string; items: WorkItem[]; mark: Mark; more?: boolean; onAll?: () => void }) {
-  const [all, setAll] = useState(false);
-  const hidden = more || (!all && items.length > FEW);
-  if (items.length === 0 && !more) return null;
+/** The largest of the page's three sizes. The others are text-lead for a sentence and text-base for the rest. */
+const LEAD = "text-title font-medium";
+
+/** How long after the pointer last moved over something that can be pressed the page may change again, in milliseconds. */
+const HAND_RESTS_MS = 3000;
+
+/** The page to draw: the newest one June wrote, held back while the owner is typing or pointing at something, with how the items stood when it was first shown. */
+function useCalmPage(page: WorkPage | null | undefined, items: WorkItem[] | undefined) {
+  const [shown, setShown] = useState<{ page: WorkPage | null; then: Standings }>();
+  const [typing, setTyping] = useState(false);
+  const [pointing, setPointing] = useState(false);
+  const rest = useRef<ReturnType<typeof setTimeout>>(undefined);
+  useEffect(() => () => clearTimeout(rest.current), []);
+  useEffect(() => {
+    if (page === undefined || !items || (shown && shown.page?.at === page?.at)) return;
+    if (shown && (typing || pointing)) return;
+    setShown({ page, then: standings(items) });
+  }, [page, items, shown, typing, pointing]);
+  const field = (e: { target: EventTarget }) => setTyping((e.target as HTMLInputElement).value?.length > 0);
+  const hand = {
+    onInput: field,
+    onFocus: field,
+    onBlur: () => setTyping(false),
+    onPointerMove: (e: React.PointerEvent) => {
+      if (!(e.target as Element).closest("button, a, input, textarea")) return;
+      setPointing(true);
+      clearTimeout(rest.current);
+      rest.current = setTimeout(() => setPointing(false), HAND_RESTS_MS);
+    },
+  };
+  return { shown, hand };
+}
+
+/** The thing June offers to do now, with what she would do under it, because words from outside can shape it. The page's time and the offer name the press, so it stays pressed when the owner comes back. */
+function Offer({ offer, at }: { offer: NonNullable<Line["offer"]>; at?: string }) {
+  const dispatch = useAppDispatch();
+  const [start, { isLoading, isSuccess }] = useStartCodeMutation({ fixedCacheKey: `${at} ${offer.dir} ${offer.goal}` });
   return (
-    <section aria-label={title}>
-      <SectionHeading aside={items.length}>{title}</SectionHeading>
-      <ul className="-mx-3 flex flex-col">
-        {(all ? items : items.slice(0, FEW)).map((i) => (
-          <WorkRow key={i.id} item={i} mark={mark} />
-        ))}
-      </ul>
-      {hidden ? (
-        <Button
-          variant="ghost"
-          className="mt-1 -ml-2.5 h-8 text-muted-foreground"
-          onClick={() => {
-            setAll(true);
-            onAll?.();
-          }}
-        >
-          Show all
+    <div className="py-1 text-base">
+      <Button className="h-auto min-h-10 max-w-full shrink px-4 py-2 text-base wrap-anywhere whitespace-normal" disabled={isLoading || isSuccess} onClick={() => void start({ goal: offer.goal, dir: offer.dir }).unwrap().catch(() => dispatch(ui.noticed({ text: "Could not start that job", kind: "error" })))}>
+        {isSuccess ? "Started" : offer.label}
+      </Button>
+      <p className="py-2 wrap-anywhere text-muted-foreground" title={offer.dir}>
+        In {folder(offer.dir)}: {offer.goal}
+      </p>
+    </div>
+  );
+}
+
+/** One sentence of the page. About one item it opens what is behind that item, and about several it opens them as a list. An open one shows what can be done at once. */
+function Part({ line, leads, hands }: { line: Line; leads?: boolean; hands: Hands }) {
+  const [pressed, setPressed] = useState(false);
+  const one = line.items.length === 1 ? line.items[0] : undefined;
+  const size = `text-pretty ${leads ? LEAD : "text-lead"}`;
+  const sentence =
+    one || (line.items.length > 0 && !line.open) ? (
+      <Press open={pressed} onPress={() => setPressed(!pressed)} running={line.items.some((i) => i.running)} className={size}>
+        <span className="min-w-0 flex-1 break-words">{line.text}</span>
+      </Press>
+    ) : (
+      <span className={`block py-2 break-words ${size}`}>{line.text}</span>
+    );
+  return (
+    <section>
+      {leads ? <h1>{sentence}</h1> : sentence}
+      {one && pressed ? <Detail item={one} said={line.text} hands={hands} /> : null}
+      {!line.open && !pressed ? null : one ? <Act item={one} replies={line.replies} hands={hands} /> : line.items.map((i) => <Row key={i.id} item={i} hands={hands} />)}
+      {line.offer ? <Offer offer={line.offer} at={line.at} /> : null}
+    </section>
+  );
+}
+
+/** Everything June's page does not mention, as one counted line that opens into one line for each state, with the way to look further back. */
+function Rest({ items, days, onMonth, hands }: { items: WorkItem[]; days: number; onMonth: () => void; hands: Hands }) {
+  const [open, setOpen] = useState(false);
+  const lines = plainLines(items);
+  return (
+    <section aria-label="Everything else">
+      {items.length > 0 ? (
+        <Press open={open} onPress={() => setOpen(!open)} className="text-base text-muted-foreground">
+          <span className="min-w-0 flex-1">
+            {items.length} more: {lines.map((l) => l.text).join(", ")}
+          </span>
+        </Press>
+      ) : null}
+      {open ? lines.map((l) => <Part key={l.text} line={l} hands={hands} />) : null}
+      {days === WEEK && (open || items.length === 0) ? (
+        <Button variant="ghost" className={`-ml-2 ${QUIET}`} onClick={onMonth}>
+          Look back {MONTH} days
         </Button>
       ) : null}
     </section>
@@ -44,11 +116,20 @@ function Section({ title, items, mark, more, onAll }: { title: string; items: Wo
 
 export function WorkScreen() {
   const dispatch = useAppDispatch();
-  const { data: items, isError } = useWorkQuery();
+  const { open: railOpen, openMobile, isMobile, toggleSidebar } = useSidebar();
+  const [days, setDays] = useState(WEEK);
+  const { data, isError: down } = useWorkQuery(days);
+  const { shown, hand } = useCalmPage(data?.page, data?.items);
   const [markWork] = useMarkWorkMutation();
   const [marked, setMarked] = useState<{ item: WorkItem; mark: "done" | "hidden" }>();
-  const [allDone, setAllDone] = useState(false);
-  const now = new Date();
+  const [drafts, setDrafts] = useState<Record<string, string>>({});
+  const { notice, liveNotice } = useAppSelector((s) => s.ui);
+  const jobs = useAppSelector((s) => s.progress.jobs);
+  // A desktop job that asks something is in GET /work with its question.
+  const deskJobs = Object.values(jobs)
+    .filter((j) => j.id && isJobLive(j.state) && !j.question)
+    .map((j): WorkItem => ({ id: `job:${j.id}`, state: "in_progress", running: true, source: "job", title: j.goal, last_at: new Date(j.startedAt).toISOString() }));
+  const menuOpen = isMobile ? openMobile : railOpen;
 
   const send = (id: string, mark: "done" | "hidden" | "") =>
     markWork({ id, mark })
@@ -58,50 +139,60 @@ export function WorkScreen() {
         dispatch(ui.noticed({ text: "Could not change that item", kind: "error" }));
         return false;
       });
-  const mark: Mark = (item, m) => void send(item.id, m).then((ok) => ok && setMarked({ item, mark: m }));
+  const hands: Hands = {
+    mark: (item, mark) => void send(item.id, mark).then((ok) => ok && setMarked(mark ? { item, mark } : undefined)),
+    drafts,
+    draft: (id, text) => setDrafts((d) => ({ ...d, [id]: text })),
+  };
 
-  const lists = workSections(items ?? [], now, allDone);
-  const asks = lists.needs_you.length;
-  const olderDone = (items ?? []).filter((i) => i.state === "done").length > lists.done.length;
-  // A failed re-read keeps the old rows in the cache, so a lost daemon is said instead of showing them as current.
-  const down = isError;
+  const typed = Object.keys(drafts).find((id) => drafts[id]);
+  const said = data && shown ? compose(data.items, shown.page, shown.then, typed) : undefined;
 
   return (
-    <div data-pane className="flex h-full min-h-0 flex-col">
-      <PageHeader>
-        <span className="text-ui font-medium max-[860px]:pl-6">Work</span>
-      </PageHeader>
-      <Scroller bodyClassName={`${HEAD} ${TAIL}`}>
-        <div className={`${MEASURE} flex flex-col gap-12`}>
-          {!items || down ? (
-            <Blank up={!down} loading={!items && !down} empty="Looking…" />
+    <div data-pane className="relative flex h-full min-h-0 flex-col" {...hand}>
+      <header className="flex h-12 shrink-0 items-center justify-between px-2">
+        <Button variant="ghost" className={QUIET} aria-expanded={menuOpen} onClick={toggleSidebar}>
+          Menu
+        </Button>
+        <span role="status" className="flex items-center gap-2 px-2 text-base text-muted-foreground">
+          {data?.writing && !down ? (
+            <>
+              June is writing <WorkingGrid width={4} />
+            </>
+          ) : null}
+        </span>
+      </header>
+      <Scroller bodyClassName="pt-8 pb-10">
+        <div className={MEASURE}>
+          {!said || down ? (
+            <Blank up={!down} loading={!down} empty="Looking…" />
           ) : (
             <>
-              <section aria-label="Needs you">
-                <h1 className="text-figure text-foreground">{asks === 0 ? "Nothing needs you" : asks === 1 ? "1 thing needs you" : `${asks} things need you`}</h1>
-                {asks === 0 ? (
-                  <p className="mt-2 text-read text-muted-foreground">{lists.in_progress.some((i) => i.running) ? "Work is moving. Questions will show up here." : "Questions from your sessions and jobs will show up here."}</p>
-                ) : (
-                  <ul className="mt-6 flex flex-col divide-y divide-hairline">
-                    {lists.needs_you.map((i) => (
-                      <NeedsYou key={i.id} item={i} mark={mark} />
-                    ))}
-                  </ul>
-                )}
-              </section>
-              <StartJob items={items} />
-              <Section title="In progress" items={lists.in_progress} mark={mark} />
-              <Section title={allDone ? "Done this week" : "Done today"} items={lists.done} mark={mark} more={olderDone} onAll={() => setAllDone(true)} />
-              <Section title="Not started" items={lists.not_started} mark={mark} />
+              {said.lead ? <h1 className={`mb-6 text-pretty break-words ${LEAD}`}>{said.lead}</h1> : null}
+              <div className="flex flex-col gap-1">
+                {keyed(said.lines, (l) => l.items[0]?.id ?? l.text).map(({ key, item: line }, n) => (
+                  <Part key={key} line={line} leads={!said.lead && n === 0} hands={hands} />
+                ))}
+                {[...said.moved, ...deskJobs].map((i) => (
+                  <Row key={i.id} item={i} quiet hands={hands} />
+                ))}
+                <Rest items={said.rest} days={days} onMonth={() => setDays(MONTH)} hands={hands} />
+              </div>
             </>
           )}
         </div>
       </Scroller>
-      <div role="status" className="pointer-events-none absolute inset-x-0 bottom-4 flex justify-center">
+      <div className="pointer-events-none absolute inset-x-0 bottom-28 flex flex-col items-center gap-2 px-4">
+        {/* The rail says these itself while it is open. */}
+        {!menuOpen && (liveNotice || notice) ? (
+          <div className="pointer-events-auto max-w-sm rounded-lg bg-popover p-2 shadow-md">
+            <SidebarNotice live={liveNotice} notice={notice} now={new Date()} />
+          </div>
+        ) : null}
         {marked ? (
-          <div className="pointer-events-auto flex max-w-[90%] items-center gap-2 rounded-lg bg-popover py-1 pr-1 pl-4 shadow-md">
-            <span className="truncate text-ui" title={marked.item.title}>
-              {marked.mark === "done" ? "Marked done" : "Hidden"}: {marked.item.title}
+          <div role="status" className="pointer-events-auto flex max-w-full items-center gap-2 rounded-lg bg-popover py-1 pr-1 pl-4 shadow-md">
+            <span className="truncate text-base" title={marked.item.title}>
+              {marked.mark === "done" ? "Marked done" : "Set aside"}: {marked.item.title}
             </span>
             <Button variant="ghost" className="h-8" onClick={() => void send(marked.item.id, "").then((ok) => ok && setMarked(undefined))}>
               Undo
@@ -109,6 +200,8 @@ export function WorkScreen() {
           </div>
         ) : null}
       </div>
+      {/* The same box as a new chat: June answers, and starts whatever it is asked to start. */}
+      <Composer draftKey={DRAFT_CHAT} fresh wide={false} railed={false} />
     </div>
   );
 }

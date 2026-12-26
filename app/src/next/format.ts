@@ -659,18 +659,6 @@ export function keyed<T>(items: T[], text: (item: T) => string): { key: string; 
   });
 }
 
-/** The Work page's four lists. Running rows lead In progress, every list is otherwise newest first, and Done holds only today's unless all is set. */
-export function workSections(items: WorkItem[], now: Date, all = false): Record<WorkItem["state"], WorkItem[]> {
-  const sorted = [...items].sort((a, b) => Number(b.running ?? false) - Number(a.running ?? false) || Date.parse(b.last_at) - Date.parse(a.last_at));
-  const of = (state: WorkItem["state"]) => sorted.filter((i) => i.state === state);
-  return {
-    needs_you: of("needs_you"),
-    in_progress: of("in_progress"),
-    done: of("done").filter((i) => all || new Date(i.last_at).toDateString() === now.toDateString()),
-    not_started: of("not_started"),
-  };
-}
-
 /** How long something has waited, as "4m", "3h" or "2d". */
 export function waited(iso: string, now: Date = new Date()): string {
   const min = Math.max(0, Math.floor((now.getTime() - Date.parse(iso)) / 60000));
