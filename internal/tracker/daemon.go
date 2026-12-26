@@ -601,9 +601,6 @@ func (d *Daemon) tieredCapture(ctx context.Context, act Activity, lastA11yText, 
 	}
 	if grab.err != nil || len(grab.png) == 0 {
 		slog.Debug("took no picture of the window", "app", act.App, "error", grab.err)
-		if ocrDue {
-			d.readAgain.Store(now.Add(minVisionInterval).UnixNano())
-		}
 		return unread()
 	}
 	var sight Sight

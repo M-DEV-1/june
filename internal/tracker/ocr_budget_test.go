@@ -101,3 +101,19 @@ func TestTieredCapture_AStillWindowIsNotReadAgain(t *testing.T) {
 		t.Errorf("OCR read the same pixels %d times, want once", reads)
 	}
 }
+
+// TestTieredCapture_ARefusedPictureWaitsForTheNextRead checks that a window that cannot be pictured is left for the next ordinary read.
+func TestTieredCapture_ARefusedPictureWaitsForTheNextRead(t *testing.T) {
+	d := NewDaemon(nil, time.Second, time.Second, nil, nil)
+	t.Cleanup(func() { watching.Store(nil) })
+	d.text = func() (screenRead, error) { return screenRead{}, nil }
+	d.media = func(context.Context) bool { return false }
+	d.screenshot = func(context.Context, string) (windowShot, error) { return windowShot{}, errFrontUnknown }
+	d.ocr = func(context.Context, []byte) string { return "" }
+	var a11y, vision string
+	var limiter time.Time
+	d.tieredCapture(context.Background(), Activity{App: "App", Title: "a title"}, &a11y, &vision, &limiter)
+	if at := d.readAgain.Load(); at != 0 {
+		t.Errorf("a refused picture set another try at %d, want none", at)
+	}
+}
