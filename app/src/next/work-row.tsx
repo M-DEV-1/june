@@ -29,7 +29,7 @@ export function Press({ open, onPress, className = "", running, children }: { op
     <button type="button" aria-expanded={open} onClick={onPress} className={`-mx-3 flex w-[calc(100%+1.5rem)] items-center gap-3 rounded-md px-3 py-2 text-left outline-none hover:bg-hover focus-visible:ring-2 focus-visible:ring-ring ${className}`}>
       {children}
       {running ? <WorkingDots label="Running" /> : null}
-      <ChevronRight className={`size-4 shrink-0 text-muted-foreground transition-transform duration-200 ${open ? "rotate-90" : ""}`} />
+      <ChevronRight className={`size-4 shrink-0 text-muted-foreground transition-transform ${open ? "rotate-90" : ""}`} />
     </button>
   );
 }

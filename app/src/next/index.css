@@ -98,6 +98,9 @@
     --radius-3xl: 24px;
     --radius-4xl: 28px;
 
+    /* A change of look is over within a tenth of a second of the press. */
+    --default-transition-duration: 80ms;
+
     /* Only three, and only on something that actually floats. */
     --shadow-sm: 0 1px 2px var(--shade-1);
     --shadow-md: 0 4px 12px -2px var(--shade-2), 0 0 0 1px var(--border);
