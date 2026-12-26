@@ -1,0 +1,71 @@
+/** What the box says, worked out from the notice, June's page and the work list, and drawn by box-view.ts. */
+
+import type { Need } from "./barwork";
+import type { Notice } from "./shared/wire";
+
+export interface Page {
+  lead: string;
+  bar: string;
+  parts: { item: string; text: string; replies: string[] | null; offer: { label: string; goal: string; dir: string } | null }[] | null;
+}
+
+export interface Facts {
+  notice?: Notice;
+  /** The one line a pressed notice button leaves, which replaces the notice. */
+  pressed?: string;
+  /** What needs the owner, the one to show first. */
+  needs: Need[];
+  page?: Page | null;
+  running: number;
+  /** A call is being recorded. */
+  recording?: boolean;
+}
+
+export interface Reply {
+  key: string;
+  label: string;
+  /** A suggested answer is filled, and putting it off is quiet text. */
+  look: "yes" | "" | "later";
+}
+
+export interface Box {
+  lead: string;
+  /** At most one question, the notice's before the work list's. */
+  question?: { need?: Need; text: string; where: string; replies: Reply[]; draft?: string };
+  offer?: { label: string; goal: string; dir: string };
+  quiet: string;
+  recording?: boolean;
+  /** The field answers the question when it has no replies to press. */
+  answers: boolean;
+}
+
+const count = (n: number, one: string, many: string) => `${n} ${n === 1 ? one : many}`;
+
+export function boxModel({ notice, pressed, needs, page, running, recording }: Facts): Box {
+  const place = (n: Need) => page?.parts?.findIndex((p) => p.item === n.id) ?? -1;
+  // The page's order decides what comes first, after a question so new that the page does not have it.
+  const need = [...needs].sort((a, b) => place(a) - place(b))[0];
+  const about = need && page?.parts?.[place(need)];
+  const counted = need ? count(needs.length, "thing needs you", "things need you") : "Nothing needs you";
+  // June's sentence is about the first thing on her page, so it stands only while that is shown; otherwise the count is of what can be shown.
+  const fromPage = need && place(need) === 0 ? page?.lead : undefined;
+  // The page's sentence already speaks of the running jobs.
+  const box: Box = { lead: notice || pressed ? "" : fromPage || `${counted}.`, quiet: running && !fromPage ? count(running, "job is running.", "jobs are running.") : "", answers: false, recording };
+  const later: Reply = { key: "", label: "Not now", look: "later" };
+  if (pressed) box.question = { text: pressed, where: "", replies: [] };
+  else if (notice) {
+    const own = notice.actions?.length ? notice.actions : [{ key: "done", label: "Done" }];
+    const actions = own.map((a, i): Reply => ({ ...a, look: i === 0 ? "yes" : "" }));
+    box.question = { text: notice.title, where: notice.body, replies: [...actions, { key: "dismiss", label: "Dismiss", look: "later" }] };
+  } else if (need) {
+    // A drafted reply can be changed before it is sent, and a chat takes a yes or a no.
+    const labels = need.source === "draft" ? ["Send"] : need.source === "chat" ? ["Yes", "No"] : need.asks ? (about?.replies ?? []) : [];
+    const fixed = need.source === "draft" || need.source === "chat";
+    const replies = labels.map((label): Reply => ({ key: fixed ? label.toLowerCase() : label, label, look: label === "No" ? "" : "yes" }));
+    if (!need.asks && !fixed) replies.push({ key: "open", label: "Open", look: "" });
+    if (need.source !== "chat") replies.push(later);
+    box.answers = need.asks && labels.length === 0;
+    box.question = { need, text: need.question, where: [need.title === need.question ? "" : need.title, need.dir.split("/").pop()].filter(Boolean).join(" · "), replies, draft: need.draft };
+  } else box.offer = page?.parts?.find((p) => p.offer)?.offer ?? undefined;
+  return box;
+}

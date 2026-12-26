@@ -30,6 +30,8 @@ vi.mock("./daemon", () => ({
   meetingLive: vi.fn().mockResolvedValue(null),
   meetingStop: vi.fn(),
   workList: vi.fn().mockResolvedValue(null),
+  codeStart: vi.fn(),
+  draftPress: vi.fn(),
   jobAnswer: vi.fn(),
   jobStop: vi.fn(),
   ask: vi.fn().mockReturnValue(new Promise(() => {})),
@@ -61,17 +63,19 @@ const TASK_ACTIONS = [
 describe("a notice card carries its own buttons", () => {
   beforeEach(() => {
     vi.resetModules();
-    document.body.innerHTML = `<div class="N" id="n" hidden></div><div class="W" id="w"></div>`;
+    document.body.innerHTML = `<div id="bar"><canvas></canvas><div class="say"></div></div><div id="box"></div><div class="W" id="w"></div>`;
   });
 
   it("uses '-' for a notice with no row of its own, the way the daemon's route expects", async () => {
     const fetchMock = vi.fn().mockResolvedValue(new Response(null, { status: 200 }));
     vi.stubGlobal("fetch", fetchMock);
     try {
-      const { dispatch } = await import("./main");
+      const { dispatch, wireWindow } = await import("./main");
+      wireWindow({ ...fakeShell().shell, bar: { monitor: async () => null, clickable: async () => true } });
       await new Promise((r) => setTimeout(r, 0));
       dispatch({ kind: "notice", notice: { title: "Morning brief", body: "Nothing urgent.", place: "", id: "", kind: "brief", actions: TASK_ACTIONS } });
-      document.querySelector<HTMLButtonElement>('#n button.na[data-act="done"]')!.click();
+      document.getElementById("bar")!.click();
+      document.querySelector<HTMLButtonElement>('#box button.na[data-act="done"]')!.click();
       expect(fetchMock.mock.calls.some(([url]) => String(url).endsWith("/notices/brief/-/action"))).toBe(true);
     } finally {
       vi.unstubAllGlobals();
@@ -142,7 +146,7 @@ describe("the window the hotkey shows", () => {
     vi.clearAllMocks();
     const { probe } = await import("./daemon");
     vi.mocked(probe).mockResolvedValue(true);
-    document.body.innerHTML = `<div class="N" id="n" hidden></div><div class="W" id="w"></div>`;
+    document.body.innerHTML = `<div id="bar"><canvas></canvas><div class="say"></div></div><div id="box"></div><div class="W" id="w"></div>`;
     document.body.style.removeProperty("--thread-max");
   });
 
@@ -180,37 +184,35 @@ describe("the window the hotkey shows", () => {
     await vi.waitFor(() => expect(document.querySelector(".in")?.textContent).toContain("Not connected"));
   });
 
-  it("leaves the bar on screen when the card closes, and takes the card's clickable area back when it opens", async () => {
-    document.body.innerHTML = `<div id="bar"><canvas></canvas><div class="say"></div><div class="N" id="n" hidden></div></div><div class="W" id="w"></div>`;
+  it("places the window once where clicks pass, and ends where the presses say however fast they come", async () => {
+    document.body.innerHTML = `<div id="bar"><canvas></canvas><div class="say"></div></div><div id="box"></div><div class="W" id="w"></div>`;
     const { wireWindow } = await import("./main");
     const { shell, calls, pressHotkey } = fakeShell();
-    const rects: unknown[] = [];
-    wireWindow({
-      ...shell,
-      bar: {
-        monitor: async () => (await shell.desktop.monitors())[0],
-        clickable: async (rect) => {
-          rects.push(rect);
-          return true;
-        },
-      },
-    });
-    // The bar's window is centred on the 1920 wide screen, right under its 32px top bar.
-    await vi.waitFor(() => expect(calls).toEqual(["hide", "setSize(480x340)", "setPosition(720,32)", "show"]));
+    let conceal: (hiding: boolean) => void = () => {};
+    const release = vi.fn(async () => {});
+    wireWindow({ ...shell, release, onConceal: (run) => (conceal = run), bar: { monitor: async () => (await shell.desktop.monitors())[0], clickable: async () => true } });
+    // Centred on the 1920 wide screen, right under its 32px top bar, as tall as the work area.
+    const once = ["setSize(720x1048)", "setPosition(600,32)", "show"];
+    await vi.waitFor(() => expect(calls).toEqual(once));
 
-    pressHotkey();
-    await vi.waitFor(() => expect(calls).toContain("raise"));
-    expect(rects[rects.length - 1]).toBeNull();
+    // A resting bar stays in the picture.
+    conceal(true);
+    expect(document.body.style.opacity).toBe("");
 
-    calls.length = 0;
+    for (let i = 0; i < 51; i++) pressHotkey();
+    // The hotkey opens and closes the box, so an odd number of presses leaves it open.
+    await vi.waitFor(() => expect(document.body.classList.contains("boxed")).toBe(true));
+    conceal(true);
+    expect(document.body.style.opacity).toBe("0");
+    conceal(false);
     pressHotkey();
-    await vi.waitFor(() => expect(calls[calls.length - 1]).toBe("show"));
-    expect(calls).toContain("setSize(480x340)");
-    expect(rects[rects.length - 1]).not.toBeNull();
+    await vi.waitFor(() => expect(document.body.classList.contains("boxed")).toBe(false));
+    expect(release).toHaveBeenCalled();
+    expect(calls.filter((c) => c !== "raise")).toEqual(once);
   });
 
   it("shows a job's question, answers it from the keyboard and keeps it closed", async () => {
-    document.body.innerHTML = `<div id="bar"><canvas></canvas><div class="say"></div><div class="N" id="n" hidden></div></div><div class="W" id="w"></div>`;
+    document.body.innerHTML = `<div id="bar"><canvas></canvas><div class="say"></div></div><div id="box"></div><div class="W" id="w"></div>`;
     localStorage.clear();
     const { jobAnswer } = await import("./daemon");
     vi.mocked(jobAnswer).mockResolvedValue(true);
@@ -225,20 +227,93 @@ describe("the window the hotkey shows", () => {
       work();
       expect(bar.dataset.state).toBe("ask");
     });
-    expect(bar.querySelector(".ask b")?.textContent).toBe("Ship <it>?");
+    expect(bar.querySelector(".words")?.textContent).toBe("Ship <it>?");
 
-    (bar.querySelector("input") as HTMLInputElement).value = "yes";
-    bar.querySelector("form")?.dispatchEvent(new Event("submit", { bubbles: true, cancelable: true }));
+    bar.click();
+    const box = document.getElementById("box") as HTMLElement;
+    expect(box.querySelector(".need p")?.textContent).toBe("Ship <it>?");
+    (box.querySelector("input") as HTMLInputElement).value = "yes";
+    box.querySelector("form")?.dispatchEvent(new Event("submit", { bubbles: true, cancelable: true }));
     await vi.waitFor(() => expect(bar.dataset.state).toBe("rest"));
-    expect(jobAnswer).toHaveBeenCalledWith("a", "yes");
+    expect(jobAnswer).toHaveBeenCalledWith("a", "yes", "Ship <it>?");
     work();
-    expect(bar.dataset.state).toBe("rest");
+    expect(box.querySelector(".need")).toBeNull();
 
     ask.question = "Push it?";
     work();
-    expect(bar.dataset.state).toBe("ask");
-    bar.querySelector("input")?.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true }));
-    expect(bar.dataset.state).toBe("rest");
+    expect(box.querySelector(".need p")?.textContent).toBe("Push it?");
+    box.querySelector<HTMLButtonElement>('button[data-act=""]')!.click();
+    expect(box.querySelector(".need")).toBeNull();
+
+    box.querySelector("input")?.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true }));
+    expect(document.body.classList.contains("boxed")).toBe(false);
+  });
+
+  it("sends a draft as it was changed, and takes no second click on the question that moved up", async () => {
+    document.body.innerHTML = `<div id="bar"><canvas></canvas><div class="say"></div></div><div id="box"></div><div class="W" id="w"></div>`;
+    localStorage.clear();
+    const { workList, draftPress } = await import("./daemon");
+    const row = (n: number, source: string) => ({ id: `${source}:${n}`, state: "needs_you", source, title: "Asha", question: `Lunch ${n}?`, draft: source === "draft" ? "Yes, at one." : undefined });
+    vi.mocked(workList).mockResolvedValue({ headline: { needs_you: 2, ask: null }, items: [row(1, "draft"), row(2, "chat")] });
+    // The daemon stores a reply on one line.
+    vi.mocked(draftPress).mockClear().mockImplementation(async (_id, _action, reply = "") => reply.replace(/\n/g, " "));
+    const { wireWindow } = await import("./main");
+    const { shell } = fakeShell();
+    wireWindow({ ...shell, bar: { monitor: async () => null, clickable: async () => true } });
+    const box = document.getElementById("box") as HTMLElement;
+    const press = (key: string) => box.querySelector<HTMLButtonElement>(`button[data-act="${key}"]`)?.click();
+    await new Promise((r) => setTimeout(r, 0));
+    (document.getElementById("bar") as HTMLElement).click();
+    await vi.waitFor(() => expect(box.querySelector("textarea")).not.toBeNull());
+    box.querySelector("textarea")!.value = "Yes,\nat two.";
+    vi.mocked(workList).mockResolvedValue({ headline: { needs_you: 2, ask: null }, items: [{ ...row(1, "draft"), draft: "Yes, at two." }, row(2, "chat")] });
+    press("send");
+    await vi.waitFor(() => expect(box.querySelector("textarea")?.value).toBe("Yes, at two."));
+    expect(draftPress).toHaveBeenCalledTimes(1);
+    press("send");
+    await vi.waitFor(() => expect(box.querySelector(".need p")?.textContent).toBe("Lunch 2?"));
+    expect(vi.mocked(draftPress).mock.calls).toEqual([["draft:1", "reply", "Yes,\nat two."], ["draft:1", "send", "Yes, at two."]]);
+    press("yes");
+    expect(draftPress).toHaveBeenCalledTimes(2);
+    await new Promise((r) => setTimeout(r, 450));
+    press("yes");
+    expect(draftPress).toHaveBeenLastCalledWith("chat:2", "yes", "");
+    vi.mocked(workList).mockResolvedValue(null);
+    document.body.className = "";
+  });
+
+  it("opens on a resting pointer, and closes only when it leaves and nothing is being typed", async () => {
+    document.body.innerHTML = `<div id="surface"><div id="bar"><canvas></canvas><div class="say"></div></div><div id="box"></div></div><div class="W" id="w"></div>`;
+    vi.stubGlobal("ResizeObserver", class { observe() {} });
+    const { wireWindow } = await import("./main");
+    const { shell, calls } = fakeShell();
+    wireWindow({ ...shell, bar: { monitor: async () => null, clickable: async () => true } });
+    await new Promise((r) => setTimeout(r, 0));
+    const surface = document.getElementById("surface") as HTMLElement;
+    const isOpen = () => document.body.classList.contains("boxed");
+    vi.useFakeTimers();
+    try {
+      const pointer = async (type: string, ms: number) => {
+        surface.dispatchEvent(new Event(type));
+        await vi.advanceTimersByTimeAsync(ms);
+      };
+      await pointer("pointerenter", 100);
+      expect(isOpen()).toBe(false);
+      await vi.advanceTimersByTimeAsync(20);
+      expect(isOpen()).toBe(true);
+      expect(calls).not.toContain("raise");
+      await pointer("pointerleave", 300);
+      expect(isOpen()).toBe(true);
+      await vi.advanceTimersByTimeAsync(30);
+      expect(isOpen()).toBe(false);
+      await pointer("pointerenter", 120);
+      document.querySelector("#box input")!.dispatchEvent(new Event("input", { bubbles: true }));
+      await pointer("pointerleave", 1000);
+      expect(isOpen()).toBe(true);
+    } finally {
+      vi.useRealTimers();
+      vi.unstubAllGlobals();
+    }
   });
 });
 
@@ -250,7 +325,7 @@ describe("a question asked while the screen context is still being read", () => 
     const { probe, matters } = await import("./daemon");
     vi.mocked(probe).mockResolvedValue(true);
     vi.mocked(matters).mockResolvedValue(null);
-    document.body.innerHTML = `<div class="N" id="n" hidden></div><div class="W" id="w"></div>`;
+    document.body.innerHTML = `<div id="bar"><canvas></canvas><div class="say"></div></div><div id="box"></div><div class="W" id="w"></div>`;
   });
 
   it("waits for the read and sends the screen text with the question", async () => {

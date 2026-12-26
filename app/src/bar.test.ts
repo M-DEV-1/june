@@ -1,5 +1,9 @@
-import { describe, expect, it } from "vitest";
-import { barState, elapsed, latestWords, waveDot, type BarInput } from "./bar";
+// @vitest-environment jsdom
+import { describe, expect, it, vi } from "vitest";
+import { barState, createBar, elapsed, latestWords, type BarInput } from "./bar";
+import { boxModel } from "./box";
+import { wave } from "./pixels";
+import { close, needs } from "./barwork";
 
 const idle: BarInput = { notice: false, voice: "", done: false };
 const call = { name: "Sync", startedAt: 0 };
@@ -10,7 +14,8 @@ describe("the bar", () => {
     expect(barState({ ...idle, call }).id).toBe("record");
     expect(barState({ ...idle, call, done: true }).id).toBe("record");
     expect(barState({ ...idle, done: true }).id).toBe("done");
-    expect(barState({ ...idle, call, done: true, voice: "thinking" }).id).toBe("listen");
+    expect(barState({ ...idle, thinking: true }).id).toBe("think");
+    expect(barState({ ...idle, call, done: true, voice: "thinking" }).id).toBe("think");
     expect(barState({ ...idle, voice: "speaking" }).id).toBe("speak");
     expect(barState({ call, done: true, voice: "speaking", notice: true }).id).toBe("notice");
   });
@@ -24,15 +29,51 @@ describe("the bar", () => {
     expect(barState({ ...idle, jobs, ask, voice: "listening" }).id).toBe("listen");
   });
 
-  it("lights more dots the louder it gets, and only a dim thread in silence", () => {
+  it("lights more pixels the louder it gets, and only a thin line in silence", () => {
     const lit = (level: number) => {
       let n = 0;
-      for (let c = 0; c < 26; c++) for (let r = 0; r < 7; r++) if (waveDot(c, 26, r, 7, level, 1) === 1) n++;
+      for (let c = 0; c < 17; c++) for (let r = 0; r < 7; r++) if (wave(c, r, 17, 7, 1, level) === 1) n++;
       return n;
     };
-    expect(lit(0)).toBeLessThanOrEqual(26);
-    for (const [quiet, loud] of [[0.05, 0.2], [0.2, 0.6], [0.6, 1]]) expect(lit(loud)).toBeGreaterThan(lit(quiet));
-    expect(waveDot(3, 26, 0, 7, 0, 1)).toBeLessThan(0.1);
+    expect(lit(0)).toBeLessThanOrEqual(17);
+    for (const [quiet, loud] of [[0.1, 0.4], [0.4, 0.8], [0.8, 1]]) expect(lit(loud)).toBeGreaterThan(lit(quiet));
+    expect(wave(3, 0, 17, 7, 1, 0)).toBeCloseTo(0.1);
+  });
+
+  it("puts the notice before the work list, and counts only what it can show", () => {
+    localStorage.clear();
+    const rows = [
+      { id: "session:b", state: "needs_you", source: "claude", title: "Parser", question: "Remove it?" },
+      { id: "job:a", state: "needs_you", source: "job", title: "Login", question: "Ship it?", asks: true },
+      { id: "job:c", state: "done", source: "job" },
+    ];
+    const offer = { label: "Draft it", goal: "draft", dir: "/x" };
+    const page = { lead: "Two things.", bar: "", parts: [{ text: "", item: "job:a", replies: ["Ship"], offer }, { text: "", item: "session:b", replies: null, offer: null }] };
+    const notice = { title: "Brief", body: "", place: "", id: "", kind: "brief", actions: [{ key: "default", label: "Open" }] };
+    const facts = { running: 0, page, needs: needs(rows) };
+    expect(boxModel({ ...facts, notice }).question?.need).toBeUndefined();
+    const first = boxModel(facts);
+    expect([first.lead, first.question?.text, first.question?.replies.map((r) => r.label)]).toEqual(["Two things.", "Ship it?", ["Ship", "Not now"]]);
+    close(needs(rows)[0]);
+    const next = boxModel({ ...facts, needs: needs(rows) });
+    expect([next.lead, next.question?.text, next.question?.replies.map((r) => r.label)]).toEqual(["1 thing needs you.", "Remove it?", ["Open", "Not now"]]);
+    close(needs(rows)[0]);
+    const none = boxModel({ ...facts, needs: needs(rows) });
+    expect([none.lead, none.question, none.offer]).toEqual(["Nothing needs you.", undefined, offer]);
+  });
+
+  it("books no frame for a failed job alone", () => {
+    vi.useFakeTimers();
+    const el = document.createElement("div");
+    el.innerHTML = `<canvas></canvas><div class="say"></div>`;
+    const bar = createBar(el, () => undefined, false);
+    bar.show({ ...idle, jobs: [{ id: "a", state: "failed", moves: 1 }] });
+    expect(vi.getTimerCount()).toBe(0);
+    bar.show({ ...idle, jobs: [{ id: "a", state: "failed", moves: 1 }, { id: "b", state: "stuck", moves: 1 }] });
+    expect(vi.getTimerCount()).toBe(0);
+    bar.show({ ...idle, jobs: [{ id: "a", state: "running", moves: 1 }] });
+    expect(vi.getTimerCount()).toBe(1);
+    vi.useRealTimers();
   });
 
   it("keeps the newest words of a long reply, whole", () => {

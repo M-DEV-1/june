@@ -1,6 +1,8 @@
 mod overlay;
 
 use std::path::PathBuf;
+#[cfg(target_os = "linux")]
+use std::sync::atomic::{AtomicU64, Ordering};
 use tauri::{AppHandle, Emitter, Manager};
 
 /// The WM_CLASS instance name the overlay window carries. It has to be the StartupWMClass of the hidden june-overlay.desktop entry the daemon writes (overlayDesktopEntry in cmd/desktop_entry_linux.go), because that match is what files the overlay under an application of its own instead of under June's dock entry.
@@ -167,34 +169,37 @@ fn linux_theme() -> String {
     "light".to_string()
 }
 
+/// The X display and window id behind a realised GTK window, or None off X11.
+#[cfg(target_os = "linux")]
+fn x_window(gtk_win: &gtk::ApplicationWindow) -> Option<(*mut x11::xlib::Display, u64)> {
+    use gtk::glib::translate::ToGlibPtr;
+    use gtk::glib::Cast;
+    use gtk::prelude::WidgetExt;
+
+    let gdk_win = gtk_win.window()?;
+    gdk_win.clone().downcast::<gdkx11::X11Window>().ok()?;
+    let raw: *mut gtk::gdk::ffi::GdkWindow = gdk_win.to_glib_none().0;
+    // SAFETY: raw is the live X11 GdkWindow checked above.
+    let (display, xid) = unsafe {
+        let gdk_display = gtk::gdk::ffi::gdk_window_get_display(raw);
+        (
+            gdkx11::ffi::gdk_x11_display_get_xdisplay(gdk_display as *mut gdkx11::ffi::GdkX11Display),
+            gdkx11::ffi::gdk_x11_window_get_xid(raw as *mut gdkx11::ffi::GdkX11Window),
+        )
+    };
+    (!display.is_null()).then_some((display as *mut x11::xlib::Display, xid))
+}
+
 /// Tells the window manager that the overlay is not asking for the user's attention, by removing the _NET_WM_STATE_DEMANDS_ATTENTION state from it. Input: the GTK window behind the overlay. Output: nothing; there is nothing to do before the window has been realised, or when the session is not on X11.
 /// Mapping a window that refuses focus while another window has it is what makes mutter mark that window as demanding attention, and the mark never comes off by itself, because a window stops demanding attention when it is focused and this one never is. The urgency hint in WM_HINTS is a different flag, and clearing that leaves this state set, so the state itself is removed the way the EWMH spec says to: a _NET_WM_STATE message to the root window carrying _NET_WM_STATE_REMOVE, sent once the window is mapped and the window manager has had its say.
 /// Everything here goes through Xlib and GDK's ffi rather than the gdkx11 crate's wrappers, because those wrappers assert that the process called gtk::init itself, which a Tauri app does not.
 #[cfg(target_os = "linux")]
 fn drop_attention_demand(gtk_win: &gtk::ApplicationWindow) {
-    use gtk::glib::translate::ToGlibPtr;
-    use gtk::glib::Cast;
-    use gtk::prelude::WidgetExt;
     use x11::xlib;
 
-    let Some(gdk_win) = gtk_win.window() else {
+    let Some((xdisplay, xid)) = x_window(gtk_win) else {
         return;
     };
-    if gdk_win.clone().downcast::<gdkx11::X11Window>().is_err() {
-        return;
-    }
-    let raw: *mut gtk::gdk::ffi::GdkWindow = gdk_win.to_glib_none().0;
-    let gdk_display = unsafe { gtk::gdk::ffi::gdk_window_get_display(raw) };
-    if gdk_display.is_null() {
-        return;
-    }
-    let xdisplay = unsafe {
-        gdkx11::ffi::gdk_x11_display_get_xdisplay(gdk_display as *mut gdkx11::ffi::GdkX11Display)
-    };
-    if xdisplay.is_null() {
-        return;
-    }
-    let xid = unsafe { gdkx11::ffi::gdk_x11_window_get_xid(raw as *mut gdkx11::ffi::GdkX11Window) };
     let Ok(state) = std::ffi::CString::new("_NET_WM_STATE") else {
         return;
     };
@@ -246,6 +251,12 @@ fn raise(app: AppHandle) {
         if let Ok(gtk_win) = w.gtk_window() {
             if let Some(gdk_win) = gtk_win.window() {
                 if let Ok(x11_win) = gdk_win.downcast::<gdkx11::X11Window>() {
+                    if let Some((display, own)) = x_window(&gtk_win) {
+                        let active = active_window(display);
+                        if active != own {
+                            PREVIOUS.store(active, Ordering::SeqCst);
+                        }
+                    }
                     let time = gdkx11::functions::x11_get_server_time(&x11_win);
                     gtk_win.present_with_time(time);
                     return;
@@ -254,6 +265,102 @@ fn raise(app: AppHandle) {
         }
     }
     let _ = w.set_focus();
+}
+
+/// The window that had the keyboard before the last `raise`, or 0.
+#[cfg(target_os = "linux")]
+static PREVIOUS: AtomicU64 = AtomicU64::new(0);
+
+/// The window the window manager calls active, or 0 when there is none.
+#[cfg(target_os = "linux")]
+fn active_window(display: *mut x11::xlib::Display) -> u64 {
+    use x11::xlib;
+    let (mut kind, mut format, mut count, mut after) = (0, 0, 0, 0);
+    let mut data: *mut u8 = std::ptr::null_mut();
+    // SAFETY: the display is GDK's live connection, and the returned buffer holds `count` longs and is freed here.
+    unsafe {
+        let name = xlib::XInternAtom(display, c"_NET_ACTIVE_WINDOW".as_ptr(), xlib::False);
+        let root = xlib::XDefaultRootWindow(display);
+        let status = xlib::XGetWindowProperty(display, root, name, 0, 1, xlib::False, 0, &mut kind, &mut format, &mut count, &mut after, &mut data);
+        if status != 0 || data.is_null() {
+            return 0;
+        }
+        let window = if count == 1 { *data.cast::<u64>() } else { 0 };
+        xlib::XFree(data.cast());
+        window
+    }
+}
+
+/// Runs a program and kills it if it outlives the limit. A missing or failing program is ignored.
+#[cfg(target_os = "linux")]
+fn run_limited(mut command: std::process::Command, limit: std::time::Duration) {
+    use std::process::Stdio;
+    let Ok(mut child) = command.stdin(Stdio::null()).stdout(Stdio::null()).stderr(Stdio::null()).spawn() else { return };
+    let end = std::time::Instant::now() + limit;
+    while std::time::Instant::now() < end {
+        if !matches!(child.try_wait(), Ok(None)) {
+            return;
+        }
+        std::thread::sleep(std::time::Duration::from_millis(50));
+    }
+    let _ = child.kill();
+    let _ = child.wait();
+}
+
+/// Tauri command: a soft sound for the moments June has something for the user. It plays outside the web page and returns at once.
+#[tauri::command]
+fn chime() {
+    #[cfg(target_os = "linux")]
+    std::thread::spawn(|| {
+        let mut play = std::process::Command::new("paplay");
+        play.arg("/usr/share/sounds/freedesktop/stereo/message.oga");
+        run_limited(play, std::time::Duration::from_secs(3));
+    });
+    #[cfg(windows)]
+    {
+        #[link(name = "user32")]
+        extern "system" {
+            fn MessageBeep(kind: u32) -> i32;
+        }
+        // MB_ICONASTERISK, which Windows queues and returns from at once.
+        unsafe { MessageBeep(0x40) };
+    }
+}
+
+/// Tauri command: gives the keyboard back to the window that had it before `raise`, if the hover still has it. Where that window is unknown, as for a native Wayland one, the hover is unmapped and mapped again so the window manager picks the previous window itself.
+#[tauri::command]
+fn release(app: AppHandle) {
+    #[cfg(target_os = "linux")]
+    if let Some(gtk_win) = app.get_webview_window("main").and_then(|w| w.gtk_window().ok()) {
+        use x11::xlib;
+        let Some((display, own)) = x_window(&gtk_win) else {
+            return;
+        };
+        if active_window(display) != own {
+            return;
+        }
+        let previous = PREVIOUS.load(Ordering::SeqCst);
+        if previous == 0 {
+            use gtk::prelude::WidgetExt;
+            gtk_win.hide();
+            gtk_win.show();
+            return;
+        }
+        // SAFETY: a plain client message on GDK's live connection. Source 2 is a pager, which the window manager obeys without a user time.
+        unsafe {
+            let mut event: xlib::XEvent = std::mem::zeroed();
+            let client = &mut event.client_message;
+            client.type_ = xlib::ClientMessage;
+            client.window = previous;
+            client.message_type = xlib::XInternAtom(display, c"_NET_ACTIVE_WINDOW".as_ptr(), xlib::False);
+            client.format = 32;
+            client.data = xlib::ClientMessageData::from([2 as std::os::raw::c_long, 0, 0, 0, 0]);
+            let mask = xlib::SubstructureRedirectMask | xlib::SubstructureNotifyMask;
+            xlib::XSendEvent(display, xlib::XDefaultRootWindow(display), xlib::False, mask, &mut event);
+            xlib::XFlush(display);
+        }
+    }
+    let _ = app;
 }
 
 /// Asks the page to run its show/hide sequence, the same event the hotkey's SIGHUP sends. Showing the window from here instead would skip the page's placement and paint the hover wherever the window manager last left it, so every way of showing the hover deliberately shares one path. Input: the app handle. Output: nothing; a failed emit only means the page has not loaded yet.
@@ -550,8 +657,6 @@ fn arm_overlay(app: &AppHandle) {
 /// The matched entry is hidden and its only window skips the taskbar, so that application never reaches the running state and never gets a dock entry of its own.
 #[cfg(target_os = "linux")]
 fn set_overlay_wm_class(gtk_win: &gtk::ApplicationWindow) {
-    use gtk::glib::translate::ToGlibPtr;
-    use gtk::glib::Cast;
     use gtk::prelude::WidgetExt;
     use x11::xlib;
 
@@ -559,24 +664,9 @@ fn set_overlay_wm_class(gtk_win: &gtk::ApplicationWindow) {
     if gtk_win.window().is_none() {
         gtk_win.realize();
     }
-    let Some(gdk_win) = gtk_win.window() else {
+    let Some((xdisplay, xid)) = x_window(gtk_win) else {
         return;
     };
-    if gdk_win.clone().downcast::<gdkx11::X11Window>().is_err() {
-        return;
-    }
-    let raw: *mut gtk::gdk::ffi::GdkWindow = gdk_win.to_glib_none().0;
-    let gdk_display = unsafe { gtk::gdk::ffi::gdk_window_get_display(raw) };
-    if gdk_display.is_null() {
-        return;
-    }
-    let xdisplay = unsafe {
-        gdkx11::ffi::gdk_x11_display_get_xdisplay(gdk_display as *mut gdkx11::ffi::GdkX11Display)
-    };
-    if xdisplay.is_null() {
-        return;
-    }
-    let xid = unsafe { gdkx11::ffi::gdk_x11_window_get_xid(raw as *mut gdkx11::ffi::GdkX11Window) };
     let (Ok(instance), Ok(class)) = (
         std::ffi::CString::new(OVERLAY_WM_CLASS_INSTANCE),
         std::ffi::CString::new("June"),
@@ -694,6 +784,8 @@ pub fn run() {
             ipc_token,
             system_theme,
             raise,
+            release,
+            chime,
             dock_anchor,
             input_region,
             overlay_layout,
@@ -742,6 +834,18 @@ pub fn run() {
 
 #[cfg(test)]
 mod tests {
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn a_player_that_hangs_is_killed_and_a_missing_one_is_ignored() {
+        let limit = std::time::Duration::from_millis(200);
+        let start = std::time::Instant::now();
+        let mut hangs = std::process::Command::new("sleep");
+        hangs.arg("30");
+        super::run_limited(hangs, limit);
+        super::run_limited(std::process::Command::new("/nonexistent"), limit);
+        assert!(start.elapsed() < std::time::Duration::from_secs(5));
+    }
+
     use super::{union_bounds, window_action};
 
     #[test]

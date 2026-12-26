@@ -11,13 +11,18 @@
   </head>
 
   <body class="open">
-    <!-- June's bar (see bar.ts), shown while the hover is not open as a card. The notice lives inside it and stacks above the card when one is open; it is a live region so a screen reader hears June speak. -->
-    <div id="bar">
-      <button class="open-june" type="button" aria-label="Open June"><canvas aria-hidden="true"></canvas></button>
-      <div class="say"></div>
-      <div class="N" id="n" role="status" aria-live="polite" hidden></div>
+    <!-- The dark surface springs to the size of the sheet on it (see surface.ts). -->
+    <div id="surface">
+      <div id="sheet">
+        <!-- June's pill (see bar.ts), and the box it opens into (see box.ts). -->
+        <div id="bar">
+          <button class="open-june" type="button" aria-label="Open June"><canvas aria-hidden="true"></canvas></button>
+          <div class="say"></div>
+        </div>
+        <div id="box" role="dialog" aria-label="June" aria-live="polite"></div>
+        <!-- The ask card; main.ts rebuilds its contents from state on every event. -->
+        <div class="W" id="w"></div>
+      </div>
     </div>
-    <!-- The ask card; main.ts rebuilds its contents from state on every event. -->
-    <div class="W" id="w"></div>
   </body>
 </html>
