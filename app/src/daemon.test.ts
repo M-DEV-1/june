@@ -40,7 +40,7 @@ describe("ask", () => {
     await ask("again", "", "70");
 
     const [, opts] = fetchMock.mock.calls[0];
-    expect(JSON.parse(opts.body)).toEqual({ question: "again", context: "", conversation_id: "70", shown: "", item: "" });
+    expect(JSON.parse(opts.body)).toEqual({ question: "again", context: "", conversation_id: "70", shown: "", item: "", item_question: "" });
     vi.unstubAllGlobals();
   });
 

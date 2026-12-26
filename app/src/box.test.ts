@@ -16,3 +16,12 @@ describe("what the box says, as sent with the owner's words", () => {
     expect(boxText(boxModel({ needs: [need], page, running: 0, talk }))).toBe("");
   });
 });
+
+describe("a failed question that was typed as an answer", () => {
+  it("offers to send the words straight to the job, and only then", async () => {
+    const { boxHtml } = await import("./box-view");
+    const talk = { q: "Receipts", doing: "", a: "no model", failed: true, detail: "", sources: [], spend: "" };
+    expect(boxHtml(boxModel({ needs: [], running: 0, talk: { ...talk, direct: true } }))).toContain("data-direct");
+    expect(boxHtml(boxModel({ needs: [], running: 0, talk }))).not.toContain("data-direct");
+  });
+});

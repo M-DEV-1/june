@@ -49,6 +49,8 @@ export interface Talk {
   /** The answer as markdown, or the reason when the question failed. */
   a: string;
   failed: boolean;
+  /** The failed question was typed as an answer to a waiting job, so one button can send it there. */
+  direct?: boolean;
   /** The whole of a long reason, behind a fold. */
   detail: string;
   sources: { title: string; meta: string; body: string }[];
