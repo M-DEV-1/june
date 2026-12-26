@@ -385,9 +385,12 @@ function onDaemonEvent(ev: DaemonEvent): void {
   // June speaking first, which is nobody's answer and belongs to no session: taken before every filter below, all of which are about matching an event to something this window asked for.
   if (ev.type === "notice" && ev.notice) {
     if (ev.notice.action) waiting = waiting.filter((n) => nameOf(n) !== nameOf(ev.notice!));
-    // One that asks for an answer in time is shown at once, and nothing takes its place.
+    // One that asks for an answer in time is shown at once, and nothing takes its place. The card it covers comes back after it.
     if (!ev.notice.action && (view.notice?.expires || (busy() && !ev.notice.expires))) waiting.push(ev.notice);
-    else dispatch({ kind: "notice", notice: ev.notice });
+    else {
+      if (ev.notice.expires && !ev.notice.action && view.notice && !view.notice.action) waiting.unshift(view.notice);
+      dispatch({ kind: "notice", notice: ev.notice });
+    }
     return;
   }
   if (ev.type === "code") {
