@@ -158,22 +158,25 @@ fn raise(app: AppHandle) {
         return;
     };
     #[cfg(target_os = "linux")]
+    if let Some((display, own)) = w.gtk_window().ok().as_ref().and_then(x_window) {
+        let active = active_window(display);
+        if active != own {
+            PREVIOUS.store(active, Ordering::SeqCst);
+        }
+    }
+    to_front(&w);
+}
+
+/// Gives a window that is shown the keyboard. On X11 it asks with the server's time now, since a request without one counts as older than the owner's last key and the desktop only says that the window is ready.
+fn to_front(w: &tauri::WebviewWindow) {
+    #[cfg(target_os = "linux")]
     {
         use gtk::glib::Cast;
         use gtk::prelude::{GtkWindowExt, WidgetExt};
         if let Ok(gtk_win) = w.gtk_window() {
-            if let Some(gdk_win) = gtk_win.window() {
-                if let Ok(x11_win) = gdk_win.downcast::<gdkx11::X11Window>() {
-                    if let Some((display, own)) = x_window(&gtk_win) {
-                        let active = active_window(display);
-                        if active != own {
-                            PREVIOUS.store(active, Ordering::SeqCst);
-                        }
-                    }
-                    let time = gdkx11::functions::x11_get_server_time(&x11_win);
-                    gtk_win.present_with_time(time);
-                    return;
-                }
+            if let Some(Ok(x11_win)) = gtk_win.window().map(|g| g.downcast::<gdkx11::X11Window>()) {
+                gtk_win.present_with_time(gdkx11::functions::x11_get_server_time(&x11_win));
+                return;
             }
         }
     }
@@ -298,7 +301,7 @@ fn open_app(app: &AppHandle) {
     };
     let _ = w.show();
     let _ = w.unminimize();
-    let _ = w.set_focus();
+    to_front(&w);
 }
 
 /// Where this process records its pid for the desktop hotkey. Input: none. Output: <data dir>/window.pid, or None when no data directory could be resolved.

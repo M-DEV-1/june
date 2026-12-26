@@ -317,16 +317,13 @@ function drawBox(answer = false): void {
 /** Takes the newest question off the work list. */
 function workChanged(headline: { ask: barwork.Ask | null }): void {
   asked = headline.ask ?? undefined;
-  drawBox();
-  if (boxed) void syncPage();
+  void syncPage();
 }
 
 /** Reads June's page about the work list. */
 async function syncPage(): Promise<void> {
   const list = await workList();
-  if (!list) return;
-  page = list.page ?? null;
-  items = list.items;
+  if (list) [page, items] = [list.page ?? null, list.items];
   drawBox();
 }
 
@@ -335,9 +332,9 @@ async function syncWork(): Promise<void> {
   const list = await workList();
   if (!list) return;
   jobs = barwork.jobsOn(list.items);
-  page = list.page ?? null;
-  items = list.items;
-  workChanged(list.headline);
+  [page, items] = [list.page ?? null, list.items];
+  asked = list.headline.ask ?? undefined;
+  drawBox();
   read = true;
 }
 
