@@ -1,0 +1,259 @@
+package work
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"maps"
+	"os"
+	"regexp"
+	"slices"
+	"strings"
+	"time"
+	"unicode"
+)
+
+// ErrSay means the owner's words were not submitted to the session. Its message is a sentence for the owner that says why.
+var ErrSay = errors.New("June did not send that to the session.")
+
+// refused is an ErrSay with its reason. look means the owner has to see the pane to go on.
+type refused struct {
+	why  string
+	look bool
+}
+
+func (r refused) Error() string        { return r.why }
+func (r refused) Is(target error) bool { return target == ErrSay }
+
+const (
+	// sayRunes is the longest answer June types. Claude Code folds a paste of 900 characters into a mark, and what it holds can then not be read back; 800 was still shown whole.
+	sayRunes = 500
+	// boxWait is how long June looks for a change in the input box after she typed or submitted, and boxEvery how often.
+	boxWait, boxEvery = 2 * time.Second, 50 * time.Millisecond
+	// promptsFor is how long an answer about which sessions are at their prompt is used again.
+	promptsFor = 5 * time.Second
+)
+
+// prompts is which sessions one multiplexer server said were at their prompt, and when.
+type prompts struct {
+	at       time.Time
+	sessions []string
+}
+
+// typed returns text as it can be pasted into a terminal: on one line, so none of it can run in a shell that has just taken the pane, and without control characters, so nothing in it acts as a key.
+func typed(text string) string {
+	text = strings.NewReplacer("\r\n", " ", "\r", " ", "\n", " ", "\t", " ").Replace(text)
+	return strings.TrimSpace(strings.Map(func(r rune) rune {
+		if unicode.IsControl(r) {
+			return -1
+		}
+		return r
+	}, text))
+}
+
+// sendable reports whether text is an answer Claude Code takes as words. One that begins with /, ! or # is a command to it, and an @ opens a menu that can take the Enter.
+func sendable(text string) bool {
+	return text != "" && !strings.ContainsAny(text[:1], "/!#") && !strings.Contains(text, "@")
+}
+
+// style matches the codes that set how the text after them looks.
+var style = regexp.MustCompile(`\x1b\[([0-9;]*)m`)
+
+// solid returns text without its white space, since a box wraps a long line where it likes.
+func solid(text string) string { return strings.Join(strings.Fields(text), "") }
+
+// inputBox finds what is typed in Claude Code's input box. Input: the screen with its styles. Output: the text in the box and the faint hint Claude Code puts there, both without white space, and false when the screen shows no box that takes ordinary words.
+// The box is what lies between the last two lines drawn with ─, of which the upper can carry the session's name, and it begins with an unstyled ❯ and a hard space. That mark is grey while Claude works and ! when a shell command is typed, and it is out of sight when the box is scrolled, so none of those is taken for it.
+func inputBox(screen string) (text, hint string, ok bool) {
+	lines := strings.Split(strings.ReplaceAll(screen, "\r", ""), "\n")
+	var rules []int
+	for i, line := range lines {
+		if line = strings.TrimRight(style.ReplaceAllString(line, ""), " "); strings.HasPrefix(line, strings.Repeat("─", 10)) && strings.HasSuffix(line, "─") {
+			rules = append(rules, i)
+		}
+	}
+	if len(rules) < 2 {
+		return "", "", false
+	}
+	box, ok := strings.CutPrefix(strings.Join(lines[rules[len(rules)-2]+1:rules[len(rules)-1]], "\n"), "❯\u00a0")
+	if !ok {
+		return "", "", false
+	}
+	faint, from := false, 0
+	add := func(part string) {
+		if faint {
+			hint += solid(part)
+		} else {
+			text += solid(part)
+		}
+	}
+	for _, m := range style.FindAllStringSubmatchIndex(box, -1) {
+		add(box[from:m[0]])
+		faint, from = box[m[2]:m[3]] == "2", m[1]
+	}
+	add(box[from:])
+	return text, hint, true
+}
+
+// waits reports whether Claude Code is in the pane and has ended its turn. herdr says done instead of idle until the owner has looked at the pane. Only Claude Code's box is known, so no other tool is answered.
+func (h herdrPane) waits() bool {
+	return h.Agent == "claude" && (h.Status == "idle" || h.Status == "done")
+}
+
+func herdrAtPrompt(ctx context.Context, p pane) (sessions []string) {
+	var got struct{ Result struct{ Agents []herdrPane } }
+	out, _ := p.run(ctx, "herdr", "agent", "list")
+	_ = json.Unmarshal(out, &got)
+	for _, h := range got.Result.Agents {
+		if h.waits() {
+			sessions = append(sessions, h.Session.Value)
+		}
+	}
+	return sessions
+}
+
+// herdrSay types text into the pane's empty input box, and presses Enter only once the box is seen to hold exactly that.
+func herdrSay(ctx context.Context, p pane, session, text string) error {
+	at, err := herdrAt(ctx, p)
+	if err != nil || at.Session.Value != session || !at.waits() {
+		return refused{why: "That session is not waiting at its prompt, so June sent nothing."}
+	}
+	var seen struct {
+		Idle    bool `json:"visible_idle"`
+		Blocked bool `json:"visible_blocker"`
+		Working bool `json:"visible_working"`
+	}
+	out, err := p.run(ctx, "herdr", "agent", "explain", at.ID, "--json")
+	if err != nil || json.Unmarshal(out, &seen) != nil || !seen.Idle || seen.Blocked || seen.Working {
+		return refused{why: "That session is not showing its prompt, so June sent nothing."}
+	}
+	box := func() (text, hint string, ok bool) {
+		out, _ := p.run(ctx, "herdr", "pane", "read", at.ID, "--source", "visible", "--format", "ansi")
+		return inputBox(string(out))
+	}
+	// within tries seen until it holds or boxWait is over.
+	within := func(seen func() bool) bool {
+		for end := time.Now().Add(boxWait); time.Now().Before(end); time.Sleep(boxEvery) {
+			if seen() {
+				return true
+			}
+		}
+		return false
+	}
+	alone := func() bool {
+		got, hint, ok := box()
+		return ok && got == solid(text) && hint == ""
+	}
+	// taken is only what can be seen of a submission: the box is there and empty, or the tool works. Any other change can be a menu that took the Enter.
+	taken := func() bool {
+		if got, _, ok := box(); ok && got == "" {
+			return true
+		}
+		now, err := herdrAt(ctx, p)
+		return err == nil && now.Session.Value == session && now.Status == "working"
+	}
+	if own, _, ok := box(); !ok {
+		return refused{"June cannot see an empty prompt in that session, so she sent nothing.", true}
+	} else if own != "" {
+		return refused{"Your own text is in that prompt, so June sent nothing.", true}
+	}
+	if _, err := p.run(ctx, "herdr", "pane", "send-text", at.ID, text); err != nil || !within(alone) {
+		return refused{"June typed that but could not see it alone in the prompt, so she did not submit it.", true}
+	}
+	if _, err := p.run(ctx, "herdr", "pane", "send-keys", at.ID, "enter"); err != nil {
+		return err
+	}
+	if !within(taken) {
+		return errors.New("June cannot tell whether the session took that")
+	}
+	return nil
+}
+
+// sayable sets Say on each session that waits for the owner at its prompt. Each multiplexer server is asked once in promptsFor, whatever the number of items, and all of them together have paneTimeout.
+func (s *Service) sayable(ctx context.Context, items []Item) {
+	ctx, cancel := context.WithTimeout(ctx, paneTimeout)
+	defer cancel()
+	live := map[string]map[string]int{}
+	for i := range items {
+		it := &items[i]
+		if it.State != NeedsYou || it.Source != "session" {
+			continue
+		}
+		path, uuid, _ := s.find(it.ID)
+		folder := s.readerOf(path).live
+		if folder == "" {
+			continue
+		}
+		if _, read := live[folder]; !read {
+			live[folder] = running(folder)
+		}
+		if p, ok := claimed(live[folder][uuid]); ok && p.say != nil {
+			it.Say = slices.Contains(s.atPrompt(ctx, p), uuid)
+		}
+	}
+}
+
+// atPrompt returns the sessions at their prompt on the pane's server, as it said at most promptsFor ago.
+func (s *Service) atPrompt(ctx context.Context, p pane) []string {
+	s.mu.Lock()
+	maps.DeleteFunc(s.prompts, func(_ string, was prompts) bool { return time.Since(was.at) > promptsFor })
+	was, ok := s.prompts[p.server]
+	s.mu.Unlock()
+	if ok {
+		return was.sessions
+	}
+	was = prompts{at: time.Now()}
+	if p.known(ctx, p) {
+		was.sessions = p.atPrompt(ctx, p)
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if s.prompts == nil {
+		s.prompts = map[string]prompts{}
+	}
+	s.prompts[p.server] = was
+	return was.sessions
+}
+
+// Say types the owner's own words into the session that waits for them, submits them, and puts the item off as Open does. Input: the item's id, the words, and the question the owner saw. It is only for words the owner typed or pressed. Output: nil once they are sent; ErrSay with the reason when nothing was submitted, which is so unless the item still waits with that question, its file has been read to the end, and its tool is at an empty prompt; any other error when June cannot tell whether they arrived. The pane is shown to the owner when something in it stands in the way.
+func (s *Service) Say(ctx context.Context, id, text, question string) error {
+	if text = typed(text); !sendable(text) {
+		return refused{why: "An answer cannot be empty, begin with /, ! or #, or hold an @, so June sent nothing."}
+	}
+	if len([]rune(text)) > sayRunes {
+		return refused{why: "That answer is too long to send from here. Open the session to give it."}
+	}
+	// One at a time, so a second press finds the item put off by the first.
+	s.saying.Lock()
+	defer s.saying.Unlock()
+	s.Scan(ctx)
+	list, err := s.build(ctx, DefaultDays)
+	if err != nil || !slices.ContainsFunc(list.Items, func(it Item) bool {
+		return it.ID == id && it.Source == "session" && it.State == NeedsYou && it.Question == question
+	}) || !s.readToEnd(id) {
+		return refused{why: "That session no longer waits with that question, so June sent nothing."}
+	}
+	path, uuid, _ := s.find(id)
+	pid := running(s.readerOf(path).live)[uuid]
+	p, ok := paneOf(ctx, pid)
+	if !ok || p.say == nil {
+		return refused{why: "June cannot type into the terminal that session is open in."}
+	}
+	err = p.say(ctx, p, uuid, text)
+	if err != nil {
+		if no := (refused{}); errors.As(err, &no) && no.look {
+			s.show(ctx, pid)
+		}
+		return err
+	}
+	return s.Mark(ctx, id, MarkHidden)
+}
+
+// readToEnd reports whether June has read everything in the item's session file, which is not so while another scan is still at it.
+func (s *Service) readToEnd(item string) bool {
+	path, _, _ := s.find(item)
+	info, err := os.Stat(path)
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return err == nil && info.Size() == s.cache.Files[path].Offset
+}

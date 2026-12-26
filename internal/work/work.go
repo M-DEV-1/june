@@ -75,8 +75,10 @@ type Item struct {
 	// Review is what June found on a pull request that waits for the owner, for an item of source "review".
 	Review *pulls.Record `json:"review,omitempty"`
 	// Draft is the whole stored reply of a ready draft, which a press on send gives back.
-	Draft   string    `json:"draft"`
-	Asks    bool      `json:"asks"`
+	Draft string `json:"draft"`
+	Asks  bool   `json:"asks"`
+	// Say means the owner's words can be typed into the session's own terminal from here (see Service.Say).
+	Say     bool      `json:"say"`
 	Running bool      `json:"running"`
 	Source  string    `json:"source"`
 	Link    string    `json:"link"`
@@ -198,13 +200,15 @@ type Service struct {
 	path    string
 	gh      string
 
-	scanning, asking, publishing, writing sync.Mutex
+	scanning, asking, publishing, writing, saying sync.Mutex
 
 	// ready is set once the first scan has finished.
 	ready atomic.Bool
 
 	mu    sync.Mutex
 	cache cache
+	// prompts holds what each multiplexer server last said about its sessions, by its socket.
+	prompts map[string]prompts
 	// savedAt is when the cache was last written.
 	savedAt time.Time
 
@@ -463,6 +467,7 @@ func (s *Service) publish(ctx context.Context) {
 func (s *Service) List(ctx context.Context, days int) (List, error) {
 	list, err := s.build(ctx, days)
 	if err == nil {
+		s.sayable(ctx, list.Items)
 		list.Page, list.Writing = s.served(list.Items, days == DefaultDays)
 		list.front(list.Page)
 		if s.store != nil {

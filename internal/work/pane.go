@@ -49,13 +49,16 @@ type multiplexer struct {
 	// focus makes the pane the one its clients show, and clients returns the processes of those clients.
 	focus   func(ctx context.Context, p pane) error
 	clients func(ctx context.Context, p pane) []int
+	// atPrompt returns the sessions whose tool waits at its prompt on the pane's server, and say types a text into the pane and submits it if session is at an empty prompt there. Both are nil when the multiplexer cannot tell a prompt from a dialog.
+	atPrompt func(ctx context.Context, p pane) []string
+	say      func(ctx context.Context, p pane, session, text string) error
 }
 
 // multiplexers holds each one June knows under the name it gives its panes in TERM_PROGRAM. The innermost one sets that name last, so a pane inside another tool's pane is told right.
 // ponytail: only the innermost pane is focused; follow the client's own pane too if someone nests them.
 var multiplexers = map[string]multiplexer{
-	"herdr": {"HERDR_SOCKET_PATH", "HERDR_PANE_ID", herdrIDs, herdrKnown, herdrFocus, herdrClients},
-	"tmux":  {"TMUX", "TMUX_PANE", regexp.MustCompile(`^%\d+$`), tmuxKnown, tmuxFocus, tmuxClients},
+	"herdr": {"HERDR_SOCKET_PATH", "HERDR_PANE_ID", herdrIDs, herdrKnown, herdrFocus, herdrClients, herdrAtPrompt, herdrSay},
+	"tmux":  {"TMUX", "TMUX_PANE", regexp.MustCompile(`^%\d+$`), tmuxKnown, tmuxFocus, tmuxClients, nil, nil},
 }
 
 // paneOf returns the pane process pid runs in, and false when it runs in none June knows or its server is not one the tool keeps for the owner.

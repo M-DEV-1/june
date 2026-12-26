@@ -148,3 +148,22 @@ func TestStepSentenceNamesTheKindOfFailure(t *testing.T) {
 		t.Errorf("an ask to a local server that is down: %q", got)
 	}
 }
+
+// Words that cannot be sent to a session are a 409 with the reason.
+func TestWorkSayRefuses(t *testing.T) {
+	dir := t.TempDir()
+	store, err := db.New(":memory:")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer store.Close()
+	mux := http.NewServeMux()
+	mux.HandleFunc("POST /work/{id}/say", WorkSay(work.New(store, filepath.Join(dir, "projects"), dir)))
+	for body, want := range map[string]int{`{"text":"yes","question":"Go?"}`: http.StatusConflict, `{"text":"/clear","question":"Go?"}`: http.StatusConflict, `{`: http.StatusBadRequest} {
+		rec := httptest.NewRecorder()
+		mux.ServeHTTP(rec, httptest.NewRequest(http.MethodPost, "/work/session:none/say", strings.NewReader(body)))
+		if rec.Code != want {
+			t.Errorf("%s: status %d, want %d", body, rec.Code, want)
+		}
+	}
+}

@@ -67,6 +67,28 @@ func WorkOpen(svc *work.Service) http.HandlerFunc {
 	}
 }
 
+// WorkSay handles POST /work/{id}/say with {"text","question"}, the owner's own words and the question they answer: it types them into that session and answers 204, or 409 with the reason when nothing was sent. Any other error means June cannot tell whether they arrived.
+func WorkSay(svc *work.Service) http.HandlerFunc {
+	return func(w http.ResponseWriter, r *http.Request) {
+		var req struct {
+			Text     string `json:"text"`
+			Question string `json:"question"`
+		}
+		if !DecodeJSON(w, r, &req) {
+			return
+		}
+		// A caller that leaves must not cut the typing short.
+		switch err := svc.Say(context.WithoutCancel(r.Context()), r.PathValue("id"), req.Text, req.Question); {
+		case errors.Is(err, work.ErrSay):
+			http.Error(w, err.Error(), http.StatusConflict)
+		case err != nil:
+			fail(w, err, http.StatusInternalServerError)
+		default:
+			w.WriteHeader(http.StatusNoContent)
+		}
+	}
+}
+
 // WorkChanged sends the "work" event carrying the headline and whether it is worth a ping.
 func (s *Server) WorkChanged(h work.Headline, ping bool) {
 	detail, err := json.Marshal(struct {
