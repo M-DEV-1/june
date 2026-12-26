@@ -59,10 +59,13 @@ func (v Verdict) String() string {
 
 // Record is one pull request the watcher reviewed and the owner has not dealt with yet.
 type Record struct {
-	ID      int64     `json:"id"`
-	Repo    string    `json:"repo"`
-	Number  int       `json:"number"`
-	Title   string    `json:"title"`
+	ID     int64  `json:"id"`
+	Repo   string `json:"repo"`
+	Number int    `json:"number"`
+	Title  string `json:"title"`
+	// Author is the login of who opened it, and By the login gh was signed in as at the review.
+	Author  string    `json:"author"`
+	By      string    `json:"by"`
 	URL     string    `json:"url"`
 	Private bool      `json:"private"`
 	At      time.Time `json:"at"`
@@ -88,12 +91,14 @@ type Store struct {
 	s    state
 }
 
-// Open reads the store at path, which need not exist yet.
+// Open reads the store at path, which need not exist yet. A file that cannot be understood is kept aside, and ids then start from the time, so that an old id never names another pull request.
 func Open(path string) *Store {
 	st := &Store{path: path}
 	if b, err := os.ReadFile(path); err == nil {
 		if err := json.Unmarshal(b, &st.s); err != nil {
-			slog.Warn("reviews: could not read what was kept", "error", err)
+			aside := fmt.Sprintf("%s.damaged-%d", path, time.Now().Unix())
+			slog.Warn("reviews: could not read what was kept", "kept_as", aside, "error", errors.Join(err, os.Rename(path, aside)))
+			st.s = state{LastID: time.Now().Unix()}
 		}
 	}
 	if st.s.Tried == nil {

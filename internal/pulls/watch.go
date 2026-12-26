@@ -11,6 +11,7 @@ import (
 	"os/exec"
 	"slices"
 	"strings"
+	"sync"
 	"time"
 
 	"june/internal/util"
@@ -42,8 +43,11 @@ type Watcher struct {
 	// Changed is called when a record was added or removed.
 	Changed func()
 
-	// full means the lack of disk space was logged.
-	full bool
+	// looked is when each pull request had last been touched at the look that dealt with it, and full that the lack of disk space was logged. Both are Look's alone.
+	looked map[string]time.Time
+	full   bool
+	// approving lets one press be acted on at a time.
+	approving sync.Mutex
 }
 
 // gh runs one gh command without prompts. Output: what it printed.
@@ -119,7 +123,6 @@ func (w *Watcher) Look(ctx context.Context) {
 		slog.Debug("reviews: gh is not signed in", "error", err)
 		return
 	}
-	w.prune(ctx, me.Login)
 	var since time.Time
 	w.Store.change(func(s *state) {
 		if s.Since.IsZero() {
@@ -153,11 +156,18 @@ func (w *Watcher) Look(ctx context.Context) {
 	}
 	slices.SortStableFunc(again, newest)
 	slices.SortStableFunc(asked, newest)
+	if w.looked == nil {
+		w.looked = map[string]time.Time{}
+	}
+	w.prune(ctx, me.Login, listed)
 	done := map[string]bool{}
 	for i, p := range slices.Concat(again, asked) {
 		p, ok := listed[p.URL]
 		moved := i < len(again)
 		if !ok || done[p.URL] || p.IsDraft || p.Author.Login == me.Login || p.UpdatedAt.Before(since) || time.Since(p.UpdatedAt) < quiet {
+			continue
+		}
+		if !p.UpdatedAt.After(w.looked[p.URL]) || w.spent() {
 			continue
 		}
 		now, err := view(ctx, p.URL)
@@ -172,24 +182,38 @@ func (w *Watcher) Look(ctx context.Context) {
 		}
 		done[p.URL] = true
 		if theirs == now.HeadRefOid || kept && record.Verdict.Head == now.HeadRefOid {
+			w.looked[p.URL] = p.UpdatedAt
 			continue
 		}
-		if ctx.Err() != nil || w.Busy() || !w.start(p.URL, now.HeadRefOid) {
+		if ctx.Err() != nil || w.Busy() {
+			continue
+		}
+		started := w.start(p.URL, now.HeadRefOid)
+		w.looked[p.URL] = p.UpdatedAt
+		if !started {
 			continue
 		}
 		var before *Verdict
 		if kept {
 			before = &record.Verdict
 		}
-		w.review(ctx, p, before)
+		w.review(ctx, p, me.Login, before)
 	}
+}
+
+// spent reports whether the last 24 hours have had their share of reviews.
+func (w *Watcher) spent() (ok bool) {
+	w.Store.change(func(s *state) {
+		s.Starts = slices.DeleteFunc(s.Starts, func(at time.Time) bool { return time.Since(at) >= 24*time.Hour })
+		ok = len(s.Starts) >= w.PerDay()
+	})
+	return ok
 }
 
 // start counts one more review of head, and reports false when it was begun before or the day has had its share.
 func (w *Watcher) start(url, head string) (ok bool) {
 	w.Store.change(func(s *state) {
-		s.Starts = slices.DeleteFunc(s.Starts, func(at time.Time) bool { return time.Since(at) >= 24*time.Hour })
-		if s.Tried[url] == head || len(s.Starts) >= w.PerDay() {
+		if s.Tried[url] == head {
 			return
 		}
 		s.Starts, s.Tried[url], ok = append(s.Starts, time.Now()), head, true
@@ -197,7 +221,7 @@ func (w *Watcher) start(url, head string) (ok bool) {
 	return ok
 }
 
-func (w *Watcher) review(ctx context.Context, p found, before *Verdict) {
+func (w *Watcher) review(ctx context.Context, p found, me string, before *Verdict) {
 	ctx, cancel := context.WithTimeout(ctx, within)
 	defer cancel()
 	v, private, err := w.Review(ctx, p.URL, before)
@@ -207,6 +231,7 @@ func (w *Watcher) review(ctx context.Context, p found, before *Verdict) {
 			slog.Warn("reviews: waiting for free disk space", "error", err)
 		}
 		w.full = true
+		delete(w.looked, p.URL)
 		w.Store.change(func(s *state) {
 			delete(s.Tried, p.URL)
 			s.Starts = s.Starts[:max(len(s.Starts)-1, 0)]
@@ -225,14 +250,17 @@ func (w *Watcher) review(ctx context.Context, p found, before *Verdict) {
 	w.Store.change(func(s *state) {
 		s.Records = slices.DeleteFunc(s.Records, func(r Record) bool { return r.URL == p.URL })
 		s.LastID++
-		s.Records = append(s.Records, Record{ID: s.LastID, Repo: p.Repository.NameWithOwner, Number: p.Number, Title: p.Title, URL: p.URL, Private: private, At: time.Now(), Verdict: v})
+		s.Records = append(s.Records, Record{ID: s.LastID, Repo: p.Repository.NameWithOwner, Number: p.Number, Title: p.Title, Author: p.Author.Login, By: me, URL: p.URL, Private: private, At: time.Now(), Verdict: v})
 	})
 	w.Changed()
 }
 
-// prune removes the records of pull requests that are closed, merged, or reviewed by the owner at the reviewed head.
-func (w *Watcher) prune(ctx context.Context, me string) {
+// prune removes the records of pull requests that are closed, merged, or reviewed by the owner at the reviewed head. Input: the owner's login and the open pull requests just listed, of which one not touched since it was dealt with is not asked about.
+func (w *Watcher) prune(ctx context.Context, me string, listed map[string]found) {
 	for _, r := range w.Store.Records() {
+		if p, ok := listed[r.URL]; ok && !p.UpdatedAt.After(w.looked[r.URL]) {
+			continue
+		}
 		now, err := view(ctx, r.URL)
 		if err == nil && (now.State != "OPEN" || now.reviewedBy(me) == r.Verdict.Head) {
 			w.Store.drop(r.URL)
@@ -241,10 +269,19 @@ func (w *Watcher) prune(ctx context.Context, me string) {
 	}
 }
 
-// Approve approves the reviewed commit of a record, without a text. Output: ErrMoved when there is no such record, the verdict is not ready or the head has moved.
+// Approve approves the reviewed commit of a record, without a text. Output: ErrMoved when there is no such record, the verdict is not ready, the head has moved or gh is signed in as another login than at the review.
 func (w *Watcher) Approve(ctx context.Context, id int64) error {
+	w.approving.Lock()
+	defer w.approving.Unlock()
 	r, ok := w.Store.Get(id)
 	if !ok || r.Verdict.Verdict != Ready {
+		return ErrMoved
+	}
+	var me login
+	if err := ghJSON(ctx, &me, "api", "user"); err != nil {
+		return fmt.Errorf("could not ask gh who is signed in: %w", err)
+	}
+	if me.Login != r.By {
 		return ErrMoved
 	}
 	now, err := view(ctx, r.URL)

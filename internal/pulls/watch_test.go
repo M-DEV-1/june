@@ -20,7 +20,7 @@ d=$(dirname "$0")
 echo "$*" >> "$d/calls"
 [ -e "$d/out" ] && exit 1
 case "$*" in
-"api user") echo '{"login":"owner"}' ;;
+"api user") cat "$d/login" 2>/dev/null || echo '{"login":"owner"}' ;;
 *--reviewed-by*) cat "$d/mine" ;;
 *user-review-requested:@me*) cat "$d/asked" ;;
 "pr view"*) cat "$d/view.${3##*/}" ;;
@@ -123,6 +123,8 @@ func TestMovedHeadApprovalAndLeaving(t *testing.T) {
 	}
 	h.verdict = Ready
 	h.shows(1, "OPEN", "b", "")
+	// A push moves the time a pull request was last touched.
+	h.write("asked", "["+pr(1, "ines", false, 50*time.Minute)+"]")
 	h.Look(t.Context())
 	records := h.Store.Records()
 	if len(records) != 1 || records[0].Verdict.Head != "b" || records[0].ID == first.ID || h.reviewed[1] != "1 after a" {
@@ -136,6 +138,14 @@ func TestMovedHeadApprovalAndLeaving(t *testing.T) {
 		t.Fatal("approved all the same")
 	}
 	h.shows(1, "OPEN", "b", "")
+	if records[0].Author != "ines" {
+		t.Errorf("author %q", records[0].Author)
+	}
+	h.write("login", `{"login":"somebody"}`)
+	if err := h.Approve(t.Context(), records[0].ID); !errors.Is(err, ErrMoved) || strings.Contains(h.calls(), "APPROVE") {
+		t.Errorf("signed in as somebody else: %v", err)
+	}
+	h.write("login", `{"login":"owner"}`)
 	if err := h.Approve(t.Context(), records[0].ID); err != nil {
 		t.Fatal(err)
 	}
@@ -146,6 +156,7 @@ func TestMovedHeadApprovalAndLeaving(t *testing.T) {
 		h.PerDay = func() int { return 10 }
 		h.shows(1, "OPEN", "d", "")
 		h.Store.change(func(s *state) { clear(s.Tried) })
+		h.write("asked", "["+pr(1, "ines", false, time.Duration(40-i)*time.Minute)+"]")
 		h.Look(t.Context())
 		if len(h.Store.Records()) != 1 {
 			t.Fatalf("case %d: nothing was reviewed", i)
@@ -156,7 +167,6 @@ func TestMovedHeadApprovalAndLeaving(t *testing.T) {
 		if len(h.Store.Records()) != 0 {
 			t.Errorf("%v did not take the record away", end)
 		}
-		h.write("asked", "["+pr(1, "ines", false, time.Hour)+"]")
 	}
 }
 
@@ -179,5 +189,29 @@ func TestNothingIsStartedForAnOwnerWhoNeverAskedForIt(t *testing.T) {
 	h.Look(t.Context())
 	if len(h.reviewed) != 0 || h.calls() != "" {
 		t.Errorf("reviewed %q and called gh:\n%s", h.reviewed, h.calls())
+	}
+}
+
+func TestAnEntryNotTouchedIsNotAskedAboutAgain(t *testing.T) {
+	h := start(t)
+	h.write("asked", "["+pr(1, "ines", false, time.Hour)+"]")
+	h.shows(1, "OPEN", "a", "")
+	h.Look(t.Context())
+	h.write("calls", "")
+	h.Look(t.Context())
+	if strings.Contains(h.calls(), "pr view") {
+		t.Errorf("asked again:\n%s", h.calls())
+	}
+}
+
+func TestADamagedFileIsKeptAsideAndIdsDoNotRepeat(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "kept")
+	if err := os.WriteFile(path, []byte("{half"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	st := Open(path)
+	aside, _ := filepath.Glob(path + ".damaged-*")
+	if len(aside) != 1 || st.s.LastID < time.Now().Add(-time.Minute).Unix() {
+		t.Errorf("kept %q, last id %d", aside, st.s.LastID)
 	}
 }
