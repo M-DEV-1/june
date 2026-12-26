@@ -2,6 +2,7 @@
 package ipc
 
 import (
+	"cmp"
 	"context"
 	"net/http"
 	"os"
@@ -63,20 +64,22 @@ const (
 
 // FirstRunView is SettingsView's "first_run" field: which of the ways June can answer text are already set up on this machine, and — only when none of them are — plain one-line steps to fix that. Every signal is read live off the machine (an env var, a login file, the config) rather than a stored "setup complete" flag, so a first run that was interrupted keeps asking.
 type FirstRunView struct {
-	GeminiKey  bool     `json:"gemini_key"`
-	CodexLogin bool     `json:"codex_login"`
-	ClaudeCLI  bool     `json:"claude_cli"`
-	LocalModel bool     `json:"local_model"`
-	Steps      []string `json:"steps"`
+	GeminiKey   bool     `json:"gemini_key"`
+	CodexLogin  bool     `json:"codex_login"`
+	ClaudeCLI   bool     `json:"claude_cli"`
+	LocalModel  bool     `json:"local_model"`
+	ModelServer bool     `json:"model_server"`
+	Steps       []string `json:"steps"`
 }
 
 // firstRun builds FirstRunView for cfg, reading login files under home (os.UserHomeDir() at the call site; a parameter here so a test can point it at a temporary directory instead of this machine's real one — the same pattern brainList uses).
 func firstRun(cfg config.JuneConfig, home string) FirstRunView {
 	v := FirstRunView{
-		GeminiKey:  os.Getenv("GEMINI_API_KEY") != "",
-		CodexLogin: util.Exists(agent.CodexAuthPath(home)),
-		ClaudeCLI:  loggedIn("claude", home, onPath),
-		LocalModel: cfg.LocalText.Enabled(cfg),
+		GeminiKey:   os.Getenv("GEMINI_API_KEY") != "",
+		CodexLogin:  util.Exists(agent.CodexAuthPath(home)),
+		ClaudeCLI:   loggedIn("claude", home, onPath),
+		LocalModel:  cfg.LocalText.Enabled(cfg),
+		ModelServer: cfg.ModelServer != "",
 	}
 	v.Steps = firstRunSteps(v)
 	return v
@@ -84,11 +87,12 @@ func firstRun(cfg config.JuneConfig, home string) FirstRunView {
 
 // firstRunSteps names what is missing, one plain sentence per way of answering text, only when none of them works yet — June needs just one, not all four. Each names a place in the window or an app the person already has, never a file or a command.
 func firstRunSteps(v FirstRunView) []string {
-	if v.GeminiKey || v.CodexLogin || v.ClaudeCLI || v.LocalModel {
+	if v.ModelServer || v.GeminiKey || v.CodexLogin || v.ClaudeCLI || v.LocalModel {
 		return []string{}
 	}
 	return []string{
 		"Add a free Gemini key in Settings → Brain.",
+		"Or set your own model server in Settings → Brain.",
 		"Or sign in to Claude Code on this computer.",
 		"Or sign in to the Codex app with your ChatGPT account.",
 		"Or set up On-device summaries in Settings → Local features.",
@@ -362,17 +366,10 @@ func describeBrain(cfg config.JuneConfig, auto string) string {
 // describeProvider names one configured backend. Input: a brain config with its provider set. Output: "<provider> <model>" for every provider but the Gemini API (or just the provider name when no model is pinned), and for the Gemini API the model name that will actually be called (the configured one, or config.TextModel when none is set).
 func describeProvider(cfg config.BrainConfig) string {
 	switch cfg.Provider {
-	case config.BrainClaudeCLI, config.BrainAgyCLI, config.BrainGrokCLI, config.BrainCodex, config.BrainOllama:
-		if cfg.Model == "" {
-			return cfg.Provider
-		}
-		return cfg.Provider + " " + cfg.Model
-	default:
-		if cfg.Model != "" {
-			return cfg.Model
-		}
-		return config.TextModel
+	case "", config.BrainGeminiAPI:
+		return cmp.Or(cfg.Model, config.TextModel)
 	}
+	return strings.TrimSpace(cfg.Provider + " " + cfg.Model)
 }
 
 // embedModelName names the model backing hybrid search's semantic half. Input: the embed config. Output: config.LocalEmbedModel when a local embedder is configured, or noEmbedModel when hybrid search has no embedder at all and runs lexical-only.

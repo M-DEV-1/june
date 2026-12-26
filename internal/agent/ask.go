@@ -484,6 +484,8 @@ func (a *Agent) askRouted(ctx context.Context, need Need, history History, quest
 	// Which providers can answer, and in what order, is the router's decision (see router.go): it drops the ones this machine cannot run and the ones known to be out of allowance, then orders what is left by preference — Gemini first because it is cheapest, Claude last because it is also the user's coding workhorse. The fixed chain of ifs this replaces routed on liveness alone, so a question reached a provider that was merely alive rather than one that could answer it.
 	return askInOrder(Route(need), func(id string) (TurnTrace, error) {
 		switch id {
+		case ProviderServer:
+			return a.askServer(ctx, history, question)
 		case ProviderCodex:
 			return a.AskCodexWith(ctx, history, question)
 		case ProviderAgy:

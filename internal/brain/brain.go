@@ -7,9 +7,9 @@ import (
 	"context"
 	"errors"
 	"fmt"
-	"log/slog"
 	"time"
 
+	"june/internal/agent"
 	"june/internal/config"
 
 	"google.golang.org/genai"
@@ -26,19 +26,11 @@ func failing(err error) Brain {
 	return func(context.Context, string) (string, error) { return "", err }
 }
 
-// NoBackendNote says why this package cannot answer for a provider, in the voice GET /brains uses for a row's limits_note. Input: a config.Brain* provider string. Output: the reason, or "" when that provider does have a backend here.
-func NoBackendNote(provider string) string {
-	if provider == config.BrainOllama {
-		return "June has no Ollama backend yet, so this brain cannot answer its duties"
-	}
-	return ""
-}
-
 // Brain answers one prompt in one call. It is the exact shape of the recorder's minutes seam, so any of the constructors below can be assigned straight to it.
 type Brain func(ctx context.Context, prompt string) (string, error)
 
 // FromConfig returns the backend cfg names, given the Gemini API key for the default path.
-// An empty or unrecognised provider is the Gemini API, so a config file written before this block existed — or one with a typo in it — keeps working exactly as it did.
+// An empty provider is the Gemini API, so a config file written before this block existed keeps working exactly as it did. One June does not know is an error.
 // asker is optional and only ever read for config.BrainCodex: it is how a caller that already holds an *agent.Agent (the daemon, wrapping it as agent.CodexBrain) lets this provider answer through the user's ChatGPT login; a caller with no asker to give, such as the meeting-minutes recorder, omits it and gets a brain that fails with ErrNoBackend.
 func FromConfig(cfg config.BrainConfig, apiKey string, asker ...CodexAsker) Brain {
 	timeout := cfg.TimeoutSeconds
@@ -59,22 +51,19 @@ func FromConfig(cfg config.BrainConfig, apiKey string, asker ...CodexAsker) Brai
 			return FromAsker(asker[0])
 		}
 		return failing(fmt.Errorf("%w: the codex brain answers through a ChatGPT asker and this caller supplied none", ErrNoBackend))
-	case config.BrainOllama:
-		return failing(fmt.Errorf("%w: %s", ErrNoBackend, NoBackendNote(config.BrainOllama)))
+	case config.BrainServer:
+		return func(ctx context.Context, prompt string) (string, error) {
+			ctx, cancel := context.WithTimeout(ctx, time.Duration(timeout)*time.Second)
+			defer cancel()
+			s := agent.ConfiguredServer()
+			s.Model = cmp.Or(cfg.Model, s.Model)
+			return s.Text(ctx, prompt, nil)
+		}
 	case "", config.BrainGeminiAPI:
 	default:
-		slog.Warn("unknown brain provider in config, using the Gemini API", "provider", cfg.Provider)
+		return failing(fmt.Errorf("%w: june-config.json names %q", ErrNoBackend, cfg.Provider))
 	}
-	return GeminiAPI(apiKey, geminiModel(cfg), timeout)
-}
-
-// geminiModel is the model name the Gemini API is actually called with for cfg. Input: the brain block. Output: cfg.Model when cfg is a Gemini config, and config.TextModel otherwise — because a model name means something only to the provider it was written for, and every path here that is not a Gemini config is a fallback from some other provider.
-// The 2026-09-05 config named provider "codex-direct" with model "gpt-5.5". FromConfig's Codex case then fell back to Gemini when its caller supplied no asker, which the meeting summariser did not, and the model name rode along into the SDK: every hourly retry of that day's stuck recording failed with "models/gpt-5.5 is not found for API version v1beta".
-func geminiModel(cfg config.BrainConfig) string {
-	if cfg.Provider != "" && cfg.Provider != config.BrainGeminiAPI {
-		return config.TextModel
-	}
-	return cmp.Or(cfg.Model, config.TextModel)
+	return GeminiAPI(apiKey, cmp.Or(cfg.Model, config.TextModel), timeout)
 }
 
 // GeminiAPI answers with one non-streaming GenerateContent call, the same shape memory.GeminiSummarizer uses for its background summaries. This is what June has always done and stays the default.
@@ -109,13 +98,10 @@ func GeminiAPI(apiKey, model string, timeoutSeconds int) Brain {
 	}
 }
 
-// GeminiModelFor mirrors FromConfig's own provider switch to say whether cfg — called the way the daemon calls FromConfig, with no CodexAsker — ends up on the Gemini API, and if so, which model. WithDailyQuota needs this so it never meters a call under a Gemini model's daily count that was never sent to Gemini: the three CLI providers answer elsewhere, and Codex without an asker and Ollama now fail with ErrNoBackend rather than falling back, so all five return false here. Input: the BrainConfig FromConfig would build a brain from. Output: the model name FromConfig would call, and whether that model is on the Gemini API.
-// It reads the model through geminiModel for the same reason FromConfig does, so the two never disagree about which model a fallback config is metered and called under.
+// GeminiModelFor says whether cfg is answered by the Gemini API, and by which model, so WithDailyQuota never counts a call that went elsewhere. Input: the BrainConfig FromConfig would build a brain from. Output: the model, and false for any other provider.
 func GeminiModelFor(cfg config.BrainConfig) (model string, ok bool) {
-	switch cfg.Provider {
-	case config.BrainClaudeCLI, config.BrainAgyCLI, config.BrainGrokCLI, config.BrainCodex, config.BrainOllama:
+	if cfg.Provider != "" && cfg.Provider != config.BrainGeminiAPI {
 		return "", false
-	default:
-		return geminiModel(cfg), true
 	}
+	return cmp.Or(cfg.Model, config.TextModel), true
 }

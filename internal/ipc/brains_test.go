@@ -33,7 +33,7 @@ func TestBrainsReadsTheLoginFiles(t *testing.T) {
 	for _, b := range list {
 		byID[b.ID] = b
 	}
-	for _, id := range []string{"claude", "codex", "gemini", "grok", "ollama"} {
+	for _, id := range []string{"claude", "codex", "gemini", "grok", "server"} {
 		if _, ok := byID[id]; !ok {
 			t.Fatalf("brains = %+v, missing %q", list, id)
 		}

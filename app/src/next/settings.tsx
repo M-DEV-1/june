@@ -34,6 +34,7 @@ import {
   type Voice,
 } from "./api";
 import { bytes, cachedInput, compact, hhmm, hotkeyKeys, modelEffort, perQuestion, tokens, took } from "./format";
+import { ModelServer } from "./model-server";
 import { AutostartSwitch, BrainChoices, GeminiKey } from "./onboarding";
 import { FeatureList } from "./onboarding-features";
 import { Blank, BrainPicker, Group, HEAD, NO_SHORTCUT, ON_WINDOWS, PageHeader, Reading, Scroller, SectionHeading, TAIL, useHotkeyUnavailable, useWide } from "./parts";
@@ -50,7 +51,7 @@ const BRAIN_NOTES: Record<string, string> = {
   codex: "Answers on your ChatGPT plan, through the Codex app's sign-in.",
   claude: "Answers on your Claude plan, through Claude Code's sign-in.",
   grok: "Grok offers no choice of model, so there is nothing to pick here.",
-  ollama: "Runs a model on this computer, so nothing leaves it.",
+  server: "Answers on the server you set above. Talking to June out loud still uses Gemini.",
 };
 
 /** What to do before June can answer at all, drawn only while the daemon still says none of the ways of answering text is set up. Input: none — it reads GET /settings itself, so it can sit at the top of Settings without being passed anything. Output: the panel, or nothing once the daemon reports an empty step list. The daemon's own steps say which file and which command; the panel offers the same ways first-run setup does instead, none of which needs a terminal or a text editor. */
@@ -637,6 +638,11 @@ export function SettingsScreen() {
                   <GeminiKey saved={setup.gemini_key} manage />
                 </div>
               ) : null}
+              {setup && !firstRun ? (
+                <div className="border-b px-3.5 py-3">
+                  <ModelServer setup={setup} model={brains.find((b) => b.id === "server")?.model} />
+                </div>
+              ) : null}
               <div className="border-b">
                 <Row label="Show Claude plan usage" hint="Reads your Claude Code login's usage from an undocumented Anthropic endpoint. Turn off if you would rather it did not.">
                   <Switch
@@ -680,7 +686,7 @@ export function SettingsScreen() {
                             <span className="text-meta text-muted-foreground">no model choice exposed</span>
                           ) : (
                             // "" leads the row as "default model": a brain nobody pinned a model for runs on its own default, which is the chip lit for it, and pressing it is the way back to that after pinning one. Lighting the first listed model instead claimed a pin that was never made.
-                            ["", ...b.models].map((m) => (
+                            [...(b.id === "server" ? [] : [""]), ...b.models].map((m) => (
                               <button
                                 key={m || "default"}
                                 type="button"

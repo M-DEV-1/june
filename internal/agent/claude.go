@@ -670,35 +670,6 @@ func (b ClaudeBrain) AskTextWith(ctx context.Context, history History, question 
 	return b.Agent.AskClaudeWith(ctx, history, question)
 }
 
-// CodexThenClaude asks Codex first and hands the question to Claude when Codex's allowance is spent, so the unattended jobs and the /ask fallback chain do not stop at the smaller of the two subscriptions. It is the asker shape the ipc server and internal/brain both take.
-type CodexThenClaude struct {
-	Agent *Agent
-}
-
-// AskText answers through Codex, or through Claude when Codex refused because its allowance is spent. Input: the question. Output: whichever turn trace answered, or Codex's own error when Claude is not a way out of it.
-// The daemon hands the memory summarizer's background prompts here when Gemini refuses one, so with fallback turned off (DutyFallbackAllowed) only the brain the user picked may take it: Codex or Claude when that is the pick, and otherwise neither, and the prompt fails with ErrFallbackOff rather than spending a ChatGPT or Claude plan the user did not choose for background work.
-func (b CodexThenClaude) AskText(ctx context.Context, question string) (TurnTrace, error) {
-	fallback := DutyFallbackAllowed()
-	picked := PreferredProvider()
-	mayUse := func(id string) bool { return fallback || picked == id }
-	if !mayUse(ProviderCodex) {
-		if mayUse(ProviderClaude) {
-			return b.Agent.AskClaude(ctx, question)
-		}
-		return TurnTrace{Channel: ChannelText, Question: question}, ErrFallbackOff
-	}
-	tr, err := b.Agent.AskCodex(ctx, question)
-	// The same rule the router applies: hand on only when the failure is a spent allowance another provider does not share, only while no action has run so a click is never taken twice, and only when this machine has a Claude login.
-	if ProviderSpent(err) && actionHops(tr.ToolHops) == 0 && claudeLoggedIn() && mayUse(ProviderClaude) {
-		slog.Warn("ask: the Codex allowance is spent, asking Claude", "error", err)
-		return b.Agent.AskClaude(ctx, question)
-	}
-	return tr, err
-}
-
-// ErrFallbackOff is what background work fails with when the brain it would hand on to is not the one the user picked and they have turned fallback off.
-var ErrFallbackOff = errors.New("background work may only use the brain you picked, and that brain could not answer")
-
 // DutyFallbackAllowed reports whether background work may go to a brain the user did not pick when its own cannot answer: config.BrainConfig.AllowFallback, the "allow_fallback" setting, allowed unless turned off. It is read from the config on every call, so turning it off in Settings holds from the next duty on; a config that cannot be read is the default, which allows it.
 func DutyFallbackAllowed() bool {
 	cfg, _ := config.ReadConfig()

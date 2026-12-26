@@ -4,6 +4,8 @@ package ipc
 import (
 	"sync"
 	"time"
+
+	"june/internal/agent"
 )
 
 // modelCacheTTL is how long a roster is served before it is read again. Long, because a CLI's model list changes when the user's plan does and not otherwise; short enough that a plan change shows up the same session.
@@ -43,7 +45,7 @@ func (c *modelCache) refresh(read func() []string) {
 // The rosters themselves, one cache per command.
 var (
 	agyCache    modelCache
-	ollamaCache modelCache
+	serverCache modelCache
 )
 
 // WarmModelCaches reads both rosters in the background so the first GET /brains after startup already has them. Without it the settings screen renders once with no models under Antigravity and only fills in on a later read, which for a screen that is read once looks like the row has none. Input: whether each command exists on this machine, so a machine without one starts no pointless read. Output: none; both reads run on their own goroutines.
@@ -54,7 +56,7 @@ func WarmModelCaches(has func(string) bool) {
 	if has("agy") {
 		agyCache.get(agyModels)
 	}
-	if has("ollama") {
-		ollamaCache.get(ollamaList)
+	if agent.ConfiguredServer().Address != "" {
+		serverCache.get(serverModelList)
 	}
 }
