@@ -433,10 +433,20 @@ func (a *Agent) Connect(ctx context.Context, micChan <-chan []byte) error {
 
 	select {
 	case err := <-errChan:
-		return err
+		return a.sessionOver(ctx, err)
 	case <-sessCtx.Done():
 		return sessCtx.Err()
 	}
+}
+
+// sessionOver decides what a finished session means. Input: the conversation's context and what the session ended with. Output: nil when the conversation is over, which includes a session lost while June was saying goodbye, otherwise that error.
+func (a *Agent) sessionOver(ctx context.Context, err error) error {
+	if err == nil || !a.ending.Load() {
+		return err
+	}
+	slog.Info("the session was lost during the goodbye, ending the conversation", "error", err)
+	a.hearGoodbye(ctx)
+	return nil
 }
 
 // contextGatherTimeout is how long the reads that fill the handshake prompt may take together, before the Live dial starts. They are local store reads that finish in milliseconds, so this only matters when something is stuck. A variable only so a test can shrink it.
@@ -504,11 +514,11 @@ func (a *Agent) waitForSpeakerQuiet(limit time.Duration) {
 	}
 }
 
-// goodbyeLimit bounds how long closeAfterGoodbye waits for the speaker, so one that never empties cannot hold the microphone open.
+// goodbyeLimit bounds how long hearGoodbye waits for the speaker, so one that never empties cannot hold the microphone open.
 const goodbyeLimit = 20 * time.Second
 
-// closeAfterGoodbye waits until everything June has said has been heard, then sends nil on errChan, which ends the conversation. Input: a context that is cancelled when the user speaks over the goodbye or the session goes, in which case nothing is sent.
-func (a *Agent) closeAfterGoodbye(ctx context.Context, errChan chan<- error) {
+// hearGoodbye waits until everything June has said has been played, goodbyeLimit passes, or ctx ends.
+func (a *Agent) hearGoodbye(ctx context.Context) {
 	if d, ok := a.speaker.(audio.Drainer); ok {
 		drainCtx, cancel := context.WithTimeout(ctx, goodbyeLimit)
 		defer cancel()
@@ -516,7 +526,11 @@ func (a *Agent) closeAfterGoodbye(ctx context.Context, errChan chan<- error) {
 			slog.Warn("the goodbye did not finish playing", "error", err)
 		}
 	}
-	if ctx.Err() == nil {
+}
+
+// closeAfterGoodbye ends the conversation, by sending nil on errChan, once the goodbye has been heard. Input: a context that is cancelled when the user speaks again or the session goes, in which case nothing is sent.
+func (a *Agent) closeAfterGoodbye(ctx context.Context, errChan chan<- error) {
+	if a.hearGoodbye(ctx); ctx.Err() == nil {
 		errChan <- nil
 	}
 }
@@ -686,11 +700,26 @@ func (a *Agent) receiveLoop(ctx context.Context, session liveSession, model stri
 	// lastUserSaid is the latest finished thing the user said, which each tool call carries as its question (see WithQuestion): the stop line before an irreversible click or key press reads the user's go-ahead from it, as it does from a typed question. It is cleared when the model's turn completes, so a go-ahead only counts in the turn it was given in. Session-scoped in the same way as the buffers above.
 	var lastUserSaid string
 
-	// ending is true from June's end_conversation call until her turn ends, when closeAfterGoodbye takes over. keepOpen undoes both, for a user who speaks over the goodbye.
-	ending, stopClosing := false, func() {}
+	// userSpoke is whether the user has said anything in the current turn, without which June may not end the conversation.
+	var userSpoke bool
+
+	// talkedOver is whether the user has spoken since June began her current reply.
+	var talkedOver bool
+
+	// stopClosing cancels closeAfterGoodbye, nil when it is not running. keepOpen calls off an ending, for a user who speaks again.
+	var stopClosing context.CancelFunc
 	keepOpen := func() {
-		ending = false
-		stopClosing()
+		a.ending.Store(false)
+		if stopClosing != nil {
+			stopClosing()
+			stopClosing = nil
+		}
+	}
+
+	// isEcho reports whether words from the mic are June's own, from what she said lately or is saying now.
+	isEcho := func(words string) bool {
+		now := time.Now()
+		return matchesRecentJuneSpeech(recentJuneSpeech, words, now) || isEchoOfJuneSpeech(juneUtterance{outputTranscriptBuf.String(), now}, words, now)
 	}
 
 	// turnUsage accumulates the Live API's own token counts for the turn currently in progress, the same way askVoice's eval loop does with TurnTrace.Usage — most server messages of a turn carry no UsageMetadata and addLive is then a no-op, so this only grows on the messages that do. Session-scoped in the same way as the buffers above.
@@ -732,6 +761,7 @@ func (a *Agent) receiveLoop(ctx context.Context, session liveSession, model stri
 		}
 		slog.Info("user said (voice)", "text", utterance)
 		lastUserSaid = utterance
+		userSpoke = true
 		a.unanswered.Store(spokenWords{utterance, lastHeard})
 		select {
 		case a.TextResponseChan <- ResponseChunk{Text: utterance, Sender: SenderYou}:
@@ -791,12 +821,15 @@ func (a *Agent) receiveLoop(ctx context.Context, session liveSession, model stri
 			if !isNonSpeechTranscript(it.Text) {
 				lastHeard = time.Now()
 				clock.userSpoke(lastHeard)
+				if !isEcho(inputTranscriptBuf.String()) {
+					talkedOver = outputTranscriptBuf.Len() > 0
+					keepOpen()
+				}
 				// The late half of a barge-in: an Interrupted came in while June was talking and nothing had been transcribed yet, and this is that speech arriving. Cut her off now rather than letting her talk over the user for the rest of the sentence.
 				if waited := time.Since(pendingBargeIn); !pendingBargeIn.IsZero() && waited < bargeInConfirmWindow {
 					pendingBargeIn = time.Time{}
 					slog.Info("barge-in confirmed by a late transcript", "waited", waited)
 					flushJuneSpeech()
-					keepOpen()
 					a.speaker.Flush()
 					select {
 					case a.TextResponseChan <- ResponseChunk{Text: "[june stopped]", Sender: SenderSystem}:
@@ -832,6 +865,10 @@ func (a *Agent) receiveLoop(ctx context.Context, session liveSession, model stri
 
 		// check for server-side barge-in (VAD)
 		if msg.ServerContent != nil && msg.ServerContent.Interrupted {
+			// The words that interrupted June can arrive before her end_conversation call and the interruption after it.
+			if talkedOver {
+				keepOpen()
+			}
 			// Checked before flushInputTranscript empties the buffer: an echo of June's own recent speech must not read as a barge-in at all, not just fail to become a user turn — otherwise the flush and speaker.Flush() below still fire on nothing more than the mic hearing her talk to herself.
 			if pending := strings.TrimSpace(inputTranscriptBuf.String()); pending != "" && matchesRecentJuneSpeech(recentJuneSpeech, pending, time.Now()) {
 				inputTranscriptBuf.Reset()
@@ -853,7 +890,6 @@ func (a *Agent) receiveLoop(ctx context.Context, session liveSession, model stri
 			if !userSpoke {
 				continue
 			}
-			keepOpen()
 			a.speaker.Flush()
 			// The generation is already cancelled server-side and cannot be resumed, so the answer just stops mid-sentence. Whatever streamed stays in the transcript; this line says why it ends where it does.
 			select {
@@ -921,6 +957,11 @@ func (a *Agent) receiveLoop(ctx context.Context, session liveSession, model stri
 			// Forgotten before the flush below, which may set it again from speech that arrived after the turn's last word. Only TurnComplete counts: GenerationComplete can arrive part-way through a run of tool calls that is still one turn.
 			if msg.ServerContent.TurnComplete {
 				lastUserSaid = ""
+				talkedOver = false
+				// Words June has not begun on belong to the next turn: the one ending here is the one they interrupted.
+				if words, _ := a.unanswered.Load().(spokenWords); words.text == "" {
+					userSpoke = false
+				}
 			}
 			flushInputTranscript()
 			flushJuneSpeech()
@@ -931,8 +972,8 @@ func (a *Agent) receiveLoop(ctx context.Context, session liveSession, model stri
 			case a.TextResponseChan <- ResponseChunk{TurnBoundary: true}:
 			default:
 			}
-			if ending {
-				ending = false
+			// Only TurnComplete, since GenerationComplete can come before a goodbye June speaks after the tool's result.
+			if msg.ServerContent.TurnComplete && a.ending.Load() && stopClosing == nil {
 				closeCtx, cancel := context.WithCancel(recvCtx)
 				stopClosing = cancel
 				go a.closeAfterGoodbye(closeCtx, errChan)
@@ -949,7 +990,9 @@ func (a *Agent) receiveLoop(ctx context.Context, session liveSession, model stri
 			calls := msg.ToolCall.FunctionCalls
 			for _, fc := range calls {
 				slog.Info("tool call received", "tool", fc.Name, "args", fc.Args)
-				ending = ending || fc.Name == endConversationTool
+				if fc.Name == endConversationTool && userSpoke {
+					a.ending.Store(true)
+				}
 			}
 			toolCtx := WithQuestion(WithTurnID(recvCtx, a.currentTurnID()), lastUserSaid)
 			go func() {

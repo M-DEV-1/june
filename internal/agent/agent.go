@@ -177,6 +177,8 @@ type Agent struct {
 	ToolActivityChan chan ToolActivity
 	// resumeHandle stores the latest Gemini Live session-resumption handle (from LiveServerSessionResumptionUpdate), so a reconnect can resume via SessionResumptionConfig instead of cold-starting. atomic.Value, same pattern as model/voice above.
 	resumeHandle atomic.Value
+	// ending is true from an accepted end_conversation call until the session closes, or until the user speaks again.
+	ending atomic.Bool
 	// unanswered is the spokenWords June has neither begun to reply to nor run a tool for, so a session that replaces a lost one can be told them (see redeliverQuestion). Unset or empty means there are none.
 	unanswered atomic.Value
 	// voiceUsage holds the Live API token usage of this session's most recently completed voice turn. receiveLoop writes it once per finished turn while whatever goroutine is draining TextResponseChan reads it, so it is an atomic.Value, the same pattern as resumeHandle above; unset means no turn has finished yet. See VoiceUsage in connect.go.
