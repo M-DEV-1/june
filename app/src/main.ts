@@ -132,13 +132,13 @@ function showBar(): void {
   const thinking = view.state === "asking";
   const acting = turn?.job !== undefined && isJobLive(turn.job.state);
   // A question waits until the call or the voice session is over.
-  const ask = asked && !call && !voice ? asked : undefined;
+  const ask = asked && !call && !voice && asked.id !== sending?.need.id ? asked : undefined;
   const said = voice === "speaking" ? turn?.a : voice === "listening" ? turn?.q : undefined;
   // An answer that came while the box was closed waits on the pill, under its question, until it is read.
   const answer = talking && !seen && !boxed && !thinking && !!turn?.a;
   // A live voice session's own words stay on the pill, ahead of a notice.
-  const words = (voice ? said : view.notice?.title) ?? (thinking || voice === "thinking" ? turn?.q : ask ? barwork.needs(items, page)[0]?.line : answer || acting ? turn?.q : jobs.find((j) => j.state === "running")?.title);
-  const size = bar.show({ notice: view.notice !== undefined, voice, call, done, failed, words, jobs, ask, thinking, acting, answer });
+  const words = (voice ? said : view.notice?.title) ?? (sending ? sending.need.line : thinking || voice === "thinking" ? turn?.q : ask ? needsNow()[0]?.line : answer || acting ? turn?.q : jobs.find((j) => j.state === "running")?.title);
+  const size = bar.show({ notice: view.notice !== undefined, voice, call, done, failed, words, jobs, ask, thinking, acting, answer, sending: sending !== undefined });
   if (boxed && boxEl) return boxSized();
   if (barEl && barEl.dataset.state !== shown) {
     shown = barEl.dataset.state;
@@ -241,11 +241,45 @@ function catchUp(now = false): void {
 function boxNow(): Box {
   const pressed = view.notice && noticeActionLine(view.notice, new Date());
   const running = jobs.filter((j) => j.state === "running").length;
-  return boxModel({ notice: view.notice, pressed, needs: barwork.needs(items, page), page, running, recording: call !== undefined, talk: talkNow(), voice: voiceNow(), refused, held: waiting.length, down: down(), hint: view.dictating || view.hint ? placeholder(view) : "", canTalk: daemonUp });
+  return boxModel({ notice: view.notice, pressed, needs: needsNow(), page, running, recording: call !== undefined, talk: talkNow(), voice: voiceNow(), refused, held: waiting.length, down: down(), hint: view.dictating || view.hint ? placeholder(view) : "", canTalk: daemonUp });
 }
 
 /** The fields last drawn in the box. */
 let lastFields: (HTMLInputElement | HTMLTextAreaElement)[] = [];
+
+/** How long a pressed Send can be taken back, in milliseconds. */
+const SEND_WAIT_MS = 3000;
+/** A prepared reply whose Send was pressed and can still be taken back. The wait lives in this window and nothing has gone to the daemon yet, so closing the window, a crash or a restart sends nothing and the reply is still there to send. */
+let sending: { need: barwork.Need; text: string; timer: ReturnType<typeof setTimeout> } | undefined;
+/** What needs the owner, without the reply that is on its way out. */
+const needsNow = (): barwork.Need[] => barwork.needs(items, page).filter((n) => n.id !== sending?.need.id);
+
+/** Folds the box into the pill, which counts the wait down and offers Undo, and sends the reply when the wait ends. */
+function holdSend(need: barwork.Need, text: string): void {
+  sending = { need, text, timer: setTimeout(() => void sendHeld(), SEND_WAIT_MS) };
+  leaveScreen();
+  showBar();
+}
+
+/** Sends the held reply, once. A reply the daemon no longer takes comes back in the box with the reason. */
+async function sendHeld(): Promise<void> {
+  const held = sending;
+  if (!held) return;
+  sending = undefined;
+  if ((await draftPress(held.need.id, "send", held.text)) !== undefined) return closeAsk(held.need);
+  showBox();
+  await tryAgain("Could not do that. It may have changed.");
+}
+
+/** Takes the held reply back: nothing is sent, and the box shows it again as it was when Send was pressed. */
+function undoSend(): void {
+  if (!sending) return;
+  clearTimeout(sending.timer);
+  const { need, text } = sending;
+  sending = undefined;
+  items = items.map((r) => (r.id === need.id ? { ...r, draft: text } : r));
+  showBar();
+}
 
 /** Whether the box has the keyboard, by a press or the hotkey. */
 let hasKeys = false;
@@ -360,7 +394,9 @@ async function pressDraft(need: barwork.Need, act: string, text: string): Promis
     if (field) field.defaultValue = field.value;
     return tryAgain("It goes out on one line. Read it once more, then press Send.");
   }
-  if (stored !== undefined && (await draftPress(need.id, act as "send" | "yes" | "no", act === "send" ? text : "")) !== undefined) return closeAsk(need);
+  // A reply waits on the pill before it goes, so it can be taken back; a yes or a no goes at once.
+  if (stored !== undefined && act === "send") return holdSend(need, text);
+  if (stored !== undefined && (await draftPress(need.id, act as "yes" | "no", "")) !== undefined) return closeAsk(need);
   await tryAgain("Could not do that. It may have changed.");
 }
 
@@ -1264,6 +1300,10 @@ export function wireWindow(shell: Shell): void {
   // A press on the pill opens the box, the same as the hotkey.
   barEl?.addEventListener("click", (e) => {
     // The pill's one Stop ends what the pill shows: the voice session, the dictation or the recording.
+    if ((e.target as HTMLElement).closest(".undo")) {
+      undoSend();
+      return openBox(true);
+    }
     if ((e.target as HTMLElement).closest(".stop")) void (view.voice ? stopVoice() : view.dictating ? endDictation() : meetingStop());
     else openBox(true);
   });
@@ -1345,6 +1385,7 @@ if (devBar) {
   }
   if (devBar === "done") done = true;
   if (devBar === "jobs") jobs = [{ id: "a", state: "done", moves: 1 }, { id: "b", state: "done", moves: 1 }, { id: "c", state: "running", moves: 2 }, { id: "d", state: "running", moves: 5 }, { id: "e", state: "queued", moves: 0 }];
+  if (devBar === "send") sending = { need: { id: "draft:1", line: "Tell Tomas that Thursday still works", about: "", title: "", question: "", dir: "", asks: false }, text: "", timer: setTimeout(() => {}, 0) };
   if (devBar === "ask") asked = { id: "job:a", title: "Fix the login bug", question: "The login fix works, but it changes the database. Ship it?", dir: "/home/me/june" };
   if (devBar === "notice") view = { ...view, notice: { title: "The login fix works, but it changes the database.", body: "Ship it now, or hold it for review.", place: "", id: "", kind: "brief", actions: [{ key: "default", label: "Open" }, { key: "hour", label: "In an hour" }] } };
 }

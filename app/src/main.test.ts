@@ -302,7 +302,7 @@ describe("the window the hotkey shows", () => {
     expect(document.body.classList.contains("boxed")).toBe(false);
   });
 
-  it("sends a draft as it was changed, and takes no second click on the question that moved up", async () => {
+  it("sends a draft as it was changed after a wait on the pill, and sends nothing when it is taken back", { timeout: 15000 }, async () => {
     document.body.innerHTML = `<div id="bar"><canvas></canvas><div class="say"></div></div><div id="box"></div>`;
     localStorage.clear();
     const { workList, draftPress } = await import("./daemon");
@@ -325,13 +325,24 @@ describe("the window the hotkey shows", () => {
     expect(draftPress).toHaveBeenCalledTimes(1);
     vi.mocked(workList).mockResolvedValue(paged([row(2, "draft")]));
     press("send");
+    // The reply folds into the pill and waits there, with nothing sent, until the wait has run out.
+    const undo = () => document.querySelector<HTMLButtonElement>("#bar .undo");
+    await vi.waitFor(() => expect(undo()).not.toBeNull());
+    expect(document.body.classList.contains("boxed")).toBe(false);
+    expect(vi.mocked(draftPress).mock.calls).toEqual([["draft:1", "reply", "Yes,\nat two."]]);
+    await vi.waitFor(() => expect(vi.mocked(draftPress).mock.calls).toEqual([["draft:1", "reply", "Yes,\nat two."], ["draft:1", "send", "Yes, at two."]]), { timeout: 4000 });
+    expect(undo()).toBeNull();
+    // The next reply is taken back within the wait: nothing is sent, and the box has it again as it was.
+    (document.getElementById("bar") as HTMLElement).click();
     await vi.waitFor(() => expect(box.querySelector("h1")?.textContent).toBe("Lunch 2?"));
-    expect(vi.mocked(draftPress).mock.calls).toEqual([["draft:1", "reply", "Yes,\nat two."], ["draft:1", "send", "Yes, at two."]]);
-    press("send");
-    expect(draftPress).toHaveBeenCalledTimes(2);
     await new Promise((r) => setTimeout(r, 450));
     press("send");
-    expect(draftPress).toHaveBeenLastCalledWith("draft:2", "send", "Yes, at one.");
+    await vi.waitFor(() => expect(undo()).not.toBeNull());
+    undo()!.click();
+    expect(document.body.classList.contains("boxed")).toBe(true);
+    expect(box.querySelector("textarea")?.value).toBe("Yes, at one.");
+    await new Promise((r) => setTimeout(r, 3200));
+    expect(draftPress).toHaveBeenCalledTimes(2);
     vi.mocked(workList).mockResolvedValue(null);
     document.body.className = "";
   });
