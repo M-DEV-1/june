@@ -21,3 +21,16 @@ func PCMLevel(pcm []byte) float64 {
 	}
 	return LevelFromRMS(math.Sqrt(sum / float64(n)))
 }
+
+// sampleRMS is the root mean square of s16 samples, in sample units (0 to 32768). Input: the samples. Output: the RMS, 0 for no samples.
+func sampleRMS(samples []int16) float64 {
+	if len(samples) == 0 {
+		return 0
+	}
+	var sum float64
+	for _, s := range samples {
+		f := float64(s)
+		sum += f * f
+	}
+	return math.Sqrt(sum / float64(len(samples)))
+}

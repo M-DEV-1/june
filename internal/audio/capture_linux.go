@@ -7,8 +7,12 @@ import (
 	"fmt"
 	"log/slog"
 	"math"
+	"os"
+	"slices"
+	"strconv"
 	"sync"
 	"sync/atomic"
+	"time"
 
 	"github.com/jfreymuth/pulse"
 	"github.com/jfreymuth/pulse/proto"
@@ -25,12 +29,25 @@ type pulseMic struct {
 	// voice marks the voice session's mic, which gets a fresh echoGuard on every StartCapture. Dictation and the mic test leave guard nil: the user starts speaking right after the key press, which the open-time mute would cut.
 	voice bool
 	guard *echoGuard
+	// gain raises a quiet microphone. nil wherever guard is.
+	gain *micGain
+	// lastSound is when a chunk last held any sound, in Unix nanoseconds, and quiet whether the voice is being raised a lot.
+	lastSound atomic.Int64
+	quiet     atomic.Bool
+	// micMuted and speakerMuted are the switches in the computer's sound settings, read by watchMutes.
+	micMuted, speakerMuted atomic.Bool
 	// releaseEchoCancel unloads the echo canceller the voice session loaded. nil on every other mic.
 	releaseEchoCancel func()
 }
 
 // micQueue is how many chunks of about 50 ms wait for a reader, so 15 s of speech is kept while a voice session is dialling or its line is down.
 const micQueue = 300
+
+// micSilentAfter is how long a microphone may give no sound at all before it counts as silent.
+const micSilentAfter = 5 * time.Second
+
+// muteCheckEvery is how often a voice session reads the mute switches.
+const muteCheckEvery = time.Second
 
 // NewMic returns an uninitialised mic; hardware is connected lazily in StartCapture.
 // EchoCancelSource and EchoCancelSink name the virtual source and sink PipeWire's echo-cancel module creates when loaded with June's config. The mic records from the source and the speaker plays through the sink, which is what gives the canceller its reference signal.
@@ -72,6 +89,9 @@ func (m *pulseMic) StartCapture(ctx context.Context) (<-chan []byte, error) {
 	m.mu.Lock()
 	if m.voice {
 		m.guard = newEchoGuard()
+		m.gain = &micGain{}
+		m.lastSound.Store(time.Now().UnixNano())
+		m.readMutes(c)
 	}
 	m.client = c
 	m.cancel = cancel
@@ -106,6 +126,9 @@ func (m *pulseMic) StartCapture(ctx context.Context) (<-chan []byte, error) {
 	m.mu.Unlock()
 
 	stream.Start()
+	if m.voice {
+		go m.watchMutes(captureCtx, c)
+	}
 
 	// goroutine tears down the stream when the caller cancels the context
 	go func() {
@@ -123,13 +146,25 @@ func (m *pulseMic) StartCapture(ctx context.Context) (<-chan []byte, error) {
 }
 
 // writeFn is called by the pulse library with each captured batch of samples.
-// Silences echo when the mic has a guard, converts to s16le bytes, stores amplitude, and forwards non-blocking.
+// Silences echo and raises a quiet voice when the mic has a guard, converts to s16le bytes, stores amplitude, and forwards non-blocking.
 func (m *pulseMic) writeFn(in []int16) (int, error) {
 	if len(in) == 0 {
 		return 0, nil
 	}
 	if m.guard != nil {
-		m.guard.process(in, takePlaybackPeak())
+		if sampleRMS(in) > 0 {
+			m.lastSound.Store(time.Now().UnixNano())
+		}
+		playback := takePlaybackPeak()
+		if m.speakerMuted.Load() {
+			// Muted speakers give no echo, so nothing the user says over June is mistaken for one.
+			playback = 0
+		}
+		// The guard compares the sound as the microphone gave it with what June played, so it comes before the raising.
+		if !m.guard.process(in, playback) {
+			m.gain.process(in, !m.guard.active())
+		}
+		m.quiet.Store(m.gain.gain() >= quietMicGain)
 	}
 
 	buf := make([]byte, len(in)*2)
@@ -154,6 +189,74 @@ func (m *pulseMic) writeFn(in []int16) (int, error) {
 		}
 	}
 	return len(in), nil
+}
+
+// watchMutes keeps the mute switches up to date until ctx ends.
+func (m *pulseMic) watchMutes(ctx context.Context, c audioServer) {
+	tick := time.NewTicker(muteCheckEvery)
+	defer tick.Stop()
+	for {
+		select {
+		case <-ctx.Done():
+			return
+		case <-tick.C:
+			m.readMutes(c)
+		}
+	}
+}
+
+// readMutes reads whether the microphone is muted, on the device the user chose or on the echo canceller's, and whether June's voice ends in muted speakers. It only reads. What cannot be read counts as not muted.
+func (m *pulseMic) readMutes(c audioServer) {
+	var mic bool
+	for _, name := range []string{"@DEFAULT_SOURCE@", EchoCancelSource} {
+		var info proto.GetSourceInfoReply
+		if c.RawRequest(&proto.GetSourceInfo{SourceIndex: proto.Undefined, SourceName: name}, &info) == nil {
+			mic = mic || info.Mute
+		}
+	}
+	m.micMuted.Store(mic)
+
+	var streams proto.GetSinkInputInfoListReply
+	var sinks proto.GetSinkInfoListReply
+	known := c.RawRequest(&proto.GetSinkInputInfoList{}, &streams) == nil && c.RawRequest(&proto.GetSinkInfoList{}, &sinks) == nil
+	m.speakerMuted.Store(known && endsMuted(streams, sinks, "application.process.id", strconv.Itoa(os.Getpid()), 3))
+}
+
+// endsMuted reports whether everything played by the streams whose property key is value ends in a muted device. The echo canceller's sink passes June's voice on through a stream of its own, which shares the sink's link group and is followed for up to hops more sinks. Output: false when any of it may be heard or there is no such stream.
+func endsMuted(streams proto.GetSinkInputInfoListReply, sinks proto.GetSinkInfoListReply, key, value string, hops int) bool {
+	found := false
+	for _, st := range streams {
+		if st.Properties[key].String() != value {
+			continue
+		}
+		found = true
+		i := slices.IndexFunc(sinks, func(s *proto.GetSinkInfoReply) bool { return s.SinkIndex == st.SinkIndex })
+		if st.Muted || i >= 0 && sinks[i].Mute {
+			continue
+		}
+		if i < 0 || hops == 0 {
+			return false
+		}
+		const group = "node.link-group"
+		next, ok := sinks[i].Properties[group]
+		if !ok || !endsMuted(streams, sinks, group, next.String(), hops-1) {
+			return false
+		}
+	}
+	return found
+}
+
+// MicState says why the microphone may not be hearing the user.
+func (m *pulseMic) MicState() string {
+	switch {
+	case m.micMuted.Load():
+		return MicMuted
+	case time.Since(time.Unix(0, m.lastSound.Load())) > micSilentAfter:
+		return MicSilent
+	case m.quiet.Load():
+		return MicQuiet
+	}
+	return MicOK
 }
 
 func (m *pulseMic) storeAmp(samples []int16) {

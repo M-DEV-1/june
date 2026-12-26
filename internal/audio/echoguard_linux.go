@@ -39,19 +39,6 @@ func takePlaybackPeak() float64 {
 	return math.Float64frombits(playbackPeak.Swap(0))
 }
 
-// sampleRMS is the root mean square of s16 samples, in sample units (0 to 32768). Input: the samples. Output: the RMS, 0 for no samples.
-func sampleRMS(samples []int16) float64 {
-	if len(samples) == 0 {
-		return 0
-	}
-	var sum float64
-	for _, s := range samples {
-		f := float64(s)
-		sum += f * f
-	}
-	return math.Sqrt(sum / float64(len(samples)))
-}
-
 // echoGuard silences the mic chunks that are only June's own voice returning, and everything in the first second after the stream opened, before the audio leaves the capture path. One guard per capture stream, used from the stream's single callback.
 type echoGuard struct {
 	muteLeft int
@@ -61,6 +48,9 @@ type echoGuard struct {
 func newEchoGuard() *echoGuard {
 	return &echoGuard{muteLeft: micOpenMuteSamples}
 }
+
+// active reports whether the chunk last processed may hold June's own voice coming back.
+func (g *echoGuard) active() bool { return g.ref >= 1 }
 
 // process zeroes samples in place when they fall in the open-time mute or are quieter than echoRatio times the playback reference. Input: one chunk of 24 kHz s16 mic samples and the loudest playback RMS since the previous chunk. Output: true when the chunk was silenced.
 func (g *echoGuard) process(samples []int16, playback float64) bool {

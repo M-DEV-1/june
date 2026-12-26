@@ -13,6 +13,23 @@ type Microphone interface {
 	CurrentAmplitude() float64
 }
 
+// What a MicReporter says about its microphone.
+const (
+	MicOK = "ok"
+	// MicQuiet is a microphone so quiet that June is raising its sound 12 dB or more.
+	MicQuiet = "quiet"
+	// MicSilent is a microphone that has given no sound at all for micSilentAfter.
+	MicSilent = "silent"
+	// MicMuted is a microphone switched off in the computer's sound settings.
+	MicMuted = "muted"
+)
+
+// MicReporter is a Microphone that can say why it may not be hearing the user. Only the Linux one does; the voice session asks for it by type assertion.
+type MicReporter interface {
+	// MicState returns one of the Mic constants above.
+	MicState() string
+}
+
 type Speaker interface {
 	io.Closer
 	// play audio output through speaker
