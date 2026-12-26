@@ -113,6 +113,8 @@ func (cfg JuneConfig) DailyTokenBudgetFor(provider string) int {
 
 // ReviewConfig sets how June reviews pull requests. Model and Effort are the coding tool's own names, "" for its usual ones.
 type ReviewConfig struct {
+	// Tool is the coding tool Model belongs to, "" for the usual one.
+	Tool   string `json:"tool,omitempty"`
 	Model  string `json:"model,omitempty"`
 	Effort string `json:"effort,omitempty"`
 	// PerDay is the most reviews June starts by herself in a day, nil for DefaultReviewsPerDay and 0 for none.

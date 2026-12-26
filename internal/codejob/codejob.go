@@ -206,8 +206,10 @@ func (r *Runner) removeOld() {
 
 func (r *Runner) jobDir(id string) string { return filepath.Join(r.dir, id) }
 
-// Ask is how a review job runs. Model and Effort are the tool's own names, "" for its usual ones. Shape is the JSON schema of an object the reply must also hold under "review", "" for none.
+// Ask is how a review job runs. Tool is one of Names, or "" for the owner's usual one, Model and Effort are the tool's own names, "" for its usual ones, a Quiet job is shown nowhere while it runs, Shape is the JSON schema of an object the reply must also hold under "review", "" for none.
 type Ask struct {
+	Tool   string `json:"tool,omitempty"`
+	Quiet  bool   `json:"quiet,omitempty"`
 	Model  string `json:"model,omitempty"`
 	Effort string `json:"effort,omitempty"`
 	Shape  string `json:"shape,omitempty"`
@@ -215,7 +217,7 @@ type Ask struct {
 
 // StartReview is Start for a job that only reads the change at ref, run as ask says.
 func (r *Runner) StartReview(ctx context.Context, goal, dir, ref string, ask Ask) (CodeJob, error) {
-	return r.start(ctx, goal, dir, "", ask, ref)
+	return r.start(ctx, goal, dir, ask.Tool, ask, ref)
 }
 
 // Start clones the repository and queues a job for it. Input: the goal, a directory inside a git repository, a tool from Names or "" for the owner's usual one, and for a review one ref of the repository, which the copy gets as the branch "pr". Output: the new job.

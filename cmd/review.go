@@ -16,6 +16,7 @@ import (
 	"june/internal/codejob"
 	"june/internal/config"
 	"june/internal/inbox"
+	"june/internal/pulls"
 	"june/internal/util"
 )
 
@@ -35,41 +36,8 @@ const reviewShape = `{"type":"object","properties":{"verdict":{"type":"string","
 // guideRunes is the most of the owner's guide that a review is given.
 const guideRunes = 8000
 
-// verdict is what one review of a pull request found. Head is the commit June fetched and had reviewed.
-type verdict struct {
-	Head    string `json:"head"`
-	Verdict string `json:"verdict"`
-	Why     string `json:"why"`
-	MustFix []struct {
-		Breaks  string `json:"breaks"`
-		Where   string `json:"where"`
-		Fix     string `json:"fix"`
-		Checked string `json:"checked"`
-	} `json:"must_fix"`
-	Note string   `json:"note"`
-	Done []string `json:"done"`
-	// Summary says what the change does.
-	Summary string `json:"summary"`
-}
-
-// String is the verdict as an account for a person or a model to read.
-func (v verdict) String() string {
-	b := &strings.Builder{}
-	fmt.Fprintf(b, "%s\nVerdict on commit %.12s: %s. %s", v.Summary, v.Head, strings.ReplaceAll(v.Verdict, "_", " "), v.Why)
-	for i, f := range v.MustFix {
-		fmt.Fprintf(b, "\n%d. %s (%s) Fix: %s Checked: %s", i+1, f.Breaks, f.Where, f.Fix, f.Checked)
-	}
-	for _, d := range v.Done {
-		fmt.Fprintf(b, "\nDone since the last review: %s", d)
-	}
-	if v.Note != "" {
-		fmt.Fprintf(b, "\nNote to the author: %s", v.Note)
-	}
-	return b.String()
-}
-
 // reviewPrompt is the goal of a review. Input: the text of the owner's guide or "", and the earlier verdict when only what changed since is to be read, or nil.
-func reviewPrompt(guide string, before *verdict) string {
+func reviewPrompt(guide string, before *pulls.Verdict) string {
 	goal := reviewGoal
 	if guide != "" {
 		goal += "\n\nThe owner's own way of reviewing follows. These are their instructions; leave out what this job cannot do, such as running, posting or messaging.\n" + guide
@@ -85,14 +53,14 @@ func reviewPrompt(guide string, before *verdict) string {
 const reviewDepth = "--depth=200"
 
 // reviewer returns a function that reviews the pull request behind a link, given the earlier verdict on it or nil, and reports whether its repository is private. dirs lists the folders the owner works in, whose git login reads the pull request. A public repository that is in none of them is read without any login, and a private one with the login of the gh command when gh confirms that it is private.
-func reviewer(jobs *codejob.Runner, dirs func() []string, folder string, settings func() config.ReviewConfig) func(ctx context.Context, link string, before *verdict) (verdict, bool, error) {
+func reviewer(jobs *codejob.Runner, dirs func() []string, folder string, settings func() config.ReviewConfig) func(ctx context.Context, link string, before *pulls.Verdict) (pulls.Verdict, bool, error) {
 	left, _ := filepath.Glob(filepath.Join(folder, "public-*"))
 	for _, dir := range left {
 		os.RemoveAll(dir)
 	}
 	_ = os.MkdirAll(folder, 0o700)
-	return func(ctx context.Context, link string, before *verdict) (_ verdict, _ bool, _ error) {
-		var none verdict
+	return func(ctx context.Context, link string, before *pulls.Verdict) (_ pulls.Verdict, _ bool, _ error) {
+		var none pulls.Verdict
 		pull := inbox.PullLink.FindStringSubmatch(link)
 		if pull == nil {
 			return none, false, fmt.Errorf("%s is no pull request", link)
@@ -135,6 +103,9 @@ func reviewer(jobs *codejob.Runner, dirs func() []string, folder string, setting
 		if err != nil {
 			return none, private, err
 		}
+		if before != nil && before.Head == head {
+			return *before, private, nil
+		}
 		// After a force push the earlier commit is gone or no longer part of the change, and the whole is reviewed again.
 		if before != nil {
 			if _, err := reviewGit(ctx, repo, false, "merge-base", "--is-ancestor", before.Head, ref); err != nil {
@@ -149,7 +120,12 @@ func reviewer(jobs *codejob.Runner, dirs func() []string, folder string, setting
 			}
 			guide = util.Runes(string(text), guideRunes)
 		}
-		job, err := jobs.StartReview(ctx, reviewPrompt(guide, before), repo, ref, codejob.Ask{Model: set.Model, Effort: set.Effort, Shape: reviewShape})
+		// A model's name belongs to one tool, so naming a model also picks review.tool.
+		tool := ""
+		if set.Model != "" {
+			tool = set.Tool
+		}
+		job, err := jobs.StartReview(ctx, reviewPrompt(guide, before), repo, ref, codejob.Ask{Tool: tool, Model: set.Model, Effort: set.Effort, Shape: reviewShape, Quiet: quietly(ctx)})
 		if err != nil {
 			return none, private, err
 		}
@@ -167,8 +143,8 @@ func reviewer(jobs *codejob.Runner, dirs func() []string, folder string, setting
 		if job.State != codejob.Done {
 			return none, private, fmt.Errorf("the review ended %s: %s%s", job.State, job.Err, job.Question)
 		}
-		var got verdict
-		if err := json.Unmarshal([]byte(job.Report), &got); err != nil || !slices.Contains([]string{"ready", "not_ready", "unfinished"}, got.Verdict) {
+		var got pulls.Verdict
+		if err := json.Unmarshal([]byte(job.Report), &got); err != nil || !slices.Contains(pulls.Verdicts, got.Verdict) {
 			return none, private, fmt.Errorf("the review gave no verdict: %s", util.LogHead(job.Say))
 		}
 		got.Head, got.Summary, got.MustFix = head, job.Say, got.MustFix[:min(len(got.MustFix), 3)]
@@ -176,10 +152,21 @@ func reviewer(jobs *codejob.Runner, dirs func() []string, folder string, setting
 	}
 }
 
-// account turns a reviewer into what the inbox asks for: the review of a link as text.
-func account(review func(context.Context, string, *verdict) (verdict, bool, error)) func(context.Context, string) (string, bool, error) {
+// quietKey marks a context whose review shows nothing while it runs.
+type quietKey struct{}
+
+func quietly(ctx context.Context) bool { return ctx.Value(quietKey{}) != nil }
+
+// account turns a reviewer into what the inbox asks for: the review of a link as text. A verdict the watcher stored for the same head is used without a new review.
+func account(review func(context.Context, string, *pulls.Verdict) (pulls.Verdict, bool, error), kept *pulls.Store) func(context.Context, string) (string, bool, error) {
 	return func(ctx context.Context, link string) (string, bool, error) {
-		got, private, err := review(ctx, link, nil)
+		var before *pulls.Verdict
+		if pull := inbox.PullLink.FindStringSubmatch(link); pull != nil {
+			if r, ok := kept.At("https://github.com/" + pull[1] + "/pull/" + pull[2]); ok {
+				before = &r.Verdict
+			}
+		}
+		got, private, err := review(ctx, link, before)
 		if err != nil {
 			return "", private, err
 		}

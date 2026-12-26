@@ -17,6 +17,7 @@ import (
 	"june/internal/actjob"
 	"june/internal/db"
 	"june/internal/db/dbtest"
+	"june/internal/pulls"
 )
 
 func line(v map[string]any) string {
@@ -395,5 +396,20 @@ func TestOpenBringsTheSessionForwardOnce(t *testing.T) {
 		if want := strings.Join([]string{folder, "-e", filepath.Join(bin, "claude"), "--resume", uuid, ""}, "\n"); string(got) != want {
 			t.Errorf("the terminal got %q, want %q", got, want)
 		}
+	}
+}
+
+func TestAReviewedPullRequestNeedsTheOwnerAndGetsNoStep(t *testing.T) {
+	s := New(dbtest.Open(t), t.TempDir(), t.TempDir())
+	s.Reviews = func() []pulls.Record {
+		return []pulls.Record{{ID: 3, Repo: "acme/api", Number: 7, Title: "Faster tides", URL: "https://github.com/acme/api/pull/7", At: time.Now(), Verdict: pulls.Verdict{Verdict: pulls.Ready, Why: "It holds."}}}
+	}
+	list, err := s.build(t.Context(), DefaultDays)
+	if err != nil || len(list.Items) != 1 {
+		t.Fatalf("%+v, %v", list.Items, err)
+	}
+	it := list.Items[0]
+	if it.ID != "review:3" || it.State != NeedsYou || it.Question != "acme/api #7: It holds." || it.Review == nil || step(StepAsk, "Look", "look", it) != nil {
+		t.Errorf("item %+v", it)
 	}
 }

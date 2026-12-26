@@ -11,6 +11,7 @@ import (
 	"june/internal/codejob"
 	"june/internal/config"
 	"june/internal/db/dbtest"
+	"june/internal/pulls"
 )
 
 // fakeReviewer stands in for claude and answers with the commit titles of its HEAD and of pr.
@@ -54,7 +55,7 @@ func TestReviewStaysOnTheOwnersCode(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer jobs.Close()
-	review := account(reviewer(jobs, func() []string { return []string{t.TempDir(), mine} }, folder, func() config.ReviewConfig { return config.ReviewConfig{} }))
+	review := account(reviewer(jobs, func() []string { return []string{t.TempDir(), mine} }, folder, func() config.ReviewConfig { return config.ReviewConfig{} }), pulls.Open(filepath.Join(t.TempDir(), "kept")))
 	if got, _, err := review(t.Context(), "https://github.com/acme/api/pull/7/files"); err != nil || !strings.HasPrefix(got, "on base, reviews change\n") {
 		t.Errorf("review %q, error %v", got, err)
 	}
@@ -109,7 +110,7 @@ func TestReviewReadsAPrivateRepositoryWithTheLoginOfGh(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer jobs.Close()
-	review := account(reviewer(jobs, func() []string { return nil }, folder, func() config.ReviewConfig { return config.ReviewConfig{} }))
+	review := account(reviewer(jobs, func() []string { return nil }, folder, func() config.ReviewConfig { return config.ReviewConfig{} }), pulls.Open(filepath.Join(t.TempDir(), "kept")))
 	for _, said := range []string{"", "false"} {
 		if said != "" {
 			if err := os.WriteFile(answer, []byte(said), 0o600); err != nil {
@@ -171,7 +172,7 @@ func TestASecondReviewReadsWhatChangedSince(t *testing.T) {
 		return config.ReviewConfig{Model: "big", Effort: "high", Guide: guide}
 	})
 	// asked reviews the pull request and gives the verdict with the arguments the tool got.
-	asked := func(before *verdict) (verdict, string) {
+	asked := func(before *pulls.Verdict) (pulls.Verdict, string) {
 		t.Helper()
 		got, _, err := review(t.Context(), "https://github.com/acme/api/pull/7", before)
 		if err != nil {
@@ -181,13 +182,16 @@ func TestASecondReviewReadsWhatChangedSince(t *testing.T) {
 		return got, string(args)
 	}
 	first, args := asked(nil)
-	for _, want := range []string{"--model\nbig\n", "--effort\nhigh\n", "look at the tides", `"must_fix"`} {
+	for _, want := range []string{"--model\nbig\n", "--tools\nRead,Grep,Glob,Bash\n", "--effort\nhigh\n", "look at the tides", `"must_fix"`} {
 		if !strings.Contains(args, want) {
 			t.Errorf("the tool was not given %q", want)
 		}
 	}
 	if first.Verdict != "ready" || first.Head != git(theirs, "rev-parse HEAD") || strings.Contains(args, "reviewed before") {
 		t.Errorf("first review %+v", first)
+	}
+	if same, again := asked(&first); same.Head != first.Head || again != args {
+		t.Error("the same head was reviewed again")
 	}
 	git(theirs, "commit -q --allow-empty -m second")
 	git(theirs, "update-ref refs/pull/7/head HEAD")

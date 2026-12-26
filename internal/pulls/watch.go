@@ -1,0 +1,251 @@
+package pulls
+
+import (
+	"cmp"
+	"context"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"log/slog"
+	"os"
+	"os/exec"
+	"slices"
+	"strings"
+	"time"
+
+	"june/internal/util"
+)
+
+const (
+	// every is how often the watcher looks.
+	every = 10 * time.Minute
+	// quiet is how long a pull request must have been left alone, so one that is still being pushed to is not reviewed.
+	quiet = 10 * time.Minute
+	// firstLook is how far back the first look reaches, so an old backlog is left alone.
+	firstLook = 24 * time.Hour
+	// within bounds one review.
+	within = 30 * time.Minute
+)
+
+// ErrMoved means the pull request is not as it was reviewed, or the verdict does not allow an approval, and nothing was done.
+var ErrMoved = errors.New("the pull request is not ready to approve as it was reviewed")
+
+// Watcher reviews the pull requests that wait on the owner before they ask.
+type Watcher struct {
+	Store *Store
+	// Review reviews the pull request at an address, given the earlier verdict or nil, and reports whether its repository is private.
+	Review func(ctx context.Context, url string, before *Verdict) (Verdict, bool, error)
+	// Busy reports whether June may start nothing now.
+	Busy func() bool
+	// PerDay is the most reviews in any 24 hours.
+	PerDay func() int
+	// Changed is called when a record was added or removed.
+	Changed func()
+}
+
+// gh runs one gh command without prompts. Output: what it printed.
+func gh(ctx context.Context, args ...string) ([]byte, error) {
+	ctx, cancel := context.WithTimeout(ctx, time.Minute)
+	defer cancel()
+	cmd := exec.CommandContext(ctx, "gh", args...)
+	cmd.Env = append(os.Environ(), "GH_PROMPT_DISABLED=1")
+	util.HideConsole(cmd)
+	return cmd.Output()
+}
+
+func ghJSON(ctx context.Context, v any, args ...string) error {
+	out, err := gh(ctx, args...)
+	if err != nil {
+		return err
+	}
+	return json.Unmarshal(out, v)
+}
+
+type login struct{ Login string }
+
+type found struct {
+	URL, Title string
+	Number     int
+	Repository struct{ NameWithOwner string }
+	Author     login
+	IsDraft    bool
+	UpdatedAt  time.Time
+}
+
+type seen struct {
+	State, HeadRefOid string
+	Reviews           []struct {
+		Author login
+		Commit struct{ Oid string }
+	}
+}
+
+// reviewedBy is the commit of the newest review the named person left, or "".
+func (s seen) reviewedBy(name string) string {
+	for _, r := range slices.Backward(s.Reviews) {
+		if r.Author.Login == name {
+			return r.Commit.Oid
+		}
+	}
+	return ""
+}
+
+func view(ctx context.Context, url string) (s seen, err error) {
+	return s, ghJSON(ctx, &s, "pr", "view", url, "--json", "state,headRefOid,reviews")
+}
+
+// Run looks every so often until ctx ends.
+func (w *Watcher) Run(ctx context.Context) {
+	for {
+		w.Look(ctx)
+		select {
+		case <-ctx.Done():
+			return
+		case <-time.After(every):
+		}
+	}
+}
+
+// Look removes the records that are dealt with and reviews what waits on the owner, one at a time. Where gh is missing or signed out it does nothing and says nothing.
+func (w *Watcher) Look(ctx context.Context) {
+	if w.Busy() {
+		return
+	}
+	var me login
+	if err := ghJSON(ctx, &me, "api", "user"); err != nil || me.Login == "" {
+		slog.Debug("reviews: gh is not signed in", "error", err)
+		return
+	}
+	w.prune(ctx, me.Login)
+	if w.PerDay() <= 0 {
+		return
+	}
+	var since time.Time
+	w.Store.change(func(s *state) {
+		if s.Since.IsZero() {
+			s.Since = time.Now().Add(-firstLook)
+		}
+		since = s.Since
+	})
+	// again holds those reviewed before, asked the requests for a review.
+	var again, asked []found
+	for _, list := range []struct {
+		into *[]found
+		by   string
+	}{{&again, "--reviewed-by=@me"}, {&asked, "--review-requested=@me"}} {
+		if err := ghJSON(ctx, list.into, "search", "prs", list.by, "--state=open", "--sort=updated", "--limit=50", "--json", "url,title,number,repository,author,isDraft,updatedAt"); err != nil {
+			slog.Debug("reviews: could not list pull requests", "error", err)
+			return
+		}
+	}
+	for _, r := range w.Store.Records() {
+		again = append(again, found{URL: r.URL})
+	}
+	// A record tells that June reviewed it, but only the lists tell its title and when it was last touched.
+	listed := map[string]found{}
+	for _, p := range slices.Concat(again, asked) {
+		if p.Title != "" {
+			listed[p.URL] = p
+		}
+	}
+	newest := func(a, b found) int {
+		return cmp.Compare(listed[b.URL].UpdatedAt.UnixNano(), listed[a.URL].UpdatedAt.UnixNano())
+	}
+	slices.SortStableFunc(again, newest)
+	slices.SortStableFunc(asked, newest)
+	done := map[string]bool{}
+	for i, p := range slices.Concat(again, asked) {
+		p, ok := listed[p.URL]
+		moved := i < len(again)
+		if !ok || done[p.URL] || p.IsDraft || p.Author.Login == me.Login || p.UpdatedAt.Before(since) || time.Since(p.UpdatedAt) < quiet {
+			continue
+		}
+		now, err := view(ctx, p.URL)
+		if err != nil || now.State != "OPEN" {
+			continue
+		}
+		record, kept := w.Store.At(p.URL)
+		theirs := now.reviewedBy(me.Login)
+		// One reviewed before waits only once its head has moved, and a request that is not one of those comes in the second list.
+		if moved && !kept && theirs == "" {
+			continue
+		}
+		done[p.URL] = true
+		if theirs == now.HeadRefOid || kept && record.Verdict.Head == now.HeadRefOid {
+			continue
+		}
+		if ctx.Err() != nil || w.Busy() || !w.start(p.URL, now.HeadRefOid) {
+			continue
+		}
+		var before *Verdict
+		if kept {
+			before = &record.Verdict
+		}
+		w.review(ctx, p, before)
+	}
+}
+
+// start counts one more review of head, and reports false when it was begun before or the day has had its share.
+func (w *Watcher) start(url, head string) (ok bool) {
+	w.Store.change(func(s *state) {
+		s.Starts = slices.DeleteFunc(s.Starts, func(at time.Time) bool { return time.Since(at) >= 24*time.Hour })
+		if s.Tried[url] == head || len(s.Starts) >= w.PerDay() {
+			return
+		}
+		s.Starts, s.Tried[url], ok = append(s.Starts, time.Now()), head, true
+	})
+	return ok
+}
+
+func (w *Watcher) review(ctx context.Context, p found, before *Verdict) {
+	ctx, cancel := context.WithTimeout(ctx, within)
+	defer cancel()
+	v, private, err := w.Review(ctx, p.URL, before)
+	if err != nil {
+		// A review cut off by June ending is begun again next time.
+		if errors.Is(ctx.Err(), context.Canceled) {
+			w.Store.change(func(s *state) { delete(s.Tried, p.URL) })
+		}
+		slog.Warn("reviews: could not review a pull request", "error", err)
+		return
+	}
+	w.Store.change(func(s *state) {
+		s.Records = slices.DeleteFunc(s.Records, func(r Record) bool { return r.URL == p.URL })
+		s.LastID++
+		s.Records = append(s.Records, Record{ID: s.LastID, Repo: p.Repository.NameWithOwner, Number: p.Number, Title: p.Title, URL: p.URL, Private: private, At: time.Now(), Verdict: v})
+	})
+	w.Changed()
+}
+
+// prune removes the records of pull requests that are closed, merged, or reviewed by the owner at the reviewed head.
+func (w *Watcher) prune(ctx context.Context, me string) {
+	for _, r := range w.Store.Records() {
+		now, err := view(ctx, r.URL)
+		if err == nil && (now.State != "OPEN" || now.reviewedBy(me) == r.Verdict.Head) {
+			w.Store.drop(r.URL)
+			w.Changed()
+		}
+	}
+}
+
+// Approve approves the reviewed commit of a record, without a text. Output: ErrMoved when there is no such record, the verdict is not ready or the head has moved.
+func (w *Watcher) Approve(ctx context.Context, id int64) error {
+	r, ok := w.Store.Get(id)
+	if !ok || r.Verdict.Verdict != Ready {
+		return ErrMoved
+	}
+	now, err := view(ctx, r.URL)
+	if err != nil {
+		return fmt.Errorf("could not ask gh for the head: %w", err)
+	}
+	if now.State != "OPEN" || !strings.EqualFold(now.HeadRefOid, r.Verdict.Head) {
+		return ErrMoved
+	}
+	// The commit is named, so a push made just now is not approved with it.
+	if _, err := gh(ctx, "api", "--method", "POST", fmt.Sprintf("repos/%s/pulls/%d/reviews", r.Repo, r.Number), "-f", "event=APPROVE", "-f", "commit_id="+r.Verdict.Head); err != nil {
+		return fmt.Errorf("gh could not approve: %w", err)
+	}
+	w.Store.drop(r.URL)
+	w.Changed()
+	return nil
+}
