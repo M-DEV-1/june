@@ -25,6 +25,7 @@ describe("the bar", () => {
     const ask = { id: "job:a", title: "", question: "?", dir: "" };
     expect(barState({ ...idle, jobs }).id).toBe("jobs");
     expect(barState({ ...idle, jobs, ask }).id).toBe("ask");
+    expect(barState({ ...idle, jobs, ask, answer: true }).id).toBe("ask");
     for (const done of [false, true]) expect(barState({ ...idle, jobs, ask, done, call }).id).toBe("record");
     expect(barState({ ...idle, jobs, ask, voice: "listening" }).id).toBe("listen");
   });

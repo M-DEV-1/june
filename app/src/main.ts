@@ -132,7 +132,7 @@ function showBar(): void {
   const said = voice === "speaking" ? turn?.a : voice === "listening" ? turn?.q : undefined;
   // An answer that came while the box was closed waits on the pill, under its question, until it is read.
   const answer = talking && !seen && !boxed && !thinking && !!turn?.a;
-  const words = view.notice?.title ?? said ?? (thinking || acting || answer || voice === "thinking" ? turn?.q : ask ? page?.bar : jobs.find((j) => j.state === "running")?.title);
+  const words = view.notice?.title ?? said ?? (thinking || voice === "thinking" ? turn?.q : ask ? page?.bar : answer || acting ? turn?.q : jobs.find((j) => j.state === "running")?.title);
   const size = bar.show({ notice: view.notice !== undefined, voice, call, done, failed, words, jobs, ask, thinking, acting, answer });
   if (boxed && boxEl) return barShown({ width: boxEl.offsetWidth, height: boxEl.offsetHeight }, false);
   if (barEl && barEl.dataset.state !== shown) {
@@ -245,10 +245,10 @@ let deafUntil = 0;
 /** How long a block that has just changed takes no clicks, so a second click does not answer the next question. */
 const DEAF_MS = 400;
 
-/** Writes the box when what it says changed. News waits while the owner is at the box, and `answer` marks what follows from their own press, which does not. */
 /** What keeps its place in the box while the words above it change. */
 const GLIDES = ["form", ".more"];
 
+/** Writes the box when what it says changed. News waits while the owner is at the box, and `answer` marks what follows from their own press, which does not. */
 function drawBox(answer = false): void {
   let tops: (number | undefined)[] = [];
   const now = boxNow();

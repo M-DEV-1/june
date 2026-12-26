@@ -32,6 +32,7 @@ export function createSurface(el: HTMLElement, sheet: HTMLElement, reduce: boole
     el.style.borderRadius = `${at[2]}px`;
     // New contents show only once the surface covers them; a box that only grows or shrinks keeps what it shows.
     const cover = Math.min(at[0] / full[0], at[1] / full[1]);
+    if (cover >= 1) turning = false;
     sheet.style.opacity = turning ? `${Math.max(0, Math.min(1, (cover - 0.93) / 0.07))}` : "1";
   };
   const frame = (now: number) => {
@@ -46,7 +47,6 @@ export function createSurface(el: HTMLElement, sheet: HTMLElement, reduce: boole
     }
     const moving = to.some((t, i) => Math.abs(t - at[i]) > 0.4 || Math.abs(speed[i]) > 8);
     if (!moving) to.forEach((t, i) => ((at[i] = t), (speed[i] = 0)));
-    if (!moving) turning = false;
     paint();
     raf = moving ? requestAnimationFrame(frame) : 0;
   };
