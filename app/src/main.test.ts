@@ -568,15 +568,21 @@ describe("the window the hotkey shows", () => {
     box.querySelector("form")!.dispatchEvent(new Event("submit", { bubbles: true, cancelable: true }));
     await vi.waitFor(() => expect(box.textContent).toContain("It is not asking that any more, so nothing was sent."));
     expect(vi.mocked(jobAnswer).mock.calls).toEqual([["j1", "tab", "Tabs or commas?"]]);
+    // The next answer goes through, and the refusal goes with it.
+    vi.mocked(jobAnswer).mockResolvedValue(true);
+    box.querySelector("form")!.dispatchEvent(new Event("submit", { bubbles: true, cancelable: true }));
+    await vi.waitFor(() => expect(box.textContent).toContain("Sent: tab"));
+    expect(box.textContent).not.toContain("nothing was sent");
     box.querySelector("input")!.value = "";
-    vi.mocked(workList).mockResolvedValue(paged([other, { ...asks, question: "With a header line?" }]));
+    await vi.waitFor(() => expect(box.querySelector("h1")?.textContent).toBe("Merge it?"));
+    vi.mocked(workList).mockResolvedValue(paged([{ ...asks, question: "With a header line?" }, other]));
     // It stays there with the pointer gone too, and the line is the way to the other one.
     document.getElementById("surface")!.dispatchEvent(new Event("pointerenter"));
     work();
     await new Promise((r) => setTimeout(r, 20));
-    expect(box.querySelector("h1")?.textContent).toBe("With a header line?");
-    box.querySelector<HTMLButtonElement>("[data-else]")!.click();
     expect(box.querySelector("h1")?.textContent).toBe("Merge it?");
+    box.querySelector<HTMLButtonElement>("[data-else]")!.click();
+    expect(box.querySelector("h1")?.textContent).toBe("With a header line?");
     vi.mocked(workList).mockResolvedValue(null);
     vi.unstubAllGlobals();
   });

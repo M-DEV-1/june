@@ -218,6 +218,8 @@ let sentTimer: ReturnType<typeof setTimeout> | undefined;
 /** Says on the pill and in the box for a few seconds that something went out, or why it did not, so it is never read late in a box opened long after. */
 function saySent(says: string, ms = SENT_MS): void {
   sent = says;
+  // What could not be done before is over once something has gone out.
+  refused = "";
   clearTimeout(sentTimer);
   sentTimer = setTimeout(() => {
     sent = "";
