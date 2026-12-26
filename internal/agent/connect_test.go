@@ -1191,6 +1191,7 @@ func TestReceiveLoop_EndConversation(t *testing.T) {
 	farewell := content(genai.LiveServerContent{OutputTranscription: &genai.Transcription{Text: "Goodbye!"}})
 	echo := heard("Goodnight")
 	end := &genai.LiveServerMessage{ToolCall: &genai.LiveServerToolCall{FunctionCalls: []*genai.FunctionCall{{ID: "1", Name: endConversationTool}}}}
+	lookup := &genai.LiveServerMessage{ToolCall: &genai.LiveServerToolCall{FunctionCalls: []*genai.FunctionCall{{ID: "2", Name: "query_memory"}}}}
 	interrupted := content(genai.LiveServerContent{Interrupted: true})
 	generated := content(genai.LiveServerContent{GenerationComplete: true})
 	done := content(genai.LiveServerContent{TurnComplete: true})
@@ -1205,6 +1206,9 @@ func TestReceiveLoop_EndConversation(t *testing.T) {
 		{"only punctuation heard", []*genai.LiveServerMessage{bye, goodbye, end, heard("."), done, heard("...")}, true},
 		{"words after the goodbye is heard back", []*genai.LiveServerMessage{bye, farewell, end, heard("Good bye."), heard(" wait, one more thing"), done}, false},
 		{"goodbye that cut off an answer", []*genai.LiveServerMessage{heard("tell me a story"), goodbye, bye, interrupted, done, goodbye, end, done}, true},
+		{"question and goodbye in one breath, looked up first", []*genai.LiveServerMessage{heard("when does it land, and goodbye june"), lookup, generated, done, goodbye, end}, true},
+		{"turn after the one that answered a lookup", []*genai.LiveServerMessage{heard("when does it land"), lookup, done, goodbye, done, goodbye, end}, false},
+		{"lookup in a turn without the user", []*genai.LiveServerMessage{bye, goodbye, done, lookup, done, goodbye, end}, false},
 		{"turn never marked complete", []*genai.LiveServerMessage{bye, goodbye, end}, true},
 		{"interrupted turn completes before the call", []*genai.LiveServerMessage{heard("tell me a story"), goodbye, generated, bye, done, goodbye, end}, true},
 		{"words June stayed silent on, then a turn without any", []*genai.LiveServerMessage{heard("see you at lunch"), done, goodbye, end, done}, false},
@@ -1219,7 +1223,7 @@ func TestReceiveLoop_EndConversation(t *testing.T) {
 			speaker := &fakeSpeaker{}
 			speaker.setAmplitude(0.5)
 			a := NewAgent(nil, speaker, nil, nil, "")
-			fs := &fakeLiveSession{msgCh: make(chan *genai.LiveServerMessage), responses: make(chan genai.LiveSendToolResponseParameters, 1)}
+			fs := &fakeLiveSession{msgCh: make(chan *genai.LiveServerMessage), responses: make(chan genai.LiveSendToolResponseParameters, 2)}
 			ctx, cancel := context.WithCancel(context.Background())
 			defer cancel()
 			errChan := make(chan error, 3)

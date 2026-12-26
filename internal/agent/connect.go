@@ -729,8 +729,11 @@ func (a *Agent) receiveLoop(ctx context.Context, session liveSession, model stri
 	// lastUserSaid is the latest finished thing the user said, which each tool call carries as its question (see WithQuestion): the stop line before an irreversible click or key press reads the user's go-ahead from it, as it does from a typed question. It is cleared when the model's turn completes, so a go-ahead only counts in the turn it was given in. Session-scoped in the same way as the buffers above.
 	var lastUserSaid string
 
-	// userSpoke is whether the user has said anything in the current turn, without which June may not end the conversation.
+	// userSpoke is whether the current turn answers something the user said, without which June may not end the conversation.
 	var userSpoke bool
+
+	// ranTool is whether June has called a tool in the current turn. The server can mark a turn complete as soon as it has made the call and give the answer in the next one.
+	var ranTool bool
 
 	// replied is whether June has spoken or run a tool in the current turn, and talkedOver whether the user has spoken since she did.
 	var replied, talkedOver bool
@@ -998,8 +1001,9 @@ func (a *Agent) receiveLoop(ctx context.Context, session liveSession, model stri
 			}
 			flushInputTranscript()
 			if msg.ServerContent.TurnComplete {
-				// Words spoken over June's reply belong to the turn that follows it.
-				userSpoke, talkedOver, replied = talkedOver, false, false
+				// The next turn answers the user when they spoke over this one, or when it gives the answer a tool was called for.
+				userSpoke = talkedOver || userSpoke && ranTool
+				talkedOver, replied, ranTool = false, false, false
 			}
 			flushJuneSpeech()
 			flushTurnUsage()
@@ -1018,6 +1022,7 @@ func (a *Agent) receiveLoop(ctx context.Context, session liveSession, model stri
 		if msg.ToolCall != nil {
 			flushInputTranscript()
 			beginReply()
+			ranTool = true
 			calls := msg.ToolCall.FunctionCalls
 			for _, fc := range calls {
 				slog.Info("tool call received", "tool", fc.Name, "args", fc.Args)
