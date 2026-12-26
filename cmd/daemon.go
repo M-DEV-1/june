@@ -716,6 +716,8 @@ func startDaemonServices(ctx context.Context, listener net.Listener) (stop func(
 			go ipcServer.StreamMeetingLevels(meetingRecorder)
 		}
 	})
+	ipcServer.Recordings = meetingRecorder.Recordings
+	meetingRecorder.AddWriteUpObserver(func() { ipcServer.Announce("meetings", "") })
 	go daemon.WatchSight(ctx, filepath.Join(config.DataDir(), "sight-trouble-told"), func(text string) { proactive.Notify("dialog-warning", "I can't see your screen properly", text) })
 	dreamer.OnNight = func(running bool) { ipcServer.Announce("dreaming", onOff(running)) }
 
