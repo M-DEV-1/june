@@ -1104,19 +1104,19 @@ export function wireWindow(shell: Shell): void {
     }
     closeBox();
   });
-  // A press on plain words takes the keyboard off the field, so it goes back there.
-  boxEl?.addEventListener("click", () => void (boxed && !boxEl.contains(document.activeElement) && boxEl.querySelector("input")?.focus()));
   boxEl?.addEventListener("click", (e) => {
     const t = e.target as HTMLElement;
+    // A press on plain words takes the keyboard off the field, so it goes back there, unless words were selected to copy.
+    if (boxed && !boxEl.contains(document.activeElement) && (getSelection()?.isCollapsed ?? true)) boxEl.querySelector("input")?.focus();
     const button = t.closest("button");
     const { question, offer } = shownBox ?? boxNow();
     // A press on a question that has only just taken another's place is not meant for it, and neither is the second press of a double click when the first one changed what is under the pointer.
     if ((t.closest(".need") && Date.now() < deafUntil) || (e.detail > 1 && draws !== drawsAtPress)) return;
     drawsAtPress = draws;
-    // The box keeps its height under the pointer while an answer changes what is in it, for a moment or until the pointer leaves.
+    // The box keeps its height under the pointer while an answer changes what is in it, until the pointer leaves or, with no button under it, for a moment.
     boxEl.style.minHeight = over ? `${pointerY + 22}px` : "";
     clearTimeout(lettingGo);
-    lettingGo = setTimeout(() => (boxEl.style.minHeight = ""), TALL_MS);
+    lettingGo = setTimeout(() => boxEl.querySelector("button:hover") || (boxEl.style.minHeight = ""), TALL_MS);
     if (button?.matches("[data-voice]")) return void toggleVoice();
     if (button?.matches("[data-hush]")) return void stopVoice();
     if (button?.matches("[data-back]")) {
