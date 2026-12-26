@@ -525,8 +525,7 @@ func (s *Service) Said(item string) string {
 		}
 	}
 	s.mu.Unlock()
-	turns := lastTurns(path)
-	if path == "" || turns == "" {
+	if path == "" {
 		return ""
 	}
 	about := []string{"Its question: " + it.Question, "Project: " + filepath.Base(it.Dir)}
@@ -536,7 +535,7 @@ func (s *Service) Said(item string) string {
 	if it.PR != "" {
 		about = append(about, "Pull request: "+it.PR)
 	}
-	return strings.Join(about, "\n") + "\n\nHow the session ended:\n" + turns
+	return strings.Join(about, "\n") + "\n\nHow the session ended:\n" + lastTurns(path)
 }
 
 func (s *Service) build(ctx context.Context, days int) (List, error) {

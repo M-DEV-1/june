@@ -64,8 +64,12 @@ func TestCodeJobAboutReadsTheEndOfASession(t *testing.T) {
 	if out := a.codeJob(WithShownItem(t.Context(), "session:x", "Go on?"), about); !strings.Contains(out, "Shall I go on?") || !strings.Contains(out, "[quoted]") {
 		t.Fatalf("out = %q", out)
 	}
-	about["item"] = "session:y"
+	about["item"] = "session:x"
 	if out := a.codeJob(t.Context(), about); !strings.HasPrefix(out, "error") {
+		t.Fatalf("a session was read in a turn the owner did not start: %q", out)
+	}
+	about["item"] = "session:y"
+	if out := a.codeJob(WithShownItem(t.Context(), "session:x", "Go on?"), about); !strings.HasPrefix(out, "error") {
 		t.Fatalf("out = %q", out)
 	}
 }

@@ -91,12 +91,10 @@ func (a *Agent) codeJob(ctx context.Context, args map[string]any) string {
 	arg := func(name string) string { s, _ := args[name].(string); return s }
 	id := arg("id")
 	if arg("action") == "about" {
-		// The end of a session is read for the item the box showed, or for one that waits on the work list, which SessionEnd checks.
-		item := arg("item")
-		if shown, _ := ctx.Value(shownItemKey{}).([2]string); item == "" {
-			item = shown[0]
-		}
-		if a.SessionEnd == nil || item == "" {
+		// The end of a session is read only in a turn the owner started, for the item the box showed or for one that waits on the work list, which SessionEnd checks.
+		shown, owner := ctx.Value(shownItemKey{}).([2]string)
+		item := cmp.Or(arg("item"), shown[0])
+		if !owner || a.SessionEnd == nil || item == "" {
 			return toolError("nothing more is known about that item")
 		}
 		end := strings.TrimSpace(hide.Secrets(a.SessionEnd(item)))
