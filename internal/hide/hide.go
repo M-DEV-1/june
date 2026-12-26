@@ -41,6 +41,25 @@ var rules = []struct {
 	{"Person", regexp.MustCompile(`\b(?:TODO|FIXME|HACK|XXX)\(@?([\p{L}\w.-]+)\)`)},
 }
 
+// SecretGone stands where Secrets took a value out.
+const SecretGone = "[secret removed]"
+
+// Secrets takes the secret values out of text and leaves every other word: keys, tokens, passwords with a value and account or card numbers, as the format rules find them. Input: any text. Output: the text with SecretGone in place of each value. It is for text the owner asked June to read, where names stay.
+func Secrets(text string) string {
+	for _, r := range rules {
+		if r.kind != "Secret" && r.kind != "Account" {
+			continue
+		}
+		text = r.find.ReplaceAllStringFunc(text, func(m string) string {
+			if g := r.find.FindStringSubmatch(m); len(g) > 1 && g[1] != "" {
+				return strings.Replace(m, g[1], SecretGone, 1)
+			}
+			return SecretGone
+		})
+	}
+	return text
+}
+
 // standIn matches a stand-in as Hide writes it, so ordinary words such as "account 2" are never taken for one. The letter tells the spellings of one person apart.
 var standIn = regexp.MustCompile(`(?:Secret|Email|Account|Phone|Person|Address|Birthday)_\d+[a-z]*`)
 
