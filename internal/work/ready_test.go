@@ -119,8 +119,9 @@ func TestRunStepOncePerPress(t *testing.T) {
 func TestTakeStartsAJobOnce(t *testing.T) {
 	s := stepService(t, t.TempDir())
 	s.cache.Page.Parts[0].Offer = &Offer{Kind: StepJob, Label: "Fix the export", Goal: "Fix it.", Dir: "/w/ledger"}
-	started, hold := 0, make(chan error)
-	s.StartJob = func(context.Context, string, string) error { started++; return <-hold }
+	var started atomic.Int32
+	hold := make(chan error)
+	s.StartJob = func(context.Context, string, string) error { started.Add(1); return <-hold }
 	first := make(chan error, 1)
 	go func() { first <- s.Take(context.Background(), "owed:7", "", nil) }()
 	for {
@@ -132,8 +133,8 @@ func TestTakeStartsAJobOnce(t *testing.T) {
 		}
 		time.Sleep(time.Millisecond)
 	}
-	if err := s.Take(context.Background(), "owed:7", "", nil); err != ErrStepTaken || started > 1 {
-		t.Fatalf("a second press: %v, %d starts", err, started)
+	if err := s.Take(context.Background(), "owed:7", "", nil); err != ErrStepTaken || started.Load() > 1 {
+		t.Fatalf("a second press: %v, %d starts", err, started.Load())
 	}
 	hold <- errors.New("no room")
 	if err := <-first; err == nil {
@@ -141,8 +142,8 @@ func TestTakeStartsAJobOnce(t *testing.T) {
 	}
 	go func() { first <- s.Take(context.Background(), "owed:7", "", nil) }()
 	hold <- nil
-	if err := <-first; err != nil || started != 2 {
-		t.Fatalf("the second try: %v, %d starts", err, started)
+	if err := <-first; err != nil || started.Load() != 2 {
+		t.Fatalf("the second try: %v, %d starts", err, started.Load())
 	}
 	if err := s.Take(context.Background(), "owed:7", "", nil); err != ErrStepTaken {
 		t.Fatalf("a press after the job was started: %v", err)
