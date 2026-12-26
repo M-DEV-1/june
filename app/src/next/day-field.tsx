@@ -161,21 +161,17 @@ export function DayField({ day, goals, waits, more = 0, front, open, low = false
       const k = devicePixelRatio || 1;
       g.setTransform(k, 0, 0, k, 0, 0);
       g.clearRect(c0 * PITCH, r0 * PITCH, (c1 - c0 + 1) * PITCH, (r1 - r0 + 1) * PITCH);
-      // Dots that look alike are filled together, since the number of fills is what a full window costs.
-      const alike = new Map<string, Path2D>();
+      // One small fill for each dot, since WebKit takes seven times as long over one large path of them all.
+      let was = "";
       for (let c = c0; c <= c1; c++)
         for (let r = r0; r <= r1; r++) {
           const [a, q, size] = scene(c, r);
           const look = `rgba(${ink[q]},${Math.min(1, a).toFixed(2)})`;
-          let dots = alike.get(look);
-          if (!dots) alike.set(look, (dots = new Path2D()));
-          dots.moveTo((c + 0.5 + size) * PITCH, (r + 0.5) * PITCH);
-          dots.arc((c + 0.5) * PITCH, (r + 0.5) * PITCH, PITCH * size, 0, 7);
+          if (look !== was) g.fillStyle = was = look;
+          g.beginPath();
+          g.arc((c + 0.5) * PITCH, (r + 0.5) * PITCH, PITCH * size, 0, 7);
+          g.fill();
         }
-      for (const [look, dots] of alike) {
-        g.fillStyle = look;
-        g.fill(dots);
-      }
     };
     /** Draws the sun or moon and the light around it on its own small canvas, laid over its place. */
     const paintSun = () => {
