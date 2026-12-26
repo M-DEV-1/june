@@ -6,6 +6,7 @@ import (
 	"errors"
 	"net/http"
 	"strconv"
+	"strings"
 
 	"june/internal/util"
 	"june/internal/work"
@@ -98,17 +99,25 @@ func WorkGoalName(svc *work.Service) http.HandlerFunc {
 	}
 }
 
-// WorkStep handles POST /work/{id}/step with an optional {"label": string}, the step's label as the owner saw it: June takes the step the page names for that item. It answers 202 once the step is started, 409 when it is running, already done or no longer the step with that label, or a session's window could not be raised, and 404 when the page names no step for the item.
+// WorkStep handles POST /work/{id}/step with an optional {"label": string, "told": string}, the step's label as the owner saw it and, for a step whose result is a note that asked them for something, what they say about it, which runs it again and is refused with 422 when it holds a secret value: June takes the step the page names for that item. It answers 202 once the step is started, 409 when it is running, already done or no longer the step with that label, or a session's window could not be raised, and 404 when the page names no step for the item.
 func WorkStep(svc *work.Service) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
 		var req struct {
 			Label string `json:"label"`
+			// Told is what the owner says about a step whose result asked them for something; with it the step runs again.
+			Told string `json:"told"`
 		}
 		// A press with no body is taken as it is.
 		_ = json.NewDecoder(r.Body).Decode(&req)
-		switch err := svc.Take(r.Context(), r.PathValue("id"), req.Label, nil); {
+		take := func() error { return svc.Take(r.Context(), r.PathValue("id"), req.Label, nil) }
+		if strings.TrimSpace(req.Told) != "" {
+			take = func() error { return svc.Tell(r.Context(), r.PathValue("id"), req.Told, nil) }
+		}
+		switch err := take(); {
 		case err == nil:
 			w.WriteHeader(http.StatusAccepted)
+		case errors.Is(err, work.ErrSecret):
+			http.Error(w, err.Error(), http.StatusUnprocessableEntity)
 		case errors.Is(err, work.ErrNoStep):
 			http.Error(w, err.Error(), http.StatusNotFound)
 		case errors.Is(err, work.ErrStepTaken), errors.Is(err, work.ErrOpen):

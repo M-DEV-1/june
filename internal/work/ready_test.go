@@ -149,3 +149,102 @@ func TestTakeStartsAJobOnce(t *testing.T) {
 		t.Fatalf("a press after the job was started: %v", err)
 	}
 }
+
+// A step whose result asked the owner for something runs again with what they tell June, their words and her note in the question with secret values taken out; a failed second run puts the note back; a plain press on the finished step is still refused; and the goal is the result's own, so it holds after the page has been written anew without that step.
+func TestTellRunsTheStepAgainWithTheOwnersWords(t *testing.T) {
+	s := stepService(t, t.TempDir())
+	answers, asked := make(chan string, 1), make(chan string, 4)
+	s.Asker = func(_ context.Context, q string) (string, error) {
+		asked <- q
+		if a := <-answers; a != "" {
+			return a, nil
+		}
+		return "", errors.New("no model")
+	}
+	done := make(chan error, 1)
+	last := ""
+	wait := func(start error) error {
+		if start != nil {
+			return start
+		}
+		last = <-asked
+		return <-done
+	}
+	tell := func(told string) error {
+		return s.Tell(context.Background(), "owed:7", told, func(_ Ready, err error) { done <- err })
+	}
+	if err := tell("they are in the March note"); err != ErrNoStep {
+		t.Fatalf("with no result: %v", err)
+	}
+	answers <- `{"text": "", "note": "I could not find the Q1 numbers. Where are they?"}`
+	if err := wait(s.Take(context.Background(), "owed:7", "", func(_ Ready, err error) { done <- err })); err != nil {
+		t.Fatal(err)
+	}
+	// The page is written anew and no longer names the step.
+	s.mu.Lock()
+	s.cache.Page.Parts[0].Offer = nil
+	s.mu.Unlock()
+	if err := s.Take(context.Background(), "owed:7", "", nil); err == nil {
+		t.Fatal("a plain press on a finished step ran")
+	}
+	if err := tell("  "); err != ErrStepTaken {
+		t.Fatalf("with no words: %v", err)
+	}
+	if err := tell("revenue was 184,200, password=hunter2345"); err != ErrSecret {
+		t.Fatalf("words with a secret: %v", err)
+	}
+	if err := tell("revenue was 184,200"); err != nil {
+		t.Fatal(err)
+	}
+	last = <-asked
+	// While she works the old note stays kept, so a quit cannot lose it, and is off the page.
+	s.mu.Lock()
+	kept, running := s.cache.Ready["owed:7"], s.stepping["owed:7"]
+	shown := s.dress(&Page{Parts: []Part{{Item: "owed:7"}}}, []Item{{ID: "owed:7", State: NotStarted}}).Parts[0]
+	s.mu.Unlock()
+	if kept.Note == "" || !running || shown.Ready != nil || shown.StepState != StepRunning {
+		t.Fatalf("while it runs: kept %+v, part %+v", kept, shown)
+	}
+	if err := tell("again"); err != ErrStepTaken {
+		t.Fatalf("a second run at once: %v", err)
+	}
+	answers <- ""
+	if err := <-done; err == nil {
+		t.Fatal("a failed second run was told as done")
+	}
+	if !strings.Contains(last, "revenue was 184,200") {
+		t.Fatalf("the owner's words as asked: %q", last)
+	}
+	// The failed run leaves the note as it was, and the page says why ahead of it without the kept note growing.
+	s.mu.Lock()
+	kept = s.cache.Ready["owed:7"]
+	shown = s.dress(&Page{Parts: []Part{{Item: "owed:7"}}}, []Item{{ID: "owed:7", State: NotStarted}}).Parts[0]
+	s.mu.Unlock()
+	if kept.Note != "I could not find the Q1 numbers. Where are they?" || shown.Ready == nil || shown.Ready.Note != stepFailedNote+" "+kept.Note {
+		t.Fatalf("after a failed run: kept %+v, shown %+v", kept, shown.Ready)
+	}
+	answers <- `{"text": "Hi Mira, revenue was 184,200.", "note": ""}`
+	if err := tell(strings.Repeat("x", toldRunes) + "CUT"); err != nil {
+		t.Fatal(err)
+	}
+	q := <-asked
+	if err := <-done; err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(q, "Write Mira a short message.") || !strings.Contains(q, "Where are they?") || strings.Contains(q, "CUT") {
+		t.Fatalf("asked %q", q)
+	}
+	if r := s.cache.Ready["owed:7"]; r.Text != "Hi Mira, revenue was 184,200." {
+		t.Fatalf("result %+v", r)
+	}
+	if err := tell("more"); err != ErrStepTaken {
+		t.Fatalf("on a result with a text: %v", err)
+	}
+	// A result kept before goals were kept cannot be run again.
+	s.mu.Lock()
+	s.cache.Ready["owed:7"] = Ready{Label: "Draft the message", Note: "Where are they?"}
+	s.mu.Unlock()
+	if err := tell("in the March note"); err != ErrNoStep {
+		t.Fatalf("with no kept goal: %v", err)
+	}
+}
