@@ -395,3 +395,50 @@ func TestEvents_OpensWithEnoughBytesToGetPastAClientThatBuffers(t *testing.T) {
 		t.Fatal("no preamble arrived; the first event would be held by a client that buffers")
 	}
 }
+
+// What the box showed is stored once while it stays the same and reaches the model quoted with the question; the end of the item's session goes with the ask and is never stored.
+func TestAsk_SendsWhatTheBoxShowedQuotedAndStoresItOnce(t *testing.T) {
+	store, err := db.New(":memory:")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer store.Close()
+	asker := &historyAsker{}
+	s := New(asker, store, nil, nil)
+	s.Said = func(item string) string { return "end of " + item }
+
+	ask := func(body string) int64 {
+		rec := httptest.NewRecorder()
+		s.Ask(rec, httptest.NewRequest(http.MethodPost, "/ask", strings.NewReader(body)))
+		var out map[string]string
+		json.Unmarshal(rec.Body.Bytes(), &out)
+		id, _ := strconv.ParseInt(out["conversation_id"], 10, 64)
+		return id
+	}
+	id := ask(`{"question":"which one?","shown":"A line.","item":"session:x"}`)
+	waitFor(t, func() bool { asker.mu.Lock(); defer asker.mu.Unlock(); return len(asker.got) == 1 })
+	asker.mu.Lock()
+	first := asker.last
+	asker.mu.Unlock()
+	waitFor(t, func() bool { turns, _ := store.ConversationTurns(context.Background(), id); return len(turns) >= 3 })
+	ask(`{"question":"and now?","shown":"A line.","conversation_id":"` + strconv.FormatInt(id, 10) + `"}`)
+	waitFor(t, func() bool { asker.mu.Lock(); defer asker.mu.Unlock(); return len(asker.got) == 2 })
+
+	turns, _ := store.ConversationTurns(context.Background(), id)
+	shown := 0
+	for _, turn := range turns {
+		if turn.Kind == db.ShownKind {
+			shown++
+		}
+		// The fake's answer repeats the question it was asked, so only what the owner wrote and what the box showed are checked.
+		if (turn.Kind == db.ShownKind || turn.Role == "you") && strings.Contains(turn.Text, "end of session:x") {
+			t.Fatalf("the session's end was stored: %+v", turn)
+		}
+	}
+	if shown != 1 || turns[0].Kind != db.ShownKind || turns[1].Text != "which one?" {
+		t.Fatalf("turns = %+v", turns)
+	}
+	if q := first; !strings.HasPrefix(q, agent.ShownHead) || !strings.Contains(q, "end of session:x") || !strings.HasSuffix(q, "which one?") {
+		t.Fatalf("question = %q", q)
+	}
+}

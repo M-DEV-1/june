@@ -82,6 +82,8 @@ type Item struct {
 	pull string
 	// due is when it has to be done, if June has read that from its words.
 	due due
+	// said is the end of the session's last reply, which the page's writer reads for an item that waits for the owner.
+	said string
 	// failed means the item is a job that ended in an error.
 	failed bool
 }
@@ -281,6 +283,10 @@ func (s *Service) Scan(ctx context.Context) bool {
 		}
 		s.mu.Lock()
 		old := s.cache.Files[path]
+		// A question read before the exchange was kept is read again from the start, once, since the read fills it in.
+		if old.Question != "" && old.Reply == "" {
+			old = session{}
+		}
 		s.mu.Unlock()
 		if info.Size() == old.Offset {
 			continue
@@ -451,7 +457,7 @@ func sessionItem(f session, pr pull, now time.Time) (Item, bool) {
 	case pr.final():
 		it.State = Done
 	case !f.Open && f.Question != "":
-		it.State, it.Question = NeedsYou, f.Question
+		it.State, it.Question, it.said = NeedsYou, f.Question, f.Reply
 	case f.Open && now.Sub(f.Last) < runningFor:
 		it.State, it.Running = InProgress, true
 	default:
@@ -466,6 +472,22 @@ func settle(it Item, now time.Time) Item {
 		it.State = SetAside
 	}
 	return it
+}
+
+// Said returns the last exchange of the session behind a work item, for June to explain it when the owner asks. Input: the item's id. Output: the end of the owner's last message and of the reply to it, or "" when the item is not a session or nothing is known.
+func (s *Service) Said(item string) string {
+	id, ok := strings.CutPrefix(item, "session:")
+	if !ok || id == "" {
+		return ""
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	for path, f := range s.cache.Files {
+		if name := strings.TrimSuffix(filepath.Base(path), ".jsonl"); (name == id || sessionID.FindString(name) == id) && f.said() != "" {
+			return f.said()
+		}
+	}
+	return ""
 }
 
 func (s *Service) build(ctx context.Context, days int) (List, error) {

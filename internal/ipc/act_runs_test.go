@@ -28,7 +28,7 @@ func TestRun_RecordsAnActRunWhenAScreenToolRan(t *testing.T) {
 	s := New(&fakeAsker{trace: trace}, store, nil, nil)
 	ch := s.hub.subscribe()
 	defer s.hub.unsubscribe(ch)
-	s.run(s.asker, "ask-1", convID, "click save", "", false, nil)
+	s.run(s.asker, "ask-1", convID, "click save", "", false, nil, boxAsk{})
 
 	runs, err := store.ActRuns(ctx, 10)
 	if err != nil {
@@ -53,7 +53,7 @@ func TestRun_RecordsAnActRunWhenAScreenToolRan(t *testing.T) {
 	s2 := New(&fakeAsker{trace: memTrace}, store, nil, nil)
 	ch2 := s2.hub.subscribe()
 	defer s2.hub.unsubscribe(ch2)
-	s2.run(s2.asker, "ask-2", convID2, "what did I say", "", false, nil)
+	s2.run(s2.asker, "ask-2", convID2, "what did I say", "", false, nil, boxAsk{})
 
 	runsAfter, err := store.ActRuns(ctx, 10)
 	if err != nil {
@@ -81,7 +81,7 @@ func TestRun_RecordsWhatTheTurnCostInTokens(t *testing.T) {
 		Usage:    agent.TokenUsage{Provider: "codex", InputTokens: 1200, OutputTokens: 340, TotalTokens: 1540},
 	}
 	s := New(&fakeAsker{trace: trace}, store, nil, nil)
-	s.run(s.asker, "ask-1", convID, "what did I do today", "", false, nil)
+	s.run(s.asker, "ask-1", convID, "what did I do today", "", false, nil, boxAsk{})
 
 	uses, err := store.TokenUseRecent(ctx, 10)
 	if err != nil {

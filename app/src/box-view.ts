@@ -10,12 +10,12 @@ const rich = (s: string) => esc(s).replace(/&lt;(\/?)(b|mark)&gt;/g, "<$1$2>");
 const fold = (line: string, inside: string) => `<details><summary dir="auto">${esc(line)}</summary>${inside}</details>`;
 
 /** The owner's question, then what June is doing or her answer, with a failed question as one sentence and a way to ask it again. */
-function talkHtml({ q, doing, a, failed, detail, sources, spend, job }: Talk): string {
+function talkHtml({ q, doing, a, failed, direct, detail, sources, spend, job }: Talk): string {
   const ctl = job ? `<div class="acts"><button type="button" data-job="stop">Stop</button><button type="button" data-job="pause">${job.paused ? "Resume" : "Pause"}</button></div>` : "";
   const ask = job?.question ? `<p class="ans" dir="auto">${esc(job.question)}</p>` : "";
   const read = sources.length ? fold(`From ${[...new Set(sources.map((s) => s.title))].join(", ")}`, sources.map((s) => `<p dir="auto"><b>${esc(s.title)}</b> ${esc(s.meta)}<br>${rich(s.body)}</p>`).join("")) : "";
   const body = failed
-    ? `<p class="ans" dir="auto">June could not answer that.</p><p class="quiet why" dir="auto">${esc(a)}</p>${detail ? fold("The whole message", `<p dir="auto">${esc(detail)}</p>`) : ""}<div class="acts"><button type="button" class="yes" data-retry>Try again</button></div>`
+    ? `<p class="ans" dir="auto">June could not answer that.</p><p class="quiet why" dir="auto">${esc(a)}</p>${detail ? fold("The whole message", `<p dir="auto">${esc(detail)}</p>`) : ""}<div class="acts"><button type="button" class="yes" data-retry>Try again</button>${direct ? `<button type="button" data-direct>Send as the answer</button>` : ""}</div>`
     : a
       ? `<div class="ans" dir="auto">${markdown(a)}</div>${read}${spend ? `<small>${esc(spend)}</small>` : ""}`
       : `<p class="quiet doing" dir="auto">${esc(doing)}</p>`;

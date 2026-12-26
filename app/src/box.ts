@@ -51,6 +51,8 @@ export interface Talk {
   /** The answer as markdown, or the reason when the question failed. */
   a: string;
   failed: boolean;
+  /** The failed question was typed as an answer to a waiting job, so one button can send it there. */
+  direct?: boolean;
   /** The whole of a long reason, behind a fold. */
   detail: string;
   sources: { title: string; meta: string; body: string }[];
@@ -74,7 +76,7 @@ export interface Box {
   offer?: { label: string; goal: string; dir: string };
   quiet: string;
   recording?: boolean;
-  /** The field answers the question when it has no replies to press. */
+  /** The question has no replies to press, so the field asks for an answer. */
   answers: boolean;
   /** The owner's own question takes the box, and what needs them waits behind one line. */
   talk?: Talk;
@@ -118,4 +120,11 @@ export function boxModel({ notice, pressed, needs, page, running, recording, tal
     box.question = { need, text: need.line, asked: need.question, where: need.dir.split("/").pop() ?? "", replies: [...labels.map((label): Reply => ({ key: drafted ? "send" : label, label, look: "yes" })), later], draft: need.draft };
   } else box.offer = page?.parts?.find((p) => p.offer)?.offer ?? undefined;
   return box;
+}
+
+/** What the box says in plain text, sent with what the owner types so June knows what they answer. Input: the box. Output: its sentence, question with where it is from and its item, choices, draft and offer, or "" while it holds a conversation or voice. */
+export function boxText({ lead, question, offer, talk, voice }: Box): string {
+  if (talk || voice) return "";
+  const q = question && [`Question: ${question.text}`, question.where && `From: ${question.where}`, question.need && `Item: ${question.need.id}`, question.replies.length && `Choices: ${question.replies.map((r) => r.label).join(" / ")}`, question.draft && `Draft reply: ${question.draft}`];
+  return [lead, ...(q || []), offer && `Offer: ${offer.label} (${offer.goal})`].filter(Boolean).join("\n");
 }
