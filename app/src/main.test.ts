@@ -399,9 +399,14 @@ describe("the window the hotkey shows", () => {
     emit({ id: "", type: "tool", name: "look", detail: "could not look", failed: true } as unknown as DaemonEvent);
     emit({ id: "", type: "answer", text: "A spreadsheet." } as unknown as DaemonEvent);
     emit({ id: "", type: "done" } as unknown as DaemonEvent);
+    // The pill says an answer is waiting until the box is opened.
+    expect(document.getElementById("bar")!.dataset.state).toBe("answer");
     pressHotkey();
     await vi.waitFor(() => expect(box.querySelector(".ans")?.textContent).toContain("A spreadsheet."));
     expect(box.textContent).not.toContain("could not look");
+    pressHotkey();
+    await vi.waitFor(() => expect(isOpen()).toBe(false));
+    expect(document.getElementById("bar")!.dataset.state).toBe("rest");
     vi.unstubAllGlobals();
     document.body.className = "";
   });

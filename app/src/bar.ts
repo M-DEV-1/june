@@ -13,6 +13,8 @@ export interface BarInput {
   call?: { name: string; startedAt: number };
   /** June has the question and no answer yet. */
   thinking?: boolean;
+  /** June has answered and the owner has not seen it. */
+  answer?: boolean;
   /** A computer-use job is working on the screen. */
   acting?: boolean;
   /** Words from what is going on: the request, a step line or what is being said. */
@@ -57,6 +59,7 @@ export const STATES: BarState[] = [
   { id: "record", when: (i) => i.call !== undefined, px: "rec", fps: 20, words: ({ call }) => call?.name ?? "" },
   { id: "fail", when: (i) => i.failed === true, px: "fail", fps: 20 },
   { id: "done", when: (i) => i.done, px: "done", fps: 20 },
+  { id: "answer", when: (i) => i.answer === true, px: "wait", fps: 20, moves: 8000, words: said },
   { id: "ask", when: (i) => i.ask !== undefined, px: "wait", fps: 20, moves: 8000, words: (i) => i.words || (i.ask?.question ?? "") },
   { id: "act", when: (i) => i.acting === true, px: "act", fps: 20, words: said },
   { id: "jobs", when: (i) => (i.jobs?.length ?? 0) > 0, px: "run", fps: 7, words: said },

@@ -130,8 +130,10 @@ function showBar(): void {
   // A question waits until the call or the voice session is over.
   const ask = asked && !barwork.isClosed(asked) && !call && !voice ? asked : undefined;
   const said = voice === "speaking" ? turn?.a : voice === "listening" ? turn?.q : undefined;
-  const words = view.notice?.title ?? said ?? (thinking || acting || voice === "thinking" ? turn?.q : ask ? page?.bar : jobs.find((j) => j.state === "running")?.title);
-  const size = bar.show({ notice: view.notice !== undefined, voice, call, done, failed, words, jobs, ask, thinking, acting });
+  // An answer that came while the box was closed waits on the pill, under its question, until it is read.
+  const answer = talking && !seen && !boxed && !thinking && !!turn?.a;
+  const words = view.notice?.title ?? said ?? (thinking || acting || answer || voice === "thinking" ? turn?.q : ask ? page?.bar : jobs.find((j) => j.state === "running")?.title);
+  const size = bar.show({ notice: view.notice !== undefined, voice, call, done, failed, words, jobs, ask, thinking, acting, answer });
   if (boxed && boxEl) return barShown({ width: boxEl.offsetWidth, height: boxEl.offsetHeight }, false);
   if (barEl && barEl.dataset.state !== shown) {
     shown = barEl.dataset.state;
@@ -244,7 +246,11 @@ let deafUntil = 0;
 const DEAF_MS = 400;
 
 /** Writes the box when what it says changed. News waits while the owner is at the box, and `answer` marks what follows from their own press, which does not. */
+/** What keeps its place in the box while the words above it change. */
+const GLIDES = ["form", ".more"];
+
 function drawBox(answer = false): void {
+  let tops: (number | undefined)[] = [];
   const now = boxNow();
   const html = boxEl ? boxHtml(now) : "";
   if (boxEl && html !== drawn && (answer || !busy())) {
@@ -256,11 +262,15 @@ function drawBox(answer = false): void {
     const same = shownBox?.talk?.a === now.talk?.a;
     const folds = [...boxEl.querySelectorAll("details")].map((d) => d.open);
     const place = boxEl.querySelector(".ans")?.scrollTop ?? 0;
+    // Where the field and the last line are, so they can glide to their new places.
+    tops = GLIDES.map((g) => boxEl.querySelector(g)?.getBoundingClientRect().top);
     shownBox = now;
     boxEl.innerHTML = drawn = html;
     if (same) boxEl.querySelectorAll("details").forEach((d, i) => (d.open = folds[i] ?? false));
     const ans = boxEl.querySelector(".ans");
     if (same && ans) ans.scrollTop = place;
+    // Only new words fade in.
+    if (same && ans instanceof HTMLElement) ans.style.animation = "none";
     const need = boxEl.querySelector<HTMLElement>(".need")?.dataset.need;
     if (need && shownNeed && need !== shownNeed) deafUntil = Date.now() + DEAF_MS;
     for (const field of fields()) {
@@ -279,6 +289,12 @@ function drawBox(answer = false): void {
   const talk = boxed ? shownBox?.talk : undefined;
   if (talk?.a && !talk.job && view.state !== "asking") seen = true;
   showBar();
+  // The dots are sized by now, so the new places are the real ones.
+  GLIDES.forEach((g, i) => {
+    const el = boxEl?.querySelector(g);
+    const moved = (tops[i] ?? NaN) - (el?.getBoundingClientRect().top ?? NaN);
+    if (boxed && !reduce && moved) el?.animate?.([{ translate: `0 ${moved}px` }, { translate: "0 0" }], { duration: 300, easing: "cubic-bezier(0.2, 0.9, 0.3, 1)" });
+  });
 }
 
 /** Takes the newest question off the work list. */
