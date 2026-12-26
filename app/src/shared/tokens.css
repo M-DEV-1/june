@@ -85,5 +85,5 @@
 }
 
 /* The colours of the dots the bar, the box and the Work page draw, as red, green and blue. */
-:root { --px-v: 92, 70, 235; --px-a: 196, 106, 0; --px-g: 15, 140, 80; --px-r: 205, 45, 35; --px-dot: 20, 20, 24; }
-[data-theme="dark"] { --px-v: 157, 144, 255; --px-a: 255, 190, 92; --px-g: 92, 214, 146; --px-r: 255, 98, 86; --px-dot: 245, 242, 247; }
+:root { --px-v: 92, 70, 235; --px-a: 196, 106, 0; --px-r: 205, 45, 35; --px-dot: 20, 20, 24; }
+[data-theme="dark"] { --px-v: 157, 144, 255; --px-a: 255, 190, 92; --px-r: 255, 98, 86; --px-dot: 245, 242, 247; }

@@ -1,6 +1,6 @@
 /** The bar's dots, ported from the design. A state is [columns, rows, function], and the function says how bright a dot is and in which colour, from its column, row and seconds since the state began. */
 
-export type Ink = "v" | "a" | "r" | "g" | "dot";
+export type Ink = "v" | "a" | "r" | "dot";
 export type Block = "r" | "w" | "d" | "f";
 type Px = (c: number, r: number, t: number, jobs: string, mic: number, speaker: number) => [number, Ink];
 
@@ -13,8 +13,8 @@ export const wave = (c: number, r: number, n: number, m: number, t: number, l: n
 /** A heard level as the height of a wave, lifting quiet speech so it still moves. */
 const loud = (level: number) => Math.min(1, Math.max(0, level)) ** 0.42;
 
-const tick = ["0000001", "0000010", "1000100", "0101000", "0010000"];
-const cross = ["1000001", "0010100", "0001000", "0010100", "1000001"];
+/** A fixed number from 0 to 1 for each dot, so a field fills in a scattered order that is the same every time. */
+const scatter = (c: number, r: number) => (((Math.sin(c * 127.1 + r * 311.7) * 43758.5) % 1) + 1) % 1;
 
 export const D = {
   rest: [11, 1, (c, _r, t) => [0.28 + 0.55 * Math.max(0, 1 - Math.abs(((t * 2.1) % 26) - c) / 3), "v"]],
@@ -39,8 +39,18 @@ export const D = {
     return [b < 7 ? 1 - b * 0.12 : 0.14, k === "w" ? "a" : "v"];
   }],
   wait: [7, 7, (c, r, t) => [Math.max(0.1, 1 - Math.abs(Math.hypot(c - 3, r - 3) - ((t * 2.1) % 5)) * 0.85), "a"]],
-  done: [7, 5, (c, r, t) => [tick[r][c] === "1" && c <= t * 16 ? 1 : 0.1, "g"]],
-  fail: [7, 5, (c, r, t) => [cross[r][c] === "1" ? 0.75 + 0.25 * Math.sin(t * 2) : 0.1, "r"]],
+  /* The field fills from left to right, then lets go down to its middle line. */
+  done: [11, 5, (c, r, t) => {
+    const full = Math.min(1, Math.max(0, t * 24 - c - scatter(c, r) * 4));
+    const left = Math.min(1, Math.max(0, 1 - (t - 1.1 - scatter(r, c) * 0.6) * 2.5));
+    return [Math.max(0.1, full * left, r === 2 ? full * 0.6 : 0), "v"];
+  }],
+  /* A piece drops out of the line and stays below it. */
+  fail: [11, 5, (c, r, t) => {
+    const piece = c > 3 && c < 7;
+    if (!piece) return [r === 2 ? 0.55 : 0.1, "v"];
+    return [r === 2 + Math.min(2, Math.max(0, Math.floor((t - 0.3) * 4))) ? 1 : 0.1, "r"];
+  }],
 } satisfies Record<string, [number, number, Px]>;
 
 export type PixelId = keyof typeof D;
