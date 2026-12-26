@@ -15,7 +15,8 @@ func TestWatchSight_TellsOncePerOutage(t *testing.T) {
 		defer cancel()
 		n := 0
 		(&Daemon{}).watchSight(ctx, time.Millisecond, file, func() string {
-			now := checks[n]
+			// A tick that is due when the context ends may still ask once more.
+			now := checks[min(n, len(checks)-1)]
 			if n++; n == len(checks) {
 				cancel()
 			}
