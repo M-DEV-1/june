@@ -1,5 +1,6 @@
 /** The React window's whole connection to the local daemon: the IPC token, the RTK Query API over the daemon's routes, and the SSE stream. The token is read here and nowhere else, so every request in the window authenticates the same way and there is one place to fix when the daemon changes its secret. The stream reader and its message shapes are shared with the hover's src/daemon.ts through shared/wire.ts. */
 
+import type { Offer, Ready } from "../step";
 import { createAction } from "@reduxjs/toolkit";
 import { createApi, fetchBaseQuery, type BaseQueryFn, type FetchArgs, type FetchBaseQueryError } from "@reduxjs/toolkit/query/react";
 import { invoke } from "@tauri-apps/api/core";
@@ -361,7 +362,12 @@ export type PagePart = {
   why: [kind: "blocks" | "failed" | "time" | "waits" | "june" | "later", words: string];
   when?: string | null;
   replies?: string[];
-  offer?: { label: string; goal: string; dir: string } | null;
+  offer?: Offer | null;
+  /** Where that step stands once pressed: "running", or "failed" with the one sentence that says why. */
+  step_state?: string;
+  step_note?: string;
+  /** What the step made, to read or send. */
+  ready?: Ready | null;
 };
 
 /** The Work page: what June says first, what she has got ready without being asked, the goals the items belong to, a part for every item that is not done, in the order they matter, and the items that need the owner, which every count and list of them reads. */
@@ -741,6 +747,11 @@ export const juneApi = createApi({
       transformResponse: (r: Partial<Work>) => ({ items: r.items ?? [], page: { at: "", lead: "", ...r.page, parts: r.page?.parts ?? [], needs: r.page?.needs ?? [] }, writing: r.writing ?? false, day: r.day }),
       providesTags: ["Work"],
     }),
+    /** Starts the step June offers on an item, by its path. The daemon answers 202 when it runs, 409 when it runs already or is done, and 404 when the item has none. */
+    stepWork: build.mutation<unknown, string>({
+      query: (path) => ({ url: path, method: "POST", responseHandler: "content-type" }),
+      invalidatesTags: ["Work"],
+    }),
     /** Gives a goal the owner's name for it; an empty name gives the naming back to June. */
     nameGoal: build.mutation<unknown, { id: string; name: string }>({
       query: ({ id, name }) => ({ url: `/work/goals/${encodeURIComponent(id)}/name`, method: "POST", body: { name }, responseHandler: "content-type" }),
@@ -889,6 +900,7 @@ export const {
   useWorkQuery,
   useMarkWorkMutation,
   useNameGoalMutation,
+  useStepWorkMutation,
   useOpenWorkMutation,
   useStartCodeMutation,
   useActDraftMutation,

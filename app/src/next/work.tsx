@@ -10,6 +10,8 @@ import { Blank, Scroller, MEASURE, useOpenLink } from "./parts";
 import { needs as needing } from "../barwork";
 import { askedParts, boxModel, boxSaid, DEAF_MS, needsYou, pullNumber, type Said } from "../box";
 import { DayField } from "./day-field";
+import { Step } from "./step";
+import { stepStage } from "../step";
 import { Face, useJuneState } from "./face";
 import { isJobLive } from "../shared/job";
 import { SidebarNotice } from "./sidebar";
@@ -85,11 +87,18 @@ function Said({ text, goals, open, onOpen }: { text: string; goals: PageGoal[]; 
 function Rest({ work, items, open, onOpen, hands }: { work: Work; items: Map<string, WorkItem>; open?: string; onOpen: (goal?: string) => void; hands: Hands }) {
   const { lead, ahead, goals = [] } = work.page;
   const goal = goals.find((g) => g.id === open);
+  const step = work.page.parts.find((p) => stepStage(p));
   const [nameGoal] = useNameGoalMutation();
   return (
     <div className="w-full animate-in duration-500 fade-in">
       <h1 className="max-w-[30ch] text-[clamp(26px,2.7vw,40px)] leading-[1.18] font-medium tracking-[-0.02em] text-pretty">{lead ? <Said text={lead} goals={goals} open={open} onOpen={onOpen} /> : work.page.at ? "Nothing needs you." : ""}</h1>
       {ahead ? <p className="mt-3 max-w-[60ch] text-lead text-pretty text-muted-foreground">{ahead}</p> : null}
+      {/* Her first step stands under her words as the one thing to press: the hills are for looking and this is for doing. */}
+      {step ? (
+        <div className="mt-5">
+          <Step key={step.item} part={step} onDone={() => items.has(step.item) && hands.mark(items.get(step.item)!, "done")} />
+        </div>
+      ) : null}
       {goal ? (
         <div className="mt-5 max-w-[640px] rounded-xl bg-background/90 px-3 py-1">
           {/* The goal's name can be changed here: Enter or leaving the field keeps it, Escape does not, and an empty one gives the naming back to June. */}
@@ -129,6 +138,11 @@ function Front({ part, item, hands }: { part: PagePart; item: WorkItem; hands: H
           <summary className="w-fit cursor-pointer rounded-sm">The rest of what it asked</summary>
           <p className="pt-2 text-pretty wrap-anywhere">{rest}</p>
         </details>
+      ) : null}
+      {stepStage(part) ? (
+        <div className="mt-3">
+          <Step part={part} onDone={() => hands.mark(item, "done")} />
+        </div>
       ) : null}
       {/* The answers on the left, the project and pull request small on the right. */}
       <div className="mt-3 flex items-end justify-between gap-3">
