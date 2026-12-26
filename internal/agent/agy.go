@@ -355,7 +355,7 @@ func (a *Agent) askAgy(ctx context.Context, newProc func() agySessionRunner, mod
 	instruction := a.LeanPrompt(ctx)
 	var handshake []string
 
-	injected := a.recalled(ctx, question)
+	injected := a.recalled(ctx)
 
 	modelLabel := ProviderAgy
 	if model != "" {
