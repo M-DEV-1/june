@@ -42,7 +42,7 @@ func TestMarkUnheard(t *testing.T) {
 	for until, want := range map[int]string{
 		600: "",
 		570: "",
-		300: "\n\n_June missed speech from 00:05:00 until 00:09:58._\n",
+		300: "\n\nJune missed speech from 00:05:00 until 00:09:58.\n",
 	} {
 		segs := parseSegments(linesUntil(until), speakerMe, 0)
 		if note := unheardNote(renderTranscript(markUnheard(segs, speech))); note != want {
