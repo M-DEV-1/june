@@ -793,6 +793,8 @@ func TestRunner_ARunningJobCanBeReadWhileItWorks(t *testing.T) {
 				return
 			default:
 			}
+			// A pause between reads leaves a machine with few cores time for the job itself.
+			time.Sleep(time.Millisecond)
 			job, err := r.Job(context.Background(), id)
 			if err != nil {
 				continue
