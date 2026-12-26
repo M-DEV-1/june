@@ -1,6 +1,7 @@
 package cmd
 
 import (
+	"cmp"
 	"context"
 	"errors"
 	"fmt"
@@ -813,6 +814,16 @@ func startDaemonServices(ctx context.Context, listener net.Listener) (stop func(
 	}
 	workList := work.New(store, filepath.Join(claudeDir, "projects"), config.DataDir())
 	askAgent.SessionEnd = workList.Said
+	// A step pressed on a notice, the page or the box is asked as a question that carries other people's words: June reads her memory and changes nothing.
+	workList.Asker = func(ctx context.Context, q string) (string, error) {
+		tr, err := askAgent.AskToPrepare(ctx, q, nil)
+		ipcServer.RecordTokenUse(tr, "", "step")
+		return tr.Answer, err
+	}
+	scheduler.SetTaskWorth(workList.Known, workList.Worth)
+	scheduler.SetStep(workList.TextStep, func(item, label string, done func(string, error)) error {
+		return workList.Take(context.WithoutCancel(ctx), item, label, func(made work.Ready, err error) { done(cmp.Or(made.Text, made.Note), err) })
+	})
 	askAgent.Waits = func(ctx context.Context) []agent.Waiting {
 		var waits []agent.Waiting
 		for _, it := range workList.Waits(ctx) {
@@ -877,6 +888,10 @@ func startDaemonServices(ctx context.Context, listener net.Listener) (stop func(
 	} else {
 		codeJobs.Usual = func() []string { return append([]string{liveConfig.Get().CodeTool}, workList.Tools(ctx)...) }
 		askAgent.CodeJobs, ipcServer.CodeJobs = codeJobs, codeJobs
+		workList.StartJob = func(ctx context.Context, goal, dir string) error {
+			_, err := codeJobs.Start(ctx, goal, dir, "")
+			return err
+		}
 		drafts.Review = reviewer(codeJobs, workList.Dirs, filepath.Join(config.DataDir(), "jobs"))
 	}
 	askAgent.AnswerJob = ipc.JobAnswer(actJobs, ipcServer.CodeJobs)

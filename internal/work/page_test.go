@@ -3,6 +3,7 @@ package work
 import (
 	"context"
 	"fmt"
+	"maps"
 	"slices"
 	"strconv"
 	"strings"
@@ -36,7 +37,7 @@ func TestPageKeepsOnlyWhatIsTrue(t *testing.T) {
 		{"It wants a yes", 3, false, "", 0, ""},
 		{"It wants a yes", 0, false, "", 0, ""},
 	} {
-		answer := fmt.Sprintf("Here it is:\n```json\n{\"lead\":\"Hello\",\"bar_item\":1,\"bar\":%q,\"parts\":[{\"text\":%q,\"item\":%d,\"replies\":[\"a\",\"b\",\"c\",\"d\"],\"offer\":{\"label\":\"Do it\",\"goal\":\"All of it\"}}]}\n```", strings.Repeat("x", barRunes+1), c.text, c.item)
+		answer := fmt.Sprintf("Here it is:\n```json\n{\"lead\":\"Hello\",\"bar_item\":1,\"bar\":%q,\"parts\":[{\"text\":%q,\"item\":%d,\"replies\":[\"a\",\"b\",\"c\",\"d\"],\"offer\":{\"kind\":\"job\",\"label\":\"Do it\",\"goal\":\"All of it\"}}]}\n```", strings.Repeat("x", barRunes+1), c.text, c.item)
 		page, err := check(answer, list, now, nil, nil, 0)
 		if err != nil || page.Lead != "Hello" || len([]rune(page.Bar)) != barRunes+1 || (len(page.Parts) == 1) != c.kept {
 			t.Fatalf("%q %d: %+v, error %v", c.text, c.item, page, err)
@@ -166,7 +167,7 @@ func TestDueStandsInTheItem(t *testing.T) {
 func TestPageIsPlainAndShort(t *testing.T) {
 	now, long := time.Now(), strings.Repeat("long ", 1000)
 	list := List{Items: []Item{{ID: "job:a", State: NeedsYou, Question: "May I?", Asks: true, Dir: "/code/a", LastAt: now}}}
-	part := `{"text":"Yes\u202e or\u0007\nno","item":1,"replies":["\u202eyes"],"offer":{"label":"Do\u202e it","goal":"` + long + `"}}`
+	part := `{"text":"Yes\u202e or\u0007\nno","item":1,"replies":["\u202eyes"],"offer":{"kind":"job","label":"Do\u202e it","goal":"` + long + `"}}`
 	page, err := check(`{"lead":"\u202eHello","parts":[`+part+","+part+`]}`, list, now, nil, nil, 0)
 	if err != nil || len(page.Parts) != 1 {
 		t.Fatalf("%+v, error %v; want one part", page, err)
@@ -432,7 +433,7 @@ func TestNeedsIsOneList(t *testing.T) {
 
 // A suggested reply that asks something is dropped, and an item marked unclear leaves "now" and comes after the clear ones of its tier, ahead of every later tier.
 func TestCheckDropsQuestionRepliesAndKeepsUnclearWithinItsTier(t *testing.T) {
-	list := List{Items: []Item{{ID: "session:a", Title: "One", State: NeedsYou}, {ID: "job:b", Title: "Two", State: NeedsYou, Asks: true, Question: "Drop it?"}, {ID: "session:c", Title: "Three", State: NeedsYou}, {ID: "task:4", Title: "Four", State: NotStarted}}}
+	list := List{Items: []Item{{ID: "session:a", Title: "One", State: NeedsYou, Question: "Go on?"}, {ID: "job:b", Title: "Two", State: NeedsYou, Asks: true, Question: "Drop it?"}, {ID: "session:c", Title: "Three", State: NeedsYou, Question: "Go on?"}, {ID: "task:4", Title: "Four", State: NotStarted}}}
 	page, err := check(`{"lead":"Two waits.","parts":[{"item":1,"tier":"now","text":"One waits for an answer.","unclear":true},{"item":4,"tier":"soon","text":"Four can wait."},{"item":3,"tier":"next","text":"Three asks to go on."},{"item":2,"tier":"now","text":"Two asks about dropping.","replies":["Drop it","Why drop it?"]}]}`, list, time.Now(), nil, nil, 0)
 	if err != nil {
 		t.Fatal(err)
@@ -521,5 +522,61 @@ func TestSubjectAndAboutComeFromTheEndOfTheSession(t *testing.T) {
 	list.Items[0].said = "Pull request 413 is ready.\nShould those be corrected?"
 	if got := arrange(page, written, list.Items, now).Parts; slices.ContainsFunc(got, func(p Part) bool { return p.Item == "session:0" && p.About != "" }) || !news(list.Items, written) {
 		t.Errorf("an earlier stop is still described: %+v", got)
+	}
+}
+
+// A step is kept only when its kind fits the item, at most three stand on a page, and what June brings up without a step leaves "now" and "next" unless it is the owner's to settle.
+func TestCheckKeepsStepsThatFitAndBringsUpNothingElse(t *testing.T) {
+	now := time.Now()
+	list := List{Items: []Item{
+		{ID: "task:1", Source: "task", Title: "Plan the offsite", State: NotStarted},
+		{ID: "session:a", Source: "session", Title: "Export", State: InProgress, Dir: "/w/ledger"},
+		{ID: "owed:2", Source: "meeting", Title: "Send Mira the numbers", State: NotStarted},
+		{ID: "task:3", Source: "task", Title: "Renew the domain", State: NotStarted},
+		{ID: "job:b", Source: "job", Title: "Tidy", State: NeedsYou, Asks: true, Question: "Drop it?"},
+		{ID: "task:4", Source: "task", Title: "Book the van", State: NotStarted},
+	}}
+	part := func(item int, offer string) string {
+		return fmt.Sprintf(`{"item":%d,"tier":"now","text":"Part of item %d.","offer":%s}`, item, item, offer)
+	}
+	answer := `{"lead":"Hello","parts":[` + strings.Join([]string{
+		part(1, `{"kind":"ask","label":"Draft the plan","goal":"Write a one-page plan."}`),
+		part(2, `{"kind":"job","label":"Fix the export","goal":"Make the last row appear."}`),
+		part(3, `{"kind":"open","label":"Open it","goal":"Open."}`),
+		part(4, `{"kind":"pay","label":"Pay for it","goal":"Pay."}`),
+		part(5, `null`),
+		part(6, `{"kind":"ask","label":"Compare the vans","goal":"Compare the quotes."}`),
+	}, ",") + `]}`
+	page, err := check(answer, list, now, nil, nil, 0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	got := map[string]string{}
+	for _, p := range page.Parts {
+		kind := "none"
+		if p.Offer != nil {
+			kind = p.Offer.Kind + " " + p.Offer.Dir
+		}
+		got[p.Item] = string(p.Tier) + " " + kind
+	}
+	want := map[string]string{"task:1": "now ask ", "session:a": "now job /w/ledger", "owed:2": "later none", "task:3": "later none", "job:b": "now none", "task:4": "now ask "}
+	if !maps.Equal(got, want) {
+		t.Fatalf("parts = %v", got)
+	}
+	// With three steps given, a fourth is not kept and its item is not brought up.
+	answer = strings.Replace(answer, part(5, `null`), part(5, `{"kind":"ask","label":"Explain it","goal":"Explain."}`), 1)
+	answer = strings.Replace(answer, part(4, `{"kind":"pay","label":"Pay for it","goal":"Pay."}`), part(4, `{"kind":"ask","label":"Find the login","goal":"Find it."}`), 1)
+	page, _ = check(answer, list, now, nil, nil, 0)
+	steps := 0
+	for _, p := range page.Parts {
+		if p.Offer != nil {
+			steps++
+		}
+		if p.Item == "task:4" && (p.Offer != nil || p.Tier != Later) {
+			t.Fatalf("a fourth step stood: %+v", p)
+		}
+	}
+	if steps != stepsMost {
+		t.Fatalf("%d steps", steps)
 	}
 }

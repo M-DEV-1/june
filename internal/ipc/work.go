@@ -97,3 +97,24 @@ func WorkGoalName(svc *work.Service) http.HandlerFunc {
 		}
 	}
 }
+
+// WorkStep handles POST /work/{id}/step with an optional {"label": string}, the step's label as the owner saw it: June takes the step the page names for that item. It answers 202 once the step is started, 409 when it is running, already done or no longer the step with that label, or a session's window could not be raised, and 404 when the page names no step for the item.
+func WorkStep(svc *work.Service) http.HandlerFunc {
+	return func(w http.ResponseWriter, r *http.Request) {
+		var req struct {
+			Label string `json:"label"`
+		}
+		// A press with no body is taken as it is.
+		_ = json.NewDecoder(r.Body).Decode(&req)
+		switch err := svc.Take(r.Context(), r.PathValue("id"), req.Label, nil); {
+		case err == nil:
+			w.WriteHeader(http.StatusAccepted)
+		case errors.Is(err, work.ErrNoStep):
+			http.Error(w, err.Error(), http.StatusNotFound)
+		case errors.Is(err, work.ErrStepTaken), errors.Is(err, work.ErrOpen):
+			http.Error(w, err.Error(), http.StatusConflict)
+		default:
+			fail(w, err, http.StatusInternalServerError)
+		}
+	}
+}

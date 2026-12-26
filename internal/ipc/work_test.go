@@ -1,6 +1,7 @@
 package ipc
 
 import (
+	"context"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -8,6 +9,7 @@ import (
 	"strings"
 	"testing"
 
+	"june/internal/db"
 	"june/internal/work"
 )
 
@@ -35,4 +37,33 @@ func TestWorkGoalName(t *testing.T) {
 	if code := post("g7", `{"name":"x"}`); code != http.StatusNotFound {
 		t.Fatalf("status %d", code)
 	}
+}
+
+// The step route answers 202 when it starts the item's step, 409 while it runs, and 404 for an item the page names no step for.
+func TestWorkStep(t *testing.T) {
+	dir := t.TempDir()
+	page := `{"files":{},"prs":{},"page":{"parts":[{"item":"owed:7","tier":"next","offer":{"kind":"ask","label":"Draft the message","goal":"Write it."}}]}}`
+	if err := os.WriteFile(filepath.Join(dir, "work-sessions.json"), []byte(page), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	store, err := db.New(":memory:")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer store.Close()
+	svc := work.New(store, filepath.Join(dir, "projects"), dir)
+	svc.Changed = func(work.Headline, bool) {}
+	hold := make(chan struct{})
+	svc.Asker = func(context.Context, string) (string, error) { <-hold; return `{"text":"Hi.","note":""}`, nil }
+	mux := http.NewServeMux()
+	mux.HandleFunc("POST /work/{id}/step", WorkStep(svc))
+	post := func(id string) int {
+		rec := httptest.NewRecorder()
+		mux.ServeHTTP(rec, httptest.NewRequest(http.MethodPost, "/work/"+id+"/step", nil))
+		return rec.Code
+	}
+	if a, b, c := post("owed:7"), post("owed:7"), post("owed:9"); a != http.StatusAccepted || b != http.StatusConflict || c != http.StatusNotFound {
+		t.Fatalf("statuses %d %d %d", a, b, c)
+	}
+	close(hold)
 }
