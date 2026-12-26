@@ -11,6 +11,7 @@ import (
 	"os/exec"
 	"path/filepath"
 	"slices"
+	"strconv"
 	"strings"
 
 	"june/internal/spend"
@@ -18,7 +19,8 @@ import (
 )
 
 const (
-	brief = "You work in a private clone of the repository on your own branch. Read and follow the CLAUDE.md or AGENTS.md at its top, if there is one. Edit, test and commit there only, and commit your work before you finish. You cannot push, send, delete anything outside the clone, or pay for anything. If the work needs one of those, or you need a decision, reply with status \"question\" and the question as text. Otherwise reply with status \"done\" and a short account of what you did."
+	brief       = "You work in a private clone of the repository on your own branch. Read and follow the CLAUDE.md or AGENTS.md at its top, if there is one. Edit, test and commit there only, and commit your work before you finish. You cannot push, send, delete anything outside the clone, or pay for anything. If the work needs one of those, or you need a decision, reply with status \"question\" and the question as text. Otherwise reply with status \"done\" and a short account of what you did."
+	reviewBrief = "You read a change in a private clone of the repository. You can read files and run git diff, git log and git show, and nothing else. Read the CLAUDE.md or AGENTS.md at its top, if there is one."
 	// schema is the shape of both CLIs' final reply.
 	schema = `{"type":"object","properties":{"status":{"type":"string","enum":["done","question"]},"text":{"type":"string"}},"required":["status","text"],"additionalProperties":false}`
 )
@@ -27,6 +29,8 @@ const (
 type result struct {
 	Status string `json:"status"`
 	Text   string `json:"text"`
+	// Review is the object a review was asked for.
+	Review json.RawMessage `json:"review"`
 	used   used
 }
 
@@ -39,7 +43,18 @@ type used struct {
 // run is what a tool's arguments are built from: the job's folder, its copy, its build cache, what it may read under home, June's instructions with the owner's rules for that tool, the session to resume or "", and what to say.
 type run struct {
 	dir, clone, cache, brief, session, prompt string
-	paths                                     []string
+	ask                                       Ask
+	// review means the run only reads.
+	review bool
+	paths  []string
+}
+
+// shape is the schema of the run's final reply.
+func (r run) shape() string {
+	if r.ask.Shape == "" {
+		return schema
+	}
+	return strings.Replace(schema, `"text":{"type":"string"}},"required":["status","text"]`, `"text":{"type":"string"},"review":`+r.ask.Shape+`},"required":["status","text","review"]`, 1)
 }
 
 // tool is everything June knows about one coding tool. Its args must keep it inside its copy.
@@ -85,9 +100,12 @@ func command(dir string, j *CodeJob) (*exec.Cmd, error) {
 		return nil, err
 	}
 	// The job builds into a cache of its own, so it cannot change the owner's and does not read what they built.
-	r := run{dir: dir, clone: j.Copy, cache: filepath.Join(dir, "gocache"), brief: brief, session: j.SessionID, prompt: j.Next, paths: readable(home, os.Getenv("PATH"))}
+	r := run{review: j.Review, dir: dir, clone: j.Copy, cache: filepath.Join(dir, "gocache"), brief: brief, session: j.SessionID, prompt: j.Next, paths: readable(home, os.Getenv("PATH")), ask: j.Ask}
 	if err := os.MkdirAll(r.cache, 0o700); err != nil {
 		return nil, err
+	}
+	if j.Review {
+		r.brief = reviewBrief
 	}
 	if t.rules != "" {
 		personal, _ := os.ReadFile(filepath.Join(home, t.rules))
@@ -112,9 +130,26 @@ func claudeArgs(r run) ([]string, map[string]string) {
 	if r.session != "" {
 		args = append(args, "--resume", r.session)
 	}
-	return append(args, "--output-format", "stream-json", "--verbose", "--permission-mode", "acceptEdits", "--permission-prompts", "none", "--strict-mcp-config", "--setting-sources=",
-		"--disallowedTools", "WebFetch", "WebSearch", "--settings", filepath.Join(r.dir, "settings.json"), "--json-schema", schema,
-		"--append-system-prompt-file", filepath.Join(r.dir, "brief.txt"), "--", r.prompt), map[string]string{"settings.json": claudeSettings(r.paths, r.clone, r.cache), "brief.txt": r.brief}
+	if r.ask.Model != "" {
+		args = append(args, "--model", r.ask.Model)
+	}
+	if r.ask.Effort != "" {
+		args = append(args, "--effort", r.ask.Effort)
+	}
+	// A review gets no tool that writes, and no command but the three of git that only read. Anything not allowed is refused, since nobody is there to ask.
+	mode := "acceptEdits"
+	if r.review {
+		mode = "default"
+		args = append(args, "--tools", "Read,Grep,Glob,Bash", "--allowedTools", "Read,Grep,Glob,Bash(git diff:*),Bash(git log:*),Bash(git show:*)")
+	}
+	args = append(args, "--output-format", "stream-json", "--verbose", "--permission-mode", mode, "--permission-prompts", "none", "--strict-mcp-config", "--setting-sources=",
+		"--disallowedTools", "WebFetch", "WebSearch")
+	// Those three of git can also write their output to a file.
+	if r.review {
+		args = append(args, "Bash(*--output*)")
+	}
+	return append(args, "--settings", filepath.Join(r.dir, "settings.json"), "--json-schema", r.shape(),
+		"--append-system-prompt-file", filepath.Join(r.dir, "brief.txt"), "--", r.prompt), map[string]string{"settings.json": claudeSettings(r.paths, r.clone, r.cache, r.review), "brief.txt": r.brief}
 }
 
 func codexArgs(r run) ([]string, map[string]string) {
@@ -124,8 +159,15 @@ func codexArgs(r run) ([]string, map[string]string) {
 	if r.session != "" {
 		args, say = append(args, "resume"), []string{"--", r.session, r.prompt}
 	}
-	args = append(append(args, "--json"), codexLimits(r.paths, r.cache)...)
-	return append(append(args, "--output-schema", filepath.Join(r.dir, "schema.json"), "-o", last), say...), map[string]string{"schema.json": schema}
+	args = append(append(args, "--json"), codexLimits(r.paths, r.cache, r.review)...)
+	// A later setting wins over the owner's own, which codexLimits passes on.
+	if r.ask.Model != "" {
+		args = append(args, "-c", "model="+strconv.Quote(r.ask.Model))
+	}
+	if r.ask.Effort != "" {
+		args = append(args, "-c", "model_reasoning_effort="+strconv.Quote(r.ask.Effort))
+	}
+	return append(append(args, "--output-schema", filepath.Join(r.dir, "schema.json"), "-o", last), say...), map[string]string{"schema.json": r.shape()}
 }
 
 // follow reads the JSON lines of claude or codex to the end, reporting the session id and what the tool says it is doing as they appear. Output: claude's final result, for codex only the tokens, since its result is read from its file.

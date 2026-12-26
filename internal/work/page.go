@@ -114,7 +114,8 @@ const (
 func step(kind, label, goal string, it Item) *Offer {
 	o := &Offer{Kind: kind, Label: plain(label, labelRunes), Goal: plain(goal, goalRunes)}
 	switch {
-	case o.Label == "" || o.Goal == "":
+	// A review is settled by its own presses.
+	case o.Label == "" || o.Goal == "" || it.Source == "review":
 		return nil
 	case kind == StepJob && it.Dir != "" && it.Source != "draft":
 		o.Dir = it.Dir

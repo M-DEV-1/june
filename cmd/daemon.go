@@ -31,6 +31,7 @@ import (
 	"june/internal/ipctoken"
 	"june/internal/memory"
 	"june/internal/proactive"
+	"june/internal/pulls"
 	"june/internal/recorder"
 	"june/internal/spend"
 	"june/internal/study"
@@ -835,6 +836,10 @@ func startDaemonServices(ctx context.Context, listener net.Listener) (stop func(
 	askAgent.Waits = func(ctx context.Context) []agent.Waiting {
 		var waits []agent.Waiting
 		for _, it := range workList.Waits(ctx) {
+			// A reviewed pull request asks nothing that words can answer, and its sentence comes from somebody else's change.
+			if it.Source == "review" {
+				continue
+			}
 			waits = append(waits, agent.Waiting{ID: it.ID, Dir: it.Dir, Question: it.Question})
 		}
 		return waits
@@ -884,9 +889,15 @@ func startDaemonServices(ctx context.Context, listener net.Listener) (stop func(
 	workList.Changed = ipcServer.WorkChanged
 	workList.Listening = func() bool { return ipcServer.Subscribed(0) }
 	go workList.Run(ctx)
+	kept := pulls.Open(filepath.Join(config.DataDir(), "reviews.json"))
+	workList.Reviews = kept.Records
+	ahead := &pulls.Watcher{Store: kept, Changed: func() { go workList.Refresh(ctx) }, PerDay: func() int { return liveConfig.Get().Review.PerDay },
+		Busy: func() bool { return daemon.IsPaused() || meetingRecorder.Active() }}
 	emitCode := ipc.CodeEmitter(ipcServer)
 	codeJobs, err := codejob.New(store, filepath.Join(config.DataDir(), "jobs"), func(j codejob.CodeJob, moved bool) {
-		emitCode(j)
+		if !j.Ask.Quiet {
+			emitCode(j)
+		}
 		if moved {
 			go workList.Refresh(ctx)
 		}
@@ -900,7 +911,12 @@ func startDaemonServices(ctx context.Context, listener net.Listener) (stop func(
 			_, err := codeJobs.Start(ctx, goal, dir, "")
 			return err
 		}
-		drafts.Review = reviewer(codeJobs, workList.Dirs, filepath.Join(config.DataDir(), "jobs"))
+		review := reviewer(codeJobs, workList.Dirs, filepath.Join(config.DataDir(), "jobs"), func() config.ReviewConfig { return liveConfig.Get().Review })
+		drafts.Review = account(review, kept)
+		ahead.Review = func(ctx context.Context, url string, before *pulls.Verdict) (pulls.Verdict, bool, error) {
+			return review(context.WithValue(ctx, quietKey{}, true), url, before)
+		}
+		go ahead.Run(ctx)
 	}
 	askAgent.AnswerJob = ipc.JobAnswer(actJobs, ipcServer.CodeJobs)
 	drafts.Run(ctx)
@@ -943,6 +959,7 @@ func startDaemonServices(ctx context.Context, listener net.Listener) (stop func(
 	registerDaemonRoutes(mux, routeDependencies{
 		work:            workList,
 		inbox:           drafts,
+		reviews:         ahead,
 		ctx:             ctx,
 		auth:            auth,
 		authAsking:      authAsking,

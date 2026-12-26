@@ -62,6 +62,9 @@ func detectPlatform(dataDir string) Platform {
 	return p
 }
 
+// FreeBytes is the space that may still be written on dir's filesystem, or 0 when it cannot be read.
+func FreeBytes(dir string) int64 { return freeBytes(dir) }
+
 // existingDir walks up from dir to the nearest directory that exists, since the data directory's components folder may not have been made yet when free space is asked for. Output: that directory, or dir itself when nothing above it exists.
 func existingDir(dir string) string {
 	for d := dir; ; {

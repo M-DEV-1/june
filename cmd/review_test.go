@@ -3,20 +3,27 @@
 package cmd
 
 import (
+	"errors"
 	"os"
 	"path/filepath"
 	"strings"
 	"testing"
 
 	"june/internal/codejob"
+	"june/internal/config"
 	"june/internal/db/dbtest"
+	"june/internal/pulls"
 )
+
+func init() { freeSpace = func(string) int64 { return 0 } }
 
 // fakeReviewer stands in for claude and answers with the commit titles of its HEAD and of pr.
 const fakeReviewer = `#!/bin/sh
 for a; do last=$a; done
 [ "$last" = --version ] && echo 999.0.0 && exit
-printf '{"type":"result","structured_output":{"status":"done","text":"on %s, reviews %s"}}\n' "$(git log -1 --format=%s)" "$(git log -1 --format=%s pr)"
+# It keeps its arguments, so that a test can read what it was asked.
+printf '%s\n' "$@" > "$0.args"
+printf '{"type":"result","structured_output":{"status":"done","text":"on %s, reviews %s","review":{"verdict":"ready","why":"fine","must_fix":[],"note":"","done":[]}}}\n' "$(git log -1 --format=%s)" "$(git log -1 --format=%s pr)"
 `
 
 func TestReviewStaysOnTheOwnersCode(t *testing.T) {
@@ -51,8 +58,8 @@ func TestReviewStaysOnTheOwnersCode(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer jobs.Close()
-	review := reviewer(jobs, func() []string { return []string{t.TempDir(), mine} }, folder)
-	if got, _, err := review(t.Context(), "https://github.com/acme/api/pull/7/files"); err != nil || got != "on base, reviews change" {
+	review := account(reviewer(jobs, func() []string { return []string{t.TempDir(), mine} }, folder, func() config.ReviewConfig { return config.ReviewConfig{} }), pulls.Open(filepath.Join(t.TempDir(), "kept")))
+	if got, _, err := review(t.Context(), "https://github.com/acme/api/pull/7/files"); err != nil || !strings.HasPrefix(got, "on base, reviews change\n") {
 		t.Errorf("review %q, error %v", got, err)
 	}
 	if _, _, err := review(t.Context(), "https://github.com/acme/api/pull/8"); err == nil {
@@ -106,7 +113,7 @@ func TestReviewReadsAPrivateRepositoryWithTheLoginOfGh(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer jobs.Close()
-	review := reviewer(jobs, func() []string { return nil }, folder)
+	review := account(reviewer(jobs, func() []string { return nil }, folder, func() config.ReviewConfig { return config.ReviewConfig{} }), pulls.Open(filepath.Join(t.TempDir(), "kept")))
 	for _, said := range []string{"", "false"} {
 		if said != "" {
 			if err := os.WriteFile(answer, []byte(said), 0o600); err != nil {
@@ -121,10 +128,97 @@ func TestReviewReadsAPrivateRepositoryWithTheLoginOfGh(t *testing.T) {
 		t.Fatal(err)
 	}
 	got, private, err := review(t.Context(), "https://github.com/acme/hidden/pull/7")
-	if err != nil || !private || got != "on base, reviews change" {
+	if err != nil || !private || !strings.HasPrefix(got, "on base, reviews change\n") {
 		t.Errorf("review %q, private %v, error %v", got, private, err)
 	}
 	if left, _ := os.ReadDir(folder); len(left) != 0 {
 		t.Errorf("left on disk: %v", left)
+	}
+}
+
+func TestASecondReviewReadsWhatChangedSince(t *testing.T) {
+	bin, theirs, mine, folder := t.TempDir(), t.TempDir(), t.TempDir(), t.TempDir()
+	if err := os.WriteFile(filepath.Join(bin, "claude"), []byte(fakeReviewer), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("PATH", bin+string(os.PathListSeparator)+os.Getenv("PATH"))
+	t.Setenv("GIT_ALLOW_PROTOCOL", "file")
+	git := func(dir, args string) string {
+		t.Helper()
+		out, err := reviewGit(t.Context(), dir, false, append([]string{"-c", "user.name=t", "-c", "user.email=t@t"}, strings.Fields(args)...)...)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return out
+	}
+	git(theirs, "init -q")
+	git(theirs, "commit -q --allow-empty -m base")
+	git(mine, "clone -q "+theirs+" .")
+	git(mine, "config remote.origin.url https://github.com/acme/api.git")
+	git(mine, "config url."+theirs+".insteadOf https://github.com/acme/api.git")
+	git(theirs, "commit -q --allow-empty -m first")
+	git(theirs, "update-ref refs/pull/7/head HEAD")
+	// gh says the repository is public, so that the owner's folder is all that is read.
+	if err := os.WriteFile(filepath.Join(bin, "gh"), []byte("#!/bin/sh\necho false\n"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	guide := filepath.Join(bin, "guide")
+	if err := os.WriteFile(guide, []byte("look at the tides"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	jobs, err := codejob.New(dbtest.Open(t), folder, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer jobs.Close()
+	review := reviewer(jobs, func() []string { return []string{mine} }, folder, func() config.ReviewConfig {
+		return config.ReviewConfig{Model: "big", Effort: "high", Guide: guide}
+	})
+	// asked reviews the pull request and gives the verdict with the arguments the tool got.
+	asked := func(before *pulls.Verdict) (pulls.Verdict, string) {
+		t.Helper()
+		got, _, err := review(t.Context(), "https://github.com/acme/api/pull/7", before)
+		if err != nil {
+			t.Fatal(err)
+		}
+		args, _ := os.ReadFile(filepath.Join(bin, "claude.args"))
+		return got, string(args)
+	}
+	first, args := asked(nil)
+	for _, want := range []string{"--model\nbig\n", "--tools\nRead,Grep,Glob,Bash\n", "--effort\nhigh\n", "look at the tides", `"must_fix"`} {
+		if !strings.Contains(args, want) {
+			t.Errorf("the tool was not given %q", want)
+		}
+	}
+	if first.Verdict != "ready" || first.Head != git(theirs, "rev-parse HEAD") || strings.Contains(args, "reviewed before") {
+		t.Errorf("first review %+v", first)
+	}
+	if same, again := asked(&first); same.Head != first.Head || again != args {
+		t.Error("the same head was reviewed again")
+	}
+	git(theirs, "commit -q --allow-empty -m second")
+	git(theirs, "update-ref refs/pull/7/head HEAD")
+	second, args := asked(&first)
+	if second.Head == first.Head || !strings.Contains(args, "git diff "+first.Head+" pr") {
+		t.Errorf("the second review was not told where to read from: %+v", second)
+	}
+	git(theirs, "commit -q --amend --allow-empty -m rewritten")
+	git(theirs, "update-ref refs/pull/7/head HEAD")
+	if _, args := asked(&second); strings.Contains(args, "reviewed before") {
+		t.Error("after a force push only the change since was asked for")
+	}
+}
+
+func TestNoReviewIsStartedOnAFullDisk(t *testing.T) {
+	was := freeSpace
+	defer func() { freeSpace = was }()
+	freeSpace = func(string) int64 { return roomLeast - 1 }
+	review := reviewer(nil, nil, t.TempDir(), nil)
+	if _, _, err := review(t.Context(), "https://github.com/acme/api/pull/7", nil); !errors.Is(err, pulls.ErrNoRoom) {
+		t.Errorf("error %v", err)
+	}
+	freeSpace = func(string) int64 { return 10 << 30 }
+	if room(t.TempDir(), 4<<30) == nil || room(t.TempDir(), 1<<30) != nil {
+		t.Error("the size of the repository was not gone by")
 	}
 }

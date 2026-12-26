@@ -20,6 +20,7 @@ import (
 	"june/internal/codejob"
 	"june/internal/db"
 	"june/internal/memory"
+	"june/internal/pulls"
 	"june/internal/util"
 )
 
@@ -71,6 +72,8 @@ type Item struct {
 	State    State  `json:"state"`
 	Title    string `json:"title"`
 	Question string `json:"question"`
+	// Review is what June found on a pull request that waits for the owner, for an item of source "review".
+	Review *pulls.Record `json:"review,omitempty"`
 	// Draft is the whole stored reply of a ready draft, which a press on send gives back.
 	Draft   string    `json:"draft"`
 	Asks    bool      `json:"asks"`
@@ -180,6 +183,9 @@ type Service struct {
 
 	// Paused reports whether June may start nothing of her own, and so writes no page.
 	Paused func() bool
+
+	// Reviews returns the pull requests June reviewed that the owner has not dealt with; nil when she reviews none.
+	Reviews func() []pulls.Record
 
 	// Waiting returns the computer-use jobs that have a question for the user.
 	Waiting func() []actjob.Job
@@ -433,6 +439,11 @@ func (s *Service) publish(ctx context.Context) {
 	}
 	asks, ended := 0, 0
 	for _, j := range jobs {
+		// A quiet review never pings.
+		var c struct{ Ask codejob.Ask }
+		if _ = json.Unmarshal(j.Checkpoint, &c); c.Ask.Quiet {
+			continue
+		}
 		if j.State == "stuck" {
 			asks++
 		}
@@ -645,6 +656,12 @@ func (s *Service) build(ctx context.Context, days int) (List, error) {
 	if s.Waiting != nil {
 		for _, j := range s.Waiting() {
 			items = append(items, Item{ID: "job:" + j.ID, State: NeedsYou, Title: j.Goal, Question: j.Question, Asks: true, Source: "job", LastAt: j.StartedAt})
+		}
+	}
+
+	if s.Reviews != nil {
+		for _, r := range s.Reviews() {
+			items = append(items, Item{ID: fmt.Sprintf("review:%d", r.ID), State: NeedsYou, Title: r.Title, Question: fmt.Sprintf("%s #%d: %s", r.Repo, r.Number, r.Verdict.Why), Source: "review", Link: r.URL, PR: r.URL, LastAt: r.At, Review: &r})
 		}
 	}
 
