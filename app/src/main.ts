@@ -128,7 +128,7 @@ function showBar(): void {
   const thinking = view.state === "asking";
   const acting = turn?.job !== undefined && isJobLive(turn.job.state);
   // A question waits until the call or the voice session is over.
-  const ask = asked && !barwork.isClosed(asked) && !call && !voice ? asked : undefined;
+  const ask = asked && !call && !voice ? asked : undefined;
   const said = voice === "speaking" ? turn?.a : voice === "listening" ? turn?.q : undefined;
   // An answer that came while the box was closed waits on the pill, under its question, until it is read.
   const answer = talking && !seen && !boxed && !thinking && !!turn?.a;
@@ -236,7 +236,7 @@ function catchUp(now = false): void {
 function boxNow(): Box {
   const pressed = view.notice && noticeActionLine(view.notice, new Date());
   const running = jobs.filter((j) => j.state === "running").length;
-  return boxModel({ notice: view.notice, pressed, needs: barwork.needs(items, asked), page, running, recording: call !== undefined, talk: talkNow(), voice: voiceNow(), refused, held: waiting.length, down: down(), hint: view.dictating || view.hint ? placeholder(view) : "", canTalk: daemonUp });
+  return boxModel({ notice: view.notice, pressed, needs: barwork.needs(items, page), page, running, recording: call !== undefined, talk: talkNow(), voice: voiceNow(), refused, held: waiting.length, down: down(), hint: view.dictating || view.hint ? placeholder(view) : "", canTalk: daemonUp });
 }
 
 /** The need drawn now, and until when clicks are ignored because another has just taken its place. */
@@ -349,15 +349,17 @@ async function pressDraft(need: barwork.Need, act: string, text: string): Promis
 }
 
 /** Sends an answer to the job that asked, and closes the question once the daemon has it. */
-async function answerAsk(ask: barwork.Ask | undefined, text: string): Promise<boolean> {
+async function answerAsk(ask: barwork.Need | undefined, text: string): Promise<boolean> {
   if (!ask || !(await jobAnswer(barwork.jobOf(ask), text, ask.question))) return false;
   closeAsk(ask);
   return true;
 }
 
-function closeAsk(ask = asked): void {
-  if (ask) barwork.close(ask);
+/** Takes a need off the list at once, then reads the list again. "Not now" is first told to the daemon, which keeps it for every window. */
+function closeAsk(need: barwork.Need, later = false): void {
+  if (page) page = { ...page, needs: page.needs?.filter((id) => id !== need.id) };
   drawBox(true);
+  void Promise.resolve(later && post(`/work/${encodeURIComponent(need.id)}/mark`, { mark: "hidden" })).then(syncPage);
 }
 
 /** The view before anything has been asked: one placeholder matter, no context chip. Input: none. Output: the view. */
@@ -1121,9 +1123,8 @@ export function wireWindow(shell: Shell): void {
     }
     const need = question?.need;
     if (!need || act === undefined) return;
-    if (act === "") closeAsk(need);
-    else if (need.source === "draft" || need.source === "chat") void pressDraft(need, act, boxEl.querySelector("textarea")?.value ?? "");
-    else if (act === "open") showInApp(need.id);
+    if (act === "") closeAsk(need, true);
+    else if (need.source === "draft") void pressDraft(need, act, boxEl.querySelector("textarea")?.value ?? "");
     else void answerAsk(need, act).then((sent) => void (sent || tryAgain("Could not send. Try again.")));
   });
   /** Asks June in the box, where the answer is written under the question. */

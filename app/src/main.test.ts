@@ -19,6 +19,9 @@ if (!window.matchMedia) {
     }) as unknown as MediaQueryList) as typeof window.matchMedia;
 }
 
+/** The work list as the daemon answers it when June has a line for every row and each of them needs the owner. */
+const paged = <T extends { id: string; question: string }>(items: T[]) => ({ headline: { ask: null }, items, page: { lead: "", bar: "", needs: items.map((i) => i.id), parts: items.map((i) => ({ item: i.id, tier: "now", text: i.question, replies: null, offer: null })) } });
+
 // The daemon itself is not what this test is about: probe resolves true so the ask goes down the live path, and ask() never resolves, so the turn stays "asking" for as long as the test needs it to.
 vi.mock("./daemon", () => ({
   setPort: vi.fn(),
@@ -218,7 +221,7 @@ describe("the window the hotkey shows", () => {
   it("shows a job's question, answers it from the keyboard and keeps it closed", async () => {
     document.body.innerHTML = `<div id="bar"><canvas></canvas><div class="say"></div></div><div id="box"></div>`;
     localStorage.clear();
-    const { jobAnswer } = await import("./daemon");
+    const { jobAnswer, workList, post } = await import("./daemon");
     vi.mocked(jobAnswer).mockResolvedValue(true);
     const { wireWindow } = await import("./main");
     const { shell } = fakeShell();
@@ -226,6 +229,8 @@ describe("the window the hotkey shows", () => {
     wireWindow({ ...shell, onDaemonEvent: (run) => (emit = run), bar: { monitor: async () => null, clickable: async () => true } });
     const bar = document.getElementById("bar") as HTMLElement;
     const ask = { id: "job:a", title: "Fix login", question: "Ship <it>?", dir: "/x/june" };
+    const listed = (on = true) => vi.mocked(workList).mockResolvedValue(paged(on ? [{ ...ask, state: "needs_you", source: "job", asks: true }] : []));
+    listed();
     const work = () => emit({ id: "work", type: "work", detail: JSON.stringify({ needs_you: 1, ask, ping: false }) } as DaemonEvent);
     await vi.waitFor(() => {
       work();
@@ -235,7 +240,8 @@ describe("the window the hotkey shows", () => {
 
     bar.click();
     const box = document.getElementById("box") as HTMLElement;
-    expect(box.querySelector(".need p")?.textContent).toBe("Ship <it>?");
+    await vi.waitFor(() => expect(box.querySelector(".need p")?.textContent).toBe("Ship <it>?"));
+    listed(false);
     (box.querySelector("input") as HTMLInputElement).value = "yes";
     box.querySelector("form")?.dispatchEvent(new Event("submit", { bubbles: true, cancelable: true }));
     await vi.waitFor(() => expect(bar.dataset.state).toBe("rest"));
@@ -244,10 +250,14 @@ describe("the window the hotkey shows", () => {
     expect(box.querySelector(".need")).toBeNull();
 
     ask.question = "Push it?";
+    listed();
     work();
-    expect(box.querySelector(".need p")?.textContent).toBe("Push it?");
+    await vi.waitFor(() => expect(box.querySelector(".need p")?.textContent).toBe("Push it?"));
+    listed(false);
     box.querySelector<HTMLButtonElement>('button[data-act=""]')!.click();
     expect(box.querySelector(".need")).toBeNull();
+    expect(post).toHaveBeenCalledWith("/work/job%3Aa/mark", { mark: "hidden" });
+    vi.mocked(workList).mockResolvedValue(null);
 
     box.querySelector("input")?.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true }));
     expect(document.body.classList.contains("boxed")).toBe(false);
@@ -258,7 +268,7 @@ describe("the window the hotkey shows", () => {
     localStorage.clear();
     const { workList, draftPress } = await import("./daemon");
     const row = (n: number, source: string) => ({ id: `${source}:${n}`, state: "needs_you", source, title: "Asha", question: `Lunch ${n}?`, draft: source === "draft" ? "Yes, at one." : undefined });
-    vi.mocked(workList).mockResolvedValue({ headline: { ask: null }, items: [row(1, "draft"), row(2, "chat")] });
+    vi.mocked(workList).mockResolvedValue(paged([row(1, "draft"), row(2, "draft")]));
     // The daemon stores a reply on one line.
     vi.mocked(draftPress).mockClear().mockImplementation(async (_id, _action, reply = "") => reply.replace(/\n/g, " "));
     const { wireWindow } = await import("./main");
@@ -270,18 +280,19 @@ describe("the window the hotkey shows", () => {
     (document.getElementById("bar") as HTMLElement).click();
     await vi.waitFor(() => expect(box.querySelector("textarea")).not.toBeNull());
     box.querySelector("textarea")!.value = "Yes,\nat two.";
-    vi.mocked(workList).mockResolvedValue({ headline: { ask: null }, items: [{ ...row(1, "draft"), draft: "Yes, at two." }, row(2, "chat")] });
+    vi.mocked(workList).mockResolvedValue(paged([{ ...row(1, "draft"), draft: "Yes, at two." }, row(2, "draft")]));
     press("send");
     await vi.waitFor(() => expect(box.querySelector("textarea")?.value).toBe("Yes, at two."));
     expect(draftPress).toHaveBeenCalledTimes(1);
+    vi.mocked(workList).mockResolvedValue(paged([row(2, "draft")]));
     press("send");
     await vi.waitFor(() => expect(box.querySelector(".need p")?.textContent).toBe("Lunch 2?"));
     expect(vi.mocked(draftPress).mock.calls).toEqual([["draft:1", "reply", "Yes,\nat two."], ["draft:1", "send", "Yes, at two."]]);
-    press("yes");
+    press("send");
     expect(draftPress).toHaveBeenCalledTimes(2);
     await new Promise((r) => setTimeout(r, 450));
-    press("yes");
-    expect(draftPress).toHaveBeenLastCalledWith("chat:2", "yes", "");
+    press("send");
+    expect(draftPress).toHaveBeenLastCalledWith("draft:2", "send", "Yes, at one.");
     vi.mocked(workList).mockResolvedValue(null);
     document.body.className = "";
   });
@@ -293,7 +304,7 @@ describe("the window the hotkey shows", () => {
     const { workList, draftPress, startDictation } = await import("./daemon");
     vi.mocked(draftPress).mockClear();
     const row = (n: number, asks = false) => ({ id: `draft:${n}`, state: "needs_you", source: "draft", title: "Asha", question: `Lunch ${n}?`, draft: "Yes.", asks });
-    const list = (...items: ReturnType<typeof row>[]) => vi.mocked(workList).mockResolvedValue({ headline: { ask: null }, items });
+    const list = (...items: ReturnType<typeof row>[]) => vi.mocked(workList).mockResolvedValue(paged(items));
     list(row(1));
     const { wireWindow } = await import("./main");
     const { shell } = fakeShell();

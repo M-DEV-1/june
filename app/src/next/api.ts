@@ -362,8 +362,8 @@ export type PagePart = {
   offer?: { label: string; goal: string; dir: string } | null;
 };
 
-/** The Work page: what June says first, and a part for every item that is not done, in the order they matter. */
-export type WorkPage = { at: string; lead: string; parts: PagePart[] };
+/** The Work page: what June says first, a part for every item that is not done, in the order they matter, and the items that need the owner, which every count and list of them reads. */
+export type WorkPage = { at: string; lead: string; parts: PagePart[]; needs: string[] };
 
 /** What GET /work answers. writing is true while June is writing the next page. */
 export type Work = { items: WorkItem[]; page: WorkPage; writing: boolean };
@@ -727,7 +727,7 @@ export const juneApi = createApi({
     /** The work list and June's page about it, as many days back as asked for. */
     work: build.query<Work, number>({
       query: (days) => `/work?days=${days}`,
-      transformResponse: (r: Partial<Work>) => ({ items: r.items ?? [], page: r.page ?? { at: "", lead: "", parts: [] }, writing: r.writing ?? false }),
+      transformResponse: (r: Partial<Work>) => ({ items: r.items ?? [], page: { at: "", lead: "", ...r.page, parts: r.page?.parts ?? [], needs: r.page?.needs ?? [] }, writing: r.writing ?? false }),
       providesTags: ["Work"],
     }),
     /** Marks a row done or hidden; an empty mark takes the mark back. */

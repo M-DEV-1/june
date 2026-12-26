@@ -6,7 +6,7 @@ import { ChevronRight } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Textarea } from "@/components/ui/textarea";
-import { errorStatus, useActDraftMutation, useAnswerCodeMutation, useStartCodeMutation, useStopCodeMutation, type PagePart, type WorkItem } from "./api";
+import { errorStatus, useActDraftMutation, useAnswerCodeMutation, useStopCodeMutation, type WorkItem } from "./api";
 import { waited } from "./format";
 import { useOpenLink } from "./parts";
 import { ui, useAppDispatch } from "./store";
@@ -92,22 +92,6 @@ function Answer({ item, replies, hands }: { item: WorkItem; replies: string[]; h
           <Input autoFocus={own} value={text} onChange={(e) => hands.draft(item.id, e.target.value)} aria-label={`Answer for ${item.title}`} placeholder="Your answer, then Enter" className="h-10 px-3 text-base md:text-base" />
         </form>
       ) : null}
-    </div>
-  );
-}
-
-/** The thing June offers to do now, with what she would do under it, because words from outside can shape it. The page's time and the offer name the press, so it stays pressed when the owner comes back. */
-export function Offer({ offer, at, main }: { offer: NonNullable<PagePart["offer"]>; at: string; main: boolean }) {
-  const dispatch = useAppDispatch();
-  const [start, { isLoading, isSuccess }] = useStartCodeMutation({ fixedCacheKey: `${at} ${offer.dir} ${offer.goal}` });
-  return (
-    <div className="py-1 text-base">
-      <Button variant="secondary" className={`${PILL} ${main ? MAIN : ""}`} disabled={isLoading || isSuccess} onClick={() => void start({ goal: offer.goal, dir: offer.dir }).unwrap().catch(() => dispatch(ui.noticed({ text: "Could not start that job", kind: "error" })))}>
-        {isSuccess ? "Started" : offer.label}
-      </Button>
-      <p className="py-2 wrap-anywhere text-muted-foreground" title={offer.dir}>
-        {offer.goal}
-      </p>
     </div>
   );
 }

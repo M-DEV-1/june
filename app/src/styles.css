@@ -31,8 +31,6 @@ body { padding: 8px 18px 40px; color: var(--fg); font: 16px/1.5 var(--body); ove
 #surface { position: relative; margin: 0 auto; overflow: hidden; background: var(--surface); color: var(--fg); box-shadow: 0 0 0 1px var(--surface-edge) inset, var(--surface-drop); }
 #sheet { position: absolute; top: 0; left: 50%; translate: -50% 0; width: max-content; }
 
-:root { --px-v: 92, 70, 235; --px-a: 196, 106, 0; --px-g: 15, 140, 80; --px-r: 205, 45, 35; --px-dot: 20, 20, 24; }
-:root[data-theme="dark"] { --px-v: 157, 144, 255; --px-a: 255, 190, 92; --px-g: 92, 214, 146; --px-r: 255, 98, 86; --px-dot: 245, 242, 247; }
 #surface { --fg: #17171a; --mute: #5f5f68; --line: #0000001c; --well: #ececf0; }
 :root[data-theme="dark"] #surface { --fg: #f5f2f7; --mute: #a3a0ab; --line: #ffffff1f; --well: #26262c; }
 

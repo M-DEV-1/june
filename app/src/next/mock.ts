@@ -321,7 +321,8 @@ export function daemonFetch(canned: Canned = {}, calls: Call[] = [], emit?: (ev:
     const next = [...of("now").slice(3), ...of("next")].map((p) => ({ ...p, tier: "next" as const }));
     const parts = [...now, ...next.slice(0, 3), ...of("mine"), ...next.slice(3).map((p) => ({ ...p, tier: "later" as const })), ...of("later")];
     const lead = canned.page && touched.size === 0 ? canned.page.lead : now.length + next.length === 0 ? "Nothing needs you" : "";
-    return { at: canned.page?.at ?? new Date().toISOString(), lead, parts };
+    const settles = (id: string) => items.some((i) => i.id === id && i.state === "needs_you" && (i.asks || i.draft));
+    return { at: canned.page?.at ?? new Date().toISOString(), lead, parts, needs: canned.page?.needs?.filter((id) => !touched.has(id) && settles(id)) ?? parts.filter((p) => settles(p.item)).map((p) => p.item) };
   };
   /** Moves a job's row on, as the daemon does when a job changes. */
   const moveJob = (id: string, state: WorkItem["state"], running: boolean) => {

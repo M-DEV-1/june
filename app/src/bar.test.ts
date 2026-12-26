@@ -3,7 +3,7 @@ import { describe, expect, it, vi } from "vitest";
 import { barState, createBar, elapsed, latestWords, type BarInput } from "./bar";
 import { boxModel } from "./box";
 import { wave } from "./pixels";
-import { close, needs } from "./barwork";
+import { needs } from "./barwork";
 
 const idle: BarInput = { notice: false, voice: "", done: false };
 const call = { name: "Sync", startedAt: 0 };
@@ -41,26 +41,26 @@ describe("the bar", () => {
     expect(wave(3, 0, 17, 7, 1, 0)).toBeCloseTo(0.1);
   });
 
-  it("puts the notice before the work list, and counts what the page has for now", () => {
-    localStorage.clear();
+  it("puts the notice before the work list, and counts what the page says needs the owner", () => {
     const rows = [
-      { id: "session:b", state: "needs_you", source: "claude", title: "Parser", question: "Remove it?" },
+      { id: "job:b", state: "needs_you", source: "job", title: "Parser", question: "Remove it?", asks: true },
       { id: "job:a", state: "needs_you", source: "job", title: "Login", question: "Ship it?", asks: true },
-      { id: "job:c", state: "done", source: "job" },
+      { id: "session:c", state: "needs_you", source: "session", question: "Go on?" },
     ];
     const offer = { label: "Draft it", goal: "draft", dir: "/x" };
-    const page = { lead: "Two things.", bar: "", parts: [{ text: "", tier: "now", item: "job:a", replies: ["Ship"], offer }, { text: "", tier: "next", item: "session:b", replies: null, offer: null }] };
+    const parts = [{ text: "The login fix can ship", tier: "now", item: "job:a", replies: ["Ship"], offer }, { text: "The old parser can go", tier: "now", item: "job:b", replies: null, offer: null }];
     const notice = { title: "Brief", body: "", place: "", id: "", kind: "brief", actions: [{ key: "default", label: "Open" }] };
-    const facts = { running: 0, page, needs: needs(rows) };
-    expect(boxModel({ ...facts, notice }).question?.need).toBeUndefined();
-    const first = boxModel(facts);
-    expect([first.lead, first.question?.text, first.question?.replies.map((r) => r.label)]).toEqual(["Two things.", "Ship it?", ["Ship", "Not now"]]);
-    close(needs(rows)[0]);
-    const next = boxModel({ ...facts, needs: needs(rows) });
-    expect([next.lead, next.question?.text, next.question?.replies.map((r) => r.label)]).toEqual(["One needs you.", "Remove it?", ["Open", "Not now"]]);
-    close(needs(rows)[0]);
-    const none = boxModel({ ...facts, needs: needs(rows) });
-    expect([none.lead, none.question, none.offer]).toEqual(["One needs you.", undefined, offer]);
+    const boxes = [["job:a", "job:b"], ["job:b"], []].map((ids) => {
+      const page = { lead: "Two things.", bar: "", parts, needs: ids };
+      return boxModel({ running: 0, page, needs: needs(rows, page) });
+    });
+    expect(boxModel({ running: 0, page: { lead: "", bar: "", parts, needs: ["job:a"] }, needs: [], notice }).question?.need).toBeUndefined();
+    expect(boxes.map((b) => [b.lead, b.question?.text, b.question?.asked, b.question?.replies.map((r) => r.label)])).toEqual([
+      ["Two things.", "The login fix can ship", "Ship it?", ["Ship", "Not now"]],
+      ["One needs you.", "The old parser can go", "Remove it?", ["Not now"]],
+      ["Nothing needs you.", undefined, undefined, undefined],
+    ]);
+    expect([boxes[1].answers, boxes[2].offer]).toEqual([true, offer]);
   });
 
   it("books no frame for a failed job alone", () => {
@@ -94,7 +94,7 @@ describe("a question asked in the box", () => {
   const talk = { q: "What is on my screen?", doing: "Reading the screen", a: "", failed: false, detail: "", sources: [], spend: "" };
   const facts = { needs: [], running: 0 };
   it("counts a notice that waits on top of what June's page says needs the owner", () => {
-    const page = { lead: "", bar: "", parts: ["now", "now", "later"].map((tier, i) => ({ item: `job:${i}`, tier, text: "", replies: null, offer: null })) };
+    const page = { lead: "", bar: "", needs: ["job:0", "job:1"], parts: [] };
     expect(boxModel({ ...facts, page, talk, held: 1 }).waiting).toBe("Three need you");
   });
   it("is answered in the box, with no mark for a step that failed on the way", async () => {
