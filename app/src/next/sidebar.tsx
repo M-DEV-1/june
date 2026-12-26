@@ -169,6 +169,8 @@ function NoticeCard({ notice, now }: { notice: LiveNotice; now: Date }) {
             onClick={() => {
               dispatch(ui.liveNoticeSet(undefined));
               closeNotice(notice);
+              // June learns from it, and it is closed here whether or not the daemon hears.
+              void actOnNotice({ ...notice, action: "dismissed" });
             }}
             className="-mr-0.5 flex size-4 shrink-0 items-center justify-center rounded text-muted-foreground opacity-50 transition-opacity hover:bg-hover hover:opacity-100 focus-visible:opacity-100 focus-visible:ring-2 focus-visible:ring-ring focus-visible:outline-none"
           >

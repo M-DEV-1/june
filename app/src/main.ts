@@ -792,10 +792,13 @@ function msLeft(n: Notice, now: number): number | undefined {
 
 /** Sends one of the card's buttons to the daemon's notice route, the same one the desktop banner's buttons and the app window's rail line use. The card is still up while this runs (see the noticeAct case in state.ts), so a refusal has somewhere to be said: the daemon answers 500 when it could not write the snooze or the done (see internal/ipc/notices.go), and a press that goes nowhere must not look like it took. Input: the notice and the button pressed ("done", "hour", "evening" or "tomorrow"). Output: nothing; the daemon's own follow-up "notice" event is what replaces the card with its one-line confirmation when the press did take. */
 function actOnNotice(n: Notice, act: string): void {
-  void post(`/notices/${encodeURIComponent(n.kind)}/${encodeURIComponent(n.id || "-")}/action`, { title: n.title, body: n.body, action: act }).then((r) => {
+  void tellOfNotice(n, act).then((r) => {
     if (!r?.ok) noticeFailed();
   });
 }
+
+/** Sends the daemon one press on a notice. "opened" and "dismissed" are done here already, and are sent for June to learn from. */
+const tellOfNotice = (n: Notice, act: string) => post(`/notices/${encodeURIComponent(n.kind)}/${encodeURIComponent(n.id || "-")}/action`, { title: n.title, body: n.body, action: act });
 
 /** Says in the box that a notice's button did not take. */
 function noticeFailed(): void {
@@ -1469,6 +1472,8 @@ export function wireWindow(shell: Shell): void {
       // The pointer is on the box, and a held notice ignores noticeGone.
       dispatch({ kind: "noticeRelease" });
       if (act === "open" && notice.kind === "card") actOnNotice(notice, act);
+      else if (act === undefined || act === "open" || act === "default") tellOfNotice(notice, "opened");
+      if (act === "dismiss") tellOfNotice(notice, "dismissed");
       dispatch(act === "dismiss" ? { kind: "noticeGone" } : act ? { kind: "noticeAct", act } : { kind: "noticeClick" });
       if (!view.notice) closeNotice(notice);
       if (act === undefined || act === "open") closeBox();
