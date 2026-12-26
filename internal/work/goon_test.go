@@ -268,6 +268,14 @@ func TestAHungTurnIsStopped(t *testing.T) {
 	if it := later.shown(t); !it.Running {
 		t.Fatalf("stopped though the session moved: %+v", it)
 	}
+	// Without the session's file nobody can tell, so nothing is stopped.
+	files := later.cache.Files
+	later.cache.Files = nil
+	later.tend(now.Add(time.Hour + quietFor + time.Minute))
+	later.cache.Files = files
+	if it := later.shown(t); !it.Running {
+		t.Fatalf("stopped without its file: %+v", it)
+	}
 	later.tend(now.Add(time.Hour + quietFor + time.Minute))
 	it := later.shown(t)
 	for end := time.Now().Add(5 * time.Second); it.Running && time.Now().Before(end); it = later.shown(t) {

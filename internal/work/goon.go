@@ -24,8 +24,8 @@ var claudeGoOn = []string{"-p", "--output-format", "json", "--settings", `{"perm
 // goOnWait is how long a continued session has to write the owner's words into its file. It is a variable so a test need not wait that long.
 var goOnWait = 30 * time.Second
 
-// quietFor is how long a continued turn may run with nothing new in the session's file before June takes it for hung.
-const quietFor = time.Hour
+// quietFor is how long a continued turn may run with nothing new in the session's file before June takes it for hung. One long build writes nothing until it ends.
+const quietFor = 3 * time.Hour
 
 // ownTurn is the process openAs names for a turn June continued, which has no window to show.
 const ownTurn = -1
@@ -145,11 +145,13 @@ func (s *Service) tend(now time.Time) {
 			os.Remove(file)
 		}
 		s.mu.Unlock()
-		moved := t.wrote
-		if info, err := os.Stat(path); err == nil && info.ModTime().After(moved) {
-			moved = info.ModTime()
+		// A session whose file is not known cannot be told to be hung.
+		info, err := os.Stat(path)
+		if err != nil || !t.running() {
+			continue
 		}
-		if !t.running() || now.Sub(moved) <= quietFor {
+		moved := slices.MaxFunc([]time.Time{t.wrote, info.ModTime()}, time.Time.Compare)
+		if now.Sub(moved) <= quietFor {
 			continue
 		}
 		slog.Warn("a session June continued has not moved for too long and is stopped", "quiet", now.Sub(moved))
