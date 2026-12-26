@@ -396,7 +396,7 @@ func TestEvents_OpensWithEnoughBytesToGetPastAClientThatBuffers(t *testing.T) {
 	}
 }
 
-// What the box showed is stored once while it stays the same and reaches the model quoted with the question; the end of the item's session goes with the ask and is never stored.
+// What the box showed is stored once while it stays the same and reaches the model quoted with the question.
 func TestAsk_SendsWhatTheBoxShowedQuotedAndStoresItOnce(t *testing.T) {
 	store, err := db.New(":memory:")
 	if err != nil {
@@ -405,7 +405,6 @@ func TestAsk_SendsWhatTheBoxShowedQuotedAndStoresItOnce(t *testing.T) {
 	defer store.Close()
 	asker := &historyAsker{}
 	s := New(asker, store, nil, nil)
-	s.Said = func(item string) string { return "end of " + item }
 
 	ask := func(body string) int64 {
 		rec := httptest.NewRecorder()
@@ -430,15 +429,11 @@ func TestAsk_SendsWhatTheBoxShowedQuotedAndStoresItOnce(t *testing.T) {
 		if turn.Kind == db.ShownKind {
 			shown++
 		}
-		// The fake's answer repeats the question it was asked, so only what the owner wrote and what the box showed are checked.
-		if (turn.Kind == db.ShownKind || turn.Role == "you") && strings.Contains(turn.Text, "end of session:x") {
-			t.Fatalf("the session's end was stored: %+v", turn)
-		}
 	}
 	if shown != 1 || turns[0].Kind != db.ShownKind || turns[1].Text != "which one?" {
 		t.Fatalf("turns = %+v", turns)
 	}
-	if q := first; !strings.HasPrefix(q, agent.ShownHead) || !strings.Contains(q, "end of session:x") || !strings.HasSuffix(q, "which one?") {
+	if q := first; !strings.HasPrefix(q, agent.ShownHead) || !strings.HasSuffix(q, "which one?") {
 		t.Fatalf("question = %q", q)
 	}
 }

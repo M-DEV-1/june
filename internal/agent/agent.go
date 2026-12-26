@@ -137,6 +137,8 @@ type Agent struct {
 	// RunJob hands a whole chain of work to the daemon's job runner and returns when the job has ended, for the do tool. The daemon sets it to the runner (see internal/actjob); nil means this session cannot start a job, and do says so rather than promising one.
 	// A func rather than the runner itself because the runner's own executor is an Agent, so a package-level dependency here would be a cycle. The waiting and the wording of the outcome belong to whoever wires it, which is why this returns the sentence the model reads rather than a job.
 	RunJob func(ctx context.Context, job JobRequest) (string, error)
+	// SessionEnd returns the last exchange of the session behind a work item, "" for none, for the code_job tool's about action; nil when no work list is wired.
+	SessionEnd func(item string) string
 	// AnswerJob passes the owner's answer to a waiting job of either kind, with the question it answers; nil means only CodeJobs can be answered.
 	AnswerJob func(id, text, question string) error
 	// CodeJobs runs the code_job tool's jobs; nil means this session cannot run them.

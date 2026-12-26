@@ -255,8 +255,6 @@ func (h *hub) clientCounts(role string) (all, named int) {
 
 // Server holds the state every route shares: the asker that answers questions, the hub that broadcasts their progress, the store the read-only screens are drawn from, the tracker's live activity buffer, and a synchronous read of the window in focus right now.
 type Server struct {
-	// Said returns the last exchange behind a work item the box showed, "" for none; nil when no work list is wired.
-	Said func(item string) string
 	// CodeJobs is handed to each voice session's agent; the daemon sets it before serving.
 	CodeJobs *codejob.Runner
 	asker    Asker
@@ -418,13 +416,7 @@ func (s *Server) Ask(w http.ResponseWriter, r *http.Request) {
 			slog.Error("ask: could not store what the box showed", "conversation_id", convID, "error", err)
 		}
 	}
-	// The end of the item's session is sent with this ask only and is never stored.
 	box := boxAsk{material: shown, item: req.Item, question: req.ItemQuestion}
-	if s.Said != nil && req.Item != "" {
-		if said := agent.RedactBlock(s.Said(req.Item)); strings.TrimSpace(said) != "" {
-			box.material = strings.TrimSpace(box.material + "\nThe end of that session:\n" + said)
-		}
-	}
 	// The thread so far is read before this question is stored, so the model is given what was said before rather than a copy of what is being asked right now.
 	history := s.historyFor(r.Context(), convID)
 	if convID != 0 {
