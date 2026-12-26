@@ -558,6 +558,26 @@ describe("the window the hotkey shows", () => {
     vi.unstubAllGlobals();
   });
 
+  it("names on the closed pill what waits now, not what waited before", async () => {
+    document.body.innerHTML = `<div id="surface"><div id="bar"><canvas></canvas><div class="say"></div></div><div id="box"></div></div>`;
+    vi.stubGlobal("ResizeObserver", class { observe() {} });
+    const { workList } = await import("./daemon");
+    const { wireWindow } = await import("./main");
+    const { shell } = fakeShell();
+    let emit: (ev: DaemonEvent) => void = () => {};
+    wireWindow({ ...shell, onDaemonEvent: (run) => (emit = run), bar: { monitor: async () => null, clickable: async () => true } });
+    for (const id of ["job:old", "job:new"]) {
+      const line = `Ship ${id}?`;
+      const list = paged([{ id, title: id, question: line, state: "needs_you", source: "job", asks: true }]);
+      vi.mocked(workList).mockResolvedValue(list);
+      emit({ id: "work", type: "work", detail: JSON.stringify({ needs_you: 1, ask: { id, title: id, question: line, dir: "" }, ping: false }) } as DaemonEvent);
+      await vi.waitFor(() => expect(document.querySelector("#bar .say")?.textContent).toContain(line));
+    }
+    vi.mocked(workList).mockResolvedValue(null);
+    emit({ id: "work", type: "work", detail: JSON.stringify({ needs_you: 0, ask: null, ping: false }) } as DaemonEvent);
+    vi.unstubAllGlobals();
+  });
+
   it("keeps a voice session on the pill, where it can be stopped", async () => {
     document.body.innerHTML = `<div id="surface"><div id="bar"><canvas></canvas><div class="say"></div></div><div id="box"></div></div>`;
     vi.stubGlobal("ResizeObserver", class { observe() {} });
