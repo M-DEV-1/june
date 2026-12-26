@@ -6,8 +6,8 @@ export type MustFix = { breaks: string; where?: string; fix?: string; checked?: 
 /** A finished review of a pull request, as GET /work gives it on a "review" item. */
 export type Review = { id: number; number: number; url: string; author?: string; verdict: { verdict: string; why: string; must_fix?: MustFix[] | null; note?: string } };
 
-/** The part of an item that decides what can be pressed on it. `say` means an answer can be sent into the session from here. */
-export type Actable = { id: string; source?: string; question?: string; asks?: boolean; say?: boolean; review?: Review | null; /** The daemon refused to approve this review as it stands, so approving is not offered. */ refused?: boolean };
+/** The part of an item that decides what can be pressed on it. `say` means an answer can be sent into the session from here, and `resume` with `dir` that June can open it. A list of only what needs the owner gives no `state`. */
+export type Actable = { id: string; source?: string; question?: string; asks?: boolean; say?: boolean; state?: string; resume?: string; dir?: string; review?: Review | null; /** The daemon refused to approve this review as it stands, so approving is not offered. */ refused?: boolean };
 
 /** One button: the key its press carries, its words, and whether it is the filled one, a plain one, or the quiet way to put the item off. */
 export type Action = { key: string; label: string; look: "yes" | "" | "later" };
@@ -40,9 +40,14 @@ export function actionsFor(item: Actable, replies: string[] = []): { actions: Ac
     return { actions: row(first, ["link", "Open pull request"]), answers: false, note };
   }
   if (item.source === "draft") return { actions: row([["send", "Send"]]), answers: false, note: "" };
-  // A session takes an answer from here only while it says it can.
-  if (item.source === "session") return { actions: row(item.say ? said : [], ["open", "Open it"]), answers: item.say === true, note: "" };
-  return { actions: row(said), answers: item.asks === true && said.length === 0, note: "" };
+  if (item.source === "session") {
+    // A session takes an answer from here only while it waits and says it can, and can be opened only when June knows how to resume it and in which folder.
+    const takes = item.say === true && (item.state ?? "needs_you") === "needs_you";
+    const open: [string, string][] = item.resume && item.dir ? [["open", "Open it"]] : [];
+    return { actions: row(takes ? said : [], ...open), answers: takes, note: "" };
+  }
+  // A job that asks takes typed words as its answer, with choices to press or without.
+  return { actions: row(said), answers: item.asks === true, note: "" };
 }
 
 /** A review's verdict in plain words. */

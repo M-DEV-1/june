@@ -48,7 +48,7 @@ describe("the bar", () => {
     const rows = [
       { id: "job:b", state: "needs_you", source: "job", title: "Parser", question: "Remove it?", asks: true },
       { id: "job:a", state: "needs_you", source: "job", title: "Login", question: "Ship it?", asks: true },
-      { id: "session:c", state: "needs_you", source: "session", question: "Carry on?" },
+      { id: "session:c", state: "needs_you", source: "session", question: "Carry on?", resume: "claude --resume c", dir: "/x" },
     ];
     const offer = { kind: "job", label: "Draft it", goal: "draft", dir: "/x" };
     const parts = [{ text: "The login fix can ship", tier: "now", item: "job:a", replies: ["Ship"], offer }, { text: "The old parser can go", tier: "now", item: "job:b", replies: null, offer: null }, { text: "The rename can go on", tier: "now", item: "session:c", replies: null, offer: null }];

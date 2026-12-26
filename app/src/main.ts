@@ -1556,7 +1556,7 @@ export function wireWindow(shell: Shell): void {
     input.value = "";
     // The keyboard is in use, so there is no pointer to keep the box under.
     boxEl.style.minHeight = "";
-    // Under a job's question with no replies to press the field is the answer, so the words go straight to the job with the question that was shown, and come back when it does not take them.
+    // Under a job's question the field is the answer, so the words go straight to the job with the question that was shown, and come back when it does not take them.
     // Words go only to the thing they were begun under while it is still the one in front; otherwise nothing is sent, they come back, and from here they are for what is in front now.
     // The list can move on while the owner types, so what is drawn counts, and the list only while a card covers it.
     const front = shownBox?.question?.need?.id ?? shownBox?.step?.item ?? needsNow()[0]?.id ?? page?.parts?.find((p) => stepStage(p))?.item;

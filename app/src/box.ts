@@ -87,7 +87,7 @@ export interface Box {
   /** Up to JOBS_NAMED running jobs by name, with what each does now, each with its own Stop. */
   jobs?: { id: string; title: string; doing: string }[];
   recording?: boolean;
-  /** The question has no replies to press, so the field asks for an answer. */
+  /** The field is the answer to the question shown. */
   answers: boolean;
   /** The owner's own question takes the box, and what needs them waits behind one line. */
   talk?: Talk;

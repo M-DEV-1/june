@@ -41,8 +41,7 @@ function Pressed({ item, replies, hands, field }: { item: WorkItem; replies: str
   const [open] = useOpenWorkMutation();
   const [post, { isLoading }] = useStepWorkMutation();
   const { actions, answers, note } = actionsFor(item, replies);
-  const answer = hands.drafts[item.id] ?? "";
-  const reply = (words: string) => say(item, words, posted).then((r) => (r.done ? (hands.draft(item.id), hands.answered(item, r.says)) : tell(r.says)));
+  const reply = (to: WorkItem, words: string) => say(to, words, posted).then((r) => (r.done ? hands.answered(to, r.says) : tell(r.says), r));
   const [text, setText] = useState(note);
   const [copied, setCopied] = useState(false);
   const posted = (path: string, body?: object) => post({ path, body }).unwrap().then(() => ({ status: 204, text: "" }), (e) => ({ status: errorStatus(e) ?? 0, text: typeof e?.data === "string" ? e.data : "" }));
@@ -57,7 +56,7 @@ function Pressed({ item, replies, hands, field }: { item: WorkItem; replies: str
       const review = item.review;
       return hands.held(item, approving(review), () => void approve(review, posted).then((r) => (r.done ? hands.answered(item, r.says) : (hands.back(item), tell(r.says)))));
     }
-    if (words !== undefined) return reply(words);
+    if (words !== undefined) return reply(item, words);
     return open(item.id)
       .unwrap()
       .then(() => dispatch(ui.noticed({ text: "Opened in your terminal", kind: "info" })))
@@ -76,17 +75,38 @@ function Pressed({ item, replies, hands, field }: { item: WorkItem; replies: str
             </Button>
           ))}
       </div>
-      {field && answers && item.state === "needs_you" ? (
-        <form
-          onSubmit={(e) => {
-            e.preventDefault();
-            if (answer.trim() && !isLoading) void reply(answer.trim());
-          }}
-        >
-          <Input value={answer} onChange={(e) => hands.draft(item.id, e.target.value)} aria-label={`Answer for ${item.title}`} placeholder="Your answer, then Enter" className="h-10 px-3 text-base md:text-base" />
-        </form>
-      ) : null}
+      {/* Words are cleared once they may have arrived, so a second Enter cannot type them twice. */}
+      {field && answers ? <Field item={item} hands={hands} placeholder="Your answer, then Enter" busy={isLoading} send={(to, words) => reply(to, words).then((r) => r.done || !r.back)} /> : null}
     </div>
+  );
+}
+
+/** The field under a row for a typed answer. The words go with the question they were begun under, so the daemon refuses them when it has changed, and after a refusal they are for the question shown now. `send` says whether to clear them. */
+function Field({ item, hands, placeholder, busy, send }: { item: WorkItem; hands: Hands; placeholder: string; busy: boolean; send: (to: WorkItem, words: string) => Promise<boolean> }) {
+  const text = hands.drafts[item.id] ?? "";
+  const under = `asked:${item.id}`;
+  return (
+    <form
+      onSubmit={(e) => {
+        e.preventDefault();
+        if (!text.trim() || busy) return;
+        void send({ ...item, question: hands.drafts[under] ?? item.question }, text.trim()).then((clear) => {
+          hands.draft(under);
+          if (clear) hands.draft(item.id);
+        });
+      }}
+    >
+      <Input
+        value={text}
+        onChange={(e) => {
+          if (!text) hands.draft(under, item.question ?? "");
+          hands.draft(item.id, e.target.value);
+        }}
+        aria-label={`Answer for ${item.title}`}
+        placeholder={placeholder}
+        className="h-10 px-3 text-base md:text-base"
+      />
+    </form>
   );
 }
 
@@ -114,8 +134,7 @@ export function useAnswer(hands: Hands): [send: (item: WorkItem, said: string) =
 /** The answers June suggests for a job's question, each sent when pressed, the way to put it off, and one field for any other answer. */
 function Answer({ item, replies, hands, field }: { item: WorkItem; replies: string[]; hands: Hands; field: boolean }) {
   const [answer, isLoading] = useAnswer(hands);
-  const text = hands.drafts[item.id] ?? "";
-  const send = (said: string) => void (said.trim() && !isLoading && answer(item, said));
+  const send = (said: string) => void (!isLoading && answer(item, said));
   return (
     <div className="flex flex-col gap-3 py-1">
       <div className="flex flex-wrap items-center gap-2">
@@ -128,16 +147,7 @@ function Answer({ item, replies, hands, field }: { item: WorkItem; replies: stri
           Not now
         </Button>
       </div>
-      {field ? (
-        <form
-          onSubmit={(e) => {
-            e.preventDefault();
-            send(text);
-          }}
-        >
-          <Input value={text} onChange={(e) => hands.draft(item.id, e.target.value)} aria-label={`Answer for ${item.title}`} placeholder={replies.length > 0 ? "Or type your answer, then Enter" : "Your answer, then Enter"} className="h-10 px-3 text-base md:text-base" />
-        </form>
-      ) : null}
+      {field ? <Field item={item} hands={hands} placeholder={replies.length > 0 ? "Or type your answer, then Enter" : "Your answer, then Enter"} busy={isLoading} send={answer} /> : null}
     </div>
   );
 }

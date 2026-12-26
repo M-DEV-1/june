@@ -395,7 +395,7 @@ describe("the window the hotkey shows", () => {
     const bar = document.getElementById("bar") as HTMLElement;
     const ask = { id: "job:a", title: "Fix login", question: "Ship <it>?", dir: "/x/june" };
     const listed = (on = true, replies: string[] | null = null) => vi.mocked(workList).mockResolvedValue(paged(on ? [{ ...ask, state: "needs_you", source: "job", asks: true }] : [], replies));
-    // The question has replies to press, so the field still goes to June.
+    // The question has replies to press, and Ctrl+Enter still asks June under it.
     listed(true, ["Ship", "Hold"]);
     const work = () => emit({ id: "work", type: "work", detail: JSON.stringify({ needs_you: 1, ask, ping: false }) } as DaemonEvent);
     await vi.waitFor(() => {
@@ -409,8 +409,8 @@ describe("the window the hotkey shows", () => {
     await vi.waitFor(() => expect(box.querySelector("h1")?.textContent).toBe("Ship <it>?"));
     listed(false);
     (box.querySelector("input") as HTMLInputElement).value = "yes";
-    box.querySelector("form")?.dispatchEvent(new Event("submit", { bubbles: true, cancelable: true }));
-    // Typed words go to June with what the box said and its item, and never straight to the job.
+    box.querySelector("input")?.dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", ctrlKey: true, bubbles: true, cancelable: true }));
+    // The words go to June with what the box said and its item, and never straight to the job.
     await vi.waitFor(() => expect(box.querySelector("h2")?.textContent).toBe("yes"));
     expect(jobAnswer).not.toHaveBeenCalled();
     // June could not be asked, so the words are back in the field and one press sends them to the job.
@@ -426,7 +426,7 @@ describe("the window the hotkey shows", () => {
     expect(jobAnswer).toHaveBeenCalledWith("a", "yes", "Ship <it>?");
     expect(box.querySelector("[data-direct]")).toBeNull();
 
-    // The next question has choices to press, and still takes typed words.
+    // The next question has choices to press. Ctrl+Enter asks June under it instead of answering.
     ask.question = "Push it?";
     listed(true, ["Push", "Hold"]);
     await vi.waitFor(() => {
@@ -435,13 +435,15 @@ describe("the window the hotkey shows", () => {
     });
     expect(box.querySelector("input")!.value).toBe("");
     // Words typed under the new question may go to it, but a follow-up typed after that is June's alone.
-    const type = async (text: string) => {
-      box.querySelector("input")!.value = text;
-      box.querySelector("form")!.dispatchEvent(new Event("submit", { bubbles: true, cancelable: true }));
+    const type = async (text: string, ctrlKey = false) => {
+      const field = box.querySelector("input")!;
+      field.value = text;
+      if (ctrlKey) field.dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", ctrlKey, bubbles: true, cancelable: true }));
+      else box.querySelector("form")!.dispatchEvent(new Event("submit", { bubbles: true, cancelable: true }));
       await vi.waitFor(() => expect(box.querySelector("h2")?.textContent).toBe(text));
       await vi.waitFor(() => expect(box.querySelector("[data-retry]")).not.toBeNull());
     };
-    await type("later");
+    await type("later", true);
     expect(box.querySelector("[data-direct]")).not.toBeNull();
     expect(box.querySelector("input")!.value).toBe("later");
     vi.mocked(daemonAsk).mockRejectedValueOnce(new Error("down"));
@@ -996,7 +998,7 @@ describe("the window the hotkey shows", () => {
     vi.stubGlobal("ResizeObserver", class { observe() {} });
     vi.stubGlobal("fetch", vi.fn(async () => new Response(null, { status: 204 })));
     const { workList } = await import("./daemon");
-    vi.mocked(workList).mockResolvedValue(paged([{ id: "session:a", title: "Tide", question: "Merge it?", state: "needs_you", source: "session" }]));
+    vi.mocked(workList).mockResolvedValue(paged([{ id: "session:a", title: "Tide", question: "Merge it?", state: "needs_you", source: "session", resume: "claude --resume a", dir: "/code/tide" }]));
     const { wireWindow } = await import("./main");
     const { shell } = fakeShell();
     const did: string[] = [];

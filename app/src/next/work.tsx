@@ -177,8 +177,7 @@ function Front({ part, item, hands }: { part: PagePart; item: WorkItem; hands: H
       {/* The answers on the left, the project and pull request small on the right. */}
       <div className={`mt-3 flex gap-3 ${item.review ? "flex-col items-stretch" : "items-end justify-between"}`}>
         <div className="min-w-0 flex-1">
-          {/* A job with choices to press has its own field, so another answer goes to the job too; otherwise the field at the foot of the page is the answer. */}
-          <Act item={item} replies={part.replies ?? []} hands={hands} field={Boolean(item.asks && part.replies?.length)} />
+          <Act item={item} replies={part.replies} hands={hands} field={false} />
         </div>
         <p className={`flex shrink-0 gap-2 truncate pb-2 text-ui text-muted-foreground ${item.review ? "" : "max-w-[45%]"}`}>
           <span>{folder(item.dir) || (item.title === part.text ? "" : item.title)}</span>
@@ -317,8 +316,8 @@ export function WorkScreen() {
   // A step that came back lacking something, on the thing in front or at rest, takes the words as what was missing and runs again in its place.
   const stepped = front ? part : shown?.page.parts.find((p) => stepStage(p));
   const stage = stepped && stepStage(stepped);
-  // A job's question with no replies to press is answered by the words themselves. What the words are for is settled when they are begun.
-  const bind = () => (begun.current = { picked, id: front?.id, said: box && boxSaid(box), answers: box?.answers ? front : undefined, lacks: !box?.answers && stepped && stageLacks(stage) ? { item: stepped.item, ready: stage.ready } : undefined });
+  // A question that takes an answer is answered by the words themselves. What the words are for is settled when they are begun.
+  const bind = () => (begun.current = { picked, id: front?.id, said: box && boxSaid(box), answers: box?.answers ? front : undefined, lacks: stepped && stageLacks(stage) ? { item: stepped.item, ready: stage.ready } : undefined });
   if (!under) bind();
   const [answer] = useAnswer(hands);
   const { answers: asked, lacks } = begun.current;
@@ -458,7 +457,7 @@ export function WorkScreen() {
           <SidebarNotice live={liveNotice} notice={notice} now={new Date()} />
         </div>
       ) : null}
-      {/* The same box as a new chat, always there. Under a job's question with no replies to press it is the answer, sent to the job the words were begun under; anything else typed goes to June with the question in front. */}
+      {/* The same box as a new chat, always there. Under a question that takes an answer it is the answer, sent the words were begun under; anything else typed goes to June with the question in front. */}
       <Composer draftKey={DRAFT_CHAT} fresh wide={false} railed={false} placeholder={asked ? "Your answer" : lacks ? TELL : undefined} said={begun.current.said} instead={asked || lacks ? given : undefined} />
     </div>
   );
