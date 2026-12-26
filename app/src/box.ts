@@ -1,13 +1,14 @@
 /** What the box says, worked out from the notice, June's page and the work list, and drawn by box-view.ts. */
 
 import type { Need } from "./barwork";
+import { stepStage, type Offer, type Ready, type Stage } from "./step";
 import type { Notice } from "./shared/wire";
 
 export interface Page {
   lead: string;
   /** The items that need the owner, in order. Every count and list of them is this one. */
   needs?: string[] | null;
-  parts: { item: string; tier: string; text: string; about?: string; replies?: string[] | null; offer?: { label: string; goal: string; dir: string } | null }[] | null;
+  parts: { item: string; tier: string; text: string; about?: string; replies?: string[] | null; offer?: Offer | null; step_state?: string; step_note?: string; ready?: Ready | null }[] | null;
 }
 
 export interface Facts {
@@ -75,7 +76,8 @@ export interface Box {
   /** At most one question, the notice's before the work list's. */
   /** `text` is the subject, `about` June's one or two sentences on it, `asked` the item's question in its own words, with what is too long to show in `rest`, and `where` its project and pull request. */
   question?: { need?: Need; text: string; about?: string; asked?: string; rest?: string; where: string; replies: Reply[]; draft?: string };
-  offer?: { label: string; goal: string; dir: string };
+  /** The first step on the page, with its item and where it stands. */
+  step?: { item: string; stage: Stage };
   quiet: string;
   recording?: boolean;
   /** The question has no replies to press, so the field asks for an answer. */
@@ -148,7 +150,12 @@ export function boxModel({ notice, pressed, needs, page, running, recording, tal
     box.answers = need.asks && replies.length === 0;
     const [asked, rest] = askedParts(need.question, need.line);
     box.question = { need, text: need.line, about: need.about, asked, rest, where: whereOf(need.dir, need.pr), replies: [...replies.map(([key, label], i): Reply => ({ key, label, look: i === 0 ? "yes" : "" })), later], draft: need.draft };
-  } else box.offer = page?.parts?.find((p) => p.offer)?.offer ?? undefined;
+  } else {
+    for (const p of page?.parts ?? []) {
+      const stage = stepStage(p);
+      if (stage) return { ...box, step: { item: p.item, stage } };
+    }
+  }
   return box;
 }
 
@@ -159,11 +166,11 @@ export interface Said {
   question: string;
 }
 
-export const boxSaid = (box: Box): Said => ({ text: boxText(box), item: box.question?.need?.id ?? "", question: box.question?.need?.question ?? "" });
+export const boxSaid = (box: Box): Said => ({ text: boxText(box), item: box.question?.need?.id ?? box.step?.item ?? "", question: box.question?.need?.question ?? "" });
 
 /** What the box says in plain text, sent with what the owner types so June knows what they answer. Input: the box. Output: its sentence, question with where it is from and its item, choices, draft and offer, or "" while it holds a conversation or voice. */
-export function boxText({ lead, question, offer, talk, voice }: Box): string {
+export function boxText({ lead, question, step, talk, voice }: Box): string {
   if (talk || voice) return "";
   const q = question && [`Question: ${question.text}`, question.where && `From: ${question.where}`, question.need && `Item: ${question.need.id}`, question.about && `About: ${question.about}`, question.replies.length && `Choices: ${question.replies.map((r) => r.label).join(" / ")}`, question.draft && `Draft reply: ${question.draft}`];
-  return [lead, ...(q || []), offer && `Offer: ${offer.label} (${offer.goal})`].filter(Boolean).join("\n");
+  return [lead, ...(q || []), step && (step.stage.at === "ready" ? `Made: ${step.stage.ready.text}` : `Offer: ${step.stage.label}`)].filter(Boolean).join("\n");
 }

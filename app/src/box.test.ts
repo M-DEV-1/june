@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { askedParts, boxModel, boxText, whereOf } from "./box";
+import { boxHtml } from "./box-view";
 import { esc } from "./markdown";
 
 const need = { id: "job:k4", title: "Tidy the invoice export", line: "Drop the invoice export's old column", about: "The old column in ledger's invoice export is no longer read. A yes removes it.", question: "Shall I drop the old column?", dir: "/w/ledger", asks: true };
@@ -71,5 +72,21 @@ describe("a question as the box shows it", () => {
     expect(two).toContain(`<h1 dir="auto">${esc(need.line)}</h1><small class="count">Two need you.</small></div>`);
     expect(two).toContain(`<small dir="auto">ledger</small></div></div>`);
     expect(two).toMatch(/<button type="button" class="more" aria-label="See everything"[^>]*>→<\/button><\/form>$/);
+  });
+});
+
+describe("a step June offers, in the box", () => {
+  const offer = { kind: "ask", label: "Draft the note", goal: "g", dir: "" };
+  const boxOf = (part: object) => boxHtml(boxModel({ needs: [], running: 0, page: { lead: "Two things moved.", bar: "", parts: [{ item: "task:9", tier: "later", text: "", ...part }] } }));
+  it("is its button, then its words while it runs, then what it made with Copy and Done, or a sentence and a way to try again", () => {
+    expect(boxOf({ offer })).toContain('data-step="go">Draft the note<');
+    expect(boxOf({ offer: null, step_state: "running" })).not.toContain("data-step");
+    const failed = boxOf({ offer, step_state: "failed", step_note: "The model did not answer." });
+    expect(failed).toContain("The model did not answer.");
+    expect(failed).toContain('data-step="go">Try again<');
+    const ready = boxOf({ offer: null, ready: { label: "", text: "Hello <Olu>", note: "Not sent.", at: "" } });
+    for (const piece of [esc("Hello <Olu>"), "Not sent.", 'data-step="copy"', 'data-step="done"']) expect(ready).toContain(piece);
+    expect(boxOf({ offer: null, ready: { label: "", text: "", note: "The job was started.", at: "" } })).not.toContain('data-step="copy"');
+    expect(boxOf({ offer: null })).not.toContain("data-step");
   });
 });
