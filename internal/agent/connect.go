@@ -418,7 +418,7 @@ func (a *Agent) Connect(ctx context.Context, micChan <-chan []byte) error {
 	// kickstartttterrr
 	// Only greet on a genuinely first-time connect (no stored resumption handle) — a resumed session is already mid-conversation from the server's point of view, and repeating the "just came online" greeting would talk over what the user already heard.
 	lost := a.lostQuestion(time.Now())
-	if priorHandle == "" && lost == "" {
+	if priorHandle == "" && lost == (spokenWords{}) {
 		if err := a.sendUserText(session, "(You've just come online and the user is here.) Lead with the greeting itself, spoken aloud — warm and brief, the way a friend who's been around all day would say hi. No preamble, no 'acknowledged', no narrating what you'll do — just the hello. Mention something real from their day only if it lands naturally."); err != nil {
 			span.RecordError(err)
 			slog.Error("failed to send initial client turn", "error", err)
@@ -449,7 +449,14 @@ func (a *Agent) Connect(ctx context.Context, micChan <-chan []byte) error {
 
 // sessionOver decides what a finished session means. Input: the conversation's context and what the session ended with. Output: nil when the conversation is over, which includes a session lost while June was saying goodbye, otherwise that error.
 func (a *Agent) sessionOver(ctx context.Context, err error) error {
-	if err == nil || !a.ending.Load() {
+	if err == nil {
+		return nil
+	}
+	if !a.ending.Load() {
+		now := time.Now()
+		if at, missed := a.unheard.take(now); missed && a.lostQuestion(now) == (spokenWords{}) {
+			a.unanswered.Store(spokenWords{at: at, missed: true})
+		}
 		return err
 	}
 	slog.Info("the session was lost during the goodbye, ending the conversation", "error", err)
@@ -623,30 +630,34 @@ func (a *Agent) redeliverBranchNotes(session liveSession) {
 	}
 }
 
-// spokenWords is something the user said and when they said the last of it.
+// spokenWords is something the user said and when they said the last of it. missed marks speech that was lost before any of it was transcribed, so text is empty.
 type spokenWords struct {
-	text string
-	at   time.Time
+	text   string
+	at     time.Time
+	missed bool
 }
 
 // lostQuestionWindow is how long after it was spoken a question is still worth answering in a new session. Words June stayed silent on, such as ones said to someone else, are past it by the next drop.
 const lostQuestionWindow = 30 * time.Second
 
-// lostQuestion returns what the user said just before the last session was lost, or "" when June had begun on it or it is older than lostQuestionWindow. Input: now.
-func (a *Agent) lostQuestion(now time.Time) string {
+// lostQuestion returns what the user said just before the last session was lost, or the zero value when there is nothing, June had begun on it or it is older than lostQuestionWindow. Input: now.
+func (a *Agent) lostQuestion(now time.Time) spokenWords {
 	words, _ := a.unanswered.Load().(spokenWords)
 	if now.Sub(words.at) > lostQuestionWindow {
-		return ""
+		return spokenWords{}
 	}
-	return words.text
+	return words
 }
 
-// redeliverQuestion tells a new session the words lostQuestion returned, so June answers them or asks for them again. Input: the new session and those words, "" for none.
-func (a *Agent) redeliverQuestion(session liveSession, lost string) {
-	if lost == "" {
+// redeliverQuestion tells a new session the words lostQuestion returned, so June answers them or asks for them again. Input: the new session and those words, the zero value for none.
+func (a *Agent) redeliverQuestion(session liveSession, lost spokenWords) {
+	if lost == (spokenWords{}) {
 		return
 	}
-	text := fmt.Sprintf("(The connection dropped before you answered. The user had just said, as far as it was heard: %q. Answer it now. If it sounds cut off, say you missed the end and ask them to say it again.)", lost)
+	text := "(The connection dropped while the user was speaking, and none of it reached you. Tell them in a few words that you missed it and ask them to say it again.)"
+	if !lost.missed {
+		text = fmt.Sprintf("(The connection dropped before you answered. The user had just said, as far as it was heard: %q. Answer it now. If it sounds cut off, say you missed the end and ask them to say it again.)", lost.text)
+	}
 	if err := a.sendUserText(session, text); err != nil {
 		slog.Error("failed to re-deliver the user's question to the new session", "error", err)
 	}
@@ -726,6 +737,7 @@ func (a *Agent) receiveLoop(ctx context.Context, session liveSession, model stri
 	beginReply := func() {
 		replied = true
 		a.unanswered.Store(spokenWords{})
+		a.unheard.clear()
 	}
 
 	// stopClosing cancels closeAfterGoodbye, nil when it is not running. keepOpen calls off an ending, for a user who speaks again.
@@ -787,7 +799,7 @@ func (a *Agent) receiveLoop(ctx context.Context, session liveSession, model stri
 		slog.Info("user said (voice)", "text", utterance)
 		lastUserSaid = utterance
 		userSpoke = true
-		a.unanswered.Store(spokenWords{utterance, lastHeard})
+		a.unanswered.Store(spokenWords{text: utterance, at: lastHeard})
 		select {
 		case a.TextResponseChan <- ResponseChunk{Text: utterance, Sender: SenderYou}:
 		default:
@@ -843,6 +855,7 @@ func (a *Agent) receiveLoop(ctx context.Context, session liveSession, model stri
 		if msg.ServerContent != nil && msg.ServerContent.InputTranscription != nil {
 			it := msg.ServerContent.InputTranscription
 			inputTranscriptBuf.WriteString(it.Text)
+			a.unheard.clear()
 			if !isNonSpeechTranscript(it.Text) {
 				lastHeard = time.Now()
 				clock.userSpoke(lastHeard)
@@ -1314,6 +1327,7 @@ func (a *Agent) audioSendLoop(ctx context.Context, session *genai.Session, micCh
 				errChan <- errors.New("the microphone stopped")
 				return
 			}
+			a.unheard.add(pcm, a.isSpeaking(), time.Now())
 			input := micInput(pcm)
 
 			a.writeMu.Lock()

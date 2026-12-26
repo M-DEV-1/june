@@ -1318,8 +1318,8 @@ func TestReceiveLoop_LostSession_KeepsOnlyAnUntouchedQuestion(t *testing.T) {
 			a.receiveLoop(context.Background(), fs, "test-model", make(chan error, 1))
 
 			lost := a.lostQuestion(time.Now().Add(tc.later))
-			if lost != tc.want {
-				t.Fatalf("lost question = %q, want %q", lost, tc.want)
+			if lost.text != tc.want {
+				t.Fatalf("lost question = %q, want %q", lost.text, tc.want)
 			}
 			a.redeliverQuestion(fs, lost)
 			if tc.want == "" {
