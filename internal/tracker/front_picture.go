@@ -1,0 +1,193 @@
+package tracker
+
+import (
+	"bytes"
+	"context"
+	"errors"
+	"fmt"
+	"hash/maphash"
+	"image"
+	"image/png"
+	"slices"
+)
+
+// deskWindow is one window on the desktop. id is 0 for no window.
+type deskWindow struct {
+	id   uintptr
+	app  string
+	name string
+	// rect is what the window shows of itself in screen coordinates, without its shadow.
+	rect image.Rectangle
+	// parent is the window a dialog belongs to, 0 for a window of its own, and parts are the rectangles of both once withParent joined them.
+	parent uintptr
+	parts  []image.Rectangle
+	// above is whether it is kept on top of the others, and helper whether it is a window the taskbar leaves out and that belongs to no other.
+	above, helper bool
+}
+
+// withParent joins a dialog and the window it belongs to into one: the parent's application, both titles, and the rectangle around both. A blocked dialog keeps its own application, so it is still refused.
+func withParent(dialog, parent deskWindow) deskWindow {
+	joined := dialog
+	joined.parts = []image.Rectangle{dialog.rect, parent.rect}
+	joined.rect = dialog.rect.Union(parent.rect)
+	if parent.app != "" && !Blocklisted(dialog.app) {
+		joined.app = parent.app
+	}
+	if parent.name != "" && parent.name != dialog.name {
+		joined.name = parent.name + " · " + dialog.name
+	}
+	return joined
+}
+
+// blockedOver names a blocked application that a picture of front would show. Input: the window to picture, the zero one for the whole screen, and the windows showing, the top one first. Output: the application, or "" when none would be in the picture.
+func blockedOver(front deskWindow, showing []deskWindow) string {
+	own := map[uintptr]bool{front.id: true}
+	if front.parent != 0 {
+		own[front.parent] = true
+	}
+	for _, w := range showing {
+		if own[w.id] {
+			delete(own, w.id)
+			continue
+		}
+		if !Blocklisted(w.app) {
+			continue
+		}
+		if front.id == 0 {
+			return w.app
+		}
+		over := w.rect.Intersect(front.rect)
+		// Below the window, or below both a dialog and its parent, it is hidden wherever one of them covers it.
+		hidden := len(own) == 0 && (over.In(front.rect) && len(front.parts) == 0 || slices.ContainsFunc(front.parts, over.In))
+		if !over.Empty() && !hidden {
+			return w.app
+		}
+	}
+	return ""
+}
+
+// errFrontUnknown is the refusal of a picture when nothing can name the window in front.
+var errFrontUnknown = errors.New("I can't tell which window is in front, and it could be one I was told not to look at, so I took no picture")
+
+// blockedErr is the refusal of a picture of an application on the blocklist, nil for any other.
+func blockedErr(app string) error {
+	if !Blocklisted(app) {
+		return nil
+	}
+	return fmt.Errorf("%s is on this machine's blocklist, so its windows are not read or pictured", app)
+}
+
+// mayPicture decides whether the window in front may be pictured. Input: that window, the zero one when none is in front, and the windows showing, the top one first. Output: its application and rectangle, both empty for the whole screen, or an error in June's words when it is blocked, a blocked one would be in the picture, or it cannot be named or placed.
+func mayPicture(front deskWindow, showing []deskWindow) (string, image.Rectangle, error) {
+	if err := blockedErr(front.app); err != nil {
+		return "", image.Rectangle{}, err
+	}
+	if over := blockedOver(front, showing); over != "" {
+		return "", image.Rectangle{}, fmt.Errorf("%s is on the screen where the picture would be, and I don't look at it, so I took no picture", over)
+	}
+	if front.id != 0 && (front.app == "" || front.rect.Empty()) {
+		return "", image.Rectangle{}, errFrontUnknown
+	}
+	return front.app, front.rect, nil
+}
+
+// frontPicture is a picture June was allowed to take: the application in it, the desktop's pixels, the part of them that may be used, and what maps that part back to the screen (see grabDesktop). whole is set when that part is the whole screen.
+type frontPicture struct {
+	app    string
+	img    image.Image
+	region image.Rectangle
+	origin image.Point
+	ratio  float64
+	whole  bool
+}
+
+// pictureFront takes the only picture of the screen June uses, for a look, for a description and its stored frame, and for OCR. Input: a context, which bounds the screenshot. Output: the picture of the window in front, or an error in June's words when she is paused, the screen is locked, the window may not be pictured (see mayPicture), or it changed while the picture was taken.
+func pictureFront(ctx context.Context) (frontPicture, error) {
+	if Paused() {
+		return frontPicture{}, ErrPaused
+	}
+	if SessionLocked() {
+		return frontPicture{}, errors.New("the screen is locked, so I took no picture")
+	}
+	app, rect, err := frontOnScreen(ctx)
+	if err != nil {
+		return frontPicture{}, err
+	}
+	img, origin, ratio, err := grabDesktop(ctx)
+	if err != nil {
+		return frontPicture{}, err
+	}
+	nowApp, nowRect, err := frontOnScreen(ctx)
+	if err != nil {
+		return frontPicture{}, err
+	}
+	if nowApp != app || nowRect != rect {
+		return frontPicture{}, errors.New("the window in front changed while I took the picture, so I dropped it")
+	}
+	p := frontPicture{app: app, img: img, region: img.Bounds(), origin: origin, ratio: ratio, whole: rect.Empty()}
+	if !p.whole {
+		p.region = atShotScale(rect.Sub(origin), ratio).Intersect(img.Bounds())
+	}
+	if p.region.Empty() {
+		return frontPicture{}, errors.New("the window in front is not on the screen, so I took no picture")
+	}
+	return p, nil
+}
+
+// CaptureFront returns the picture of the window in front (see pictureFront), scaled and encoded for a model to look at, with the origin and scale that map a point in it back to a point on the screen, in the pixels the pointer takes.
+func CaptureFront(ctx context.Context) (Capture, error) {
+	p, err := pictureFront(ctx)
+	if err != nil {
+		return Capture{}, err
+	}
+	c, err := encodeCapture(p.img, p.region)
+	if err != nil {
+		return Capture{}, err
+	}
+	c = toLogical(c, p.ratio)
+	c.X += p.origin.X
+	c.Y += p.origin.Y
+	return c, nil
+}
+
+// windowShot is the picture a background capture works with: the front window as a PNG for the model and OCR, as the JPEG that is stored, and a hash of its pixels.
+type windowShot struct {
+	png, jpeg []byte
+	sum       uint64
+}
+
+// shootWindow is pictureFront for a background capture, which is about one window and so takes no picture of the whole screen. Input: a context and the application the capture is for. Output: the picture, or an error as pictureFront's, and when another application or no single window is what would be pictured.
+func shootWindow(ctx context.Context, app string) (windowShot, error) {
+	p, err := pictureFront(ctx)
+	if err != nil {
+		return windowShot{}, err
+	}
+	if p.whole || p.app != app {
+		return windowShot{}, errors.New("the window being recorded could not be pictured alone")
+	}
+	window := shrink(p.img, p.region, p.region.Dx(), p.region.Dy())
+	var out bytes.Buffer
+	if err := (&png.Encoder{CompressionLevel: png.BestSpeed}).Encode(&out, window); err != nil {
+		return windowShot{}, err
+	}
+	return windowShot{png: out.Bytes(), jpeg: encodeFrame(window, window.Bounds()), sum: maphash.Bytes(pixelSeed, window.Pix)}, nil
+}
+
+// toLogical rewrites a capture's mapping from the screenshot's own pixels into the logical desktop pixels the portal's pointer takes. Input: the capture encodeCapture made, whose origin and scale are both in screenshot pixels, and the screenshot-to-logical ratio. Output: the capture with X, Y and Scale divided by that ratio, so ToScreen answers in logical pixels; the capture unchanged at a ratio of 1. W and H are the image's own size in image pixels and do not move.
+func toLogical(c Capture, ratio float64) Capture {
+	if ratio <= 0 || ratio == 1 {
+		return c
+	}
+	c.X = int(float64(c.X) / ratio)
+	c.Y = int(float64(c.Y) / ratio)
+	c.Scale /= ratio
+	return c
+}
+
+// atShotScale grows a rectangle measured in logical desktop pixels to the screenshot's own pixels, so it names the same part of the picture. Input: the rectangle and the screenshot-to-logical ratio. Output: the rectangle multiplied by that ratio, unchanged at a ratio of 1.
+func atShotScale(r image.Rectangle, ratio float64) image.Rectangle {
+	if ratio <= 0 || ratio == 1 {
+		return r
+	}
+	return image.Rect(int(float64(r.Min.X)*ratio), int(float64(r.Min.Y)*ratio), int(float64(r.Max.X)*ratio), int(float64(r.Max.Y)*ratio))
+}

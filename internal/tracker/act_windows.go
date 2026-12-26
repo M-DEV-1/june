@@ -91,6 +91,9 @@ func FocusedContents(ctx context.Context) (act.Node, bool) {
 
 // focusedElement is FocusedElement and FocusedContents. Input: a context, and whether the contents are read whole. Output: the element.
 func focusedElement(ctx context.Context, contents bool) (act.Node, bool) {
+	if Paused() {
+		return act.Node{}, false
+	}
 	w, ok := frontWindow()
 	if !ok {
 		return act.Node{}, false

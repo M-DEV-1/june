@@ -22,7 +22,7 @@ func TestTieredCapture_ReturnsWhenAnOutsideCallNeverAnswers(t *testing.T) {
 			d.media = func(context.Context) bool { <-forever; return false }
 		},
 		"the screenshot never comes back": func(d *Daemon) {
-			d.screenshot = func(context.Context) ([]byte, error) { <-forever; return nil, nil }
+			d.screenshot = func(context.Context, string) (windowShot, error) { <-forever; return windowShot{}, nil }
 		},
 		"the vision model never replies": func(d *Daemon) {
 			d.visionFn = func(context.Context, []byte) Sight { <-forever; return Sight{} }
@@ -36,7 +36,7 @@ func TestTieredCapture_ReturnsWhenAnOutsideCallNeverAnswers(t *testing.T) {
 			// Thin text so the capture escalates past accessibility and reaches the screenshot and the model.
 			d.text = func() (screenRead, error) { return screenRead{}, nil }
 			d.media = func(context.Context) bool { return false }
-			d.screenshot = func(context.Context) ([]byte, error) { return fakePNG, nil }
+			d.screenshot = func(context.Context, string) (windowShot, error) { return windowShot{png: fakePNG}, nil }
 			d.visionFn = func(context.Context, []byte) Sight { return Sight{UserActivity: "reading"} }
 			wedge(d)
 

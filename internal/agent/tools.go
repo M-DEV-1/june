@@ -1354,6 +1354,10 @@ type keysTarget struct {
 // keysGoTo works out where the keys of a type_text or press_key will land, and refuses to send them anywhere but the window this session last looked at. Input: the call's context, and whether text is about to be typed rather than a key pressed. Output: the target, or a tool error naming the window in front and the one observe_screen listed.
 // The field the last numbered click acted on stands in for the one the keyboard is in — "click the field first" is the documented way to reach type_text — and keyboardField reads who really holds the keys. With no such click, the tree is asked who holds the keyboard now. That used to be done only after a click at a point: with nothing clicked at all the checks were put against an empty item and the last listing's title, so a password box or a Send box in a window that had just come forward was checked against neither, and the keys went into it.
 func (a *Agent) keysGoTo(ctx context.Context, typing bool) (keysTarget, string) {
+	// While paused nothing may read who holds the keyboard, and keys sent without that read could land in a password box unchecked.
+	if tracker.Paused() {
+		return keysTarget{}, toolError(tracker.ErrPaused.Error())
+	}
 	t := keysTarget{known: true}
 	// held is the ref of the control read as holding the keyboard, "" when none was: a click remembered but not read back (no focus reader, a failed read, nothing readable holding the keys) is only assumed to still have them, and the window is then read fresh rather than taken on its word.
 	held := ""

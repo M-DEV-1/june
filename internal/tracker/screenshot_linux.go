@@ -169,7 +169,7 @@ func WarmUpScreenshotPermission(ctx context.Context) {
 }
 
 // screenLayout reports the monitor rectangles making up the desktop canvas, plus the pointer position, in the same coordinate space as a whole-screen screenshot. It reads them from the X RandR extension, which under Wayland answers through XWayland — mutter keeps that in step with the real monitor layout.
-// Returns (nil, (-1,-1)) when X or RandR is unreachable (headless, or a compositor with no XWayland), which leaves stored frames whole-canvas.
+// Returns (nil, (-1,-1)) when X or RandR is unreachable (headless, or a compositor with no XWayland).
 func screenLayout() ([]image.Rectangle, image.Point) {
 	unknown := image.Pt(-1, -1)
 	conn, err := dialX()
@@ -191,7 +191,7 @@ func screenLayout() ([]image.Rectangle, image.Point) {
 		mons = append(mons, image.Rect(int(m.X), int(m.Y), int(m.X)+int(m.Width), int(m.Y)+int(m.Height)))
 	}
 
-	// ponytail: the pointer stands in for the focused window, whose position no Wayland API will give us — gnome-shell refuses Introspect.GetWindows to unlisted app-ids, and AT-SPI reports no screen coordinates for Wayland clients. This picks the wrong primary monitor only when the pointer rests on a different screen than the keyboard focus, and every monitor is captured either way. Upgrade path: read the focused window's rectangle if a compositor ever exposes it.
+	// ponytail: the pointer stands in for the focused window, whose position no Wayland API will give us — gnome-shell refuses Introspect.GetWindows to unlisted app-ids, and AT-SPI reports no screen coordinates for Wayland clients. This picks the wrong primary monitor only when the pointer rests on a different screen than the keyboard focus, which costs a listing its correction, not a picture. Upgrade path: read the focused window's rectangle if a compositor ever exposes it.
 	pointer := unknown
 	if p, err := xproto.QueryPointer(conn, root).Reply(); err == nil {
 		pointer = image.Pt(int(p.RootX), int(p.RootY))
@@ -199,7 +199,7 @@ func screenLayout() ([]image.Rectangle, image.Point) {
 	return mons, pointer
 }
 
-// grabScreen returns a PNG of the current screen for the vision tier.
+// grabScreen returns a PNG of the whole screen. Only grabDesktop and the consent warm-up call it, so no picture leaves without pictureFront's checks.
 // Prefers gnome-shell's direct API because it captures silently and invisibly; falls back to the portal on other compositors, which flashes on GNOME but at least works everywhere.
 func grabScreen(ctx context.Context) ([]byte, error) {
 	defer standAside()()

@@ -26,6 +26,16 @@ func documentText(root a11yNode) string {
 	return strings.Join(collectAllText(root), "\n")
 }
 
+// onlyTitle reports whether a window's text says no more than its title, which is what a toolkit gives when it publishes its title bar and none of its content. Input: the text and the title. Output: true when every line of the text is part of the title, and for no text at all.
+func onlyTitle(text, title string) bool {
+	for line := range strings.Lines(text) {
+		if !strings.Contains(title, strings.TrimSpace(line)) {
+			return false
+		}
+	}
+	return true
+}
+
 // collectRoleSubtrees walks the tree for nodes whose Role matches targetRole, collecting each match's subtree text without descending further once matched (other matching subtrees elsewhere are still visited).
 // The bool reports whether any match was found at all, regardless of whether it had text — so an empty/loading web document still suppresses chrome rather than falling back to it.
 func collectRoleSubtrees(n a11yNode, targetRole string) ([]string, bool) {

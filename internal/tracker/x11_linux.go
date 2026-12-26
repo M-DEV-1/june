@@ -50,7 +50,7 @@ var (
 	xConn  *xgb.Conn
 	xAtoms map[string]xproto.Atom
 	// xLastUsed is the window that was last in front and was neither June's own nor a helper.
-	xLastUsed xproto.Window
+	xLastUsed uintptr
 )
 
 // withX runs read over June's one X connection, dialling it on first use and again after a failure. Input: how long to wait and the read. Output: what read returned, or an error when X cannot be reached or did not answer in time.
@@ -109,34 +109,18 @@ func followFront(conn *xgb.Conn) {
 		if !ok {
 			continue
 		}
-		_, _ = withX(xTimeout, func(now *xgb.Conn) (xWindow, error) {
+		_, _ = withX(xTimeout, func(now *xgb.Conn) (deskWindow, error) {
 			if now != conn || change.Atom != xAtoms["_NET_ACTIVE_WINDOW"] {
-				return xWindow{}, nil
+				return deskWindow{}, nil
 			}
 			return xFront(conn, false)
 		})
 	}
 }
 
-// xWindow is one window as X reports it. id is 0 for no window.
-type xWindow struct {
-	id   xproto.Window
-	app  string
-	name string
-	// rect is what the window shows of itself in root window coordinates, without its shadow.
-	rect image.Rectangle
-	// parent is the window a dialog belongs to, 0 for a window of its own, and parts are the rectangles of both once withParent joined them.
-	parent xproto.Window
-	parts  []image.Rectangle
-	// above is whether it is kept on top of the others, and helper whether it is a window the taskbar leaves out and that belongs to no other.
-	above, helper bool
-	// covered is the blocked application a picture of this window would show, set by xPictured.
-	covered string
-}
-
 // xActivity names the window in front over X, "Unknown" when none is. Input: whether to look behind June's own window when that is in front.
 func xActivity(pastJune bool) (*Activity, error) {
-	w, err := withX(xTimeout, func(conn *xgb.Conn) (xWindow, error) { return xFront(conn, pastJune) })
+	w, err := withX(xTimeout, func(conn *xgb.Conn) (deskWindow, error) { return xFront(conn, pastJune) })
 	if err != nil {
 		return nil, err
 	}
@@ -144,11 +128,11 @@ func xActivity(pastJune bool) (*Activity, error) {
 }
 
 // xFront reads the window in front. A helper, such as a small bar kept on top, is passed over for the window the user works in, unless it is a blocked application's. Input: the connection, and whether to pass over June's own windows as well. Output: the window, joined with the one it is a dialog of; the zero one when none is in front; or an error when X did not answer.
-func xFront(conn *xgb.Conn, pastJune bool) (xWindow, error) {
+func xFront(conn *xgb.Conn, pastJune bool) (deskWindow, error) {
 	root := xproto.Setup(conn).DefaultScreen(conn).Root
 	active, err := xNumbers(conn, root, "_NET_ACTIVE_WINDOW")
 	if err != nil || len(active) == 0 || active[0] == 0 {
-		return xWindow{}, err
+		return deskWindow{}, err
 	}
 	front := readXWindow(conn, root, xproto.Window(active[0]))
 	switch june := IsJuneWindow(front.app, front.name); {
@@ -157,21 +141,21 @@ func xFront(conn *xgb.Conn, pastJune bool) (xWindow, error) {
 	case june, front.helper && !Blocklisted(front.app):
 		showing, err := xShowing(conn)
 		if err != nil {
-			return xWindow{}, err
+			return deskWindow{}, err
 		}
 		front = lastUsed(showing, xLastUsed)
 	default:
 		xLastUsed = front.id
 	}
 	if front.parent != 0 {
-		front = withParent(front, readXWindow(conn, root, front.parent))
+		front = withParent(front, readXWindow(conn, root, xproto.Window(front.parent)))
 	}
 	return front, nil
 }
 
 // lastUsed picks the window the user was in before June or a helper came to the front. Input: the windows showing, the top one first, and the one last seen in front. Output: that window while it still shows, else the highest one that is not kept on top, else the zero one.
-func lastUsed(showing []xWindow, last xproto.Window) xWindow {
-	next := xWindow{}
+func lastUsed(showing []deskWindow, last uintptr) deskWindow {
+	next := deskWindow{}
 	for _, w := range showing {
 		if IsJuneWindow(w.app, w.name) {
 			continue
@@ -186,65 +170,26 @@ func lastUsed(showing []xWindow, last xproto.Window) xWindow {
 	return next
 }
 
-// withParent joins a dialog and the window it belongs to into one: the parent's application, both titles, and the rectangle around both. A blocked dialog keeps its own application, so it is still refused.
-func withParent(dialog, parent xWindow) xWindow {
-	joined := dialog
-	joined.parts = []image.Rectangle{dialog.rect, parent.rect}
-	joined.rect = dialog.rect.Union(parent.rect)
-	if parent.app != "" && !Blocklisted(dialog.app) {
-		joined.app = parent.app
+// xPictured applies mayPicture to the window in front over X.
+func xPictured() (string, image.Rectangle, error) {
+	type desktop struct {
+		front   deskWindow
+		showing []deskWindow
 	}
-	if parent.name != "" && parent.name != dialog.name {
-		joined.name = parent.name + " · " + dialog.name
-	}
-	return joined
-}
-
-// blockedOver names a blocked application that a picture of front would show. Input: the window to picture, the zero one for the whole screen, and the windows showing, the top one first. Output: the application, or "" when none would be in the picture.
-func blockedOver(front xWindow, showing []xWindow) string {
-	own := map[xproto.Window]bool{front.id: true}
-	if front.parent != 0 {
-		own[front.parent] = true
-	}
-	for _, w := range showing {
-		if own[w.id] {
-			delete(own, w.id)
-			continue
+	d, err := withX(xTimeout, func(conn *xgb.Conn) (d desktop, err error) {
+		if d.front, err = xFront(conn, true); err == nil {
+			d.showing, err = xShowing(conn)
 		}
-		if !Blocklisted(w.app) {
-			continue
-		}
-		if front.id == 0 {
-			return w.app
-		}
-		over := w.rect.Intersect(front.rect)
-		// Below the window, or below both a dialog and its parent, it is hidden wherever one of them covers it.
-		hidden := len(own) == 0 && (over.In(front.rect) && len(front.parts) == 0 || slices.ContainsFunc(front.parts, over.In))
-		if !over.Empty() && !hidden {
-			return w.app
-		}
-	}
-	return ""
-}
-
-// xPictured reads the window a picture may be taken of. Output: the window, with the blocked application that would be in the picture, the zero window when none is in front, or an error when X did not answer.
-func xPictured() (xWindow, error) {
-	return withX(xTimeout, func(conn *xgb.Conn) (xWindow, error) {
-		front, err := xFront(conn, true)
-		if err != nil {
-			return xWindow{}, err
-		}
-		showing, err := xShowing(conn)
-		if err != nil {
-			return xWindow{}, err
-		}
-		front.covered = blockedOver(front, showing)
-		return front, nil
+		return d, err
 	})
+	if err != nil {
+		return "", image.Rectangle{}, errFrontUnknown
+	}
+	return mayPicture(d.front, d.showing)
 }
 
 // xShowing lists the windows open on the current workspace and not minimised, the top one first, without panels and the desktop.
-func xShowing(conn *xgb.Conn) ([]xWindow, error) {
+func xShowing(conn *xgb.Conn) ([]deskWindow, error) {
 	root := xproto.Setup(conn).DefaultScreen(conn).Root
 	stack, err := xNumbers(conn, root, "_NET_CLIENT_LIST_STACKING")
 	if err != nil {
@@ -267,7 +212,7 @@ func xShowing(conn *xgb.Conn) ([]xWindow, error) {
 		return nil, err
 	}
 	const everyWorkspace = 0xFFFFFFFF
-	var showing []xWindow
+	var showing []deskWindow
 	for _, id := range slices.Backward(stack) {
 		win := xproto.Window(id)
 		// A window that closed since the list was read answers these with an error, and is passed over.
@@ -289,8 +234,8 @@ func xShowing(conn *xgb.Conn) ([]xWindow, error) {
 }
 
 // readXWindow reads one window, leaving empty what the window does not answer.
-func readXWindow(conn *xgb.Conn, root, win xproto.Window) xWindow {
-	w := xWindow{id: win, name: x11StringProp(conn, win, "_NET_WM_NAME", "UTF8_STRING")}
+func readXWindow(conn *xgb.Conn, root, win xproto.Window) deskWindow {
+	w := deskWindow{id: uintptr(win), name: x11StringProp(conn, win, "_NET_WM_NAME", "UTF8_STRING")}
 	if w.name == "" {
 		w.name = x11StringProp(conn, win, "WM_NAME", "STRING")
 	}
@@ -300,7 +245,7 @@ func readXWindow(conn *xgb.Conn, root, win xproto.Window) xWindow {
 	}
 	// Only a dialog names a parent. The root window stands for "every window of the program", which is no parent to picture.
 	if parent, _ := xNumbers(conn, win, "WM_TRANSIENT_FOR"); len(parent) > 0 && parent[0] != uint32(root) && parent[0] != uint32(win) {
-		w.parent = xproto.Window(parent[0])
+		w.parent = uintptr(parent[0])
 	}
 	state, _ := xNumbers(conn, win, "_NET_WM_STATE")
 	onTop, _ := internAtom(conn, "_NET_WM_STATE_ABOVE")
@@ -342,16 +287,6 @@ func xNumbers(conn *xgb.Conn, win xproto.Window, name string) ([]uint32, error) 
 		numbers = append(numbers, binary.LittleEndian.Uint32(b))
 	}
 	return numbers, nil
-}
-
-// xFrontPixels is frontPixels over X. The rectangle X gives is in desktop pixels, so it is scaled to the screenshot's own.
-func xFrontPixels(shotWidth int) (string, image.Rectangle, bool) {
-	w, err := xPictured()
-	if err != nil || w.covered != "" || w.rect.Empty() {
-		return "", image.Rectangle{}, false
-	}
-	d, _ := deskNow()
-	return w.app, atShotScale(w.rect, shotScale(shotWidth, d.screen.W)), true
 }
 
 func internAtom(conn *xgb.Conn, name string) (xproto.Atom, error) {
