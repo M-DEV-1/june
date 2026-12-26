@@ -6,10 +6,13 @@ import (
 	"context"
 	"encoding/binary"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"net"
 	"os"
+	"strings"
+	"sync"
 	"time"
 
 	"github.com/jezek/xgb"
@@ -18,7 +21,35 @@ import (
 
 type linuxTracker struct {
 	getActive func() (*Activity, error)
-	xconn     *xgb.Conn
+}
+
+// xorg is the one X connection the active-window read uses, dialled on first use and again after a failure.
+var xorg struct {
+	sync.Mutex
+	conn *xgb.Conn
+}
+
+// dialX connects to the X server DISPLAY names. It tries the socket file first and then the Linux abstract socket of the same name, which still works when the file was deleted or replaced.
+func dialX() (*xgb.Conn, error) {
+	conn, err := xgb.NewConn()
+	if err == nil {
+		return conn, nil
+	}
+	host, screen, _ := strings.Cut(os.Getenv("DISPLAY"), ":")
+	number, _, _ := strings.Cut(screen, ".")
+	if number == "" || (host != "" && host != "unix") {
+		return nil, err
+	}
+	sock, abstractErr := net.Dial("unix", "@/tmp/.X11-unix/X"+number)
+	if abstractErr != nil {
+		return nil, err
+	}
+	conn, err = xgb.NewConnNet(sock)
+	if err != nil {
+		sock.Close()
+		return nil, err
+	}
+	return conn, nil
 }
 
 // backend identifies the active-window detection strategy chosen for this session.
@@ -75,13 +106,8 @@ func New() (Tracker, error) {
 		t.getActive = t.atspiWindow
 		return t, nil
 	case backendX11:
-		conn, err := xgb.NewConn()
-		if err == nil {
-			t.xconn = conn
-			t.getActive = t.x11Window
-			return t, nil
-		}
-		// X11 advertised but unreachable — fall through to generic
+		t.getActive = x11Window
+		return t, nil
 	}
 
 	t.getActive = func() (*Activity, error) {
@@ -90,14 +116,14 @@ func New() (Tracker, error) {
 	return t, nil
 }
 
-// atspiWindow reports the focused window via AT-SPI over D-Bus — the only pure-Go path that sees native Wayland windows on GNOME/KDE. Falls back to "Unknown" when the accessibility bus is unavailable.
+// atspiWindow reports the focused window via AT-SPI over D-Bus — the only pure-Go path that sees native Wayland windows on GNOME/KDE. Output: the window, "Unknown" when none is in front, or an error when the accessibility bus is unavailable.
 func (t *linuxTracker) atspiWindow() (*Activity, error) {
 	ctx, cancel := context.WithTimeout(context.Background(), 750*time.Millisecond)
 	defer cancel()
 
 	app, title := atspiActiveWindow(ctx)
-	if app == "" && title == "" {
-		return Normalize("Unknown", "Unknown"), nil
+	if app == "" && title == "" && !accessibilityUp() {
+		return nil, errors.New("the accessibility bus is not reachable")
 	}
 	return Normalize(app, title), nil
 }
@@ -106,21 +132,41 @@ func (t *linuxTracker) GetActiveWindow() (*Activity, error) {
 	return t.getActive()
 }
 
-// x11Window reads _NET_ACTIVE_WINDOW from the root, then fetches title + class.
-func (t *linuxTracker) x11Window() (*Activity, error) {
-	unknown := Normalize("Unknown", "Unknown")
-	conn := t.xconn
+// x11Window reads _NET_ACTIVE_WINDOW from the root, then fetches title + class. Output: the window, "Unknown" when none is in front, or an error when X did not answer; the next call then connects again.
+func x11Window() (*Activity, error) {
+	xorg.Lock()
+	defer xorg.Unlock()
+	if xorg.conn == nil {
+		conn, err := dialX()
+		if err != nil {
+			return nil, err
+		}
+		xorg.conn = conn
+	}
+	act, err := x11Active(xorg.conn)
+	if err != nil {
+		xorg.conn.Close()
+		xorg.conn = nil
+	}
+	return act, err
+}
+
+// x11Active is x11Window's read over one connection.
+func x11Active(conn *xgb.Conn) (*Activity, error) {
 	setup := xproto.Setup(conn)
 	root := setup.DefaultScreen(conn).Root
 
 	activeAtom, err := internAtom(conn, "_NET_ACTIVE_WINDOW")
 	if err != nil {
-		return unknown, nil
+		return nil, err
 	}
 
 	prop, err := xproto.GetProperty(conn, false, root, activeAtom, xproto.AtomWindow, 0, 1).Reply()
-	if err != nil || prop.ValueLen == 0 {
-		return unknown, nil
+	if err != nil {
+		return nil, err
+	}
+	if prop.ValueLen == 0 {
+		return Normalize("Unknown", "Unknown"), nil
 	}
 	activeWin := xproto.Window(binary.LittleEndian.Uint32(prop.Value))
 

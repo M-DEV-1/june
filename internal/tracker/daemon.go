@@ -79,6 +79,8 @@ type Daemon struct {
 	lastSeen atomic.Pointer[Activity]
 	// lastReal is the newest window the tick loop did not skip, written the moment the loop sees the user arrive in it, before any dwell. It is atomic because /context reads it from a request goroutine (see LastWindow).
 	lastReal atomic.Pointer[Activity]
+	// windowUnread is true while the reader of the window in front fails.
+	windowUnread atomic.Bool
 }
 
 // withBudget runs work and returns what it produced, or the zero value once ctx's deadline passes, whichever happens first. Input: a context carrying the deadline and a function doing the work. Output: the work's value, or the zero value when the deadline won.
@@ -113,6 +115,9 @@ func (d *Daemon) lastCaptureAt() time.Time {
 // Pause suspends activity emission. The polling loop still runs so Resume takes effect promptly.
 // sessionLocked reports whether the desktop session's lock screen is up; the platform file sets it (Linux: GNOME's screensaver over D-Bus). Nil means no way to know, which reads as unlocked.
 var sessionLocked func() bool
+
+// accessibilityUp reports whether the desktop's accessibility bus can be reached; the Linux file sets it. Nil means window text does not depend on such a bus.
+var accessibilityUp func() bool
 
 // SessionLocked is the exported read of the lock probe for other packages (the overnight dreaming loop uses it as its idle signal). False when the platform gives no way to know.
 func SessionLocked() bool { return sessionLocked != nil && sessionLocked() }
@@ -258,10 +263,13 @@ func (d *Daemon) Start(ctx context.Context) {
 			activity, err := d.eye.GetActiveWindow()
 			if err != nil {
 				span.RecordError(err)
-				slog.Error("tracker: failed to get active window", "error", err)
+				if !d.windowUnread.Swap(true) {
+					slog.Error("tracker: failed to get active window", "error", err)
+				}
 				span.End()
 				continue
 			}
+			d.windowUnread.Store(false)
 			d.noteWindow(*activity)
 
 			// A window that is not the user's activity is a transient skip, and the pending activity is deliberately left as it was. The user is glancing at June's hover or a password manager and comes straight back to the window they were in; the loop then sees that window as unchanged, and only a pending activity can be emitted, so clearing it here meant a window with a steady title was never recorded for as long as the user stayed in it.

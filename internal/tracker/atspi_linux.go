@@ -276,3 +276,18 @@ func buildA11yTree(ctx context.Context, conn *dbus.Conn, ref aref, depth int, vi
 	}
 	return node
 }
+
+func init() {
+	accessibilityUp = func() bool {
+		ctx, cancel := context.WithTimeout(context.Background(), dbusProbeTimeout)
+		defer cancel()
+		return withBudget(ctx, func() bool {
+			conn, err := dialTheBus(ctx)
+			if err != nil {
+				return false
+			}
+			conn.Close()
+			return true
+		})
+	}
+}

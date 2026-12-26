@@ -383,7 +383,7 @@ func monitorAt(x, y int, mons []rect) (rect, bool) {
 
 // desktopBounds reads the desktop's work area and the whole screen in real screen pixels. Input: none; it reads _NET_WORKAREA off the X root window, which under Wayland answers through XWayland — mutter keeps that in step with the real layout, the same way screenLayout reads the monitors. Output: the work area, the screen, and false when X is unreachable or publishes no work area.
 func desktopBounds() (work, screen rect, ok bool) {
-	conn, err := xgb.NewConn()
+	conn, err := dialX()
 	if err != nil {
 		return rect{}, rect{}, false
 	}
