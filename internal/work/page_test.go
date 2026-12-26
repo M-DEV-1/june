@@ -6,6 +6,7 @@ import (
 	"slices"
 	"strconv"
 	"strings"
+	"sync/atomic"
 	"testing"
 	"testing/synctest"
 	"time"
@@ -93,7 +94,7 @@ func TestEveryItemHasOnePlace(t *testing.T) {
 func TestPageOlderThanItsItems(t *testing.T) {
 	now := time.Date(2026, 12, 15, 8, 0, 0, 0, time.Local)
 	job := Item{ID: "job", State: NeedsYou, Source: "job", Asks: true, Title: "Export", Question: "Tabs?", LastAt: now}
-	quote := Item{ID: "quote", State: NotStarted, Source: "meeting", Title: "Send the quote by Tuesday noon", LastAt: now.Add(-24 * time.Hour), due: due{at: now.Add(4 * time.Hour)}}
+	quote := Item{ID: "quote", State: NotStarted, Source: "meeting", Title: "Send the quote by Tuesday noon", LastAt: now.Add(-24 * time.Hour), due: due{At: now.Add(4 * time.Hour)}}
 	old := Item{ID: "old", State: NotStarted, Source: "task", Title: "Paint", LastAt: now.Add(-99 * time.Hour)}
 	items := []Item{job, quote, old}
 	words := &Page{Lead: "Hello", Parts: []Part{{Item: "old", Tier: Now, Text: "The fence"}, {Item: "job", Tier: Later, Text: "It wants tabs"}}}
@@ -247,6 +248,87 @@ func TestPageIsWrittenOncePerChange(t *testing.T) {
 			t.Errorf("asked %d times, want another try after %v", len(asked), retryAfter)
 		}
 	})
+}
+
+// A restart keeps the page and what June read about due times, and writes a new page only when the list has changed.
+func TestThePageOutlivesARestart(t *testing.T) {
+	dir := t.TempDir()
+	store := dbtest.Open(t)
+	if _, err := store.AddUserTask(t.Context(), "Send the quote", 0); err != nil {
+		t.Fatal(err)
+	}
+	synctest.Test(t, func(t *testing.T) {
+		asked := 0
+		var paused atomic.Bool
+		paused.Store(true)
+		begin := func() *Service {
+			s := New(store, t.TempDir(), dir)
+			s.running, s.Changed = t.Context(), func(Headline, bool) {}
+			s.Paused = paused.Load
+			s.Brain = func(context.Context, string) (string, error) {
+				asked++
+				return `{"lead":"Send it","parts":[{"item":1,"tier":"now","text":"Send the quote"}]}`, nil
+			}
+			s.ready.Store(true)
+			return s
+		}
+		look := func(s *Service, wantAsked int, wantLead string) {
+			t.Helper()
+			for range 2 {
+				if _, err := s.List(t.Context(), DefaultDays); err != nil {
+					t.Fatal(err)
+				}
+				synctest.Wait()
+			}
+			if l, _ := s.List(t.Context(), DefaultDays); asked != wantAsked || wantLead != "" && l.Page.Lead != wantLead {
+				t.Fatalf("asked %d times and served %q, want %d and %q", asked, l.Page.Lead, wantAsked, wantLead)
+			}
+		}
+		s := begin()
+		look(s, 0, "Nothing needs you")
+		paused.Store(false)
+		look(s, 1, "Send it")
+		s.mu.Lock()
+		s.cache.Dues = map[string]due{"task:1": {At: time.Now().Add(time.Hour), Title: "Send the quote"}}
+		s.mu.Unlock()
+		s.save()
+		s = begin()
+		look(s, 1, "Send it")
+		if l, _ := s.List(t.Context(), DefaultDays); l.Items[0].due.At.IsZero() {
+			t.Error("when it is due was forgotten")
+		}
+		if _, err := store.AddUserTask(t.Context(), "Water the plants", 0); err != nil {
+			t.Fatal(err)
+		}
+		look(s, 2, "")
+	})
+}
+
+// "Not now" on a prepared reply sets it aside, Undo brings it back whole, and after DefaultDays it is off the list.
+func TestAHiddenDraft(t *testing.T) {
+	store := dbtest.Open(t)
+	s := New(store, t.TempDir(), t.TempDir())
+	if err := store.AddDraft(t.Context(), db.Draft{Chat: "Tomas Berg", Want: "the report", State: db.DraftQueued}); err != nil {
+		t.Fatal(err)
+	}
+	if err := store.MoveDraft(t.Context(), db.Draft{ID: 1, Reply: "Here it is", State: db.DraftReady}, db.DraftQueued); err != nil {
+		t.Fatal(err)
+	}
+	for mark, want := range map[string]State{MarkHidden: SetAside, "": NeedsYou} {
+		if err := s.Mark(t.Context(), "draft:1", mark); err != nil {
+			t.Fatal(err)
+		}
+		l, err := s.build(t.Context(), DefaultDays)
+		if err != nil || len(l.Items) != 1 || l.Items[0].State != want || l.Items[0].Draft != "Here it is" || l.Items[0].Title != "Tomas Berg: the report" {
+			t.Fatalf("marked %q: %+v, error %v", mark, l.Items, err)
+		}
+	}
+	if err := s.Mark(t.Context(), "draft:1", MarkHidden); err != nil {
+		t.Fatal(err)
+	}
+	if l, err := s.build(t.Context(), 0); err != nil || len(l.Items) != 0 {
+		t.Errorf("a hidden draft past its days is listed: %+v, error %v", l.Items, err)
+	}
 }
 
 func TestUndecidedChatIsNotShownToTheBrain(t *testing.T) {

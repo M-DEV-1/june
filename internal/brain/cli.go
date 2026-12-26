@@ -36,30 +36,17 @@ func ClaudeCLI(binary, model string, timeoutSeconds int) Brain {
 			return "", err
 		}
 		var res struct {
-			Result  string `json:"result"`
-			IsError bool   `json:"is_error"`
-			Subtype string `json:"subtype"`
-			Models  map[string]struct {
-				In    int `json:"inputTokens"`
-				Read  int `json:"cacheReadInputTokens"`
-				Wrote int `json:"cacheCreationInputTokens"`
-				Out   int `json:"outputTokens"`
-			} `json:"modelUsage"`
+			Result  string             `json:"result"`
+			IsError bool               `json:"is_error"`
+			Subtype string             `json:"subtype"`
+			Models  spend.ClaudeModels `json:"modelUsage"`
 		}
 		if err := json.Unmarshal(out, &res); err != nil {
 			slog.Debug("claude -p printed something that is not JSON", "output", util.LogHead(string(out)))
 			return "", fmt.Errorf("could not parse the output of claude -p: %w", err)
 		}
-		// A run that used two models is filed under the one that wrote most.
-		main := ""
-		for name, u := range res.Models {
-			if most := res.Models[main].Out; main == "" || u.Out > most || u.Out == most && name < main {
-				main = name
-			}
-		}
-		for _, u := range res.Models {
-			spend.Report(ctx, main, u.In+u.Read+u.Wrote, u.Read, u.Out)
-		}
+		main, in, cached, wrote := res.Models.Sum()
+		spend.Report(ctx, main, in, cached, wrote)
 		if res.IsError {
 			slog.Debug("claude -p reported a failure", "subtype", res.Subtype, "result", util.LogHead(res.Result))
 			// An expired login is told apart from every other failure, without the CLI's own words: it is the one another provider can fix, and the router hands a duty on only from a failure that says so.

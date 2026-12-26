@@ -269,12 +269,12 @@ func firstRunDelay(lastRun time.Time, interval, floor time.Duration, now time.Ti
 
 // everyMetered is every for a job that spends a model call on every run: same interval, but its last run is remembered in the store, so a restart does not buy another call two minutes in. Input: ctx, the store the marker row lives in, the interval, the job's name, and the job. Output: none — it returns when ctx is done.
 // The plain first run exists because a 12 h or 24 h interval never fires on a machine restarted through the day, and that reasoning holds for the jobs that only read and write the store. For the ones that call the model it inverted the cost: on a day of june-restart cycles the daemon paid for a flush attribution, a note consolidation and a compaction digest on every start.
-func everyMetered(ctx context.Context, store jobMarkerStore, interval time.Duration, name string, fn func()) {
-	everyMeteredAfter(ctx, store, jobFirstRunDelay, interval, name, fn)
+func everyMetered(ctx context.Context, store jobMarkerStore, paused func() bool, interval time.Duration, name string, fn func()) {
+	everyMeteredAfter(ctx, store, paused, jobFirstRunDelay, interval, name, fn)
 }
 
 // everyMeteredAfter is everyMetered with the first run's floor passed in, so a test does not wait out jobFirstRunDelay. Input: ctx, the store, the shortest the first run may be away, the interval, the job's name, and the job.
-func everyMeteredAfter(ctx context.Context, store jobMarkerStore, floor, interval time.Duration, name string, fn func()) {
+func everyMeteredAfter(ctx context.Context, store jobMarkerStore, paused func() bool, floor, interval time.Duration, name string, fn func()) {
 	delay := floor
 	last, err := lastJobRun(ctx, store, name)
 	if err != nil {
@@ -283,6 +283,10 @@ func everyMeteredAfter(ctx context.Context, store jobMarkerStore, floor, interva
 		delay = firstRunDelay(last, interval, floor, time.Now())
 	}
 	everyAfter(ctx, delay, interval, name, func() {
+		// A run left out while June is paused is not remembered as one.
+		if paused() {
+			return
+		}
 		fn()
 		if err := store.SetDiaryEntry(ctx, "", jobMarkerKind(name), time.Now().Format(time.RFC3339)); err != nil {
 			slog.Warn("could not record a background job's last run", "job", name, "error", err)

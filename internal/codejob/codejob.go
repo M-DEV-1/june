@@ -20,6 +20,7 @@ import (
 
 	"june/internal/actjob"
 	"june/internal/db"
+	"june/internal/spend"
 	"june/internal/util"
 )
 
@@ -58,6 +59,8 @@ type CodeJob struct {
 	// Review marks a job that only reads somebody else's change: nothing comes back from its folder, which goes when it ends.
 	Review    bool      `json:"review,omitempty"`
 	StartedAt time.Time `json:"started_at"`
+	// Counted is the input, cached and output tokens filed so far, for a tool that reports those of the whole session.
+	Counted [3]int `json:"counted"`
 
 	// shown is when progress was last announced.
 	shown time.Time
@@ -76,6 +79,9 @@ const (
 	// dirtyNote is the first status line of a job whose repository had uncommitted changes.
 	dirtyNote = "Uncommitted changes in your repository are not in this job's copy."
 )
+
+// notBack is what the owner reads when fetch failed.
+const notBack = "Its commits could not be brought into your repository, and are still in the job's own copy."
 
 // ErrBadRequest marks a job that cannot start as it was asked for, as opposed to a failure of the daemon's own.
 var ErrBadRequest = errors.New("bad code job request")
@@ -463,6 +469,7 @@ func (r *Runner) run(j *CodeJob, cmd *exec.Cmd, started chan struct{}) {
 	}
 	close(started)
 	var res result
+	began := time.Now()
 	if err == nil {
 		followed := make(chan struct{})
 		go func() {
@@ -475,6 +482,7 @@ func (r *Runner) run(j *CodeJob, cmd *exec.Cmd, started chan struct{}) {
 		release()
 	}
 	sweep(r.jobDir(j.ID))
+	r.count(j, res.used, time.Since(began))
 	if t.result != nil {
 		res = t.result(r.jobDir(j.ID))
 	}
@@ -482,11 +490,30 @@ func (r *Runner) run(j *CodeJob, cmd *exec.Cmd, started chan struct{}) {
 	r.pump()
 }
 
+// count files the tokens a run reported, and nothing when it reported none.
+func (r *Runner) count(j *CodeJob, u used, took time.Duration) {
+	if u.in+u.out == 0 {
+		return
+	}
+	use := spend.Use{Purpose: spend.CodingJob, Provider: j.CLI, Model: u.model, In: u.in, Cached: u.cached, Out: u.out, Took: took}
+	if j.Review {
+		use.Purpose = spend.Requests
+	}
+	if tools[j.CLI].adds {
+		r.mu.Lock()
+		before := j.Counted
+		j.Counted = [3]int{u.in, u.cached, u.out}
+		r.mu.Unlock()
+		use.In, use.Cached, use.Out = max(u.in-before[0], 0), max(u.cached-before[1], 0), max(u.out-before[2], 0)
+	}
+	spend.Record(use)
+}
+
 // progress records the session id and the latest progress line of a run, and announces the line unless one was announced moments ago.
 func (r *Runner) progress(j *CodeJob, session, line string) {
 	r.mu.Lock()
 	if session != "" && session != j.SessionID {
-		j.SessionID = session
+		j.SessionID, j.Counted = session, [3]int{}
 		r.save(j)
 	}
 	if line != "" {
@@ -526,7 +553,10 @@ func (r *Runner) finish(j *CodeJob, res result, runErr error, stderr string) {
 	case res.Status == "done":
 		j.State, j.Say = Failed, res.Text
 	default:
-		j.State, j.Err = Failed, strings.TrimSpace(fmt.Sprintf("the run ended without a result: %v %s %s %s", runErr, res.Text, stderr, j.Err))
+		slog.Warn("code job: a run ended without a result", "job", j.ID, "error", runErr, "said", util.LogHead(res.Text), "stderr", stderr)
+		// What the tool said last can go over into the raw answer of its server.
+		said, _, _ := strings.Cut(res.Text, "{")
+		j.State, j.Err = Failed, util.OneLine("The coding tool stopped before it was done. "+said+" "+j.Err)
 	}
 	r.save(j)
 	out := *j
@@ -555,8 +585,11 @@ func (r *Runner) bringBack(j *CodeJob) {
 	defer r.mu.Unlock()
 	if err == nil {
 		j.Commits, j.Arrived = commits, true
-	} else if !strings.Contains(j.Err, err.Error()) {
-		j.Err = strings.TrimSpace(j.Err + " bringing the branch back: " + err.Error())
+		return
+	}
+	slog.Warn("code job: could not bring the branch back", "job", j.ID, "error", err)
+	if !strings.Contains(j.Err, notBack) {
+		j.Err = strings.TrimSpace(j.Err + " " + notBack)
 	}
 }
 

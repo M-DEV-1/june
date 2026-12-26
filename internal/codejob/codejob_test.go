@@ -10,12 +10,14 @@ import (
 	"slices"
 	"strconv"
 	"strings"
+	"sync"
 	"syscall"
 	"testing"
 	"time"
 
 	"june/internal/actjob"
 	"june/internal/db"
+	"june/internal/spend"
 )
 
 // fakeCLI stands in for claude. It hangs before its first line on "mute", asks a question on "ask", commits and asks on "commit and ask", commits and breaks on "break", commits and sleeps with a child process on "hang", and otherwise commits and finishes.
@@ -27,7 +29,7 @@ git status >/dev/null 2>&1
 work() { git -c user.name=t -c user.email=t@t commit -q --allow-empty -m "$goal"; }
 [ "$goal" = mute ] && { sleep 60 & echo $! > ../child; wait; }
 echo '{"type":"system","subtype":"init","session_id":"s1"}'
-reply() { printf '{"type":"result","structured_output":{"status":"%s","text":"%s"}}\n' "$1" "$2"; }
+reply() { printf '{"type":"result","structured_output":{"status":"%s","text":"%s"},"modelUsage":{"small":{"inputTokens":1,"outputTokens":2},"big":{"inputTokens":10,"cacheReadInputTokens":30,"cacheCreationInputTokens":5,"outputTokens":7}}}\n' "$1" "$2"; }
 case "$goal" in
 ask) reply question "which?" ;;
 "commit and ask") work; reply question "which?" ;;
@@ -115,6 +117,64 @@ func TestQueuedStuckAnsweredDone(t *testing.T) {
 	}
 	if _, err := git(t.Context(), repo, "rev-parse", "june/"+j.ID); err != nil {
 		t.Fatal(err)
+	}
+}
+
+// Every run that reports tokens is filed once under what it was for, and a run that reports none is not filed.
+func TestTokensAreFiled(t *testing.T) {
+	r, _, repo := setup(t)
+	var mu sync.Mutex
+	var filed []spend.Use
+	before := spend.Record
+	spend.Record = func(u spend.Use) { mu.Lock(); defer mu.Unlock(); u.Took = 0; filed = append(filed, u) }
+	t.Cleanup(func() { r.Close(); spend.Record = before })
+	for _, c := range []struct {
+		goal string
+		refs []string
+		end  State
+	}{{"tidy up", nil, Done}, {"look at it", []string{"HEAD"}, Done}, {"break", nil, Failed}} {
+		j, err := r.Start(t.Context(), c.goal, repo, "", c.refs...)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if j = waitState(t, r, j.ID, c.end); strings.Contains(j.Err, "exit status") {
+			t.Errorf("the owner reads %q", j.Err)
+		}
+	}
+	r.count(&CodeJob{CLI: "codex", Counted: [3]int{100, 60, 20}}, used{in: 150, cached: 90, out: 30}, 0)
+	want := []spend.Use{
+		{Purpose: "coding job", Provider: "claude", Model: "big", In: 46, Cached: 30, Out: 9},
+		{Purpose: "requests", Provider: "claude", Model: "big", In: 46, Cached: 30, Out: 9},
+		{Purpose: "coding job", Provider: "codex", In: 50, Cached: 30, Out: 10},
+	}
+	mu.Lock()
+	defer mu.Unlock()
+	if !slices.Equal(filed, want) {
+		t.Errorf("filed %+v, want %+v", filed, want)
+	}
+}
+
+// What a job says it is doing is the tool's own words, never a command or the JSON of its final reply.
+func TestProgressIsWords(t *testing.T) {
+	stream := `{"type":"assistant","message":{"content":[{"type":"text","text":"I will run\nthe tests."}]}}
+{"type":"assistant","message":{"content":[{"type":"tool_use","name":"Bash","input":{"command":"go test ./...","description":"Run the tests"}}]}}
+{"type":"assistant","message":{"content":[{"type":"tool_use","name":"Read","input":{"file_path":"/a/b.go"}}]}}
+{"type":"item.completed","item":{"type":"command_execution","command":"bash -lc ls"}}
+{"type":"item.completed","item":{"type":"agent_message","text":"Looking at the parser"}}
+{"type":"item.completed","item":{"type":"agent_message","text":"{\"status\":\"done\"}"}}
+{"type":"turn.completed","usage":{"input_tokens":9,"cached_input_tokens":4,"output_tokens":3}}
+`
+	var said []string
+	res := follow(strings.NewReader(stream), func(_, line string) {
+		if line != "" {
+			said = append(said, line)
+		}
+	})
+	if want := []string{"I will run the tests.", "Run the tests", "Looking at the parser"}; !slices.Equal(said, want) {
+		t.Errorf("said %q, want %q", said, want)
+	}
+	if res.used != (used{in: 9, cached: 4, out: 3}) {
+		t.Errorf("used %+v", res.used)
 	}
 }
 

@@ -453,6 +453,7 @@ func (r *Recorder) Start() error {
 		return ErrTranscriptionMissing
 	}
 	if err := r.open(); err != nil {
+		r.notify("Recording did not start", startFailureText(err))
 		return err
 	}
 	r.stateChanged()
@@ -468,7 +469,7 @@ func (r *Recorder) open() (err error) {
 	r.mu.Lock()
 	defer r.mu.Unlock()
 	if r.live != nil {
-		return errors.New("a meeting recording is already running")
+		return errAlreadyRecording
 	}
 
 	dir, err := makeRecordingDir(filepath.Join(r.dataDir, "recordings"))
@@ -499,7 +500,7 @@ func (r *Recorder) open() (err error) {
 	if err != nil {
 		mic.Close()
 		sys.Close()
-		return fmt.Errorf("start capture: %w", err)
+		return fmt.Errorf("%w: %w", errCapture, err)
 	}
 
 	// The earlier of the two stream starts is the recording's zero, so segments from the two transcripts land on one clock.
@@ -587,6 +588,23 @@ func (r *Recorder) notifyFailure(err error) {
 		return
 	}
 	r.notify("Meeting not written up", failureText(err))
+}
+
+// errAlreadyRecording and errCapture mark the ways a recording fails to start that startFailureText has words for.
+var (
+	errAlreadyRecording = errors.New("a meeting recording is already running")
+	errCapture          = errors.New("start capture")
+)
+
+// startFailureText says in one sentence why a recording did not start. Input: the error open returned.
+func startFailureText(err error) string {
+	switch {
+	case errors.Is(err, errAlreadyRecording):
+		return "June is already recording a meeting."
+	case errors.Is(err, errCapture):
+		return "June could not listen to the microphone and the sound of this computer, so nothing is being recorded."
+	}
+	return "June could not save a recording on this computer's disk, so nothing is being recorded."
 }
 
 // failureText is the one sentence a failed meeting write-up is reported in. Input: the error processing returned. Output: a sentence with no paths and no provider output in it.

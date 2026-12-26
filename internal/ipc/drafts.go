@@ -12,7 +12,7 @@ import (
 	"june/internal/util"
 )
 
-// Drafts handles GET /drafts/{id}, which answers a draft, and POST /drafts/{id}/{action} with reply, send, dismiss, yes or no, which takes {"reply": "..."} and does what inbox.Service.Act says. reply answers the draft as it is stored, on one line, and send needs exactly that text. 409 says that the draft changed since it was read.
+// Drafts handles GET /drafts/{id}, which answers a draft, and POST /drafts/{id}/{action} with reply, send, yes or no, which takes {"reply": "..."} and does what inbox.Service.Act says. reply answers the draft as it is stored, on one line, and send needs exactly that text. 409 says that the draft changed since it was read.
 func Drafts(svc *inbox.Service) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
 		id, _ := strconv.ParseInt(r.PathValue("id"), 10, 64)
@@ -33,7 +33,7 @@ func Drafts(svc *inbox.Service) http.HandlerFunc {
 			return
 		}
 		action := r.PathValue("action")
-		if !slices.Contains([]string{"reply", "send", "dismiss", "yes", "no"}, action) {
+		if !slices.Contains([]string{"reply", "send", "yes", "no"}, action) {
 			http.Error(w, "no such action", http.StatusBadRequest)
 			return
 		}

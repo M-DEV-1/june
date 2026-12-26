@@ -351,9 +351,18 @@ func startDaemonServices(ctx context.Context, listener net.Listener) (stop func(
 	// tracker loop entry point
 	go daemon.Start(ctx)
 
+	// unlessPaused leaves out a job June runs of her own accord while she is paused, which she is until first-run setup is done.
+	unlessPaused := func(job func()) func() {
+		return func() {
+			if !daemon.IsPaused() {
+				job()
+			}
+		}
+	}
+
 	// hourly safety-net flush: catches long idle sessions where no new activities fire.
 	// Metered, because ForceFlush has no minimum-buffer gate: two minutes of captured activity is enough to pay for one attribution call, plus a ReconcileNotes call when the attribution names an identity.
-	go everyMetered(ctx, store, time.Hour, "safety-net-flush", func() {
+	go everyMetered(ctx, store, daemon.IsPaused, time.Hour, "safety-net-flush", func() {
 		if compiler != nil {
 			compiler.ForceFlush(ctx)
 		}
@@ -364,7 +373,7 @@ func startDaemonServices(ctx context.Context, listener net.Listener) (stop func(
 	if summarizer != nil && memoryOn {
 		compactor := memory.NewCompactor(summarizer, store)
 		// Metered: one Digest call per day-group older than seven days that has not been rolled up yet, so a restart that finds a backlog pays for it again.
-		go everyMetered(ctx, store, 12*time.Hour, "episodic-compaction", func() {
+		go everyMetered(ctx, store, daemon.IsPaused, 12*time.Hour, "episodic-compaction", func() {
 			if err := compactor.Compact(ctx, 7*24*time.Hour); err != nil {
 				slog.Error("episodic compaction failed", "error", err)
 			} else {
@@ -375,7 +384,7 @@ func startDaemonServices(ctx context.Context, listener net.Listener) (stop func(
 		// consolidate the notes table every 6 h: merge near-duplicates and drop transient task detail that leaked in as "facts."
 		noteCompactor := db.NewNoteCompactor(summarizer, store)
 		// Metered: Compact calls the model whenever there are at least twenty fact notes, which on a real store is always, so every restart bought one call.
-		go everyMetered(ctx, store, 6*time.Hour, "note-consolidation", func() {
+		go everyMetered(ctx, store, daemon.IsPaused, 6*time.Hour, "note-consolidation", func() {
 			if err := noteCompactor.Compact(ctx); err != nil {
 				slog.Error("note consolidation failed", "error", err)
 			} else {
@@ -399,7 +408,7 @@ func startDaemonServices(ctx context.Context, listener net.Listener) (stop func(
 		} else {
 			lastDerive = at
 		}
-		go every(ctx, 5*time.Minute, "working-state-derive", func() {
+		go every(ctx, 5*time.Minute, "working-state-derive", unlessPaused(func() {
 			now := time.Now()
 			// The window starts at the last derive, or one interval back on the first tick, so the signature describes the episodes this derive would actually be covering.
 			since := lastDerive
@@ -462,7 +471,7 @@ func startDaemonServices(ctx context.Context, listener net.Listener) (stop func(
 			// Only a derive that produced something moves the gate on, so a failed call does not start the ten-minute floor running and lose the change that earned it.
 			gate.Derived(now, signature, summaryCount)
 			lastDerive = now
-		})
+		}))
 	}
 
 	// proactive seams: the evening close writes June's diary for the day and the morning brief meets the first activity after the configured hour. One goroutine, per-minute condition checks, everything best-effort.
@@ -593,6 +602,7 @@ func startDaemonServices(ctx context.Context, listener net.Listener) (stop func(
 		}
 		return nil
 	})
+	scheduler.Paused = daemon.IsPaused
 	go scheduler.Run(ctx)
 
 	// overnight dreaming: while the machine idles on mains between the dream hour and the morning brief, test the diary's accumulated hypotheses, adopt new ones, rewrite the understanding doc, and leave a morning report in the diary. Judge-only this slice — every call goes to the brain.
@@ -628,7 +638,7 @@ func startDaemonServices(ctx context.Context, listener net.Listener) (stop func(
 			dreamer.GPUReleaser = embedEngine.StopIfIdle
 		}
 	}
-	go every(ctx, 5*time.Minute, "dreaming", func() { dreamer.Tick(ctx) })
+	go every(ctx, 5*time.Minute, "dreaming", unlessPaused(func() { dreamer.Tick(ctx) }))
 
 	// age out old episode JPEGs every 24 hours. Screen text is no longer cleared here: all captured text ever recorded is only 7.4 MB, and it is the source of truth for memory, so there is no storage reason to lose it.
 	go every(ctx, 24*time.Hour, "episode-aging", func() {
@@ -816,11 +826,11 @@ func startDaemonServices(ctx context.Context, listener net.Listener) (stop func(
 	}
 	workList := work.New(store, filepath.Join(claudeDir, "projects"), config.DataDir())
 	workList.ReadCodex(util.CodexHome())
-	drafts := &inbox.Service{Store: store, Brain: dutyBrain("requests"), Changed: func() { go workList.Refresh(ctx) }}
+	drafts := &inbox.Service{Store: store, Paused: daemon.IsPaused, Brain: dutyBrain(spend.Requests), Changed: func() { go workList.Refresh(ctx) }}
 	drafts.Review = func(context.Context, string) (string, bool, error) { return "", false, errors.New("code jobs are off") }
 	drafts.Prepare = func(ctx context.Context, question string, links []string) (string, error) {
 		tr, err := askAgent.AskToPrepare(ctx, question, links)
-		ipcServer.RecordTokenUse(tr, "", "requests")
+		ipcServer.RecordTokenUse(tr, "", spend.Requests)
 		return tr.Answer, err
 	}
 	jobEvents := busy.trackJobs(ipc.ActEmitter(ipcServer))
@@ -847,7 +857,7 @@ func startDaemonServices(ctx context.Context, listener net.Listener) (stop func(
 		_ = actRunner.Stop(d.Job)
 		return askAgent.EndSend(inbox.SendGoal(d))
 	}
-	workList.Waiting = actRunner.Waiting
+	workList.Waiting, workList.Paused = actRunner.Waiting, daemon.IsPaused
 	workList.Brain = func(ctx context.Context, prompt string) (string, error) {
 		return dutyBrain("main page")(ctx, agent.RedactBlock(prompt))
 	}

@@ -84,6 +84,8 @@ type Store interface {
 
 // Scheduler owns the two daily proactive duties. Construct with New and run with Run; both duties key their once-per-day state off the diary table itself (the close is done when today's kind='day' row exists, the brief when today's kind='brief' row does), so a daemon restart never repeats or loses a delivery.
 type Scheduler struct {
+	// Paused reports whether June may start nothing of her own. Reminders and task notices still come.
+	Paused func() bool
 	store  Store
 	brain  brain.Brain
 	notify func(title, body string)
@@ -159,6 +161,9 @@ func (s *Scheduler) Run(ctx context.Context) {
 func (s *Scheduler) tick(ctx context.Context) {
 	s.duty(ctx, s.maybeSnoozes)
 	s.duty(ctx, s.maybeTaskNotices)
+	if s.Paused != nil && s.Paused() {
+		return
+	}
 	// Not wrapped in duty: maybeClose can close two days on one tick, and it gives each of them its own deadline rather than making four brain calls share one.
 	s.maybeClose(ctx)
 	s.duty(ctx, s.maybeBrief)

@@ -134,7 +134,7 @@ func news(items []Item, known map[string]fact) bool {
 // stale reports whether there is news since the last page or it is from another day, and these items have not just failed to give one. The caller holds mu.
 func (s *Service) stale(items []Item, now time.Time) bool {
 	failed := s.failed != nil && !news(items, s.failed) && now.Sub(s.tried) < retryAfter
-	return !failed && (s.page == nil || news(items, s.written) || now.YearDay() != s.page.At.YearDay())
+	return !failed && (s.cache.Page == nil || news(items, s.cache.Written) || now.YearDay() != s.cache.Page.At.YearDay())
 }
 
 // served returns the page for the owner to read, put in order by how the items are now, and whether June is writing the next. For the default list it starts a new page when this one is out of date.
@@ -142,12 +142,12 @@ func (s *Service) served(items []Item, usual bool) (*Page, bool) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	if usual {
-		s.seen = s.written
+		s.seen = s.cache.Written
 		if s.stale(items, time.Now()) {
 			go s.write()
 		}
 	}
-	return arrange(s.page, s.written, items, time.Now()), s.drafting
+	return arrange(s.cache.Page, s.cache.Written, items, time.Now()), s.drafting
 }
 
 // write asks the brain for a new page, and announces that it began and that it ended. It waits until pageEvery has passed since the last try, and a call made meanwhile does nothing because the waiting one reads the newest facts.
@@ -160,6 +160,9 @@ func (s *Service) write() {
 	case <-s.running.Done():
 		return
 	case <-time.After(time.Until(s.tried.Add(pageEvery))):
+	}
+	if s.Paused != nil && s.Paused() {
+		return
 	}
 	list, err := s.build(s.running, DefaultDays)
 	if err != nil {
@@ -184,11 +187,12 @@ func (s *Service) write() {
 	s.mu.Lock()
 	s.drafting = false
 	if err == nil {
-		s.page, s.written, s.dues, s.failed = page, facts, page.dues, nil
+		s.cache.Page, s.cache.Written, s.cache.Dues, s.failed = page, facts, page.dues, nil
 	} else {
 		slog.Warn("work page: no new page", "error", err)
 	}
 	s.mu.Unlock()
+	s.save()
 	s.Changed(list.Headline, false)
 }
 
@@ -204,7 +208,7 @@ func prompt(list List, seen map[string]fact, doing string, now time.Time) string
 		}
 		shown++
 		l := itemLine{N: i + 1, State: it.State, From: it.Source, Title: util.Runes(it.Title, askTailRunes), Question: it.Question, Reply: it.Asks, Pull: strings.ToLower(it.pull), Running: it.Running, Moved: age(now.Sub(it.LastAt))}
-		if !it.due.at.IsZero() {
+		if !it.due.At.IsZero() {
 			l.Due = place(it, now).Why[1]
 		} else if it.dated() {
 			l.Written = it.LastAt.In(now.Location()).Format(writtenLayout)
@@ -288,7 +292,7 @@ func check(answer string, list List, now time.Time) (*Page, error) {
 	all := ""
 	for _, it := range list.Items {
 		all += about(it)
-		if !it.due.at.IsZero() {
+		if !it.due.At.IsZero() {
 			page.dues[it.ID] = it.due
 		}
 	}
@@ -296,7 +300,7 @@ func check(answer string, list List, now time.Time) (*Page, error) {
 		if t.Item < 1 || t.Item > len(list.Items) {
 			continue
 		}
-		if it := list.Items[t.Item-1]; it.due.at.IsZero() {
+		if it := list.Items[t.Item-1]; it.due.At.IsZero() {
 			if read, ok := readDue(it, t.When, t.Said, now.Location()); ok {
 				page.dues[it.ID] = read
 			}
