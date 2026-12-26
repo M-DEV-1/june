@@ -103,13 +103,15 @@ const ASKED_MOST = 240;
 /** The letters and digits of a line, for telling whether two lines say the same. */
 const plain = (line: string) => line.toLowerCase().replace(/[^\p{L}\p{N}]+/gu, " ").trim();
 
-/** A question as it is shown: nothing when the subject above it says it already, all of it, or its sentences that fit in ASKED_MOST and the rest for a fold. */
+/** A question as it is shown: nothing when the subject above it says it already, all of it, or its last sentences that fit in ASKED_MOST with what came before them for a fold. */
 export function askedParts(question: string, subject = ""): [shown: string, rest: string] {
   if (plain(subject).includes(plain(question))) return ["", ""];
   if (question.length <= ASKED_MOST) return [question, ""];
-  const ends = [...question.slice(0, ASKED_MOST).matchAll(/[.!?…]\s/g)];
-  const cut = ends.length ? ends[ends.length - 1].index + 1 : question.lastIndexOf(" ", ASKED_MOST);
-  return [question.slice(0, cut).trim(), question.slice(cut).trim()];
+  // The question itself stands at the end, so the last sentences show and what led up to them is folded.
+  const from = question.length - ASKED_MOST;
+  const start = question.slice(from).search(/[.!?…]\s/);
+  const cut = start >= 0 ? from + start + 1 : question.indexOf(" ", from);
+  return [question.slice(cut).trim(), question.slice(0, cut).trim()];
 }
 
 /** The number at the end of a pull request's link. */
@@ -152,11 +154,12 @@ export function boxModel({ notice, pressed, needs, page, running, recording, tal
     const [asked, rest] = askedParts(need.question, need.line);
     // A review shows its verdict and what must be fixed where another item shows what it is about and its question.
     const verdict = need.review ? verdictOf(need.review) : undefined;
-    box.question = { need, text: need.line, about: verdict?.says ?? need.about, points: verdict?.points, asked: verdict ? "" : asked, rest: verdict ? verdict.rest : rest, where: [whereOf(need.dir, need.pr), need.review?.author].filter(Boolean).join(" · "), replies: actions, draft: need.draft ?? (note || undefined) };
+    box.question = { need, text: need.line, about: verdict?.says ?? need.about, points: verdict?.points, asked: verdict ? "" : asked, rest: verdict ? verdict.rest : rest, where: [whereOf(need.dir, need.pr), need.review?.author].filter(Boolean).join(" · "), replies: actions, draft: need.draft || note || undefined };
   } else {
     for (const p of page?.parts ?? []) {
       const stage = stepStage(p);
-      if (stage) return { ...box, step: { item: p.item, stage } };
+      // The head names the item the step is for; what could not be done goes under it.
+      if (stage) return { ...box, lead: p.text || box.lead, quiet: refused || box.quiet, step: { item: p.item, stage } };
     }
   }
   return box;

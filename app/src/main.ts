@@ -1373,7 +1373,12 @@ export function wireWindow(shell: Shell): void {
     if (act === "") closeAsk(need, true);
     else if (act === "approve") holdSend(need, "");
     else if (act === "link") void post("/open", { url: need.review?.url ?? need.pr ?? "" });
-    else if (act === "copy") void navigator.clipboard.writeText(boxEl.querySelector("textarea")?.value ?? "").then(() => void (button!.textContent = "Copied"), () => tryAgain("Could not copy."));
+    else if (act === "copy") {
+      // Only a text that is there is copied, and only then does the button say so.
+      const text = (boxEl.querySelector("textarea")?.value ?? question?.draft ?? "").trim();
+      if (!text) return void tryAgain("There is no note to copy.");
+      void navigator.clipboard.writeText(text).then(() => void (button!.textContent = "Copied"), () => tryAgain("Could not copy."));
+    }
     else if (act === "open") void openSession(need);
     else if (need.source === "draft") void pressDraft(need, act, boxEl.querySelector("textarea")?.value ?? "");
     else if (words !== undefined && need.source === "session") void sayTo(need, words);
