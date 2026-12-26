@@ -58,6 +58,8 @@ type Store interface {
 
 	// What the after-call card is built from and its buttons change, see card.go.
 	MeetingActionItems(ctx context.Context, noteID int64) ([]memory.ActionItem, error)
+	// AllMeetingActionItems is what maybeTaskNotices leaves to those cards.
+	AllMeetingActionItems(ctx context.Context) ([]memory.ActionItem, error)
 	Identity(ctx context.Context) string
 	SetOwnerClass(ctx context.Context, noteID int64, class string) error
 

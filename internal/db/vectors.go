@@ -6,33 +6,35 @@ import (
 	"fmt"
 	"math"
 	"slices"
-	"sort"
-	"sync"
+	"strings"
 	"time"
 )
 
-// VectorIndex is the semantic half of HybridSearch: the memory_vectors table, with its vectors copied into one block of 8-bit numbers that every search scans in full.
-type VectorIndex struct {
-	db  *sql.DB
-	dim int
-
-	// mu is held across a table write and the matching change to the block, so the two always hold the same entries.
-	mu sync.Mutex
-	// loaded says the four slices below mirror the table; it stays false until the first search.
-	loaded bool
-	nums   []int64     // the table's num for each vector in the block
-	norms  []float64   // the length of each vector in the block
-	times  []time.Time // when each entry was created, zero when unknown
-	block  []byte      // the vectors end to end, dim signed 8-bit numbers each
+// passage names one embedded part of a saved row: the row's source and id, and the place of the part in its text.
+type passage struct {
+	source string
+	refID  int64
+	chunk  int
 }
 
-// NewVectorIndex returns the index over s's memory_vectors for an embedder producing dim numbers per vector. Vectors of another width came from another model and cannot be compared, so they are deleted here for ReconcileVectors to embed again.
-func NewVectorIndex(ctx context.Context, s *Store, dim int) (*VectorIndex, error) {
-	// AddBatch refuses any other width, so one row speaks for the whole table.
+func (p passage) String() string { return fmt.Sprintf("%s:%d#%d", p.source, p.refID, p.chunk) }
+
+// match is a passage with its cosine similarity to a query.
+type match struct {
+	passage
+	score float64
+}
+
+// SetVectorIndex turns on search by meaning for an embedder producing dim numbers per vector, using only hits whose cosine similarity reaches floor. Vectors of another width came from another model and cannot be compared, so they are deleted here for ReconcileVectors to embed again.
+func (s *Store) SetVectorIndex(ctx context.Context, dim int, floor float64) error {
+	// storeVectors refuses any other width, so one row speaks for the whole table.
 	if _, err := s.db.ExecContext(ctx, `DELETE FROM memory_vectors WHERE (SELECT length(vec) FROM memory_vectors LIMIT 1) <> ?`, dim); err != nil {
-		return nil, fmt.Errorf("clear vectors of another width: %w", err)
+		return fmt.Errorf("clear vectors of another width: %w", err)
 	}
-	return &VectorIndex{db: s.db, dim: dim}, nil
+	s.mu.Lock()
+	s.vectorDim, s.vectorFloor = dim, floor
+	s.mu.Unlock()
+	return nil
 }
 
 // quantize scales vec so its largest number becomes peak, and rounds the rest to whole numbers. Cosine ignores scale, so the factor is not kept.
@@ -51,212 +53,101 @@ func quantize(vec []float32, peak float64) []int32 {
 	return out
 }
 
-// dot multiplies a quantized query with one stored vector of the same width.
-func dot(q []int32, vec []byte) int64 {
-	var sum int64
+// dotAndNorm multiplies a quantized query with one stored vector of the same width. Output: their dot product, and the sum of the squares of the vector's numbers.
+func dotAndNorm(q []int32, vec []byte) (dot, squares int64) {
+	vec = vec[:len(q)]
 	for i, x := range q {
-		sum += int64(x) * int64(int8(vec[i]))
+		n := int64(int8(vec[i]))
+		dot += int64(x) * n
+		squares += n * n
 	}
-	return sum
+	return dot, squares
 }
 
-// norm is a vector's length, or 1 for an all-zero vector so that it scores 0 against everything.
-func norm(sumOfSquares float64) float64 {
-	if sumOfSquares == 0 {
-		return 1
-	}
-	return math.Sqrt(sumOfSquares)
-}
-
-// put copies one stored vector into the block. Input: the position to overwrite, or -1 to append, then the entry's num, creation time and vector. Caller must hold mu.
-func (v *VectorIndex) put(at int, num int64, created time.Time, vec []byte) {
-	var sum float64
-	for _, x := range vec {
-		sum += float64(int8(x)) * float64(int8(x))
-	}
-	if at < 0 {
-		v.nums = append(v.nums, num)
-		v.norms = append(v.norms, norm(sum))
-		v.times = append(v.times, created)
-		v.block = append(v.block, vec...)
-		return
-	}
-	v.norms[at], v.times[at] = norm(sum), created
-	copy(v.block[at*v.dim:], vec)
-}
-
-// load fills the block from the table the first time it is needed. Caller must hold mu.
-func (v *VectorIndex) load(ctx context.Context) error {
-	if v.loaded {
-		return nil
-	}
-	var n int
-	if err := v.db.QueryRowContext(ctx, `SELECT COUNT(*) FROM memory_vectors`).Scan(&n); err != nil {
-		return fmt.Errorf("count vectors: %w", err)
-	}
-	// Room for a sixteenth more, so the first new entry does not copy the whole block to a larger one.
-	n += n / 16
-	v.nums, v.norms, v.times, v.block = make([]int64, 0, n), make([]float64, 0, n), make([]time.Time, 0, n), make([]byte, 0, n*v.dim)
-	rows, err := v.db.QueryContext(ctx, `SELECT num, created_at, vec FROM memory_vectors`)
+// storeVectors saves one vector per passage of r. Output: how many were stored, which is none when the row changed while it was being embedded.
+func (s *Store) storeVectors(ctx context.Context, r sourceRow, vecs [][]float32, dim int) (int, error) {
+	tx, err := s.db.BeginTx(ctx, nil)
 	if err != nil {
-		return fmt.Errorf("load vectors: %w", err)
+		return 0, fmt.Errorf("store vectors: %w", err)
 	}
-	defer rows.Close()
-	for rows.Next() {
-		var num int64
-		var created string
-		var vec sql.RawBytes
-		if err := rows.Scan(&num, &created, &vec); err != nil {
-			return fmt.Errorf("load vector: %w", err)
+	defer tx.Rollback() //nolint:errcheck — no-op after a successful Commit
+	for chunk, vec := range vecs {
+		if len(vec) != dim {
+			return 0, fmt.Errorf("store vectors: %s %d has %d dimensions, the index holds %d", r.source, r.id, len(vec), dim)
 		}
-		v.put(-1, num, parseSQLiteTime(created), vec)
+		stored := make([]byte, dim)
+		for i, x := range quantize(vec, math.MaxInt8) {
+			stored[i] = byte(x)
+		}
+		if _, err := tx.ExecContext(ctx, `INSERT OR REPLACE INTO memory_vectors (source, ref_id, chunk, vec) VALUES (?, ?, ?, ?)`, r.source, r.id, chunk, stored); err != nil {
+			return 0, fmt.Errorf("store vectors: %w", err)
+		}
 	}
-	if err := rows.Err(); err != nil {
-		return fmt.Errorf("load vectors: %w", err)
-	}
-	v.loaded = true
-	return nil
-}
-
-// AddBatch stores entries in one transaction, each replacing any with the same id: all of them, or none when it returns an error. Of the metadata only domain and created_at are kept, which is all a search reads.
-func (v *VectorIndex) AddBatch(ctx context.Context, ids, contents []string, embeddings [][]float32, metadatas []map[string]string) error {
-	v.mu.Lock()
-	defer v.mu.Unlock()
-	tx, err := v.db.BeginTx(ctx, nil)
+	// An edit during the embed found no vectors to delete, so the row is read again, now that no one else can write.
+	now, err := readSourceRow(ctx, tx, r.source, r.id)
 	if err != nil {
-		return fmt.Errorf("add vectors: %w", err)
+		return 0, err
 	}
-	defer tx.Rollback()
-	nums := make([]int64, len(ids))
-	vecs := make([][]byte, len(ids))
-	for i, id := range ids {
-		if len(embeddings[i]) != v.dim {
-			return fmt.Errorf("add vector %s: %d dimensions, the index holds %d", id, len(embeddings[i]), v.dim)
-		}
-		vecs[i] = make([]byte, v.dim)
-		for j, x := range quantize(embeddings[i], math.MaxInt8) {
-			vecs[i][j] = byte(x)
-		}
-		if err := tx.QueryRowContext(ctx, `
-			INSERT INTO memory_vectors (id, vec, domain, created_at, content) VALUES (?, ?, ?, ?, ?)
-			ON CONFLICT(id) DO UPDATE SET vec = excluded.vec, domain = excluded.domain, created_at = excluded.created_at, content = excluded.content
-			RETURNING num`,
-			id, vecs[i], metadatas[i]["domain"], metadatas[i]["created_at"], contents[i]).Scan(&nums[i]); err != nil {
-			return fmt.Errorf("add vector %s: %w", id, err)
-		}
+	if now != r {
+		return 0, nil
 	}
 	if err := tx.Commit(); err != nil {
-		return fmt.Errorf("add vectors: %w", err)
+		return 0, fmt.Errorf("store vectors: %w", err)
 	}
-	if v.loaded {
-		for i, num := range nums {
-			v.put(slices.Index(v.nums, num), num, parseSQLiteTime(metadatas[i]["created_at"]), vecs[i])
-		}
-	}
-	return nil
+	return len(vecs), nil
 }
 
-// drop removes one entry from the block, once its row has gone from the table. Caller must hold mu.
-func (v *VectorIndex) drop(num int64) {
-	at := slices.Index(v.nums, num)
-	if at < 0 {
-		return
+// nearest returns the n passages closest in meaning to query, nearest first, by comparing it with every stored vector. A since or until that is not zero keeps only rows dated inside that range.
+func (s *Store) nearest(ctx context.Context, query []float32, n int, since, until time.Time) ([]match, error) {
+	var where []string
+	var args []any
+	if !since.IsZero() {
+		where, args = append(where, "created_at >= ?"), append(args, sqliteUTC(since))
 	}
-	// The last vector moves into the gap, so a drop never shifts the whole block.
-	last := len(v.nums) - 1
-	v.nums[at], v.norms[at], v.times[at] = v.nums[last], v.norms[last], v.times[last]
-	copy(v.block[at*v.dim:], v.block[last*v.dim:])
-	v.nums, v.norms, v.times, v.block = v.nums[:last], v.norms[:last], v.times[:last], v.block[:last*v.dim]
-}
-
-// inWindow reports whether an entry created at t falls inside a search's range, where a zero since or until leaves that side open.
-func inWindow(t, since, until time.Time) bool {
-	if since.IsZero() && until.IsZero() {
-		return true
+	if !until.IsZero() {
+		where, args = append(where, "created_at <= ?"), append(args, sqliteUTC(until))
 	}
-	return !t.IsZero() && !t.Before(since) && (until.IsZero() || !t.After(until))
-}
-
-// Search returns the n entries closest in meaning to query, nearest first, each scored by cosine. A since or until that is not zero keeps only entries created inside that range, and drops those with no known time.
-func (v *VectorIndex) Search(ctx context.Context, query []float32, n int, since, until time.Time) ([]Result, error) {
-	if len(query) != v.dim {
-		return nil, fmt.Errorf("vector search: the query has %d dimensions, the index holds %d", len(query), v.dim)
+	scan := `SELECT source, ref_id, chunk, vec FROM memory_vectors`
+	if len(where) > 0 {
+		scan += ` WHERE (source, ref_id) IN (SELECT source, id FROM (` + allSourceRows + `) WHERE ` + strings.Join(where, " AND ") + `)`
 	}
-	v.mu.Lock()
-	defer v.mu.Unlock()
-	return v.search(ctx, query, n, since, until)
-}
-
-// search is Search with mu held.
-func (v *VectorIndex) search(ctx context.Context, query []float32, n int, since, until time.Time) ([]Result, error) {
-	if err := v.load(ctx); err != nil {
-		return nil, err
-	}
-	if n <= 0 {
-		return nil, nil
-	}
-
-	// The query is rounded far more finely than the stored vectors, which costs nothing here and leaves theirs as the only rounding error.
-	q := quantize(query, math.MaxInt16)
-	var sum float64
-	for _, x := range q {
-		sum += float64(x) * float64(x)
-	}
-	length := norm(sum)
-
-	var nearest []int64
-	var scores []float64
-	for i, num := range v.nums {
-		if !inWindow(v.times[i], since, until) {
-			continue
-		}
-		score := float64(dot(q, v.block[i*v.dim:(i+1)*v.dim])) / (length * v.norms[i])
-		if len(scores) == n && score <= scores[n-1] {
-			continue
-		}
-		at := sort.Search(len(scores), func(j int) bool { return scores[j] < score })
-		nearest, scores = slices.Insert(nearest, at, num), slices.Insert(scores, at, score)
-		if len(scores) > n {
-			nearest, scores = nearest[:n], scores[:n]
-		}
-	}
-
-	if len(nearest) == 0 {
-		return nil, nil
-	}
-	placeholders, args := inPlaceholders(nearest)
-	rows, err := v.db.QueryContext(ctx, `SELECT num, id, content, domain, created_at FROM memory_vectors WHERE num IN (`+placeholders+`)`, args...)
+	rows, err := s.db.QueryContext(ctx, scan, args...)
 	if err != nil {
-		return nil, fmt.Errorf("read nearest entries: %w", err)
+		return nil, fmt.Errorf("scan vectors: %w", err)
 	}
 	defer rows.Close()
-	out := make([]Result, len(nearest))
+
+	// The query is rounded far more finely than the stored vectors, which leaves theirs as the only rounding error.
+	q := quantize(query, math.MaxInt16)
+	var length float64
+	for _, x := range q {
+		length = math.Hypot(length, float64(x))
+	}
+	var out []match
 	for rows.Next() {
-		var num int64
-		var r Result
-		var domain, createdAt string
-		if err := rows.Scan(&num, &r.ID, &r.Content, &domain, &createdAt); err != nil {
-			return nil, fmt.Errorf("read nearest entry: %w", err)
+		var m match
+		var vec sql.RawBytes
+		if err := rows.Scan(&m.source, &m.refID, &m.chunk, &vec); err != nil {
+			return nil, fmt.Errorf("scan vector: %w", err)
 		}
-		at := slices.Index(nearest, num)
-		r.Similarity = float32(scores[at])
-		r.Metadata = map[string]string{"domain": domain, "created_at": createdAt}
-		out[at] = r
-	}
-	if err := rows.Err(); err != nil {
-		return nil, err
-	}
-	// A nearest entry with no row was deleted by a write, so it is dropped and the search runs again.
-	found := true
-	for i, num := range nearest {
-		if out[i].ID == "" {
-			v.drop(num)
-			found = false
+		if len(vec) != len(q) {
+			return nil, fmt.Errorf("scan vectors: the query has %d dimensions, %s has %d", len(q), m.passage, len(vec))
 		}
+		// An all-zero vector has a dot product of 0 with everything, and so a score of 0.
+		if dot, squares := dotAndNorm(q, vec); dot != 0 {
+			m.score = float64(dot) / (length * math.Sqrt(float64(squares)))
+		}
+		if len(out) == n && m.score <= out[n-1].score {
+			continue
+		}
+		at, _ := slices.BinarySearchFunc(out, m.score, func(o match, score float64) int {
+			if o.score >= score {
+				return -1
+			}
+			return 1
+		})
+		out = slices.Insert(out, at, m)
+		out = out[:min(len(out), n)]
 	}
-	if !found {
-		rows.Close()
-		return v.search(ctx, query, n, since, until)
-	}
-	return out, nil
+	return out, rows.Err()
 }

@@ -350,7 +350,7 @@ func (s *Store) ReplaceAllNotes(ctx context.Context, shown []NoteRef, merged []m
 			continue
 		}
 		var id int64
-		query := `INSERT INTO notes (content, kind, created_at, updated_at) SELECT ?, 'fact', MIN(created_at), MAX(updated_at) FROM notes WHERE id IN (?` + strings.Repeat(",?", len(ids)-1) + `) HAVING COUNT(*) > 0 ON CONFLICT(content, kind) DO UPDATE SET updated_at = MAX(updated_at, excluded.updated_at) RETURNING id`
+		query := `INSERT INTO notes (content, kind, created_at, updated_at) SELECT ?, 'fact', MIN(created_at), MAX(updated_at) FROM notes WHERE id IN (?` + strings.Repeat(",?", len(ids)-1) + `) HAVING COUNT(*) > 0 ON CONFLICT(content, kind) DO UPDATE SET created_at = MIN(created_at, excluded.created_at), updated_at = MAX(updated_at, excluded.updated_at) RETURNING id`
 		if err := tx.QueryRowContext(ctx, query, append([]any{text}, ids...)...).Scan(&id); err != nil {
 			span.RecordError(err)
 			return fmt.Errorf("replace notes: insert: %w", err)

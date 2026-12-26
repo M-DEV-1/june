@@ -21,39 +21,26 @@ func newStore(t *testing.T) *Store {
 	return store
 }
 
-// --- HybridSearch: Store-level integration tests, with fake embedder/vectorIndex ---
+// --- HybridSearch: Store-level integration tests, with a fake embedder ---
 
-// fakeHybridEmbedder is a deterministic stand-in for internal/embed.Embedder — no real network calls. Text not present in vectors just returns a fixed zero-ish vector; the fake vector index below returns pre-programmed Results regardless of the query embedding's value, so the embedder only needs to exist and be callable.
-type fakeHybridEmbedder struct {
-	vectors map[string][]float32
-}
+// fakeHybridEmbedder gives each text the vector in vectors, and [0 0 1] to any other.
+type fakeHybridEmbedder map[string][]float32
 
-func (f *fakeHybridEmbedder) Embed(ctx context.Context, task string, text string) ([]float32, error) {
-	if v, ok := f.vectors[text]; ok {
+func (f fakeHybridEmbedder) Embed(ctx context.Context, task, text string) ([]float32, error) {
+	if v, ok := f[text]; ok {
 		return v, nil
 	}
-	return []float32{0, 0, 0}, nil
+	return []float32{0, 0, 1}, nil
 }
 
-// fakeHybridVectorIndex returns pre-programmed Search results.
-type fakeHybridVectorIndex struct{ results []Result }
-
-func (f *fakeHybridVectorIndex) AddBatch(context.Context, []string, []string, [][]float32, []map[string]string) error {
-	return nil
-}
-
-func (f *fakeHybridVectorIndex) Search(ctx context.Context, queryEmbedding []float32, n int, since, until time.Time) ([]Result, error) {
-	var out []Result
-	for _, r := range f.results {
-		if !inWindow(parseSQLiteTime(r.Metadata["created_at"]), since, until) {
-			continue
-		}
-		out = append(out, r)
-		if len(out) >= n {
-			break
-		}
+// useVectors turns on search by meaning with emb, and embeds what store holds.
+func useVectors(t *testing.T, store *Store, emb embedder) {
+	t.Helper()
+	store.SetEmbedder(emb)
+	if err := store.SetVectorIndex(context.Background(), 3, 0.55); err != nil {
+		t.Fatalf("SetVectorIndex: %v", err)
 	}
-	return out, nil
+	sweep(t, store)
 }
 
 // erroringEmbedder always fails Embed — used to prove HybridSearch degrades to lexical-only instead of erroring out entirely when the semantic half is unavailable (e.g. daemon-down over IPC in production).
@@ -71,8 +58,8 @@ func TestHybridSearch_EmbedFails_DegradesToLexicalOnly(t *testing.T) {
 	if _, err := store.LogNote(ctx, "the user likes writing golang", "fact"); err != nil {
 		t.Fatalf("LogNote: %v", err)
 	}
+	useVectors(t, store, fakeHybridEmbedder{})
 	store.SetEmbedder(erroringEmbedder{})
-	store.SetVectorIndex(&fakeHybridVectorIndex{})
 
 	hits, err := store.HybridSearch(ctx, "golang", "", 10)
 	if err != nil {
@@ -107,7 +94,7 @@ func TestHybridSearch_TwoTermQuery_KeepsHitMatchingOneTerm(t *testing.T) {
 	}
 }
 
-// TestHybridSearch_AbsentTopicQuery_ReturnsNoJunkRows is the combined relevance-floor property both minVectorSimilarity and the lexical term-overlap floor exist for: a multi-term query about a topic genuinely absent from the store returns zero hits, not 10 padded rows the model would confabulate an answer from — even though the store has content, and even though a weak vector match and single-term lexical matches both exist for it.
+// TestHybridSearch_AbsentTopicQuery_ReturnsNoJunkRows is the combined relevance-floor property both the similarity floor and the lexical term-overlap floor exist for: a multi-term query about a topic genuinely absent from the store returns zero hits, not 10 padded rows the model would confabulate an answer from — even though the store has content, and even though a weak vector match and single-term lexical matches both exist for it.
 func TestHybridSearch_AbsentTopicQuery_ReturnsNoJunkRows(t *testing.T) {
 	ctx := context.Background()
 	store := newStore(t)
@@ -123,12 +110,8 @@ func TestHybridSearch_AbsentTopicQuery_ReturnsNoJunkRows(t *testing.T) {
 		t.Fatalf("LogNote: %v", err)
 	}
 
-	store.SetEmbedder(&fakeHybridEmbedder{})
-	store.SetVectorIndex(&fakeHybridVectorIndex{
-		results: []Result{
-			{ID: "episode:1", Content: "a weakly related tangent", Similarity: 0.4},
-		},
-	})
+	// Every note sits at a cosine of 0.4 to the query, under the floor.
+	useVectors(t, store, fakeHybridEmbedder{"quarterly tax filing deadline": {0, 0.9165, 0.4}})
 
 	hits, err := store.HybridSearch(ctx, "quarterly tax filing deadline", "", 10)
 	if err != nil {
@@ -139,17 +122,15 @@ func TestHybridSearch_AbsentTopicQuery_ReturnsNoJunkRows(t *testing.T) {
 	}
 }
 
-// TestHybridSearch_VectorOnlyMatch_SurfacesSemanticHit proves the "vector recall" half of the hybrid property: an item the fake vector index returns (a semantic/paraphrase match) but that shares no keyword with the query, and so FTS5 alone would never find, still appears in HybridSearch's fused results.
+// TestHybridSearch_VectorOnlyMatch_SurfacesSemanticHit proves the "vector recall" half of the hybrid property: an item close in meaning to the query that shares no keyword with the query, and so FTS5 alone would never find, still appears in HybridSearch's fused results.
 func TestHybridSearch_VectorOnlyMatch_SurfacesSemanticHit(t *testing.T) {
 	ctx := context.Background()
 	store := newStore(t)
 
-	store.SetEmbedder(&fakeHybridEmbedder{})
-	store.SetVectorIndex(&fakeHybridVectorIndex{
-		results: []Result{
-			{ID: "episode:99", Content: "that GPU rabbit hole from last week", Similarity: 0.9},
-		},
-	})
+	if _, err := store.LogNote(ctx, "that GPU rabbit hole from last week", "fact"); err != nil {
+		t.Fatalf("LogNote: %v", err)
+	}
+	useVectors(t, store, fakeHybridEmbedder{})
 
 	hits, err := store.HybridSearch(ctx, "cuda debugging session", "", 10)
 	if err != nil {
@@ -201,6 +182,35 @@ func TestHybridSearch_DigestShadowsItsOwnReparentedSummary(t *testing.T) {
 	}
 	if hits[0].Source != "digest" {
 		t.Errorf("expected the surviving hit to be the digest, got source=%s", hits[0].Source)
+	}
+}
+
+// A fact confirmed today is found by a search over the last day, by its words and by its meaning, however old it is and whenever it was embedded.
+func TestHybridSearchWindow_DatesAFactByItsLastConfirmation(t *testing.T) {
+	ctx := context.Background()
+	store := newStore(t)
+	id, err := store.LogNote(ctx, "Orla keeps bees", "fact")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := store.SetNoteTime(ctx, id, time.Now().AddDate(0, -1, 0)); err != nil {
+		t.Fatal(err)
+	}
+	useVectors(t, store, fakeHybridEmbedder{})
+	for _, query := range []string{"bees", "insects"} {
+		for _, confirmed := range []int{0, 1} {
+			if confirmed == 1 {
+				if _, err := store.LogNote(ctx, "Orla keeps bees", "fact"); err != nil {
+					t.Fatal(err)
+				}
+			} else if err := store.SetNoteTime(ctx, id, time.Now().AddDate(0, -1, 0)); err != nil {
+				t.Fatal(err)
+			}
+			hits, err := store.HybridSearchWindow(ctx, query, "", time.Now().AddDate(0, 0, -1), time.Time{}, 10)
+			if err != nil || len(hits) != confirmed {
+				t.Errorf("%q with %d confirmations today: %d hits, error %v", query, confirmed, len(hits), err)
+			}
+		}
 	}
 }
 

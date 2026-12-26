@@ -247,7 +247,7 @@ type EmbedConfig struct {
 	ActRunSimilarityFloor float64 `json:"act_run_similarity_floor"`
 }
 
-// DefaultLocalSimilarityFloor is the cosine floor for EmbeddingGemma, against internal/db's 0.55 default for Gemini. Measured by replaying thirteen real queries from the log against both indexes: the same genuinely-relevant documents that Gemini scored 0.55-0.79 EmbeddingGemma scores 0.43-0.81, so keeping 0.55 dropped every vector candidate on the open-ended questions ("what did i do today") and quietly reduced those searches to lexical-only.
+// DefaultLocalSimilarityFloor is the cosine floor for EmbeddingGemma. Measured by replaying thirteen real queries from the log against both indexes: the same genuinely-relevant documents that Gemini scored 0.55-0.79 EmbeddingGemma scores 0.43-0.81, so Gemini's floor of 0.55 dropped every vector candidate on the open-ended questions ("what did i do today") and quietly reduced those searches to lexical-only.
 // That store is a Linux one, whose captures are long pages; a Windows store has its own floor (see WindowsLocalSimilarityFloor).
 const DefaultLocalSimilarityFloor = 0.40
 
@@ -255,7 +255,7 @@ const DefaultLocalSimilarityFloor = 0.40
 // Windows only, because the Linux store was not measured again: what its off-topic questions score between 0.28 and 0.40 is not known, so it keeps the floor it was measured at.
 const WindowsLocalSimilarityFloor = 0.28
 
-// Floor is the cosine floor to hand db.Store.SetVectorSimilarityFloor, defaulting to WindowsLocalSimilarityFloor on Windows and DefaultLocalSimilarityFloor elsewhere when the config names none.
+// Floor is the cosine floor to hand db.Store.SetVectorIndex, defaulting to WindowsLocalSimilarityFloor on Windows and DefaultLocalSimilarityFloor elsewhere when the config names none.
 func (e EmbedConfig) Floor() float64 {
 	if e.SimilarityFloor > 0 {
 		return e.SimilarityFloor

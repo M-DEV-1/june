@@ -282,15 +282,12 @@ func startDaemonServices(ctx context.Context, listener net.Listener) (stop func(
 	textEngine.SetGPUGate(recorder.GPUBusy)
 
 	if embedEngine != nil {
-		index, err := db.NewVectorIndex(ctx, store, config.LocalEmbedDim)
-		if err != nil {
+		if err := store.SetVectorIndex(ctx, config.LocalEmbedDim, appConfig.Embed.Floor()); err != nil {
 			slog.Warn("failed to init vector index, hybrid search degrades to lexical-only", "error", err)
 		} else {
 			store.SetEmbedder(&embedderAdapter{inner: embedEngine})
-			store.SetVectorSimilarityFloor(float32(appConfig.Embed.Floor()))
-			// The floor the act run reference block scores past screen questions against, on the same embedder's scale as the one above.
+			// The floor the act run reference block scores past screen questions against, on the same embedder's scale as the vector index's.
 			store.SetActRunSimilarityFloor(appConfig.Embed.ActRunFloor())
-			store.SetVectorIndex(index)
 
 			go everyAfter(ctx, 0, vectorSweepEvery, "vector-sweep", func() { sweepVectors(ctx, store, embedEngine) })
 		}
