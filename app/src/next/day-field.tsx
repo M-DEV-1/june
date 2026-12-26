@@ -38,7 +38,8 @@ export function DayField({ day, goals, waits, more = 0, front, open, low = false
     if (!said || !lamp) return;
     said.style.opacity = on ? "1" : "0";
     said.textContent = waits[n]?.subject ?? `${more} more wait for you`;
-    said.style.transform = `translate(${Math.max(8, lamp.offsetLeft - 20)}px, ${lamp.offsetTop - 34}px)`;
+    const [at, box] = [lamp.getBoundingClientRect(), lamp.parentElement!.getBoundingClientRect()];
+    said.style.transform = `translate(${Math.min(box.width - 260, Math.max(8, at.left - box.left - 20))}px, ${at.top - box.top - 34}px)`;
   };
   /** Brings the lamp before or after this one to the front, with the left and right arrow keys. */
   const step = (e: React.KeyboardEvent, n: number) => {
