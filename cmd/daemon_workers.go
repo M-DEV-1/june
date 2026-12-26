@@ -3,6 +3,7 @@ package cmd
 import (
 	"cmp"
 	"context"
+	"errors"
 	"fmt"
 	"log/slog"
 	"os"
@@ -17,6 +18,7 @@ import (
 	"june/internal/config"
 	"june/internal/db"
 	"june/internal/embed"
+	"june/internal/hide"
 	"june/internal/tracker"
 	"june/internal/window"
 )
@@ -322,7 +324,7 @@ func fallThrough(primary, fallback brain.Brain) brain.Brain {
 		if err == nil {
 			return out, nil
 		}
-		if ctx.Err() != nil {
+		if ctx.Err() != nil || errors.Is(err, hide.ErrNotSent) {
 			return "", err
 		}
 		slog.Warn("the default brain failed, asking the fallback", "error", err)

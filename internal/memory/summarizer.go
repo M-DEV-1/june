@@ -12,6 +12,7 @@ import (
 	"google.golang.org/genai"
 
 	"june/internal/config"
+	"june/internal/hide"
 	"june/internal/obs"
 	"june/internal/tracker"
 )
@@ -111,14 +112,16 @@ func (g *GeminiSummarizer) text(ctx context.Context, job, prompt string, wantJSO
 	if wantJSON {
 		cfg = &genai.GenerateContentConfig{ResponseMIMEType: "application/json"}
 	}
-	resp, err := g.client.Models.GenerateContent(ctx, model, genai.Text(prompt), cfg)
-	if err != nil {
-		return "", err
-	}
-	if len(resp.Candidates) == 0 || len(resp.Candidates[0].Content.Parts) == 0 {
-		return "", errNoModelText
-	}
-	return resp.Candidates[0].Content.Parts[0].Text, nil
+	return hide.Call(ctx, prompt, func(hidden string) (string, error) {
+		resp, err := g.client.Models.GenerateContent(ctx, model, genai.Text(hidden), cfg)
+		if err != nil {
+			return "", err
+		}
+		if len(resp.Candidates) == 0 || len(resp.Candidates[0].Content.Parts) == 0 {
+			return "", errNoModelText
+		}
+		return resp.Candidates[0].Content.Parts[0].Text, nil
+	})
 }
 
 // ErrNoGeminiKey is what a duty with no backend of its own fails with on a summarizer built without a key.
