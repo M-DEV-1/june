@@ -1106,7 +1106,13 @@ export function wireWindow(shell: Shell): void {
       drawBox(true);
       return catchUp(true);
     }
-    if (button?.matches("[data-retry]")) return ask(shownBox?.talk?.q ?? "", false);
+    if (button?.matches("[data-retry]")) {
+      // The same words again, so they can still go straight to the job they were typed under.
+      const need = typedUnder;
+      ask(shownBox?.talk?.q ?? "", false);
+      typedUnder = need;
+      return;
+    }
     if (button?.matches("[data-direct]")) {
       // One press sends once: the button and the words go at once, and come back only if the job did not take them.
       const need = typedUnder;

@@ -271,6 +271,9 @@ describe("the window the hotkey shows", () => {
     };
     await type("later");
     expect(box.querySelector("[data-direct]")).not.toBeNull();
+    vi.mocked(daemonAsk).mockRejectedValueOnce(new Error("down"));
+    box.querySelector<HTMLButtonElement>("[data-retry]")!.click();
+    await vi.waitFor(() => expect(box.querySelector("[data-direct]")).not.toBeNull());
     await type("which project is that?");
     expect(box.querySelector("[data-direct]")).toBeNull();
     expect(jobAnswer).toHaveBeenCalledTimes(1);
