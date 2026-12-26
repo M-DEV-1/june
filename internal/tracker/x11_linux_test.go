@@ -8,6 +8,8 @@ import (
 	"os"
 	"testing"
 	"time"
+
+	"github.com/jezek/xgb"
 )
 
 // TestDialX_FindsTheServerWithoutItsSocketFile checks that a server listening only on the abstract socket is still reached.
@@ -36,17 +38,35 @@ func TestDialX_FindsTheServerWithoutItsSocketFile(t *testing.T) {
 	}
 }
 
-// TestFrontWithoutBus_NamesTheWindowBehindJune checks that a picture taken without the accessibility bus is still checked against a blocked window.
-func TestFrontWithoutBus_NamesTheWindowBehindJune(t *testing.T) {
-	t.Setenv("DISPLAY", "")
-	xorg.Lock()
-	xorg.conn = nil
-	xorg.Unlock()
-	t.Cleanup(func() { behindJune.Store(nil) })
-	d := &Daemon{blocklist: []string{"vault"}}
-	d.noteWindow(Activity{App: "Vault", Title: "keys"})
-	d.noteWindow(Activity{App: "june", Title: "June"})
-	if app, ok := frontWithoutBus(); !ok || app != "Vault" {
-		t.Errorf("frontWithoutBus = %q, %v; want the blocked window behind June", app, ok)
+// TestWithX_AStuckServerHoldsOneGoroutine checks that reads of an X server that accepts and never answers all come back, and do not pile up.
+func TestWithX_AStuckServerHoldsOneGoroutine(t *testing.T) {
+	display := fmt.Sprintf(":%d", 200000+os.Getpid())
+	server, err := net.Listen("unix", "@/tmp/.X11-unix/X"+display[1:])
+	if err != nil {
+		t.Skipf("no abstract sockets here: %v", err)
 	}
+	dialled := make(chan net.Conn, 100)
+	go func() {
+		for {
+			c, err := server.Accept()
+			if err != nil {
+				return
+			}
+			dialled <- c
+		}
+	}()
+	t.Setenv("DISPLAY", display)
+	for range 5 {
+		if _, err := withX(20*time.Millisecond, func(*xgb.Conn) (int, error) { return 0, nil }); err != errXStuck {
+			t.Fatalf("withX on a stuck server = %v, want %v", err, errXStuck)
+		}
+	}
+	server.Close()
+	if n := len(dialled); n != 1 {
+		t.Errorf("%d reads were started on a stuck server, want 1", n)
+	}
+	// Hanging up lets the read that is held finish, so the next test starts with a free turn.
+	(<-dialled).Close()
+	xTurn <- struct{}{}
+	<-xTurn
 }

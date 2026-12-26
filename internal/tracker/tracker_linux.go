@@ -11,45 +11,11 @@ import (
 	"io"
 	"net"
 	"os"
-	"strings"
-	"sync"
 	"time"
-
-	"github.com/jezek/xgb"
-	"github.com/jezek/xgb/xproto"
 )
 
 type linuxTracker struct {
 	getActive func() (*Activity, error)
-}
-
-// xorg is the one X connection the active-window read uses, dialled on first use and again after a failure.
-var xorg struct {
-	sync.Mutex
-	conn *xgb.Conn
-}
-
-// dialX connects to the X server DISPLAY names. It tries the socket file first and then the Linux abstract socket of the same name, which still works when the file was deleted or replaced.
-func dialX() (*xgb.Conn, error) {
-	conn, err := xgb.NewConn()
-	if err == nil {
-		return conn, nil
-	}
-	host, screen, _ := strings.Cut(os.Getenv("DISPLAY"), ":")
-	number, _, _ := strings.Cut(screen, ".")
-	if number == "" || (host != "" && host != "unix") {
-		return nil, err
-	}
-	sock, abstractErr := net.Dial("unix", "@/tmp/.X11-unix/X"+number)
-	if abstractErr != nil {
-		return nil, err
-	}
-	conn, err = xgb.NewConnNet(sock)
-	if err != nil {
-		sock.Close()
-		return nil, err
-	}
-	return conn, nil
 }
 
 // backend identifies the active-window detection strategy chosen for this session.
@@ -79,12 +45,8 @@ func selectBackend(haveSway, haveHypr, wayland, haveX11 bool) backend {
 	}
 }
 
-func New() (Tracker, error) {
-	t := &linuxTracker{}
-
-	// Coax GTK3/Qt/VTE apps into exposing their accessibility trees.
-	enableATSPI()
-
+// sessionBackend picks the strategy for the desktop this process runs in.
+func sessionBackend() backend {
 	haveSway := false
 	if sock := os.Getenv("SWAYSOCK"); sock != "" {
 		if _, err := os.Stat(sock); err == nil {
@@ -94,8 +56,16 @@ func New() (Tracker, error) {
 	haveHypr := os.Getenv("HYPRLAND_INSTANCE_SIGNATURE") != ""
 	wayland := os.Getenv("XDG_SESSION_TYPE") == "wayland" || os.Getenv("WAYLAND_DISPLAY") != ""
 	haveX11 := os.Getenv("XDG_SESSION_TYPE") == "x11" || os.Getenv("DISPLAY") != ""
+	return selectBackend(haveSway, haveHypr, wayland, haveX11)
+}
 
-	switch selectBackend(haveSway, haveHypr, wayland, haveX11) {
+func New() (Tracker, error) {
+	t := &linuxTracker{}
+
+	// Coax GTK3/Qt/VTE apps into exposing their accessibility trees.
+	enableATSPI()
+
+	switch sessionBackend() {
 	case backendSway:
 		t.getActive = t.swayWindow
 		return t, nil
@@ -106,7 +76,7 @@ func New() (Tracker, error) {
 		t.getActive = t.atspiWindow
 		return t, nil
 	case backendX11:
-		t.getActive = x11Window
+		t.getActive = func() (*Activity, error) { return xActivity(false) }
 		return t, nil
 	}
 
@@ -130,121 +100,6 @@ func (t *linuxTracker) atspiWindow() (*Activity, error) {
 
 func (t *linuxTracker) GetActiveWindow() (*Activity, error) {
 	return t.getActive()
-}
-
-// x11Window reads _NET_ACTIVE_WINDOW from the root, then fetches title + class. Output: the window, "Unknown" when none is in front, or an error when X did not answer; the next call then connects again.
-func x11Window() (*Activity, error) {
-	xorg.Lock()
-	defer xorg.Unlock()
-	if xorg.conn == nil {
-		conn, err := dialX()
-		if err != nil {
-			return nil, err
-		}
-		xorg.conn = conn
-	}
-	act, err := x11Active(xorg.conn)
-	if err != nil {
-		xorg.conn.Close()
-		xorg.conn = nil
-	}
-	return act, err
-}
-
-// x11Active is x11Window's read over one connection.
-func x11Active(conn *xgb.Conn) (*Activity, error) {
-	setup := xproto.Setup(conn)
-	root := setup.DefaultScreen(conn).Root
-
-	activeAtom, err := internAtom(conn, "_NET_ACTIVE_WINDOW")
-	if err != nil {
-		return nil, err
-	}
-
-	prop, err := xproto.GetProperty(conn, false, root, activeAtom, xproto.AtomWindow, 0, 1).Reply()
-	if err != nil {
-		return nil, err
-	}
-	if prop.ValueLen == 0 {
-		return Normalize("Unknown", "Unknown"), nil
-	}
-	activeWin := xproto.Window(binary.LittleEndian.Uint32(prop.Value))
-
-	title := x11StringProp(conn, activeWin, "_NET_WM_NAME", "UTF8_STRING")
-	if title == "" {
-		title = x11StringProp(conn, activeWin, "WM_NAME", "STRING")
-	}
-
-	// WM_CLASS is two null-terminated strings: instance\0class\0
-	classProp := x11RawProp(conn, activeWin, "WM_CLASS", "STRING")
-	app := ""
-	if len(classProp) > 0 {
-		parts := splitNull(classProp)
-		if len(parts) >= 2 {
-			app = parts[1]
-		} else if len(parts) == 1 {
-			app = parts[0]
-		}
-	}
-
-	return Normalize(app, title), nil
-}
-
-func internAtom(conn *xgb.Conn, name string) (xproto.Atom, error) {
-	reply, err := xproto.InternAtom(conn, false, uint16(len(name)), name).Reply()
-	if err != nil {
-		return 0, err
-	}
-	return reply.Atom, nil
-}
-
-func x11StringProp(conn *xgb.Conn, win xproto.Window, atomName, typeName string) string {
-	atom, err := internAtom(conn, atomName)
-	if err != nil {
-		return ""
-	}
-	typeAtom, err := internAtom(conn, typeName)
-	if err != nil {
-		return ""
-	}
-	prop, err := xproto.GetProperty(conn, false, win, atom, typeAtom, 0, (1<<32)-1).Reply()
-	if err != nil || prop.ValueLen == 0 {
-		return ""
-	}
-	return string(prop.Value)
-}
-
-func x11RawProp(conn *xgb.Conn, win xproto.Window, atomName, typeName string) []byte {
-	atom, err := internAtom(conn, atomName)
-	if err != nil {
-		return nil
-	}
-	typeAtom, err := internAtom(conn, typeName)
-	if err != nil {
-		return nil
-	}
-	prop, err := xproto.GetProperty(conn, false, win, atom, typeAtom, 0, (1<<32)-1).Reply()
-	if err != nil {
-		return nil
-	}
-	return prop.Value
-}
-
-func splitNull(b []byte) []string {
-	var parts []string
-	start := 0
-	for i, c := range b {
-		if c == 0 {
-			if i > start {
-				parts = append(parts, string(b[start:i]))
-			}
-			start = i + 1
-		}
-	}
-	if start < len(b) {
-		parts = append(parts, string(b[start:]))
-	}
-	return parts
 }
 
 // swayWindow sends GET_TREE over the sway IPC socket and finds the focused node.

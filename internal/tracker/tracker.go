@@ -76,9 +76,6 @@ func Blocklisted(app string) bool {
 	return list != nil && MatchesBlocklist(app, *list)
 }
 
-// behindJune is the window the tick loop last polled that was neither June's own nor the shell, a blocked one included. A picture of the screen taken while June has the focus is checked against it.
-var behindJune atomic.Pointer[Activity]
-
 func Normalize(app, title string) *Activity {
 	// memory scrubbing
 	cleanApp := strings.TrimSpace(strings.ReplaceAll(app, "\x00", ""))
