@@ -323,6 +323,9 @@ export function Composer({
   const box = useRef<HTMLTextAreaElement>(null);
   const { dictating, notice: dictateNotice, toggle: toggleDictate, stopWaiting } = useDictation(key);
 
+  // A conversation that is opened, from the bar's box or the list, has its field ready for the next words.
+  useEffect(() => box.current?.focus(), [conversationId]);
+
   // The box is as tall as what is in it, up to a third of the window, after which it scrolls. WebKitGTK has no field-sizing, so the height is measured rather than declared: reset to nothing first, or a line that was deleted would leave the box tall.
   useEffect(() => {
     const el = box.current;

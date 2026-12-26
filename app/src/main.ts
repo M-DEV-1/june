@@ -52,7 +52,7 @@ import { dictationKey } from "./dictate";
 import { renderLevelEvent, type LevelDetail } from "./waveform";
 import { animateDots, createBar, type Bar, type BarInput } from "./bar";
 import { type Box, boxModel, boxSaid, DEAF_MS, type Page, type Said, type Talk, type Voice } from "./box";
-import { boxHtml, fitDraft } from "./box-view";
+import { boxHtml, endOfField, fitDraft } from "./box-view";
 import { createSurface, type Surface } from "./surface";
 import * as barwork from "./barwork";
 import { barPlacement, usableArea, threadMaxHeight, type MonitorLike, type WinLike } from "./winplace";
@@ -247,6 +247,8 @@ function boxNow(): Box {
 /** The fields last drawn in the box. */
 let lastFields: (HTMLInputElement | HTMLTextAreaElement)[] = [];
 
+/** Whether the box has the keyboard, by a press or the hotkey. */
+let hasKeys = false;
 /** The need drawn now, and until when clicks are ignored because another has just taken its place. */
 let shownNeed: string | undefined;
 let deafUntil = 0;
@@ -298,11 +300,12 @@ function drawBox(answer = false): void {
       }
     }
     if (!now.voice) shownNeed = need;
-    // A pressed button goes with the old markup, so the line for June takes the keyboard it had, and typed words and Escape still reach the box.
-    if (inside && !boxEl.contains(document.activeElement)) boxEl.querySelector("input")?.focus();
+    // A pressed button goes with the old markup, and a voice view has no field, so the line for June takes the keyboard the box has, and typed words and Escape still reach it.
+    if ((inside || hasKeys) && !boxEl.contains(document.activeElement)) boxEl.querySelector("input")?.focus();
     draws++;
   }
   if (boxEl) fitDraft(boxEl);
+  if (boxEl) endOfField(boxEl);
   const talk = boxed ? shownBox?.talk : undefined;
   if (talk?.a && !talk.job && view.state !== "asking") seen = true;
   showBar();
@@ -1024,7 +1027,6 @@ export function wireWindow(shell: Shell): void {
   let ready: Promise<void> = Promise.resolve();
   // The box: the pill grown, for one-press answers. It takes the keyboard only when pressed or opened by the hotkey.
   let held = false;
-  let hasKeys = false;
   let pointerY = 0;
   let opening: ReturnType<typeof setTimeout> | undefined;
   let closing: ReturnType<typeof setTimeout> | undefined;
@@ -1053,10 +1055,11 @@ export function wireWindow(shell: Shell): void {
   };
   /** Shows an item in the app window, or the whole page for "", with the box out of its way. */
   const showInApp = (id: string): void => {
-    closeBox();
+    closeBox(true);
     openNotice("work", id);
   };
-  const closeBox = (): void => {
+  /** Closes the box. `handing` means the main window is about to take the keyboard, so it is not given back to the window that had it before. */
+  const closeBox = (handing = false): void => {
     if (!boxed) return;
     // A window that is hidden or shrinks away from the pointer hears of no leaving.
     boxed = held = summoned = over = false;
@@ -1066,7 +1069,7 @@ export function wireWindow(shell: Shell): void {
     clearTimeout(closing);
     if (boxEl) boxEl.style.minHeight = "";
     (document.activeElement as HTMLElement | null)?.blur?.();
-    if (hasKeys) releaseKeyboard();
+    if (hasKeys && !handing) releaseKeyboard();
     hasKeys = false;
     document.body.classList.remove("boxed");
     jobs = barwork.seen(jobs);
@@ -1107,6 +1110,7 @@ export function wireWindow(shell: Shell): void {
   });
   boxEl?.addEventListener("input", () => {
     held = true;
+    endOfField(boxEl);
     fitDraft(boxEl);
     catchUp();
   });
@@ -1145,7 +1149,7 @@ export function wireWindow(shell: Shell): void {
       // The whole conversation goes on in the main window, in the same thread.
       const thread = view.conversationId ?? "";
       talking = false;
-      closeBox();
+      closeBox(true);
       return openNotice("chats", thread);
     }
     if (button?.matches("[data-back]")) {
@@ -1181,7 +1185,8 @@ export function wireWindow(shell: Shell): void {
     const job = currentJobView();
     if (button?.dataset.job === "stop" && job) return void jobStop(job.id);
     if (button?.dataset.job === "pause" && job) return void actPauseResume(job.id, job.state !== "paused");
-    if (button?.matches(".more")) return showInApp("");
+    // The place at the end of the field sends what is typed, and opens the whole list when nothing is.
+    if (button?.matches(".more")) return boxEl.querySelector("input")?.value.trim() ? boxEl.querySelector("form")?.requestSubmit() : showInApp("");
     if (button?.matches("[data-stop]")) {
       button.disabled = true;
       return void meetingStop().then((ok) => void (ok || tryAgain("Could not stop the recording.")));
