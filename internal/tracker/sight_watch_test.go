@@ -2,25 +2,34 @@ package tracker
 
 import (
 	"context"
+	"path/filepath"
 	"testing"
 	"time"
 )
 
-// TestWatchSight_TellsOncePerFault checks that a lasting fault is told once, a short one never, and a fault that returns is told again.
-func TestWatchSight_TellsOncePerFault(t *testing.T) {
-	ctx, cancel := context.WithCancel(context.Background())
-	defer cancel()
-	checks := []string{"", "short", "short", "", "blind", "blind", "blind", "blind", "blind", "", "blind", "blind", "blind", "blind"}
-	n := 0
-	var told []string
-	(&Daemon{}).watchSight(ctx, time.Millisecond, func() string {
-		now := checks[n]
-		if n++; n == len(checks) {
-			cancel()
-		}
-		return now
-	}, func(s string) { told = append(told, s) })
-	if len(told) != 2 || told[0] != "blind" || told[1] != "blind" {
-		t.Errorf("told %q, want the lasting fault once each time it happened", told)
+// TestWatchSight_TellsOncePerOutage checks that a lasting fault is told once, a short one never, one that returns again, and one that outlives a restart not twice.
+func TestWatchSight_TellsOncePerOutage(t *testing.T) {
+	file := filepath.Join(t.TempDir(), "told")
+	run := func(checks ...string) (told int) {
+		ctx, cancel := context.WithCancel(context.Background())
+		defer cancel()
+		n := 0
+		(&Daemon{}).watchSight(ctx, time.Millisecond, file, func() string {
+			now := checks[n]
+			if n++; n == len(checks) {
+				cancel()
+			}
+			return now
+		}, func(string) { told++ })
+		return told
+	}
+	if got := run("", "short", "short", "", "blind", "blind", "other", "other", "other"); got != 1 {
+		t.Errorf("told %d times in one outage, want 1", got)
+	}
+	if got := run("blind", "blind", "blind", "blind"); got != 0 {
+		t.Errorf("told %d times after a restart in the same outage, want 0", got)
+	}
+	if got := run("", "blind", "blind", "blind", "blind"); got != 1 {
+		t.Errorf("told %d times in the next outage, want 1", got)
 	}
 }

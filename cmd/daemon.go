@@ -714,7 +714,7 @@ func startDaemonServices(ctx context.Context, listener net.Listener) (stop func(
 			go ipcServer.StreamMeetingLevels(meetingRecorder)
 		}
 	})
-	go daemon.WatchSight(ctx, func(text string) { proactive.Notify("dialog-warning", "I can't see your screen properly", text) })
+	go daemon.WatchSight(ctx, filepath.Join(config.DataDir(), "sight-trouble-told"), func(text string) { proactive.Notify("dialog-warning", "I can't see your screen properly", text) })
 	dreamer.OnNight = func(running bool) { ipcServer.Announce("dreaming", onOff(running)) }
 
 	// A proactive moment goes to June's own card in the hover window when a window is there to show it, and falls back to the desktop's notifications only when none has been listening for a minute. Returning false is what makes that fallback happen, so a window that has just gone away does not swallow the notice.
