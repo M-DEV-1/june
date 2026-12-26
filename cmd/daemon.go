@@ -813,6 +813,16 @@ func startDaemonServices(ctx context.Context, listener net.Listener) (stop func(
 	}
 	workList := work.New(store, filepath.Join(claudeDir, "projects"), config.DataDir())
 	askAgent.SessionEnd = workList.Said
+	// A step pressed on a notice or the page is asked the way a routine is: unattended, with private values hidden.
+	workList.Asker = func(ctx context.Context, q string) (string, error) {
+		tr, err := askAgent.AskUnattended(ctx, q)
+		ipcServer.RecordTokenUse(tr, "", "step")
+		return tr.Answer, err
+	}
+	scheduler.SetStep(workList.StepLabel, func(ctx context.Context, item string) (string, error) {
+		made, err := workList.RunStep(ctx, item)
+		return made.Text, err
+	})
 	askAgent.Waits = func(ctx context.Context) []agent.Waiting {
 		var waits []agent.Waiting
 		for _, it := range workList.Waits(ctx) {
