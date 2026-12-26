@@ -50,7 +50,7 @@ import {
 } from "./daemon";
 import { dictationKey } from "./dictate";
 import { renderLevelEvent, type LevelDetail } from "./waveform";
-import { animateDots, createBar, type Bar, type BarInput } from "./bar";
+import { animateDots, createBar, leavesPicture, type Bar, type BarInput } from "./bar";
 import { boxStep } from "./box-step";
 import { type Box, boxModel, boxSaid, DEAF_MS, type Page, type Said, type Talk, type Voice } from "./box";
 import { boxHtml, endOfField, fitDraft } from "./box-view";
@@ -1079,15 +1079,18 @@ export function wireWindow(shell: Shell): void {
   // The daemon takes the hover off the screen for the moment it photographs the screen, and puts it back only if it was up in the first place. Nothing else about the window changes: no re-placing, no re-sizing, so it comes back where it was rather than where it would be opened.
   let concealed = false;
   shell.onConceal?.((hiding) => {
-    // Where clicks pass the window stays mapped. It goes transparent only when it shows something to read, so a resting bar never blinks.
+    // A pill of dots has nothing a picture could read, so it stays; only the open box or a pill with words leaves.
+    const reading = leavesPicture(boxed, barEl?.querySelector(".words")?.textContent ?? "");
+    // Where clicks pass the window stays mapped and only goes transparent.
     if (passes) {
-      const reading = boxed || view.notice !== undefined || barEl?.dataset.state === "ask";
+      // It is gone at once and comes back softly.
+      document.body.style.transition = hiding ? "" : "opacity 150ms";
       document.body.style.opacity = hiding && reading ? "0" : "";
       return;
     }
     void (async () => {
       if (hiding) {
-        if (concealed || !(await win.isVisible())) return;
+        if (!reading || concealed || !(await win.isVisible())) return;
         concealed = true;
         await win.hide();
         return;

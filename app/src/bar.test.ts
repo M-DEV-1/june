@@ -1,6 +1,6 @@
 // @vitest-environment jsdom
 import { describe, expect, it, vi } from "vitest";
-import { barState, createBar, elapsed, latestWords, type BarInput } from "./bar";
+import { barState, createBar, elapsed, latestWords, leavesPicture, type BarInput } from "./bar";
 import { boxModel } from "./box";
 import { wave } from "./pixels";
 import { needs } from "./barwork";
@@ -89,6 +89,22 @@ describe("the bar", () => {
     bar.show({ ...idle, jobs: [{ id: "a", state: "running", moves: 1 }] });
     expect(vi.getTimerCount()).toBe(1);
     vi.useRealTimers();
+  });
+
+  it("stays in June's picture of the screen unless it shows words or the box is open", () => {
+    expect(leavesPicture(false, "")).toBe(false);
+    expect(leavesPicture(false, "  ")).toBe(false);
+    expect(leavesPicture(false, "Ship the login fix?")).toBe(true);
+    expect(leavesPicture(true, "")).toBe(true);
+    // Only the states that carry words give the pill any; the resting line never does.
+    const el = document.createElement("div");
+    el.innerHTML = `<canvas></canvas><div class="say"></div>`;
+    const bar = createBar(el, () => undefined, true);
+    const words = () => el.querySelector(".words")?.textContent ?? "";
+    bar.show(idle);
+    expect(leavesPicture(false, words())).toBe(false);
+    bar.show({ ...idle, notice: true, words: "Brief is ready" });
+    expect(leavesPicture(false, words())).toBe(true);
   });
 
   it("keeps the newest words of a long reply, whole", () => {

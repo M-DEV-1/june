@@ -32,6 +32,9 @@ export interface BarInput {
   ask?: Ask;
 }
 
+/** Whether the hover has to leave the screen before June takes a picture of it. Input: whether the box is open, and the words on the pill. Output: true only when there is something a picture could read, which is the open box or a pill with words; a pill of dots alone stays. */
+export const leavesPicture = (boxed: boolean, words: string): boolean => boxed || words.trim() !== "";
+
 /** How much of June's reply fits on the two lines beside the wave. */
 const WORDS_SHOWN = 80;
 /** The moment of a state's movement a still bar shows: the resting line with no highlight on it. */
