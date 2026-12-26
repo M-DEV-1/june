@@ -10,6 +10,7 @@ import (
 	"june/internal/memory"
 	"june/internal/obs"
 	"log/slog"
+	"strconv"
 	"strings"
 	"time"
 )
@@ -264,4 +265,36 @@ func (s *Store) CountThreadEdges(ctx context.Context) (int, error) {
 		return 0, fmt.Errorf("count thread edges: %w", err)
 	}
 	return n, nil
+}
+
+// EpisodeMoment is when one capture was made and the threads it belongs to.
+type EpisodeMoment struct {
+	At      time.Time
+	Threads []int64
+}
+
+// EpisodeMoments returns when each capture in [from, to] was made and the threads the compiler filed it under, oldest first. It reads no app, title or text.
+func (s *Store) EpisodeMoments(ctx context.Context, from, to time.Time) ([]EpisodeMoment, error) {
+	rows, err := s.db.QueryContext(ctx,
+		`SELECT e.created_at, IFNULL(GROUP_CONCAT(et.thread_id), '') FROM episodes e LEFT JOIN episode_threads et ON et.episode_id = e.id WHERE e.created_at >= ? AND e.created_at <= ? GROUP BY e.id ORDER BY e.created_at`,
+		sqliteUTC(from), sqliteUTC(to))
+	if err != nil {
+		return nil, fmt.Errorf("episode moments: %w", err)
+	}
+	defer rows.Close()
+	var out []EpisodeMoment
+	for rows.Next() {
+		var at, ids string
+		if err := rows.Scan(&at, &ids); err != nil {
+			return nil, fmt.Errorf("episode moments: %w", err)
+		}
+		m := EpisodeMoment{At: parseSQLiteTime(at)}
+		for _, id := range strings.Split(ids, ",") {
+			if n, err := strconv.ParseInt(id, 10, 64); err == nil {
+				m.Threads = append(m.Threads, n)
+			}
+		}
+		out = append(out, m)
+	}
+	return out, rows.Err()
 }
