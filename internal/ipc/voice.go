@@ -42,7 +42,7 @@ func (l liveAgent) Tools() <-chan agent.ToolActivity                 { return l.
 func (l liveAgent) Usage() agent.TokenUsage                          { return l.a.VoiceUsage() }
 
 // voiceReconnectDelay is how long a dropped live session waits before its first redial. Each further failure in the same run of retries doubles it (see voiceBackoff), up to voiceMaxReconnectDelay, so a stretch of bad luck is retried patiently rather than hammered. A variable only so a test can shrink it.
-var voiceReconnectDelay = 2 * time.Second
+var voiceReconnectDelay = 500 * time.Millisecond
 
 // voiceMaxReconnectDelay caps the backoff voiceBackoff computes, so a session that has been failing for a while still tries again every so often rather than the wait growing without bound.
 var voiceMaxReconnectDelay = 30 * time.Second
