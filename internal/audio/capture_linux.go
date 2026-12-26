@@ -29,6 +29,9 @@ type pulseMic struct {
 	releaseEchoCancel func()
 }
 
+// micQueue is how many chunks of about 50 ms wait for a reader, so 15 s of speech is kept while a voice session is dialling or its line is down.
+const micQueue = 300
+
 // NewMic returns an uninitialised mic; hardware is connected lazily in StartCapture.
 // EchoCancelSource and EchoCancelSink name the virtual source and sink PipeWire's echo-cancel module creates when loaded with June's config. The mic records from the source and the speaker plays through the sink, which is what gives the canceller its reference signal.
 const (
@@ -64,7 +67,7 @@ func (m *pulseMic) StartCapture(ctx context.Context) (<-chan []byte, error) {
 	}
 
 	captureCtx, cancel := context.WithCancel(ctx)
-	micChan := make(chan []byte, 100)
+	micChan := make(chan []byte, micQueue)
 
 	m.mu.Lock()
 	if m.voice {
@@ -140,7 +143,15 @@ func (m *pulseMic) writeFn(in []int16) (int, error) {
 	select {
 	case m.micChan <- buf:
 	default:
-		// drop frame rather than block when consumer is slow
+		// Nobody has read for the whole queue, so the oldest chunk makes room: what the user said last matters most.
+		select {
+		case <-m.micChan:
+		default:
+		}
+		select {
+		case m.micChan <- buf:
+		default:
+		}
 	}
 	return len(in), nil
 }
