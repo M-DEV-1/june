@@ -216,3 +216,11 @@ body.away #surface { visibility: hidden; }
 #box input:focus, #box textarea:focus { border-color: var(--accent); outline: 0; }
 #box .more { display: block; width: 100%; min-height: 30px; margin-top: 9px; border: 0; background: none; color: var(--mute); font: 14px var(--body); cursor: pointer; }
 #bar button:focus-visible, #box button:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+/* A conversation in the box: the question, one line of what June is doing, then the answer, which scrolls past the thread ceiling. */
+#box h2 { margin: 0; align-self: center; font-size: 15px; line-height: 1.35; font-weight: 500; color: var(--mute); }
+#box .ans { margin: 14px 0 0; max-height: var(--thread-max, 420px); overflow: auto; font-size: 16px; line-height: 1.5; animation: box-in 0.28s ease-out; }
+#box .ans > :first-child { margin-top: 0; }
+#box .ans > :last-child { margin-bottom: 0; }
+#box .doing { animation: box-in 0.28s ease-out; }
+@keyframes box-in { from { opacity: 0; transform: translateY(4px); } }
+@media (prefers-reduced-motion: reduce) { #box .ans, #box .doing { animation: none; } }

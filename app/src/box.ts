@@ -19,6 +19,20 @@ export interface Facts {
   running: number;
   /** A call is being recorded. */
   recording?: boolean;
+  talk?: Talk;
+}
+
+/** The question the owner asked in the box and how far June is with it. */
+export interface Talk {
+  q: string;
+  /** What June is doing now, while there is no answer. */
+  doing: string;
+  /** The answer as markdown, or the reason when the question failed. */
+  a: string;
+  failed: boolean;
+  sources: string[];
+  /** A running job can be stopped and paused, and may ask a question. */
+  job?: { paused: boolean; question: string };
 }
 
 export interface Reply {
@@ -37,6 +51,9 @@ export interface Box {
   recording?: boolean;
   /** The field answers the question when it has no replies to press. */
   answers: boolean;
+  /** The owner's own question takes the box, and what needs them waits behind one line. */
+  talk?: Talk;
+  waiting: string;
 }
 
 const COUNTED = ["Nothing urgent", "One needs you", "Two need you", "Three need you"];
@@ -47,7 +64,7 @@ export function needsYou(page: { parts: { tier: string }[] | null } | null | und
   return COUNTED[n] ?? `${n} need you`;
 }
 
-export function boxModel({ notice, pressed, needs, page, running, recording }: Facts): Box {
+export function boxModel({ notice, pressed, needs, page, running, recording, talk }: Facts): Box {
   const place = (n: Need) => page?.parts?.findIndex((p) => p.item === n.id) ?? -1;
   // The page's order decides what comes first, after a question so new that the page does not have it.
   const need = [...needs].sort((a, b) => place(a) - place(b))[0];
@@ -56,7 +73,9 @@ export function boxModel({ notice, pressed, needs, page, running, recording }: F
   // June's sentence is about the first thing on her page, so it stands only while that is shown; otherwise the count stands.
   const fromPage = need && place(need) === 0 ? page?.lead : undefined;
   // The page's sentence already speaks of the running jobs.
-  const box: Box = { lead: notice || pressed ? "" : fromPage || `${counted}.`, quiet: running && !fromPage ? `${running} ${running === 1 ? "job is" : "jobs are"} running.` : "", answers: false, recording };
+  const box: Box = { lead: notice || pressed ? "" : fromPage || `${counted}.`, quiet: running && !fromPage ? `${running} ${running === 1 ? "job is" : "jobs are"} running.` : "", answers: false, recording, waiting: "" };
+  // A notice still comes first; anything else waits behind the conversation.
+  if (talk && !notice && !pressed) return { ...box, lead: "", quiet: "", talk, waiting: need ? counted : "" };
   const later: Reply = { key: "", label: "Not now", look: "later" };
   if (pressed) box.question = { text: pressed, where: "", replies: [] };
   else if (notice) {

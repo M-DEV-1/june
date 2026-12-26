@@ -88,3 +88,23 @@ describe("the bar", () => {
     expect(elapsed(-5)).toBe("0:00");
   });
 });
+
+describe("a question asked in the box", () => {
+  const talk = { q: "What is on my screen?", doing: "Reading the screen", a: "", failed: false, sources: [] };
+  const facts = { needs: [], running: 0 };
+  it("is answered in the box, with no mark for a step that failed on the way", async () => {
+    const { boxHtml } = await import("./box-view");
+    const thinking = boxHtml(boxModel({ ...facts, talk }));
+    expect(thinking).toContain("Reading the screen");
+    const answered = boxHtml(boxModel({ ...facts, talk: { ...talk, a: "A **spreadsheet**." } }));
+    expect(answered).toContain("<b>spreadsheet</b>");
+    expect(answered).not.toMatch(/fail|Try again|✗|✓/i);
+    expect(answered).toContain("Ask a follow-up");
+  });
+  it("says so in one sentence with a way to try again only when the whole question failed", async () => {
+    const { boxHtml } = await import("./box-view");
+    const html = boxHtml(boxModel({ ...facts, talk: { ...talk, a: "No model answered.", failed: true } }));
+    expect(html).toContain("June could not answer that. No model answered.");
+    expect(html).toContain("data-retry");
+  });
+});

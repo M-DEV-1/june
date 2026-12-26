@@ -38,6 +38,8 @@ type Turn = {
   tools?: string[];
   progress?: string;
   detail?: string;
+  /** The whole question failed, so `a` is the reason and not an answer. */
+  failed?: boolean;
   steps?: ToolStep[];
   job?: JobMeta;
   /** When this turn was asked, set only by a typed submit (see the "submit" case below); a voice turn or one already sitting in a matter before this window ever read it carries none. This is what conversationSeparator compares against the turn before it to say whether a thread break belongs above this one. */
@@ -742,7 +744,7 @@ export function step(
           return {
             view: {
               ...view,
-              matters: patchPendingTurn(view, { a: line, detail, steps }),
+              matters: patchPendingTurn(view, { a: line, detail, steps, failed: true }),
               state: "answered",
               conversationAt: now,
             },

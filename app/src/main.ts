@@ -70,7 +70,7 @@ import {
 import { dictationKey } from "./dictate";
 import { renderLevelEvent, workingRow, type LevelDetail } from "./waveform";
 import { animateDots, createBar, type Bar, type BarInput } from "./bar";
-import { type Box, boxModel, type Page } from "./box";
+import { type Box, boxModel, type Page, type Talk } from "./box";
 import { boxHtml, fitDraft } from "./box-view";
 import { createSurface, type Surface } from "./surface";
 import * as barwork from "./barwork";
@@ -218,6 +218,18 @@ let items: barwork.WorkRow[] = [];
 /** Whether the box is open, and whether the work list has been read since it opened. */
 let boxed = false;
 let read = false;
+/** Whether the box holds the owner's conversation with June, which stays until they press Done. */
+let talking = false;
+
+/** The conversation's last turn as the box shows it: one line for the step under way, and no sign of a step that failed on the way to an answer. */
+function talkNow(): Talk | undefined {
+  const turns = view.matters[view.current]?.turns ?? [];
+  const turn = turns[turns.length - 1];
+  if (!talking || !turn) return undefined;
+  const step = turn.steps?.[turn.steps.length - 1];
+  const live = turn.job && isJobLive(turn.job.state) ? { paused: turn.job.state === "paused", question: turn.job.question ?? "" } : undefined;
+  return { q: turn.q, doing: turn.progress || (step ? stepLabel(step.name, step.detail) : "Thinking"), a: turn.a, failed: turn.failed === true, sources: (turn.evidence ?? []).map((e) => e.title), job: live };
+}
 /** Whether the pointer is on the pill or the box. */
 let over = false;
 /** The markup of the box as it is on screen, and what it was made from, which is what a press is about. */
@@ -244,7 +256,7 @@ function catchUp(): void {
 function boxNow(): Box {
   const pressed = view.notice && noticeActionLine(view.notice, new Date());
   const running = jobs.filter((j) => j.state === "running").length;
-  return boxModel({ notice: view.notice, pressed, needs: barwork.needs(items, asked), page, running, recording: call !== undefined });
+  return boxModel({ notice: view.notice, pressed, needs: barwork.needs(items, asked), page, running, recording: call !== undefined, talk: talkNow() });
 }
 
 /** The need drawn now, and until when clicks are ignored because another has just taken its place. */
@@ -509,6 +521,11 @@ function runDevSwitches(): void {
 function askNextDevQuestion(): void {
   const q = devQuestions.shift();
   if (!q) return;
+  // The dev page asks in the box, as the owner does.
+  talking = boxed = true;
+  document.body.classList.remove("open");
+  document.body.classList.add("boxed");
+  cardOpen = false;
   dispatch({ kind: "type", value: q });
   dispatch({ kind: "enter" });
 }
@@ -1047,8 +1064,9 @@ export function dispatch(event: Parameters<typeof step>[1]): void {
   if (result.effect?.kind === "close") hideWindow();
   // A failed ask carries its detail on the turn, and gets no tick.
   const turns = view.matters[view.current]?.turns;
-  if (justFinished && view.state === "answered" && !turns?.[turns.length - 1]?.detail) finished();
+  if (justFinished && view.state === "answered" && !talking && !turns?.[turns.length - 1]?.detail) finished();
   showBar();
+  if (talking && event.kind !== "type") drawBox(true);
   if (result.effect?.kind === "openNotice")
     openNotice(result.effect.place, result.effect.id);
   if (result.effect?.kind === "noticeAct")
@@ -1420,21 +1438,6 @@ export function wireWindow(shell: Shell): void {
     const card = root.getBoundingClientRect();
     await shell.bar?.clickable([Math.round(card.left), Math.round(card.top), Math.ceil(card.width), Math.ceil(card.height)]);
   };
-  const openCard = async (): Promise<void> => {
-    cardOpen = true;
-    root.getAnimations?.().forEach((a) => a.cancel());
-    document.body.classList.add("open");
-    animateDots(root, levels);
-    void fitWindow();
-    surface?.enter(root);
-    void place(HOVER_WIDTH);
-    // The screen is read before this window takes the keyboard.
-    await beforeShow();
-    if (!cardOpen) return;
-    await shell.raise();
-    if (!cardOpen) return shell.release?.();
-    root.querySelector<HTMLInputElement>(".q")?.focus();
-  };
   const closeCard = async (): Promise<void> => {
     cardOpen = summoned = false;
     (document.activeElement as HTMLElement | null)?.blur?.();
@@ -1585,7 +1588,8 @@ export function wireWindow(shell: Shell): void {
     clearTimeout(opening);
     dispatch({ kind: "noticeRelease" });
     catchUp();
-    closing = setTimeout(() => held || closeBox(), HOVER_CLOSE_MS);
+    // A conversation stays open when the pointer drifts off.
+    closing = setTimeout(() => held || talking || closeBox(), HOVER_CLOSE_MS);
   });
   surfaceEl?.addEventListener("pointermove", (e) => {
     pointerY = e.clientY - surfaceEl.getBoundingClientRect().top;
@@ -1595,7 +1599,7 @@ export function wireWindow(shell: Shell): void {
   });
   window.addEventListener("blur", () => {
     held = hasKeys = false;
-    if (!over) closeBox();
+    if (!over && !talking) closeBox();
   });
   boxEl?.addEventListener("pointerdown", (e) => {
     if ((e.target as HTMLElement).closest("input, textarea")) void takeKeys();
@@ -1606,6 +1610,11 @@ export function wireWindow(shell: Shell): void {
     catchUp();
   });
   boxEl?.addEventListener("keydown", (e) => {
+    // Ctrl+Enter asks in a fresh conversation.
+    if (e.key === "Enter" && e.ctrlKey && (e.target as HTMLElement).matches("input")) {
+      e.preventDefault();
+      return ask((e.target as HTMLInputElement).value.trim(), true);
+    }
     if (e.key !== "Escape") return;
     if (view.notice && !shownBox?.question?.need) {
       closeNotice(view.notice);
@@ -1622,6 +1631,14 @@ export function wireWindow(shell: Shell): void {
     if (t.closest(".need") && Date.now() < deafUntil) return;
     // The box keeps its height under the pointer while an answer changes what is in it.
     boxEl.style.minHeight = over ? `${pointerY + 22}px` : "";
+    if (button?.matches("[data-back]")) {
+      talking = false;
+      return drawBox(true);
+    }
+    if (button?.matches("[data-retry]")) return ask(shownBox?.talk?.q ?? "", false);
+    const job = currentJobView();
+    if (button?.dataset.job === "stop" && job) return void jobStop(job.id);
+    if (button?.dataset.job === "pause" && job) return void actPauseResume(job.id, job.state !== "paused");
     if (button?.matches(".more")) return showInApp("");
     if (button?.matches("[data-stop]")) {
       button.disabled = true;
@@ -1649,6 +1666,15 @@ export function wireWindow(shell: Shell): void {
     else if (act === "open") showInApp(need.id);
     else void answerAsk(need, act).then((sent) => void (sent || tryAgain("Could not send. Try again.")));
   });
+  /** Asks June in the box, where the answer is written under the question. */
+  const ask = (text: string, fresh: boolean): void => {
+    if (!text || !boxEl) return;
+    const input = boxEl.querySelector("input");
+    if (input) input.value = "";
+    talking = true;
+    dispatch({ kind: "type", value: text });
+    dispatch({ kind: "enter", fresh });
+  };
   boxEl?.addEventListener("submit", (e) => {
     e.preventDefault();
     const input = boxEl.querySelector("input") as HTMLInputElement;
@@ -1664,12 +1690,7 @@ export function wireWindow(shell: Shell): void {
         input.value = text;
         boxEl.insertAdjacentHTML("beforeend", `<p class="quiet nf">Could not send. Try again.</p>`);
       });
-    // A question for June is answered in the card's thread.
-    closeBox();
-    void openCard().then(() => {
-      dispatch({ kind: "type", value: text });
-      dispatch({ kind: "enter" });
-    });
+    ask(text, false);
   });
   leaveScreen = () => {
     closeBox();
@@ -1679,8 +1700,6 @@ export function wireWindow(shell: Shell): void {
     if (boxed) return closeBox();
     if (cardOpen) return closeCard();
     summoned = call !== undefined;
-    const matter = view.matters[view.current];
-    if (matter && hasContent(view, matter)) return openCard();
     openBox(true);
   };
   const toggle = (): void => {
