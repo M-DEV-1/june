@@ -14,7 +14,7 @@ func TestCaptureAndEmit_DropsTextReadAfterTheUserMovedOn(t *testing.T) {
 		d.noteWindow(Activity{App: "Brave", Title: "GitHub"})
 		capture := func(Activity) captureOut {
 			d.noteWindow(Activity{App: "keepassxc", Title: "Passwords"})
-			return captureOut{text: "the master password list", frames: [][]byte{{1, 2, 3}}}
+			return captureOut{text: "the master password list", frame: []byte{1, 2, 3}}
 		}
 
 		d.captureAndEmit(context.Background(), Activity{App: "Brave", Title: "GitHub"}, capture, false)

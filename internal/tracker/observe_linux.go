@@ -57,7 +57,7 @@ func Observe(ctx context.Context) (app, title string, nodes []act.Node, err erro
 		return observeDesktop(ctx, w.conn)
 	}
 	if Blocklisted(app) {
-		return "", "", nil, blockedRead(app)
+		return "", "", nil, blockedErr(app)
 	}
 	title, err = readName(ctx, w.conn, ref)
 	if err != nil {
@@ -190,11 +190,6 @@ func observeDesktop(ctx context.Context, conn *dbus.Conn) (app, title string, no
 // The title has to be part of the decision. On this desktop June's window reaches the accessibility bus twice over: once as the application "june", and once as "mutter-x11-frames" — the compositor's frame process — with "June" as the title. The application name alone identifies only the first of those. Pass "" for the title to make the cheap application-level check before any window is read.
 func skipWindow(app, title string) bool {
 	return app == "gnome-shell" || IsJuneWindow(app, title) || Blocklisted(app)
-}
-
-// blockedRead is the refusal a read of a blocklisted application answers with. Input: the application's name. Output: an error saying that application is not read, the same refusal the capture loop's skipReason gives when it answers "blocked".
-func blockedRead(app string) error {
-	return fmt.Errorf("%s is on this machine's blocklist, so its windows are not read or pictured", app)
 }
 
 // typableRoles mirrors the roles act.Filter keeps without a label, because an empty box to type in is still a target. Kept here because act does not export it.

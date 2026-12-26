@@ -1,12 +1,9 @@
 package tracker
 
 import (
-	"bytes"
 	"context"
 	"errors"
 	"hash/maphash"
-	"image"
-	"image/png"
 	"log/slog"
 	"strings"
 	"sync/atomic"
@@ -72,7 +69,7 @@ type Daemon struct {
 	// The three calls the capture path makes outside this process, held as fields so a test can stand in one that never answers and prove the caller still comes back. NewDaemon points them at the real ones.
 	text       func() (screenRead, error)
 	media      func(ctx context.Context) bool
-	screenshot func(ctx context.Context) ([]byte, error)
+	screenshot func(ctx context.Context, app string) (windowShot, error)
 	bounds     captureBounds
 
 	// meeting reads the window of a call in progress, wherever it is on the desktop, and meetingEvery is how often the watcher does it. Both are fields so a test can drive the watcher without an accessibility bus and without waiting a minute for a tick.
@@ -94,9 +91,8 @@ type Daemon struct {
 	seenAgain func(app, title string)
 	// behindJune is the package's windowBehindJune.
 	behindJune func() (*Activity, error)
-	// frontPixels is the package's reader of the same name, and lastRead the application and picture OCR last read, which only the capture touches.
-	frontPixels func(shotWidth int) (app string, rect image.Rectangle, ok bool)
-	lastRead    ocrRead
+	// lastRead is the application and picture OCR last read, which only the capture touches.
+	lastRead ocrRead
 }
 
 // withBudget runs work and returns what it produced, or the zero value once ctx's deadline passes, whichever happens first. Input: a context carrying the deadline and a function doing the work. Output: the work's value, or the zero value when the deadline won.
@@ -113,9 +109,9 @@ func withBudget[T any](ctx context.Context, work func() T) T {
 	}
 }
 
-// shot is one screenshot attempt's bytes and error together, so the two-value call can pass through withBudget.
+// shot is one screenshot attempt's picture and error together, so the two-value call can pass through withBudget.
 type shot struct {
-	png []byte
+	windowShot
 	err error
 }
 
@@ -137,9 +133,6 @@ var accessibilityUp func() bool
 
 // windowBehindJune names the window in front, passing over June's own; the X11 file sets it. Nil where only the tick loop's last poll can say.
 var windowBehindJune func() (*Activity, error)
-
-// frontPixels says which application is in front, passing over June, and where its window is in a screenshot of the given width; the X11 file sets it. ok is false when that could not be read or a blocked window would be in the picture. Nil on a desktop that never says.
-var frontPixels func(shotWidth int) (app string, rect image.Rectangle, ok bool)
 
 // SessionLocked is the exported read of the lock probe for other packages (the overnight dreaming loop uses it as its idle signal). False when the platform gives no way to know.
 func SessionLocked() bool { return sessionLocked != nil && sessionLocked() }
@@ -232,8 +225,8 @@ func NewDaemon(eye Tracker, interval time.Duration, dwellTime time.Duration, blo
 
 	d := &Daemon{
 		eye: eye, interval: interval, dwellTime: dwellTime, blocklist: blocklist, eventChan: eventChan,
-		text: extractText, media: mediaPlaying, screenshot: grabScreen, ocr: NewOCR(),
-		behindJune: windowBehindJune, frontPixels: frontPixels, meeting: extractMeetingWindow, meetingEvery: meetingCaptureInterval,
+		text: extractText, media: mediaPlaying, screenshot: shootWindow, ocr: NewOCR(),
+		behindJune: windowBehindJune, meeting: extractMeetingWindow, meetingEvery: meetingCaptureInterval,
 		bounds: captureBounds{text: textReadTimeout, media: mediaProbeTimeout, screenshot: screenshotTimeout, vision: visionTimeout, ocr: ocrTimeout, lock: lockProbeTimeout},
 	}
 	watching.Store(d)
@@ -505,42 +498,13 @@ func (d *Daemon) watchMeetingWindow(ctx context.Context) {
 // CanOCR reports whether this machine has the local OCR program the capture falls back on, which takes screenshots of its own even when no vision model is set up.
 func (d *Daemon) CanOCR() bool { return d.ocr != nil }
 
-// ocrRead identifies one picture OCR read: the application in it and a hash of its pixels, 0 when they were not hashed.
+// ocrRead identifies one picture OCR read: the application in it and a hash of its pixels.
 type ocrRead struct {
 	app string
 	sum uint64
 }
 
 var pixelSeed = maphash.MakeSeed()
-
-// ocrPicture cuts a screenshot down to the window in front, so OCR reads no other window and an unchanged one is recognised. Input: the application the capture is for and the screenshot. Output: the picture to read and what identifies it; the whole screenshot on a desktop that never says where a window is; false when it did not say this time, a blocked window would be in the picture, or another application is in front by now.
-func (d *Daemon) ocrPicture(app string, shot []byte) ([]byte, ocrRead, bool) {
-	if d.frontPixels == nil {
-		return shot, ocrRead{}, true
-	}
-	img, _, err := image.Decode(bytes.NewReader(shot))
-	if err != nil {
-		return shot, ocrRead{}, true
-	}
-	front, rect, ok := d.frontPixels(img.Bounds().Dx())
-	if !ok {
-		return nil, ocrRead{}, false
-	}
-	rect = rect.Intersect(img.Bounds())
-	if front != app || rect.Empty() {
-		return nil, ocrRead{}, false
-	}
-	window := shrink(img, rect, rect.Dx(), rect.Dy())
-	read := ocrRead{app: app, sum: maphash.Bytes(pixelSeed, window.Pix)}
-	if read == d.lastRead {
-		return nil, read, true
-	}
-	var out bytes.Buffer
-	if err := (&png.Encoder{CompressionLevel: png.BestSpeed}).Encode(&out, window); err != nil {
-		return nil, ocrRead{}, false
-	}
-	return out.Bytes(), read, true
-}
 
 // screenRead is what one accessibility read of the focused window returned: its text, and the address of the web page it shows when it shows one.
 type screenRead struct {
@@ -553,8 +517,8 @@ type captureOut struct {
 	// url is the address of the page in the focused window, or "" when it shows none.
 	url   string
 	sight Sight
-	// frames holds one JPEG per monitor, the monitor the user is on first.
-	frames [][]byte
+	// frame is the picture of the window the model saw, as a JPEG.
+	frame []byte
 }
 
 func applyCapture(ev *Activity, out captureOut) {
@@ -562,10 +526,7 @@ func applyCapture(ev *Activity, out captureOut) {
 	ev.URL = out.url
 	ev.UserActivity = out.sight.UserActivity
 	ev.VisibleText = out.sight.VisibleText
-	if len(out.frames) > 0 {
-		ev.ImageJPEG = out.frames[0]
-		ev.ExtraJPEG = out.frames[1:]
-	}
+	ev.ImageJPEG = out.frame
 }
 
 // tieredCapture reads accessibility text first (free), and only escalates to vision (screenshot -> LLM) when that text is too thin to describe what's on screen. A window that published no text at all and got nothing from vision is read off the screenshot by the local OCR program instead.
@@ -606,47 +567,45 @@ func (d *Daemon) tieredCapture(ctx context.Context, act Activity, lastA11yText, 
 
 	shotCtx, cancelShot := context.WithTimeout(ctx, d.bounds.screenshot)
 	grab := withBudget(shotCtx, func() shot {
-		png, err := d.screenshot(shotCtx)
-		return shot{png: png, err: err}
+		window, err := d.screenshot(shotCtx, act.App)
+		return shot{windowShot: window, err: err}
 	})
 	cancelShot()
 	// The limiter is stamped on the attempt, not on the success: a portal that refuses, or a compositor too busy to answer, otherwise left the interval unstarted and the next capture two seconds later tried the screenshot again.
 	*lastVisionTime = time.Now()
 	if grab.err != nil || len(grab.png) == 0 {
+		slog.Debug("took no picture of the window", "app", act.App, "error", grab.err)
 		return withURL(resolveCapture(lastA11yText, lastVisionText, text, false, "", Sight{}, nil))
 	}
-	png := grab.png
-
 	var sight Sight
-	var frames [][]byte
+	var frame []byte
 	if visionEnabled {
 		visionCtx, cancelVision := context.WithTimeout(ctx, d.bounds.vision)
-		sight = withBudget(visionCtx, func() Sight { return d.visionFn(visionCtx, png) })
+		sight = withBudget(visionCtx, func() Sight { return d.visionFn(visionCtx, grab.png) })
 		cancelVision()
 		// Frames are stored only for captures the model saw. An OCR-only capture keeps the text and no picture of the screen.
-		frames = screenFrames(png)
+		frame = grab.jpeg
 	}
 	// Vision capture: drop a11y entirely. Browser/TUI chrome is why screenshots of June itself polluted memory.
 	// Searchable text is the model's structured description, else the OCR text, else the window title.
 	desc := sight.Text()
 	if desc == "" && ocrEnabled {
-		pic, read, ok := d.ocrPicture(act.App, png)
-		if !ok || (read.sum != 0 && read == d.lastRead) {
+		if grab.read == d.lastRead {
 			return withURL(captureOut{})
 		}
 		ocrCtx, cancelOCR := context.WithTimeout(ctx, d.bounds.ocr)
 		started := time.Now()
-		desc = withBudget(ocrCtx, func() string { return d.ocr(ocrCtx, pic) })
+		desc = withBudget(ocrCtx, func() string { return d.ocr(ocrCtx, grab.png) })
 		cancelOCR()
 		if desc != "" {
-			d.lastRead = read
+			d.lastRead = grab.read
 		}
 		slog.Debug("read the screenshot by OCR", "app", act.App, "runes", len([]rune(desc)), "elapsed", time.Since(started))
 	}
 	if desc == "" {
 		desc = strings.TrimSpace(act.Title)
 	}
-	return withURL(resolveCapture(lastA11yText, lastVisionText, text, true, desc, sight, frames))
+	return withURL(resolveCapture(lastA11yText, lastVisionText, text, true, desc, sight, frame))
 }
 
 // resolveCapture decides what a capture emits and updates the right per-tier "last text" tracker.
@@ -657,7 +616,7 @@ func (d *Daemon) tieredCapture(ctx context.Context, act Activity, lastA11yText, 
 // lastVisionText instead — a separate tracker, so a vision capture's stored description never gets compared
 // against the next accessibility-tier capture's raw a11y text of the same, unchanged screen (that mismatch
 // used to look like a change and cause a re-emit, even with nothing on screen actually different).
-func resolveCapture(lastA11yText, lastVisionText *string, a11yText string, useVision bool, desc string, sight Sight, frames [][]byte) captureOut {
+func resolveCapture(lastA11yText, lastVisionText *string, a11yText string, useVision bool, desc string, sight Sight, frame []byte) captureOut {
 	a11yChanged := diff(lastA11yText, a11yText)
 	if !useVision {
 		return captureOut{text: a11yChanged}
@@ -666,7 +625,7 @@ func resolveCapture(lastA11yText, lastVisionText *string, a11yText string, useVi
 	if shown == "" {
 		return captureOut{}
 	}
-	return captureOut{text: shown, sight: sight, frames: frames}
+	return captureOut{text: shown, sight: sight, frame: frame}
 }
 
 // windowsShell is the application the Windows tracker files every surface of the shell under: the desktop, a taskbar, Start, search, the notification and quick-settings panes, the task switcher (see winShell). None of them is something the user is doing, so skipReason passes over it the way it does an unidentified window, leaving the pending activity alone. It is a name of its own rather than Unknown because it is still a definite answer: a capture in flight while Start or search is in front read that surface and not the application it was started for, and movedOn drops it only for a poll that named a different application.
