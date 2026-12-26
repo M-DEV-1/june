@@ -158,6 +158,7 @@ func (s *Server) runRoutine(id int64, text string) {
 	ctx, cancel := context.WithTimeout(context.Background(), askTimeout)
 	defer cancel()
 	trace, err := s.asker.AskText(ctx, text+db.RoutineSuffix)
+	s.RecordTokenUse(trace, "", "routine")
 	if err != nil {
 		slog.Error("routine: the run-now ask failed", "id", id, "error", err)
 		return

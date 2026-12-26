@@ -697,6 +697,13 @@ var migrations = []Migration{
 			return nil
 		},
 	},
+	{
+		Version: 14,
+		Name:    "0014_add_token_use_estimated",
+		Up: func(ctx context.Context, tx *sql.Tx) error {
+			return ensureColumnInTx(ctx, tx, "token_use", "estimated", "INTEGER NOT NULL DEFAULT 0")
+		},
+	},
 }
 
 // runMigrations applies all pending schema migrations sequentially in transactions.

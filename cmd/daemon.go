@@ -30,6 +30,7 @@ import (
 	"june/internal/memory"
 	"june/internal/proactive"
 	"june/internal/recorder"
+	"june/internal/spend"
 	"june/internal/study"
 	"june/internal/tally"
 	"june/internal/tracker"
@@ -210,13 +211,17 @@ func startDaemonServices(ctx context.Context, listener net.Listener) (stop func(
 	}
 
 	// Every Exa or Tavily call web_search makes files its own row on the same token ledger a model call does, so the cost view shows a search counting against the account's quota. See defaultWebSearch and recordSearchUse in internal/agent/websearch.go.
-	agent.SetSearchUsageRecorder(func(u db.TokenUse) {
+	fileUse := func(u db.TokenUse) {
 		storeCtx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 		defer cancel()
 		if _, err := store.AddTokenUse(storeCtx, u); err != nil {
-			slog.Warn("could not file a web search token use", "provider", u.Provider, "error", err)
+			slog.Warn("could not file a token use", "provider", u.Provider, "error", err)
 		}
-	})
+	}
+	agent.SetSearchUsageRecorder(fileUse)
+	spend.Record = func(u spend.Use) {
+		fileUse(db.TokenUse{Provider: u.Provider, Model: u.Model, Channel: u.Purpose, InputTokens: u.In, CachedTokens: u.Cached, OutputTokens: u.Out, Rounds: 1, DurationMS: u.Took.Milliseconds(), Estimated: u.Estimated})
+	}
 
 	meetingRecorder = recorder.New(ctx, config.DataDir(), store, apiKey)
 
@@ -479,7 +484,7 @@ func startDaemonServices(ctx context.Context, listener net.Listener) (stop func(
 			return reportAnswerer(brainProviderName(c), tally.Wrap(brainProviderName(c), brain.Metered(config.BackgroundBrainConfig(c, job), apiKey, geminiQuota, false, geminiQuotaOpts, codexAsker), store))
 		}
 		// cfg.Provider is asked first: a background_brains entry pins a duty to a plan on purpose, and the router's global order must not answer it somewhere the user did not choose.
-		return brain.RoutedFor(cfg.Provider, build)
+		return spend.Named(strings.ReplaceAll(job, "_", " "), brain.RoutedFor(cfg.Provider, build))
 	}
 	// One accessor over the config the request goroutines share, so POST /settings writing ClaudeUsageFromLogin and the /brains and /usage handlers reading it are not touching the same struct from several goroutines at once. It is made here, ahead of the duties, because they read the picked brain through it.
 	liveConfig := ipc.NewLiveConfig(&appConfig, config.ReadConfig, config.SaveConfig)
@@ -497,7 +502,8 @@ func startDaemonServices(ctx context.Context, listener net.Listener) (stop func(
 			return meteredJobBrain(liveConfig.Get().Brain, job)(ctx, prompt)
 		}
 	}
-	mainBrain := liveJobBrain("proactive")
+	// dutyBrain is the brain picked in Settings for one duty, which must give the plain name its tokens are filed under.
+	dutyBrain := func(name string) brain.Brain { return spend.Named(name, liveJobBrain("proactive")) }
 	// Every memory duty the config names a provider for is pointed at it here; a duty named nowhere stays on the Gemini API. StripFence is applied because three of these duties parse the answer as JSON and a CLI login wraps JSON in a markdown fence where the SDK could simply be told to answer in JSON, and this is the one place that knows a CLI is involved.
 	// JobScreenSight is not offered: it sends a screenshot rather than a prompt, and a text seam cannot carry an image.
 	if summarizer != nil {
@@ -537,7 +543,7 @@ func startDaemonServices(ctx context.Context, listener net.Listener) (stop func(
 	// Meeting minutes previously built their own unmetered brain per meeting; pinning to the meeting-minutes job's own model (as defaultBrain did unmetered) and metering it against the same shared quota means an unattended write-up spends the day's allowance in the same place it always spent it, just counted now.
 	// Minutes go through the router like every other duty. They used to be one brain with a Codex-only hand-over behind them, which caught nothing once Codex itself was at its monthly limit: on 2026-09-15 a broken Antigravity login lost every write-up while Grok and Claude sat signed in on the same machine.
 	meetingRecorder.SetBrain(liveJobBrain(config.JobMeetingMinutes))
-	scheduler := proactive.New(store, mainBrain, proactive.NotifySend, appConfig.Proactive)
+	scheduler := proactive.New(store, dutyBrain("diary"), proactive.NotifySend, appConfig.Proactive)
 	// The evening close makes two brain calls, so its deadline is sized from the limit this machine's config puts on one of them rather than from a fixed number.
 	scheduler.SetBrainTimeout(appConfig.Brain.Timeout())
 	// Every other notice is posted straight to the desktop's notification service, carrying the buttons a macOS reminder carries: Open in June, Done, In an hour, This evening, Tomorrow. Presses arrive back over the session bus, so nothing blocks waiting for one, and a machine with no session bus falls back to notify-send.
@@ -578,7 +584,7 @@ func startDaemonServices(ctx context.Context, listener net.Listener) (stop func(
 			slog.Info("weekly distillation study skipped: no replays and no dream traces to read")
 			return nil
 		}
-		if res, err := study.Study(ctx, mainBrain, replays, traces, filepath.Join(config.DataDir(), "study")); err != nil {
+		if res, err := study.Study(ctx, dutyBrain("weekly study"), replays, traces, filepath.Join(config.DataDir(), "study")); err != nil {
 			slog.Warn("weekly distillation study failed", "error", err)
 		} else {
 			slog.Info("weekly distillation study complete", "replays", res.ReplaysRead, "traces", res.TracesRead, "lessons_added", res.LessonsAdded)
@@ -615,7 +621,7 @@ func startDaemonServices(ctx context.Context, listener net.Listener) (stop func(
 			binary = "llama-server"
 		}
 		dreamer.ShadowLifecycle = dream.NewLlamaServerLifecycle(binary, appConfig.Dream.ModelPath, port, appConfig.Dream.Device)
-		dreamer.Shadow = tally.Wrap("llama-shadow", brain.LlamaServer(fmt.Sprintf("http://127.0.0.1:%d", port), 600), store)
+		dreamer.Shadow = tally.Wrap("llama-shadow", spend.Named("dream shadow", brain.LlamaServer(fmt.Sprintf("http://127.0.0.1:%d", port), 600)), store)
 		if embedEngine != nil {
 			dreamer.GPUReleaser = embedEngine.StopIfIdle
 		}
@@ -795,9 +801,9 @@ func startDaemonServices(ctx context.Context, listener net.Listener) (stop func(
 	if appConfig.Brain.Provider == "" {
 		unanswered = "routed"
 	}
-	actModels := map[string]actjob.Model{"default": routedJobModel(unanswered, mainBrain)}
+	actModels := map[string]actjob.Model{"default": routedJobModel(unanswered, dutyBrain("job"))}
 	for _, provider := range []string{config.BrainClaudeCLI, config.BrainAgyCLI, config.BrainGrokCLI, config.BrainServer} {
-		actModels[provider] = actjob.FromPromptFunc(provider, brain.FromConfig(config.BrainConfig{Provider: provider}, apiKey))
+		actModels[provider] = actjob.FromPromptFunc(provider, spend.Named("job", brain.FromConfig(config.BrainConfig{Provider: provider}, apiKey)))
 	}
 	// askAgent is the job runner's executor, and it also carries the past-run reference block a job plans against: the runner picks that up by asserting actjob.Referencer off the executor it was given, so nothing here passes it explicitly. Asserted at compile time because a silent failure of that assertion looks exactly like a job with no history to plan against, which is what it did before 2026-09-12.
 	var _ actjob.Referencer = askAgent
@@ -818,7 +824,7 @@ func startDaemonServices(ctx context.Context, listener net.Listener) (stop func(
 	})
 	workList.Waiting = actRunner.Waiting
 	workList.Brain = func(ctx context.Context, prompt string) (string, error) {
-		return mainBrain(ctx, agent.RedactBlock(prompt))
+		return dutyBrain("main page")(ctx, agent.RedactBlock(prompt))
 	}
 	// Every tool call a job makes is filed with the ask's and the voice session's, under path "act" and the job's id as its turn.
 	actRunner.UseJobContext(func(ctx context.Context, id string) context.Context {
@@ -854,6 +860,7 @@ func startDaemonServices(ctx context.Context, listener net.Listener) (stop func(
 	// A routine asks through the same tool-calling path the window's /ask uses, so "when Vexil replies about the venue" can look at the screen and the store rather than answer from a bare prompt.
 	scheduler.SetRoutineAsk(func(ctx context.Context, q string) (string, error) {
 		tr, err := askAgent.AskText(ctx, q)
+		ipcServer.RecordTokenUse(tr, "", "routine")
 		return tr.Answer, err
 	})
 

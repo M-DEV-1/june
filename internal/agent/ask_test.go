@@ -410,7 +410,7 @@ func TestLeanPrompt_CarriesTheStandingUnderstanding(t *testing.T) {
 	b := &toolTestBrain{understanding: "He runs several projects in parallel and expects direct, unembellished output."}
 	a := NewAgent(nil, nil, b, nil, "")
 	now := time.Date(2026, 10, 7, 15, 0, 0, 0, time.Local)
-	lean := a.LeanPrompt(t.Context(), now)
+	lean := a.LeanPrompt(t.Context())
 	if n := strings.Count(lean, b.understanding); n != 1 {
 		t.Errorf("lean prompt carries the understanding doc %d times, want once", n)
 	}
@@ -422,7 +422,7 @@ func TestLeanPrompt_CarriesTheStandingUnderstanding(t *testing.T) {
 	}
 	// An empty doc, the state before the first dream, leaves nothing behind in the prompt.
 	b.understanding = ""
-	if strings.Contains(a.LeanPrompt(t.Context(), now), "understanding of them") {
+	if strings.Contains(a.LeanPrompt(t.Context()), "understanding of them") {
 		t.Error("lean prompt carries an understanding block with no doc to put in it")
 	}
 }
@@ -431,8 +431,7 @@ func TestLeanPrompt_CarriesTheStandingUnderstanding(t *testing.T) {
 func TestPlainAskPrompt_LeavesOutTheScreenBlocks(t *testing.T) {
 	b := &toolTestBrain{understanding: "He prefers short answers."}
 	a := NewAgent(nil, nil, b, nil, "")
-	now := time.Date(2026, 10, 7, 15, 0, 0, 0, time.Local)
-	plain := a.plainAskPrompt(t.Context(), now)
+	plain := a.plainAskPrompt(t.Context())
 	for _, gone := range []string{"<screen_interaction>", screenTaskGuidance} {
 		if strings.Contains(plain, gone) {
 			t.Errorf("a plain ask's instruction carries %.40q...", gone)
@@ -447,7 +446,7 @@ func TestPlainAskPrompt_LeavesOutTheScreenBlocks(t *testing.T) {
 	if !strings.Contains(plain, want) {
 		t.Errorf("a plain ask's instruction does not say %q", want)
 	}
-	lean := a.LeanPrompt(t.Context(), now)
+	lean := a.LeanPrompt(t.Context())
 	if !strings.Contains(lean, "<screen_interaction>") || !strings.Contains(lean, screenTaskGuidance) {
 		t.Error("LeanPrompt must keep the screen blocks for the providers that cannot swap their instruction mid-ask")
 	}
@@ -458,7 +457,7 @@ func TestTextPrompts_LeaveOutTheGuidanceForToolsOnlyVoiceHas(t *testing.T) {
 	a := NewAgent(nil, nil, &toolTestBrain{}, nil, "")
 	now := time.Date(2026, 10, 7, 15, 0, 0, 0, time.Local)
 	handshake, _ := a.HandshakePrompt(t.Context(), now)
-	for name, text := range map[string]string{"plain": a.plainAskPrompt(t.Context(), now), "lean": a.LeanPrompt(t.Context(), now), "handshake": handshake} {
+	for name, text := range map[string]string{"plain": a.plainAskPrompt(t.Context()), "lean": a.LeanPrompt(t.Context()), "handshake": handshake} {
 		if strings.Contains(text, jobToolsGuidance) {
 			t.Errorf("the %s text prompt tells the model to call do or branch, which an ask refuses", name)
 		}

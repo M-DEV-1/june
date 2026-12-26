@@ -921,6 +921,7 @@ export const demo: Canned = {
     hotkey: "<Control><Alt>space",
   },
   usage: {
+    most_for: "asks",
     today: {
       providers: [
         { provider: "claude", calls: 14, input_tokens: 184000, output_tokens: 9200, total_tokens: 193200 },

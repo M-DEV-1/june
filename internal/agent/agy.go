@@ -271,6 +271,15 @@ func AgyDutyHome() (env []string, dir string, remove func(), err error) {
 // AgyLoginExpired reports whether the reason an agy run gave for failing is its own login having expired, for internal/brain's duty path to wrap ErrLoggedOut the same way an ask does. Input: the run's error text. Output: see loggedOut.
 func AgyLoginExpired(reason string) bool { return loggedOut(reason) }
 
+// AgyUsage is what agy says a run cost. InputTokens leaves out CacheReadTokens.
+type AgyUsage struct {
+	InputTokens     int `json:"input_tokens"`
+	OutputTokens    int `json:"output_tokens"`
+	ThinkingTokens  int `json:"thinking_tokens"`
+	CacheReadTokens int `json:"cache_read_tokens"`
+	TotalTokens     int `json:"total_tokens"`
+}
+
 // agyResult is the object agy's "result" event carries when a turn is over.
 type agyResult struct {
 	Status   string `json:"status"`
@@ -278,14 +287,8 @@ type agyResult struct {
 	// Error is where agy puts the reason a run failed, and on a failure Response is empty. Reading only Response reported every failure as "agy: the run failed (ERROR):" with nothing after the colon (2026-09-15).
 	Error string `json:"error"`
 	// NumTurns is how many rounds the CLI took, and Usage what they cost. Both are reported by agy and were being thrown away, so every Antigravity answer showed in the usage table as a row of zeroes.
-	NumTurns int `json:"num_turns"`
-	Usage    struct {
-		InputTokens     int `json:"input_tokens"`
-		OutputTokens    int `json:"output_tokens"`
-		ThinkingTokens  int `json:"thinking_tokens"`
-		CacheReadTokens int `json:"cache_read_tokens"`
-		TotalTokens     int `json:"total_tokens"`
-	} `json:"usage"`
+	NumTurns int      `json:"num_turns"`
+	Usage    AgyUsage `json:"usage"`
 	// DeniedActions names the tools agy refused without asking anybody, which is the only trace a soft-denied tool leaves: the turn itself ends SUCCESS with an empty response.
 	DeniedActions []struct {
 		Action      string `json:"action"`
@@ -349,7 +352,7 @@ func (a *Agent) askAgy(ctx context.Context, newProc func() agySessionRunner, mod
 	defer span.End()
 	// The question, the look allowance, the picture draw maps coordinates against, and what the pictures cost all belong to one ask, carried on ctx from here on so the session's tool server runs each call under them and a concurrent ask never shares this one's screenshot.
 	ctx = withAsk(ctx, question)
-	instruction := a.LeanPrompt(ctx, start)
+	instruction := a.LeanPrompt(ctx)
 	var handshake []string
 
 	recallCtx, cancelRecall := context.WithTimeout(ctx, recallTimeout)

@@ -132,8 +132,8 @@ func splitModelSlug(slug string) (provider, model string) {
 	return "", slug
 }
 
-// recordTokenUse files what a finished turn cost in tokens, so the user can see what each model provider is costing them. Input: the finished trace, the bare question the user asked, and the channel the question came in on ("text" for /ask). The question is passed in rather than read off the trace for the same reason recordActRun does it: GET /usage shows this field, and the screen context the trace's own question is prefixed with is not the question. The provider is the one named in front of the model slug, falling back to the provider the trace's own usage names when the slug is a bare model. The counts are the provider's own, summed over the turn's rounds: a call that reported none is filed as zeroes rather than a guess, so it still shows up as a call that happened. The write runs on its own bounded context, and a failure is logged rather than returned: recording usage must never fail the ask.
-func (s *Server) recordTokenUse(trace agent.TurnTrace, question, channel string) {
+// RecordTokenUse files what a finished turn cost in tokens, so the user can see what each model provider is costing them. Input: the finished trace, the bare question the user asked, and the channel the question came in on ("text" for /ask). The question is passed in rather than read off the trace for the same reason recordActRun does it: GET /usage shows this field, and the screen context the trace's own question is prefixed with is not the question. The provider is the one named in front of the model slug, falling back to the provider the trace's own usage names when the slug is a bare model. The counts are the provider's own, summed over the turn's rounds: a call that reported none is filed as zeroes rather than a guess, so it still shows up as a call that happened. The write runs on its own bounded context, and a failure is logged rather than returned: recording usage must never fail the ask.
+func (s *Server) RecordTokenUse(trace agent.TurnTrace, question, channel string) {
 	provider, model := splitModelSlug(trace.Model)
 	if provider == "" {
 		provider = trace.Usage.Provider
@@ -449,7 +449,7 @@ func conversationIDString(id int64) string {
 	return strconv.FormatInt(id, 10)
 }
 
-// run asks the question through asker (the default, or the brain the request named) and broadcasts its progress under id: a status event first (AskText reports no earlier progress hook, so this is the only point one can fire), then one tool event per tool call as askText's own loop makes it — via the ToolObserver wrapped onto the ask context below, which fires live, twice per hop (once with its argument summary before it runs, once with its result summary after), rather than only after AskText returns — then the answer, then done. allowGo carries the request's "go" flag onto the context (see agent.WithGo) so a guarded click or Enter-with-a-message this question asks for can actually run. A failed AskText stores the failure as an "june" turn of kind "error" (when convID is not 0) and broadcasts error instead of answer and done. When convID is not 0 the answer is also stored as a turn in that conversation, with its evidence and the names of the tools behind it, and the answer event carries the conversation's id. Either way, a trace whose tool hops include a screen tool is also filed as an act run (see recordActRun), win or lose, so the later "watch me once" replay learning has data to study, and what the turn cost in tokens is filed too (see recordTokenUse), win or lose, so the user can see what each provider is costing them. The ask is registered as running for the whole call (see startAsk and DrawingAsk), so any ring or marks its screen tools draw are broadcast under this same id.
+// run asks the question through asker (the default, or the brain the request named) and broadcasts its progress under id: a status event first (AskText reports no earlier progress hook, so this is the only point one can fire), then one tool event per tool call as askText's own loop makes it — via the ToolObserver wrapped onto the ask context below, which fires live, twice per hop (once with its argument summary before it runs, once with its result summary after), rather than only after AskText returns — then the answer, then done. allowGo carries the request's "go" flag onto the context (see agent.WithGo) so a guarded click or Enter-with-a-message this question asks for can actually run. A failed AskText stores the failure as an "june" turn of kind "error" (when convID is not 0) and broadcasts error instead of answer and done. When convID is not 0 the answer is also stored as a turn in that conversation, with its evidence and the names of the tools behind it, and the answer event carries the conversation's id. Either way, a trace whose tool hops include a screen tool is also filed as an act run (see recordActRun), win or lose, so the later "watch me once" replay learning has data to study, and what the turn cost in tokens is filed too (see RecordTokenUse), win or lose, so the user can see what each provider is costing them. The ask is registered as running for the whole call (see startAsk and DrawingAsk), so any ring or marks its screen tools draw are broadcast under this same id.
 // askerWithHistory is an Asker that can also be given the conversation so far. Both production askers have it; the test fakes need not, so it is asked for rather than required.
 type askerWithHistory interface {
 	AskTextWith(ctx context.Context, history agent.History, question string) (agent.TurnTrace, error)
@@ -513,7 +513,7 @@ func (s *Server) run(asker Asker, id string, convID int64, question, screenConte
 	}
 	if err != nil {
 		s.recordActRun(trace, question, "error", err.Error())
-		s.recordTokenUse(trace, question, "text")
+		s.RecordTokenUse(trace, question, "text")
 		s.afterScreenRun(asker, trace, "error")
 		if convID != 0 {
 			// Filed as June's turn of kind "error" so the thread never shows a question with nothing under it.
@@ -530,7 +530,7 @@ func (s *Server) run(asker Asker, id string, convID int64, question, screenConte
 	}
 
 	s.recordActRun(trace, question, outcome, errMsg)
-	s.recordTokenUse(trace, question, "text")
+	s.RecordTokenUse(trace, question, "text")
 	s.afterScreenRun(asker, trace, outcome)
 	// The tool events themselves already went out live, via the ToolObserver wired onto ctx above — this only rebuilds the list of names for storage, not for broadcast, so they are not shown twice.
 	tools := make([]string, 0, len(trace.ToolHops))

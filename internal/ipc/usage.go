@@ -33,6 +33,7 @@ type (
 // TokenLedger is the part of the store this route reads: totals since a moment, the most recent calls, and the per-day series. Input to each call is a context and a window; output is what the ledger holds for it, or the store's error.
 type TokenLedger interface {
 	TokenTotalsSince(ctx context.Context, since time.Time) ([]TokenTotal, error)
+	TokenPurposesSince(ctx context.Context, since time.Time) ([]TokenTotal, error)
 	TokenUseRecent(ctx context.Context, limit int) ([]TokenUse, error)
 	TokenDaysBack(ctx context.Context, days int) ([]TokenDay, error)
 }
@@ -109,6 +110,8 @@ type UsageView struct {
 	Days   []UsageDay                `json:"days"`
 	Recent []UsageCall               `json:"recent"`
 	Limits map[string]ProviderLimits `json:"limits"`
+	// MostFor is what most of today's tokens went to, "" with no calls today.
+	MostFor string `json:"most_for"`
 }
 
 // Usage builds the GET /usage handler. Input: the store's token ledger, the daily budget set for a provider (config.JuneConfig.DailyTokenBudgetFor; nil is the same as a config with no budgets set), the Exa plan's monthly request ceiling (config.JuneConfig.ExaMonthlyRequests; 0 means unset), and optionally the same allowance lookup GET /brains uses, so the settings page can draw the providers' own usage bars beside the token spend. Output: a handler writing UsageView as JSON, or 500 when the ledger cannot answer — an empty answer would read as "you have spent nothing", which is a different thing from "the store is broken".
@@ -144,6 +147,11 @@ func Usage(ledger TokenLedger, budgetFor func(provider string) int, exaMonthlyRe
 			return
 		}
 
+		mostFor := ""
+		if purposes, err := ledger.TokenPurposesSince(ctx, today); err == nil && len(purposes) > 0 {
+			mostFor = purposes[0].Purpose
+		}
+
 		todayWindow := usageWindow(todayTotals)
 		applyBudgets(todayWindow.Providers, budgetFor)
 
@@ -157,7 +165,7 @@ func Usage(ledger TokenLedger, budgetFor func(provider string) int, exaMonthlyRe
 			Week:   usageWindow(weekTotals),
 			Days:   daySeries(days, today),
 			Recent: usageCalls(recent),
-			Limits: limits,
+			Limits: limits, MostFor: mostFor,
 		})
 	}
 }

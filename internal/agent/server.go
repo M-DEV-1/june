@@ -16,6 +16,7 @@ import (
 	"strings"
 	"time"
 
+	"june/internal/spend"
 	"june/internal/util"
 )
 
@@ -193,6 +194,7 @@ func (s ModelServer) Text(ctx context.Context, prompt string, extra map[string]a
 	if err != nil {
 		return "", err
 	}
+	spend.Report(ctx, reply.Model, reply.Usage.Prompt, 0, reply.Usage.Completion)
 	text := strings.TrimSpace(reply.Choices[0].Message.Content)
 	if text == "" {
 		return "", fmt.Errorf("model server: the reply held no text: %w", ErrNoAnswer)

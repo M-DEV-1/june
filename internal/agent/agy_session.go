@@ -231,7 +231,7 @@ func historyFirstText(history History) string {
 	return ""
 }
 
-// agyPromptLine builds the NDJSON line for one turn. Input: fresh (true for a session's first message, when the process remembers nothing yet), the persona instruction, the conversation so far, the turn's start time and recalled lines (sent only when fresh — a live process remembers an earlier turn's time and recall, and only the new question needs today's), the act-reference block, and the question. Output: one line for agy's stdin.
+// agyPromptLine builds the NDJSON line for one turn. Input: fresh (true for a session's first message, when the process remembers nothing yet), the persona instruction, the conversation so far, the turn's start time, the recalled lines (sent only when fresh, since a live process remembers them), the act-reference block, and the question. Output: one line for agy's stdin.
 func agyPromptLine(fresh bool, instruction string, history History, start time.Time, injected []string, reference, question string) string {
 	var prompt strings.Builder
 	if fresh {
@@ -239,8 +239,10 @@ func agyPromptLine(fresh bool, instruction string, history History, start time.T
 		if thread := claudeThread(history); thread != "" {
 			prompt.WriteString(thread + "\n")
 		}
-		prompt.WriteString(turnContext(start, injected) + "\n\n")
+	} else {
+		injected = nil
 	}
+	prompt.WriteString(turnContext(start, injected) + "\n\n")
 	if reference != "" {
 		prompt.WriteString(reference + "\n\n")
 	}

@@ -17,7 +17,7 @@ type TokenUse struct {
 	ID           int64
 	Provider     string // "codex", "gemini", "claude", "ollama", "grok"
 	Model        string // the model slug the call actually used, for example "gpt-5.5"
-	Channel      string // "text", "voice", "dream", "eval", "subtask"
+	Channel      string // what the call was for: "text" is an ask, "branch" a web search, and a duty gives its name in plain words
 	InputTokens  int
 	OutputTokens int
 	TotalTokens  int
@@ -26,6 +26,7 @@ type TokenUse struct {
 	// Rounds is how many model calls this one question took — a screen task can spend a dozen, a memory question usually one or two — since InputTokens/OutputTokens are already summed over them and without this a cheap question and an expensive one of the same total look the same.
 	Rounds     int
 	DurationMS int64
+	Estimated  bool   // the counts come from the length of the text
 	Question   string // the first 200 runes of what was asked, so a row can be recognised
 	At         time.Time
 }
@@ -41,9 +42,9 @@ func (s *Store) AddTokenUse(ctx context.Context, use TokenUse) (int64, error) {
 		total = use.InputTokens + use.OutputTokens
 	}
 	res, err := s.db.ExecContext(ctx,
-		`INSERT INTO token_use (provider, model, channel, input_tokens, output_tokens, total_tokens, cached_tokens, rounds, duration_ms, question, created_at)
-		 VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
-		use.Provider, use.Model, use.Channel, use.InputTokens, use.OutputTokens, total, use.CachedTokens, use.Rounds, use.DurationMS,
+		`INSERT INTO token_use (provider, model, channel, input_tokens, output_tokens, total_tokens, cached_tokens, rounds, duration_ms, estimated, question, created_at)
+		 VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+		use.Provider, use.Model, use.Channel, use.InputTokens, use.OutputTokens, total, use.CachedTokens, use.Rounds, use.DurationMS, use.Estimated,
 		util.Runes(use.Question, questionRuneCap), sqliteUTC(at))
 	if err != nil {
 		return 0, fmt.Errorf("add token use: %w", err)
@@ -65,16 +66,28 @@ type TokenTotal struct {
 	TotalTokens  int
 	// CachedInputTokens sums CachedTokens over the window, so a cost view can show how much of the window's input was answered from the provider's own prompt cache instead of read afresh.
 	CachedInputTokens int
+	Purpose           string // set by TokenPurposesSince alone
+	Estimated         int    // how many of the calls hold an estimate
 }
 
 // TokenTotalsSince sums usage per provider and model since the given time, newest-heaviest first. Input: the start of the window; a call made at exactly that instant is inside it, and a zero time reaches every call ever filed. Output: one row per provider-and-model pair that was called in the window, the heaviest by total tokens first, ties broken by provider then model so the order never shifts between reads.
 func (s *Store) TokenTotalsSince(ctx context.Context, since time.Time) ([]TokenTotal, error) {
+	return s.tokenTotals(ctx, "provider, model, ''", since)
+}
+
+// TokenPurposesSince is TokenTotalsSince added up by what the calls were for.
+func (s *Store) TokenPurposesSince(ctx context.Context, since time.Time) ([]TokenTotal, error) {
+	return s.tokenTotals(ctx, "'', '', CASE channel WHEN 'text' THEN 'asks' WHEN 'branch' THEN 'web search' ELSE channel END", since)
+}
+
+// tokenTotals sums the ledger by three columns: provider, model and purpose.
+func (s *Store) tokenTotals(ctx context.Context, by string, since time.Time) ([]TokenTotal, error) {
 	rows, err := s.db.QueryContext(ctx, `
-		SELECT provider, model, COUNT(*), SUM(input_tokens), SUM(output_tokens), SUM(total_tokens), SUM(cached_tokens)
+		SELECT `+by+`, SUM(estimated), COUNT(*), SUM(input_tokens), SUM(output_tokens), SUM(total_tokens), SUM(cached_tokens)
 		FROM token_use
 		WHERE created_at >= ?
-		GROUP BY provider, model
-		ORDER BY SUM(total_tokens) DESC, provider ASC, model ASC`, sqliteUTC(since))
+		GROUP BY 1, 2, 3
+		ORDER BY SUM(total_tokens) DESC, 1, 2, 3`, sqliteUTC(since))
 	if err != nil {
 		return nil, fmt.Errorf("token totals since: %w", err)
 	}
@@ -83,7 +96,7 @@ func (s *Store) TokenTotalsSince(ctx context.Context, since time.Time) ([]TokenT
 	var out []TokenTotal
 	for rows.Next() {
 		var t TokenTotal
-		if err := rows.Scan(&t.Provider, &t.Model, &t.Calls, &t.InputTokens, &t.OutputTokens, &t.TotalTokens, &t.CachedInputTokens); err != nil {
+		if err := rows.Scan(&t.Provider, &t.Model, &t.Purpose, &t.Estimated, &t.Calls, &t.InputTokens, &t.OutputTokens, &t.TotalTokens, &t.CachedInputTokens); err != nil {
 			return nil, fmt.Errorf("scan token total: %w", err)
 		}
 		out = append(out, t)
