@@ -325,9 +325,21 @@ fn ensure_window(app: &AppHandle, label: &str) -> Option<tauri::WebviewWindow> {
 
 /// Shows the main app window and puts the focus on it, creating it first if it was closed. Input: the app handle. Output: nothing.
 fn open_app(app: &AppHandle) {
+    #[cfg(target_os = "linux")]
+    let new = app.get_webview_window("app").is_none();
     let Some(w) = ensure_window(app, "app") else {
         return;
     };
+    // A key pressed while a new window is on its way makes the desktop refuse it the keyboard, so it asks again once it is on the screen.
+    #[cfg(target_os = "linux")]
+    if let (true, Ok(gtk_win)) = (new, w.gtk_window()) {
+        use gtk::prelude::WidgetExtManual;
+        let shown = w.clone();
+        gtk_win.connect_map_event(move |_, _| {
+            to_front(&shown);
+            gtk::glib::Propagation::Proceed
+        });
+    }
     let _ = w.unminimize();
     to_front(&w);
     let _ = w.show();
