@@ -26,6 +26,8 @@ export interface BarInput {
   jobs?: Job[];
   /** A reply's Send was pressed and can still be taken back. */
   sending?: boolean;
+  /** Something has just gone out, and the words say what. */
+  told?: boolean;
   /** "Open it" has just taken the owner elsewhere, and the pill offers the way back. */
   back?: boolean;
   /** The newest question the owner has not closed. */
@@ -66,6 +68,7 @@ const said = (i: BarInput) => i.words ?? "";
 /** Every state of the bar, most important first: the bar shows the first one whose `when` holds. A live voice session comes before a notice. */
 export const STATES: BarState[] = [
   { id: "send", when: (i) => i.sending === true, px: "count", fps: 20, words: said },
+  { id: "told", when: (i) => i.told === true, px: "still", fps: 20, moves: 0, words: said },
   { id: "speak", when: (i) => i.voice === "speaking", px: "speak", fps: 24, words: (i) => latestWords(said(i)) },
   { id: "think", when: (i) => i.thinking === true || i.voice === "thinking", px: "think", fps: 24, words: said },
   { id: "listen", when: (i) => i.voice !== "", px: "listen", fps: 24, words: (i) => latestWords(said(i)) },

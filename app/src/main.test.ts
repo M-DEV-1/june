@@ -266,6 +266,48 @@ describe("the window the hotkey shows", () => {
     vi.mocked(workList).mockResolvedValue(null);
   });
 
+  it("sends nothing when the thing the words were begun under has left the front, and binds them to the one there now", async () => {
+    document.body.innerHTML = `<div id="bar"><canvas></canvas><div class="say"></div></div><div id="box"></div>`;
+    localStorage.clear();
+    vi.stubGlobal("fetch", vi.fn(async () => new Response(null, { status: 204 })));
+    const { jobAnswer, ask: daemonAsk, workList } = await import("./daemon");
+    vi.mocked(daemonAsk).mockClear();
+    vi.mocked(jobAnswer).mockClear().mockResolvedValue(true);
+    const { wireWindow } = await import("./main");
+    const { shell } = fakeShell();
+    let emit: (ev: DaemonEvent) => void = () => {};
+    wireWindow({ ...shell, onDaemonEvent: (run) => (emit = run), bar: { monitor: async () => null, clickable: async () => true } });
+    const bar = document.getElementById("bar") as HTMLElement;
+    const job = (id: string, question: string) => ({ id: `job:${id}`, title: id, question, dir: "", state: "needs_you", source: "job", asks: true });
+    vi.mocked(workList).mockResolvedValue(paged([job("a", "Ship A?"), job("b", "Ship B?")]));
+    await vi.waitFor(() => {
+      emit({ id: "work", type: "work", detail: JSON.stringify({ needs_you: 2, ask: job("a", "Ship A?"), ping: false }) } as DaemonEvent);
+      expect(bar.dataset.state).toBe("ask");
+    });
+    bar.click();
+    const box = document.getElementById("box") as HTMLElement;
+    const field = () => box.querySelector("input")!;
+    const submit = () => box.querySelector("form")!.dispatchEvent(new Event("submit", { bubbles: true, cancelable: true }));
+    await vi.waitFor(() => expect(box.querySelector("h1")?.textContent).toBe("Ship A?"));
+    field().value = "yes";
+    field().dispatchEvent(new Event("input", { bubbles: true }));
+    // A is put off, so B is in front with the words still in the field.
+    vi.mocked(workList).mockResolvedValue(paged([job("b", "Ship B?")]));
+    box.querySelector<HTMLButtonElement>('button[data-act=""]')!.click();
+    await vi.waitFor(() => expect(box.querySelector("h1")?.textContent).toBe("Ship B?"));
+    field().value = "yes";
+    submit();
+    await vi.waitFor(() => expect(box.textContent).toContain("no longer in front, so nothing was sent"));
+    expect([vi.mocked(jobAnswer).mock.calls.length, field().value]).toEqual([0, "yes"]);
+    // The words are B's from here, and the next Enter answers B.
+    vi.mocked(workList).mockResolvedValue(paged([]));
+    submit();
+    await vi.waitFor(() => expect(vi.mocked(jobAnswer).mock.calls).toEqual([["b", "yes", "Ship B?"]]));
+    expect(daemonAsk).not.toHaveBeenCalled();
+    vi.mocked(workList).mockResolvedValue(null);
+    vi.unstubAllGlobals();
+  });
+
   it("sends words typed under a question without replies straight to the job, and gives them back when it does not take them", async () => {
     document.body.innerHTML = `<div id="bar"><canvas></canvas><div class="say"></div></div><div id="box"></div>`;
     localStorage.clear();
@@ -754,6 +796,11 @@ describe("the window the hotkey shows", () => {
     await new Promise((r) => setTimeout(r, 450));
     approve()!.click();
     await vi.waitFor(() => expect(fetched.mock.calls.some(([url, init]) => String(url).endsWith("/reviews/1/approve") && (init as RequestInit | undefined)?.method === "POST")).toBe(true), { timeout: 5000 });
+    // The pill says it for a few seconds as it happens, and then no more, so a box opened later does not say it late.
+    const says = () => [document.getElementById("bar")!.dataset.state, document.querySelector("#bar .words")?.textContent];
+    await vi.waitFor(() => expect(says()).toEqual(["told", "Approved #7"]));
+    await vi.waitFor(() => expect(says()[0]).not.toBe("told"), { timeout: 5000 });
+    expect(document.getElementById("box")!.textContent).not.toContain("Approved #7");
     vi.mocked(workList).mockResolvedValue(null);
     vi.unstubAllGlobals();
   });

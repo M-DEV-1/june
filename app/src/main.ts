@@ -1,6 +1,6 @@
 import { primaryMonitor, getCurrentWindow } from "@tauri-apps/api/window";
-import { approve, replyOf, say, type Posted } from "./actions";
-import { stageLacks, stepTell } from "./step";
+import { approve, NOT_IN_FRONT, replyOf, say, type Posted } from "./actions";
+import { stageLacks, stepStage, stepTell } from "./step";
 import { invoke } from "@tauri-apps/api/core";
 import { applyTheme, readTheme, themeChoice } from "./shared/theme";
 import { listen } from "@tauri-apps/api/event";
@@ -144,8 +144,8 @@ function showBar(): void {
   // An answer that came while the box was closed waits on the pill, under its question, until it is read.
   const answer = talking && !seen && !boxed && !thinking && !!turn?.a;
   // A live voice session's own words stay on the pill, ahead of a notice.
-  const words = (voice ? said : view.notice?.title) ?? (sending ? sending.need.line : thinking || voice === "thinking" ? turn?.q : ask ? needsNow()[0]?.line : answer || acting ? turn?.q : jobs.find((j) => j.state === "running")?.title);
-  const size = bar.show({ notice: view.notice !== undefined, voice, call, done, failed, words, jobs, ask, thinking, acting, answer, sending: sending !== undefined, back: backTimer !== undefined, ready: barwork.toRead(items, page, pageSeen()) })
+  const words = (voice ? said : sent || view.notice?.title) ?? (sending ? sending.need.line : thinking || voice === "thinking" ? turn?.q : ask ? needsNow()[0]?.line : answer || acting ? turn?.q : jobs.find((j) => j.state === "running")?.title);
+  const size = bar.show({ notice: view.notice !== undefined, voice, call, done, failed, words, jobs, ask, thinking, acting, answer, sending: sending !== undefined, told: sent !== "" && !voice, back: backTimer !== undefined, ready: barwork.toRead(items, page, pageSeen()) })
   // The open box showing what the lit dot is for means it has been seen. Words or a box that appear while June takes her picture leave at once.
   if (boxed && boxShowsToRead(boxNow())) markPageSeen();
   leaveIfRead();;
@@ -205,8 +205,21 @@ let talking = false;
 let seen = false;
 /** Why June could not do what was asked, said in the box until the next question or the box closing. */
 let refused = "";
-/** That a typed answer went to its job, said in the box until the next press, question or closing. */
+/** That an answer or an approval has just gone out, said on the pill and in the box for SENT_MS and no longer. */
 let sent = "";
+const SENT_MS = 4000;
+let sentTimer: ReturnType<typeof setTimeout> | undefined;
+
+/** Says for a few seconds that something went out, so it is never read late in a box opened long after. */
+function saySent(says: string): void {
+  sent = says;
+  clearTimeout(sentTimer);
+  sentTimer = setTimeout(() => {
+    sent = "";
+    drawBox(true);
+  }, SENT_MS);
+  drawBox(true);
+}
 
 /** The conversation's last turn as the box shows it: one line for the step under way, and no sign of a step that failed on the way to an answer. */
 function talkNow(): Talk | undefined {
@@ -301,7 +314,7 @@ async function sendHeld(): Promise<void> {
   showBar();
   // An approval is seen by others at once, so it waits and goes the same way as a reply.
   const review = held.need.review;
-  const says = review ? await approve(review, posted).then((r) => (r.done ? ((sent = r.says), "") : r.says)) : (await draftPress(held.need.id, "send", held.text)) !== undefined ? "" : "Could not do that. It may have changed.";
+  const says = review ? await approve(review, posted).then((r) => (r.done ? (saySent(r.says), "") : r.says)) : (await draftPress(held.need.id, "send", held.text)) !== undefined ? "" : "Could not do that. It may have changed.";
   if (!says) return closeAsk(held.need);
   showBox();
   await tryAgain(says);
@@ -1371,8 +1384,7 @@ export function wireWindow(shell: Shell): void {
     const r = await say(need, words, posted);
     if (r.done) {
       closeAsk(need);
-      sent = r.says;
-      return drawBox(true);
+      return saySent(r.says);
     }
     await tryAgain(r.says);
     if (typed && r.back) giveBack(words);
@@ -1422,6 +1434,15 @@ export function wireWindow(shell: Shell): void {
     // The keyboard is in use, so there is no pointer to keep the box under.
     boxEl.style.minHeight = "";
     // Under a job's question with no replies to press the field is the answer, so the words go straight to the job with the question that was shown, and come back when it does not take them.
+    // Words go only to the thing they were begun under while it is still the one in front; otherwise nothing is sent, they come back, and from here they are for what is in front now.
+    const front = needsNow()[0]?.id ?? page?.parts?.find((p) => stepStage(p))?.item;
+    const under = begun?.question?.need?.id ?? begun?.step?.item;
+    if (under && under !== front) {
+      return void tryAgain(NOT_IN_FRONT).then(() => {
+        giveBack(text);
+        begun = shownBox;
+      });
+    }
     const { talk, answers, question, step } = begun ?? shownBox ?? boxNow();
     begun = undefined;
     // Under a step that lacks something the words are what was missing: the step runs again with them, in the same place.
@@ -1434,10 +1455,7 @@ export function wireWindow(shell: Shell): void {
     if (!talk && answers && question?.need?.source === "session") return void sayTo(question.need, text, true);
     if (!talk && answers && question?.need) {
       return void answerAsk(question.need, text).then(async (took) => {
-        if (took) {
-          sent = `Sent: ${text}`;
-          return drawBox(true);
-        }
+        if (took) return saySent(`Sent: ${text}`);
         await tryAgain("Could not send. Try again.");
         giveBack(text);
       });

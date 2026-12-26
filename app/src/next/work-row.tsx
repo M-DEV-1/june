@@ -14,7 +14,7 @@ import { ui, useAppDispatch } from "./store";
 import { WorkingDots } from "./working-dots";
 
 /** What an item can do to the page: put a mark on itself, keep the answer being typed for it, and say that one was sent. */
-export type Hands = { mark: (item: WorkItem, mark: "done" | "hidden") => void; answered: (item: WorkItem, words: string) => void; drafts: Record<string, string | undefined>; draft: (id: string, text?: string) => void };
+export type Hands = { mark: (item: WorkItem, mark: "done" | "hidden") => void; answered: (item: WorkItem, words: string) => void; /** Says something in the page's status line without moving anything. */ told: (words: string) => void; drafts: Record<string, string | undefined>; draft: (id: string, text?: string) => void };
 
 export const jobId = (item: WorkItem) => item.id.replace(/^job:/, "");
 export const folder = (dir = "") => dir.split(/[\\/]/).filter(Boolean).pop() ?? "";
@@ -49,7 +49,7 @@ function Pressed({ item, replies, hands }: { item: WorkItem; replies: string[]; 
     const words = replyOf(key);
     if (key === "") return hands.mark(item, "hidden");
     if (key === "link") return openLink(item.review?.url ?? item.pr ?? "");
-    if (key === "copy") return navigator.clipboard.writeText(text).then(() => setCopied(true), () => tell("Could not copy"));
+    if (key === "copy") return navigator.clipboard.writeText(text).then(() => (setCopied(true), hands.told("Copied")), () => tell("Could not copy"));
     if (key === "approve" && item.review) return approve(item.review, posted).then((r) => (r.done ? hands.answered(item, r.says) : tell(r.says)));
     if (words !== undefined) return say(item, words, posted).then((r) => (r.done ? hands.answered(item, r.says) : tell(r.says)));
     return open(item.id)

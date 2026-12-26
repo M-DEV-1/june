@@ -16,6 +16,9 @@ export type Action = { key: string; label: string; look: "yes" | "" | "later" };
 export type Posted = { status: number; text: string };
 type Post = (path: string, body?: object) => Promise<Posted>;
 
+/** What a surface says when words are sent after the thing they were begun under has left the front. */
+export const NOT_IN_FRONT = "The question those words were for is no longer in front, so nothing was sent";
+
 /** What comes before a suggested answer's words in its button's key. */
 const REPLY = "reply:";
 
@@ -28,7 +31,10 @@ export function actionsFor(item: Actable, replies: string[] = []): { actions: Ac
   const said = replies.map((r): [string, string] => [REPLY + r, r]);
   if (item.review) {
     const ready = item.review.verdict.verdict === "ready";
-    return { actions: row([ready ? ["approve", `Approve #${item.review.number}`] : ["copy", "Copy note"], ["link", "Open pull request"]]), answers: false, note: ready ? "" : (item.review.verdict.note ?? "") };
+    const note = ready ? "" : (item.review.verdict.note ?? "").trim();
+    // Without a note there is nothing to copy, and the pull request itself is the thing to open.
+    const first: [string, string][] = ready ? [["approve", `Approve #${item.review.number}`]] : note ? [["copy", "Copy note"]] : [];
+    return { actions: row([...first, ["link", "Open pull request"]]), answers: false, note };
   }
   if (item.source === "draft") return { actions: row([["send", "Send"]]), answers: false, note: "" };
   // A session takes an answer from here only while it says it can; otherwise it is opened.
@@ -51,6 +57,8 @@ export function verdictOf(review: Review): { says: string; points: string[]; res
 export async function approve(review: Review, post: Post): Promise<{ done: boolean; says: string }> {
   const { status, text } = await post(`/reviews/${review.id}/approve`).catch(() => ({ status: 0, text: "" }));
   if (status === 204) return { done: true, says: `Approved #${review.number}` };
+  // No answer, or a failure on the way, leaves it open whether GitHub took the approval.
+  if (status === 0 || status === 500) return { done: false, says: "June cannot tell whether it was approved. Look at the pull request." };
   return { done: false, says: status === 409 && text.trim() ? text.trim() : status === 404 ? "That review is no longer there." : "It did not work, so nothing was approved." };
 }
 

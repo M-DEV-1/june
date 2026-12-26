@@ -183,6 +183,6 @@ export const shownQuestion = (said: string): string => said.split("\n").find((li
 /** What the box says in plain text, sent with what the owner types so June knows what they answer. Input: the box. Output: its sentence, question with where it is from and its item, choices, draft and offer, or "" while it holds a conversation or voice. */
 export function boxText({ lead, question, step, talk, voice }: Box): string {
   if (talk || voice) return "";
-  const q = question && [`${SHOWN_QUESTION}${question.text}`, question.where && `From: ${question.where}`, question.need && `Item: ${question.need.id}`, question.about && `About: ${question.about}`, question.replies.length && `Choices: ${question.replies.map((r) => r.label).join(" / ")}`, question.draft && `Draft reply: ${question.draft}`];
+  const q = question && [`${SHOWN_QUESTION}${question.text}`, question.where && `From: ${question.where}`, question.need && `Item: ${question.need.id}`, question.about && `About: ${question.about}`, question.points?.length && `Must fix: ${question.points.join("; ")}`, question.replies.length && `Choices: ${question.replies.map((r) => r.label).join(" / ")}`, question.draft && `${question.need?.review ? "Note" : "Draft reply"}: ${question.draft}`];
   return [lead, ...(q || []), step && (step.stage.at === "ready" ? [`Step: ${step.stage.ready.label}`, step.stage.ready.note && `June said: ${step.stage.ready.note}`, step.stage.ready.text && `Made: ${step.stage.ready.text}`].filter(Boolean).join("\n") : `Offer: ${step.stage.label}`)].filter(Boolean).join("\n");
 }

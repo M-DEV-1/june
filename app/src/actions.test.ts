@@ -1,7 +1,7 @@
 import { expect, test } from "vitest";
 
 import { actionsFor, approve, replyOf, say, verdictOf, type Posted, type Review } from "./actions";
-import { boxModel } from "./box";
+import { boxModel, boxText } from "./box";
 
 const review = (verdict: string): Review => ({ id: 4, number: 7, url: "https://example.test/pull/7", author: "ines", verdict: { verdict, why: "the retry can run twice", must_fix: [1, 2, 3, 4].map((n) => ({ breaks: `Point ${n}`, where: `file${n}.go`, fix: `Fix ${n}` })), note: "Two workers can pick up one job." } });
 const session = { id: "session:a", source: "session", question: "Merge it?" };
@@ -17,6 +17,13 @@ test("each kind of item has the presses that finish it, the same for the box and
   expect(labels({ id: "review:4", source: "review", review: review("ready") })).toEqual([["Approve #7", "yes"], ["Open pull request", ""], ["Not now", "later"]]);
   expect(labels({ id: "review:4", source: "review", review: review("not_ready") })).toEqual([["Copy note", "yes"], ["Open pull request", ""], ["Not now", "later"]]);
   expect(actionsFor({ id: "review:4", review: review("unfinished") }).note).toBe("Two workers can pick up one job.");
+  // Without a note there is nothing to copy, and the pull request is the thing to open.
+  const bare = review("not_ready");
+  expect(labels({ id: "review:4", review: { ...bare, verdict: { ...bare.verdict, note: " " } } })).toEqual([["Open pull request", "yes"], ["Not now", "later"]]);
+  // June is told what the owner sees of a review: its points and its note by name.
+  const shown = boxText(boxModel({ needs: [{ id: "review:4", source: "review", review: bare, line: "Retry change", about: "", title: "", question: "", dir: "", asks: false }], page: { lead: "", parts: [{ item: "review:4", tier: "now", text: "Retry change" }] }, running: 0 }));
+  expect(shown).toContain("Must fix: Point 1; Point 2; Point 3");
+  expect(shown).toContain("Note: Two workers can pick up one job.");
   expect(labels({ ...session, say: true }, ["Yes, merge", "Not yet"])).toEqual([["Yes, merge", "yes"], ["Not yet", ""], ["Open it", ""], ["Not now", "later"]]);
   expect(actionsFor({ ...session, say: true }).answers).toBe(true);
   // A session that no longer takes an answer shows none as pressable, whatever June suggested, and its field is not the answer.
@@ -41,7 +48,9 @@ test("an approval goes to the review's route, and says what happened when it did
   expect(ok.sent).toEqual([["/reviews/4/approve", undefined]]);
   expect(await approve(review("ready"), posting({ status: 409, text: "The pull request has new commits since the review.\n" }).post)).toEqual({ done: false, says: "The pull request has new commits since the review." });
   expect(await approve(review("ready"), posting({ status: 404, text: "" }).post)).toEqual({ done: false, says: "That review is no longer there." });
-  expect(await approve(review("ready"), posting({ status: 500, text: "boom" }).post)).toEqual({ done: false, says: "It did not work, so nothing was approved." });
+  // No answer or a failure on the way leaves it open whether it went through, and the owner is told to look.
+  for (const status of [0, 500]) expect(await approve(review("ready"), posting({ status, text: "boom" }).post)).toEqual({ done: false, says: "June cannot tell whether it was approved. Look at the pull request." });
+  expect(await approve(review("ready"), posting({ status: 400, text: "" }).post)).toEqual({ done: false, says: "It did not work, so nothing was approved." });
 });
 
 test("an answer goes into the session with the question shown, comes back when nothing was sent, and is not offered again when that is unknown", async () => {

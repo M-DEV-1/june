@@ -1,6 +1,6 @@
 /** The Work page, what the window opens on: the one thing that needs the owner, as the daemon names it (see WorkPage in api.ts), with its answer under it, and everything else behind one press. */
 
-import { say, verdictOf } from "../actions";
+import { NOT_IN_FRONT, say, verdictOf } from "../actions";
 import { useEffect, useRef, useState } from "react";
 
 import { Button } from "@/components/ui/button";
@@ -170,7 +170,7 @@ function Front({ part, item, hands }: { part: PagePart; item: WorkItem; hands: H
         </div>
       ) : null}
       {/* The answers on the left, the project and pull request small on the right. */}
-      <div className="mt-3 flex items-end justify-between gap-3">
+      <div className={`mt-3 flex gap-3 ${item.review ? "flex-col items-stretch" : "items-end justify-between"}`}>
         <div className="min-w-0 flex-1">
           <Act item={item} replies={part.replies} hands={hands} field={false} />
         </div>
@@ -243,11 +243,14 @@ export function WorkScreen() {
         return false;
       });
   const clear = (c: Cleared) => {
+    setTold("");
     setCleared((all) => [...all.filter((o) => o.item.id !== c.item.id), c]);
     dispatch(ui.workPicked(undefined));
   };
   const restore = (item: WorkItem) => void send(item.id, "").then((ok) => ok && setCleared((all) => all.filter((c) => c.item.id !== item.id)));
+  const [told, setTold] = useState("");
   const hands: Hands = {
+    told: setTold,
     mark: (item, mark) => void send(item.id, mark).then((ok) => ok && clear({ item, words: `${mark === "done" ? "Marked done" : "Not now"}: ${item.title}`, undo: () => restore(item) })),
     answered: (item, words) => {
       // The job goes on, so its next question should show again.
@@ -264,7 +267,9 @@ export function WorkScreen() {
   // Words being typed stay with the thing they were begun under, unless another is picked.
   const typed = useAppSelector((s) => Boolean(s.ui.ask[DRAFT_CHAT]));
   const begun = useRef<{ picked?: string; id?: string; said?: Said; answers?: WorkItem; lacks?: { item: string; label: string } }>({});
-  const under = typed && begun.current.picked === picked ? begun.current : undefined;
+  // Words that came back after a refusal are loose: until the owner types on, they are for whatever is in front.
+  const loose = useRef(false);
+  const under = typed && !loose.current && begun.current.picked === picked ? begun.current : undefined;
   const need = waiting.find((n) => n.id === (under?.id ?? picked)) ?? waiting[0];
   const part = shown?.page.parts.find((p) => p.item === need?.id);
   const front = part && items.get(part.item);
@@ -282,12 +287,12 @@ export function WorkScreen() {
   const toJob = async (words: string) => {
     if (asked && front?.id === asked.id && asked.source === "session") return say(asked, words, (path, body) => postStep({ path, body }).unwrap().then(() => ({ status: 204, text: "" }), (e) => ({ status: errorStatus(e) ?? 0, text: typeof e?.data === "string" ? e.data : "" }))).then((r) => (r.done ? hands.answered(asked, r.says) : dispatch(ui.noticed({ text: r.says, kind: "error" })), r.done || !r.back));
     if (asked && front?.id === asked.id) return answer(asked, words);
-    dispatch(ui.noticed({ text: "The question those words were for is no longer in front, so nothing was sent", kind: "error" }));
-    // The words are still in the field, and from here they are for what is in front now, as the field's own label says.
-    bind();
+    dispatch(ui.noticed({ text: NOT_IN_FRONT, kind: "error" }));
     return false;
   };
   const [postStep] = useStepWorkMutation();
+  // After any refusal the words are back in the field, and from there they are for what is in front now, as the field's own label says.
+  const given = (words: string) => (asked ? toJob(words) : tell(words)).then((took) => (took || (loose.current = true), took));
   const tell = (words: string) =>
     stepTell(lacks!.item, lacks!.label, words, (path, body) => postStep({ path, body }).unwrap().then(() => ({ status: 202, text: "" }), (e) => ({ status: errorStatus(e) ?? 0, text: typeof e?.data === "string" ? e.data : "" }))).then((says) => {
       if (says) dispatch(ui.noticed({ text: says, kind: "error" }));
@@ -323,7 +328,7 @@ export function WorkScreen() {
   }, []);
 
   return (
-    <div data-pane className="group relative flex h-full min-h-0 flex-col" {...hand}>
+    <div data-pane className="group relative flex h-full min-h-0 flex-col" {...hand} onInputCapture={() => (loose.current = false)}>
       {shown && !down ? (
         <DayField
           day={shown.day ?? []}
@@ -396,7 +401,7 @@ export function WorkScreen() {
                 <Rest work={shown} items={items} open={goal} onOpen={setGoal} onAll={() => setAll(true)} hands={hands} />
               )}
               <p role="status" className="flex min-h-8 items-center gap-1 text-base text-muted-foreground">
-                {last ? <span className="truncate">{last.words}</span> : null}
+                {told || last ? <span className="truncate">{told || last?.words}</span> : null}
                 {last?.undo ? (
                   <Button variant="ghost" className="h-8 px-2 text-base" onClick={last.undo}>
                     Undo
@@ -414,7 +419,7 @@ export function WorkScreen() {
         </div>
       ) : null}
       {/* The same box as a new chat, always there. Under a job's question with no replies to press it is the answer, sent to the job the words were begun under; anything else typed goes to June with the question in front. */}
-      <Composer draftKey={DRAFT_CHAT} fresh wide={false} railed={false} placeholder={box?.answers ? "Your answer" : lacks ? TELL : undefined} said={begun.current.said} instead={asked ? toJob : lacks ? tell : undefined} />
+      <Composer draftKey={DRAFT_CHAT} fresh wide={false} railed={false} placeholder={box?.answers ? "Your answer" : lacks ? TELL : undefined} said={begun.current.said} instead={asked || lacks ? given : undefined} />
     </div>
   );
 }

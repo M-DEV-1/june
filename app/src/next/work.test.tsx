@@ -170,6 +170,28 @@ test("words begun under one thing answer nothing once another has taken its plac
   await waitFor(() => expect(calls).toContainEqual({ method: "POST", path: "/jobs/j2/answer", body: { text: "Tabs", question: "Merge?" } }));
 });
 
+test("a typed answer the job refused is for the question it asks now when it is sent again", async () => {
+  renderApp({ work: [ask], page: page("One is stuck", part(ask)) }, { place: "work" });
+  const daemon = globalThis.fetch;
+  const sent: unknown[] = [];
+  vi.stubGlobal("fetch", async (input: Request | string, init?: RequestInit) => {
+    const url = typeof input === "string" ? input : input.url;
+    if (url.endsWith("/answer")) {
+      sent.push(typeof input === "string" ? JSON.parse(String(init?.body)) : await input.clone().json());
+      return new Response("it asks something else", { status: 409 });
+    }
+    // The job asks something else only once it has refused the first answer.
+    if (!url.includes("/work?") || sent.length === 0) return daemon(input, init);
+    return Response.json({ items: [{ ...ask, question: "Spaces?" }], page: page("", part(ask, { text: "It asks about spaces" })) });
+  });
+  const field = await screen.findByPlaceholderText("Your answer");
+  await userEvent.type(field, "Tabs{Enter}");
+  expect(await screen.findByText("It asks about spaces")).toBeTruthy();
+  await waitFor(() => expect((field as HTMLTextAreaElement).value).toBe("Tabs"));
+  await userEvent.type(field, "{Enter}");
+  await waitFor(() => expect(sent).toEqual([{ text: "Tabs", question: "Tabs?" }, { text: "Tabs", question: "Spaces?" }]));
+});
+
 test("a refused answer says nothing was sent, beside the question the job asks now", async () => {
   renderApp({ work: [ask], page: page("One is stuck", part(ask, { replies: ["Use tabs"] })) }, { place: "work" });
   const daemon = globalThis.fetch;
