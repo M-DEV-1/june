@@ -8,6 +8,7 @@ import (
 	"log/slog"
 	"regexp"
 	"runtime"
+	"slices"
 	"strings"
 	"time"
 
@@ -482,7 +483,12 @@ func (a *Agent) AskTextWith(ctx context.Context, history History, question strin
 // askRouted asks the providers the router picks for need, in its order, until one answers. Input: what the question requires, the conversation so far (nil for a question that stands alone) and the question. Output: the answering provider's trace, or the last error when none could answer.
 func (a *Agent) askRouted(ctx context.Context, need Need, history History, question string) (TurnTrace, error) {
 	// Which providers can answer, and in what order, is the router's decision (see router.go): it drops the ones this machine cannot run and the ones known to be out of allowance, then orders what is left by preference — Gemini first because it is cheapest, Claude last because it is also the user's coding workhorse. The fixed chain of ifs this replaces routed on liveness alone, so a question reached a provider that was merely alive rather than one that could answer it.
-	return askInOrder(Route(need), func(id string) (TurnTrace, error) {
+	order := Route(need)
+	if preparing(ctx) {
+		// agy's own web search cannot be refused, so it could carry the owner's memory out on another person's words.
+		order = slices.DeleteFunc(order, func(id string) bool { return id == ProviderAgy })
+	}
+	return askInOrder(order, func(id string) (TurnTrace, error) {
 		switch id {
 		case ProviderServer:
 			return a.askServer(ctx, history, question)

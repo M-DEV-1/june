@@ -494,8 +494,15 @@ func (s *Service) build(ctx context.Context, days int) (List, error) {
 		return List{}, err
 	}
 	for _, j := range jobs {
-		var c struct{ Repo, Branch, Question, Err string }
+		var c struct {
+			Repo, Branch, Question, Err string
+			Review                      bool
+		}
 		_ = json.Unmarshal(j.Checkpoint, &c)
+		// A review June runs for a request is shown as that request.
+		if c.Review {
+			continue
+		}
 		it := Item{ID: "job:" + j.ID, Title: j.Goal, Source: "job", Tool: j.Brain, Dir: c.Repo, Branch: c.Branch, LastAt: j.Started}
 		switch j.State {
 		case "stuck":

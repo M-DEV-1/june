@@ -248,6 +248,10 @@ func TestJobsKeepTheirPlace(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
+	// A review June runs for a request is not listed.
+	if err := s.store.SaveActJob(ctx, db.ActJobRow{ID: db.CodeJobPrefix + "review", Goal: "review", Brain: "claude", State: "failed", Checkpoint: []byte(`{"review":true}`)}); err != nil {
+		t.Fatal(err)
+	}
 	l, err := s.build(ctx, DefaultDays)
 	if err != nil || len(l.Items) != len(want) {
 		t.Fatalf("%d items, error %v; want %d", len(l.Items), err, len(want))

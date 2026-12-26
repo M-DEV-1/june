@@ -391,12 +391,15 @@ func writeClaudeAskFiles(mcpURL, instruction string) (dir, mcpConfigPath, system
 // Input: the model to ask for, the files writeClaudeAskFiles wrote (the MCP config and the system prompt — the CLI reads both from disk, keeping the tool server's URL and the user's personal context off argv), and the tools to allow. Output: the arguments.
 // The user's own settings, hooks, skills, plugins and MCP servers are all shut out, because the prompt carries text nobody vetted — a meeting transcript, whatever was on the user's screens — and because a hook or a skill of the user's own would change what June's answers are made of without June knowing. --restricted drops the built-in command-running tools, WebFetch, and the settings files; --tools names the only built-in kept, leaving the model with June's tools and that one.
 // WebSearch is the exception, and it is the whole reason an ask that falls back to Claude can look something up: Gemini's grounding is the only web access June otherwise has, and on 2026-09-07 its free-tier allowance was spent while the models themselves still answered, so every fallback answered from memory and said it had no web access. This is a deliberate widening — a prompt carrying text nobody vetted can shape a search query, and a query goes to a search engine — accepted because the alternative is an assistant that cannot look anything up whenever one provider's allowance runs out.
-func claudeArgs(model, mcpConfigPath, systemPromptPath string, toolNames []string) []string {
-	allowed := make([]string, 0, len(toolNames)+1)
+// web is false for an ask that carries other people's words, which could otherwise put the owner's memory into a search.
+func claudeArgs(model, mcpConfigPath, systemPromptPath string, toolNames []string, web bool) []string {
+	allowed, own := make([]string, 0, len(toolNames)+1), ""
 	for _, name := range toolNames {
 		allowed = append(allowed, "mcp__"+claudeMCPServerName+"__"+name)
 	}
-	allowed = append(allowed, claudeWebTool)
+	if web {
+		allowed, own = append(allowed, claudeWebTool), claudeWebTool
+	}
 	return []string{
 		"-p",
 		"--output-format", "json",
@@ -404,7 +407,7 @@ func claudeArgs(model, mcpConfigPath, systemPromptPath string, toolNames []strin
 		"--mcp-config", mcpConfigPath,
 		"--strict-mcp-config",
 		"--restricted",
-		"--tools", claudeWebTool,
+		"--tools", own,
 		"--allowed-tools", strings.Join(allowed, ","),
 		"--permission-prompts", "none",
 		"--disable-slash-commands",
@@ -613,7 +616,7 @@ func (a *Agent) askClaude(ctx context.Context, run claudeRunner, model string, h
 		names = append(names, d.Name)
 	}
 	runCtx, runSpan := obs.StartSpan(ctx, "Ask.Run", attribute.String("ask.brain", ProviderClaude))
-	out, err := run(runCtx, claudeArgs(model, mcpConfigPath, systemPromptPath, names), prompt.String())
+	out, err := run(runCtx, claudeArgs(model, mcpConfigPath, systemPromptPath, names, !preparing(ctx)), prompt.String())
 	runSpan.End()
 	tr.ToolHops = server.Hops()
 	tr.Evidence = evidenceFromToolHops(tr.ToolHops)
