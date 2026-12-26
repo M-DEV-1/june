@@ -107,9 +107,9 @@ const ASKED_MOST = 240;
 /** The letters and digits of a line, for telling whether two lines say the same. */
 const plain = (line: string) => line.toLowerCase().replace(/[^\p{L}\p{N}]+/gu, " ").trim();
 
-/** A question as it is shown: nothing when the subject above it says it already, all of it, or its last sentences that fit in ASKED_MOST with what came before them for a fold. What the owner is about to allow is never left out: its start shows, and all of it is in the fold when it is long. */
+/** A question as it is shown: nothing when the subject above it says it already, all of it, or its last sentences that fit in ASKED_MOST with what came before them for a fold. What the owner is about to allow always shows whole; the daemon offers it only when it is short. */
 export function askedParts(question: string, subject = "", allow = false): [shown: string, rest: string] {
-  if (allow) return question.length <= ASKED_MOST ? [question, ""] : [`${question.slice(0, ASKED_MOST).trim()}…`, question];
+  if (allow) return [question, ""];
   if (plain(subject).includes(plain(question))) return ["", ""];
   if (question.length <= ASKED_MOST) return [question, ""];
   // The question itself stands at the end, so the last sentences show and what led up to them is folded.

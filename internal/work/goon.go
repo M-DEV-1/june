@@ -108,28 +108,20 @@ func (d denial) says() string {
 	return cmp.Or(d.Input.Command, strings.TrimSpace(d.Tool+" "+cmp.Or(d.Input.File, d.Input.URL)))
 }
 
-// allowRunes is the longest command the owner can allow from June, so all of it can be read behind the fold.
-const allowRunes = 4000
+// allowRunes and allowLines are the longest command the owner can allow from June: what a card shows whole, with nothing behind a fold (see ASKED_MOST in app/src/box.ts).
+const (
+	allowRunes = 160
+	allowLines = 4
+)
 
-// claudeRule returns the Claude Code rule that allows what was refused and nothing else, or "" when there is none. In a rule a * stands for any text and a folder for all in it, an address can only be allowed with its whole site, and what holds characters that cannot be seen cannot be shown.
+// claudeRule returns the Claude Code rule that allows what was refused and nothing else, or "" when there is none. In a rule a * stands for any text, an address can only be allowed with its whole site and a file for any change to it, and what a card cannot show whole and as it is cannot be allowed.
 func claudeRule(d denial) string {
-	what := cmp.Or(d.Input.Command, d.Input.File)
-	unseen := func(r rune) bool { return r != '\n' && r != '\t' && !unicode.IsPrint(r) }
-	if what == "" || what != strings.TrimSpace(what) || len([]rune(what)) > allowRunes || strings.Contains(what, "*") || strings.ContainsFunc(what, unseen) {
+	what := d.Input.Command
+	unseen := func(r rune) bool { return r != '\n' && !unicode.IsPrint(r) }
+	if d.Tool != "Bash" || d.Input.Unboxed || what == "" || what != strings.TrimSpace(what) || len([]rune(what)) > allowRunes || strings.Count(what, "\n") >= allowLines || strings.Contains(what, "  ") || strings.Contains(what, "*") || strings.ContainsFunc(what, unseen) {
 		return ""
 	}
-	switch d.Tool {
-	case "Bash":
-		if !d.Input.Unboxed {
-			return "Bash(" + strings.NewReplacer(`\`, `\\`, "(", `\(`, ")", `\)`).Replace(what) + ")"
-		}
-	case "Edit", "Write":
-		// A file that is not there yet could become a folder.
-		if info, err := os.Lstat(what); err == nil && info.Mode().IsRegular() && filepath.IsAbs(what) && !strings.ContainsAny(what, "?[]{}!\\()\n") {
-			return "Edit(/" + what + ")"
-		}
-	}
-	return ""
+	return "Bash(" + strings.NewReplacer(`\`, `\\`, "(", `\(`, ")", `\)`).Replace(what) + ")"
 }
 
 // wanted returns what the turn was refused, each once, in the words the owner reads, and the rules that allow it. It is all of it when each can be allowed, and otherwise the first alone, without a rule when that one cannot be. again means the turn was refused what the owner had already allowed it.
@@ -140,7 +132,8 @@ func (t turn) wanted(rule func(denial) string) (says, rules []string, again bool
 		}
 		says, rules = append(says, d.says()), append(rules, rule(d))
 	}
-	if slices.Contains(rules, "") {
+	// All of it stands on one card, so it must fit there together too.
+	if all := strings.Join(says, "\n"); slices.Contains(rules, "") || len([]rune(all)) > allowRunes || strings.Count(all, "\n") >= allowLines {
 		says, rules = says[:1], slices.DeleteFunc(rules[:1], func(r string) bool { return r == "" })
 	}
 	again = slices.ContainsFunc(rules, func(r string) bool { return slices.Contains(t.Allowed, r) })
@@ -345,7 +338,7 @@ func (s *Service) goOn(r reader, path, uuid, dir, words string, allow []string) 
 	defer out.Close()
 	command := func() *exec.Cmd {
 		cmd := exec.Command(r.tool, append(r.goOn(allow), uuid)...)
-		cmd.Dir, cmd.Env, cmd.Stdin, cmd.Stdout, cmd.Stderr = dir, ownersEnv(), strings.NewReader(words), out, out
+		cmd.Dir, cmd.Env, cmd.Stdin, cmd.Stdout, cmd.Stderr = dir, ownersEnv(), strings.NewReader(words), out, nil
 		return cmd
 	}
 	scope := fmt.Sprintf("june-turn-%s-%d", uuid, time.Now().UnixNano())

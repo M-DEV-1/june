@@ -93,7 +93,7 @@ describe("a question as the box shows it", () => {
     expect(askedParts(short)).toEqual([short, ""]);
     // What is about to be allowed shows from its start, also when the subject says it, with all of it in the fold.
     const command = `It wants to run this, and needs your yes:\n${"x".repeat(300)} end`;
-    expect(askedParts(command, command, true)).toEqual([`${command.slice(0, 240)}…`, command]);
+    expect(askedParts(command, command, true)).toEqual([command, ""]);
     const sentences = Array.from({ length: 9 }, (_, i) => `Sentence ${i} names table ${i * 7} and asks nothing.`);
     const [shown, rest] = askedParts(`${sentences.join(" ")} Shall I?`);
     // The question itself is at the end, so the end shows whole from a sentence's start, and what led up to it is folded.

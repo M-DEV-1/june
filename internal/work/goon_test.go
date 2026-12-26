@@ -386,6 +386,7 @@ func TestWhatIsAllowedIsWhatIsShown(t *testing.T) {
 		"twice":      {[]string{"a", "a"}, []string{"a"}, []string{"Bash(a)"}},
 		"both":       {[]string{"a", "b"}, []string{"a", "b"}, []string{"Bash(a)", "Bash(b)"}},
 		"second not": {[]string{"a", "b *"}, []string{"a"}, []string{"Bash(a)"}},
+		"too long":   {[]string{"a", strings.Repeat("b", allowRunes)}, []string{"a"}, []string{"Bash(a)"}},
 		"first not":  {[]string{"a *", "b"}, []string{"a *"}, nil},
 	} {
 		var got turn
@@ -398,13 +399,8 @@ func TestWhatIsAllowedIsWhatIsShown(t *testing.T) {
 	}
 }
 
-// A rule covers one command or one file and nothing else. What the tool would read as a pattern, what the owner cannot see, and what can only be allowed more widely get none.
+// A rule covers one command and nothing else. What the tool would read as a pattern, what the card cannot show whole, and what can only be allowed more widely get none.
 func TestARuleIsExact(t *testing.T) {
-	dir := t.TempDir()
-	file := filepath.Join(dir, "a b.txt")
-	if err := os.WriteFile(file, nil, 0o600); err != nil {
-		t.Fatal(err)
-	}
 	for _, c := range []struct{ tool, input, rule string }{
 		{"Bash", `{"command":"rm -rf \"a, b\" [x]"}`, `Bash(rm -rf "a, b" [x])`},
 		{"Bash", `{"command":"echo $(id)\nls a\\ b"}`, "Bash(echo $\\(id\\)\nls a\\\\ b)"},
@@ -416,9 +412,9 @@ func TestARuleIsExact(t *testing.T) {
 		{"Bash", `{"command":"ls\rrm x"}`, ""},
 		{"Bash", `{"command":"ls","dangerouslyDisableSandbox":true}`, ""},
 		{"Bash", `{"command":"` + strings.Repeat("x", allowRunes+1) + `"}`, ""},
-		{"Write", `{"file_path":"` + file + `"}`, "Edit(/" + file + ")"},
-		{"Write", `{"file_path":"` + dir + `"}`, ""},
-		{"Write", `{"file_path":"` + file + `.new"}`, ""},
+		{"Bash", `{"command":"ls` + strings.Repeat(`\n`, allowLines) + `rm x"}`, ""},
+		{"Bash", `{"command":"ls  x"}`, ""},
+		{"Write", `{"file_path":"/a/b.txt"}`, ""},
 		{"WebFetch", `{"url":"https://example.com/a"}`, ""},
 		{"mcp__mail__send", `{"to":"x"}`, ""},
 	} {

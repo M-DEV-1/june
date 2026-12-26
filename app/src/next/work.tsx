@@ -191,7 +191,7 @@ function Front({ part, item, hands }: { part: PagePart; item: WorkItem; hands: H
       {asked && !verdict ? <blockquote className="mt-2 border-l-2 border-hairline-strong pl-3 text-base text-pretty wrap-anywhere whitespace-pre-line text-muted-foreground">{asked}</blockquote> : null}
       {(verdict ? verdict.rest : rest) ? (
         <details className="mt-2 text-base text-muted-foreground">
-          <summary className="w-fit cursor-pointer rounded-sm">{verdict ? "Where and how to fix them" : item.allow ? "All of it" : "The rest of what it asked"}</summary>
+          <summary className="w-fit cursor-pointer rounded-sm">{verdict ? "Where and how to fix them" : "The rest of what it asked"}</summary>
           <p className="pt-2 text-pretty wrap-anywhere whitespace-pre-line">{verdict ? verdict.rest : rest}</p>
         </details>
       ) : null}
