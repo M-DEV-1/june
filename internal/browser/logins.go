@@ -113,7 +113,7 @@ func (b *Browser) recordSignIns(since time.Time) error {
 
 // newCookieHosts lists the hosts that got a cookie in a browser's cookie file since a moment, waiting briefly for a browser that is still writing it.
 func newCookieHosts(path string, since time.Time) ([]string, error) {
-	db, err := sql.Open("sqlite", (&url.URL{Scheme: "file", Path: filepath.ToSlash(path), RawQuery: "mode=ro&_pragma=busy_timeout(5000)"}).String())
+	db, err := sql.Open("sqlite", (&url.URL{Scheme: "file", Path: "/" + strings.TrimPrefix(filepath.ToSlash(path), "/"), RawQuery: "mode=ro&_pragma=busy_timeout(5000)"}).String())
 	if err != nil {
 		return nil, err
 	}
