@@ -71,3 +71,18 @@ func TestSendingJobTypesOnlyTheApprovedTextInTheRightChat(t *testing.T) {
 		}
 	}
 }
+
+// A preparing ask, which is what a pressed step runs as, is offered no tool that acts: every tool it hears of is one of the reading tools, whatever tools June has.
+func TestPreparingAskIsOfferedOnlyReadingTools(t *testing.T) {
+	a := NewAgent(nil, nil, nil, nil, "")
+	ctx := context.WithValue(t.Context(), limitsKey{}, &limits{tools: prepareTools})
+	offered := a.offered(ctx)
+	if len(offered) == 0 || len(offered) >= len(a.askToolDeclarations()) {
+		t.Fatalf("%d of %d tools offered", len(offered), len(a.askToolDeclarations()))
+	}
+	for _, d := range offered {
+		if !prepareTools[d.Name] || screenActionTools[d.Name] {
+			t.Errorf("a preparing ask is offered %s", d.Name)
+		}
+	}
+}
