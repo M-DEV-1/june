@@ -543,6 +543,10 @@ func (d *Daemon) tieredCapture(ctx context.Context, act Activity, lastA11yText, 
 	})
 	cancelText()
 	text := page.text
+	// A toolkit that publishes no more than its title bar has told nothing about the window, and the title is stored anyway.
+	if onlyTitle(text, act.Title) {
+		text = ""
+	}
 	// The address is attached to whatever the capture emits, including a capture whose text did not change, because the page can change without its text doing so.
 	withURL := func(out captureOut) captureOut {
 		out.url = page.url
@@ -587,7 +591,7 @@ func (d *Daemon) tieredCapture(ctx context.Context, act Activity, lastA11yText, 
 		frame = grab.jpeg
 	}
 	// Vision capture: drop a11y entirely. Browser/TUI chrome is why screenshots of June itself polluted memory.
-	// Searchable text is the model's structured description, else the OCR text, else the window title.
+	// Searchable text is the model's structured description, else the OCR text.
 	desc := sight.Text()
 	if desc == "" && ocrEnabled {
 		if grab.read == d.lastRead {
@@ -603,7 +607,7 @@ func (d *Daemon) tieredCapture(ctx context.Context, act Activity, lastA11yText, 
 		slog.Debug("read the screenshot by OCR", "app", act.App, "runes", len([]rune(desc)), "elapsed", time.Since(started))
 	}
 	if desc == "" {
-		desc = strings.TrimSpace(act.Title)
+		return withURL(resolveCapture(lastA11yText, lastVisionText, text, false, "", Sight{}, nil))
 	}
 	return withURL(resolveCapture(lastA11yText, lastVisionText, text, true, desc, sight, frame))
 }

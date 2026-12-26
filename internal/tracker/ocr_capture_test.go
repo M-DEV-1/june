@@ -46,7 +46,8 @@ func TestTieredCapture_OCRFallback(t *testing.T) {
 		{name: "model reads nothing", app: "Brave", vision: seesNothing, ocrText: "text from pixels", wantText: "text from pixels", wantShots: 1, wantOCR: 1, wantFrames: true},
 		{name: "bare desktop", app: "gnome-shell", ocrText: "wallpaper caption"},
 		{name: "no OCR program", app: "Brave", noOCR: true},
-		{name: "OCR finds nothing", app: "Brave", wantText: "a page title", wantShots: 1, wantOCR: 1},
+		{name: "OCR finds nothing", app: "Brave", wantShots: 1, wantOCR: 1},
+		{name: "window that publishes only its title bar", app: "Editor", a11y: "a page\ntitle", ocrText: "text from pixels", wantText: "text from pixels", wantShots: 1, wantOCR: 1},
 	}
 	for _, c := range cases {
 		t.Run(c.name, func(t *testing.T) {
@@ -111,8 +112,8 @@ func TestTieredCapture_ReturnsWhenOCRNeverAnswers(t *testing.T) {
 	}()
 	select {
 	case out := <-done:
-		if out.text != "a page title" {
-			t.Fatalf("text = %q, want the window title", out.text)
+		if out.text != "" {
+			t.Fatalf("text = %q, want none: nothing was read", out.text)
 		}
 	case <-time.After(2 * time.Second):
 		t.Fatal("the capture did not return after its OCR bound passed")
