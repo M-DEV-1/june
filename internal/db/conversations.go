@@ -138,11 +138,11 @@ func (s *Store) ConversationTurns(ctx context.Context, id int64) ([]Turn, error)
 	return scanTurns(rows)
 }
 
-// TurnsBetween returns every turn of every conversation whose time falls in [from, to], oldest first — the day page's record of what the user asked that day.
+// TurnsBetween returns every turn of every conversation whose time falls in [from, to], oldest first — the day page's record of what the user asked that day. What the box showed is left out, since neither June nor the owner said it.
 func (s *Store) TurnsBetween(ctx context.Context, from, to time.Time) ([]Turn, error) {
 	rows, err := s.db.QueryContext(ctx,
-		`SELECT id, conversation_id, role, text, kind, evidence, tools, created_at FROM conversation_turns WHERE created_at >= ? AND created_at <= ? ORDER BY id ASC`,
-		sqliteUTC(from), sqliteUTC(to))
+		`SELECT id, conversation_id, role, text, kind, evidence, tools, created_at FROM conversation_turns WHERE created_at >= ? AND created_at <= ? AND kind <> ? ORDER BY id ASC`,
+		sqliteUTC(from), sqliteUTC(to), ShownKind)
 	if err != nil {
 		return nil, fmt.Errorf("turns between: %w", err)
 	}
