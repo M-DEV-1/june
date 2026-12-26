@@ -155,7 +155,7 @@ var chatEntries = map[string]bool{"list item": true, "option": true, "row": true
 func (p *approvedSend) may(s step, region func(ref string) (name, text string)) string {
 	p.mu.Lock()
 	defer p.mu.Unlock()
-	if s.how == "click" && chatEntries[s.item.Role] && s.why() == "" && strings.EqualFold(strings.TrimSpace(s.commits), commitsNothing) && opensWith(s.item.Label, p.to) {
+	if _, nothing := declaredNothing(s.commits); s.how == "click" && chatEntries[s.item.Role] && s.why() == "" && nothing && opensWith(s.item.Label, p.to) {
 		return ""
 	}
 	if s.how != "type" || s.keys != p.text || !s.enter || !typingPlaces[s.item.Role] {

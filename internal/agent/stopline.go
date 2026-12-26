@@ -120,7 +120,19 @@ func (a *Agent) currentWindow(ctx context.Context) string {
 const commitsNothing = "nothing"
 
 // commitsDescription is what the model is told the commits field takes.
-const commitsDescription = `What this step sends, publishes, deletes, pays, approves, merges, books or otherwise changes beyond undo, or "` + commitsNothing + `"`
+const commitsDescription = `What this step sends, publishes, deletes, pays, approves, merges, books or otherwise changes beyond undo, or "` + commitsNothing + `", with what the control shows, in English, when it has no name in the list, like "` + commitsNothing + `: the Play button of the song"`
+
+// shownPattern matches more words that commit to something, for the model's own account of a control. A label or a window title holds them too often for actionPattern.
+var shownPattern = regexp.MustCompile(`(?i)\b(?:approve|accept|confirm|yes|merge|book|purchase|order|subscribe|share|reply|tweet|message|plane)\b`)
+
+// declaredNothing reads the commits field. Output: whether it says that nothing is committed, and what the control shows if it says so.
+func declaredNothing(commits string) (shows string, nothing bool) {
+	word, shows, _ := strings.Cut(commits, ":")
+	return strings.TrimSpace(shows), strings.EqualFold(strings.TrimSpace(word), commitsNothing) && !actionPattern.MatchString(shows) && !shownPattern.MatchString(shows)
+}
+
+// sayWhat answers a click on a control nobody can name yet. It is for the model, so the owner is not asked.
+const sayWhat = `the control has no readable name. Call the tool again and say in commits what it shows, in English, like "` + commitsNothing + `: the Play button of the song"`
 
 // step is one input about to reach the screen: how is click, right, type or key, keys holds the chord or the text, and enter says Enter follows the text.
 type step struct {
@@ -128,6 +140,9 @@ type step struct {
 	enter, addressBar          bool
 	item                       act.Item
 }
+
+// noName is why a step on a control without a label is not simply let through.
+const noName = "the control has no readable name"
 
 // why says what about the step commits the owner to something by the screen alone, or "" when nothing does.
 func (s step) why() string {
@@ -141,7 +156,7 @@ func (s step) why() string {
 	case enters && typing && !s.item.Search && s.item.Role != "search box" && !s.addressBar:
 		return "Enter in a text field can send it"
 	case (presses || enters) && !typing && strings.TrimSpace(s.item.Label) == "":
-		return "the control has no readable name"
+		return noName
 	case (presses || enters) && !typing && s.item.Default:
 		return "it is the dialog's default button"
 	case s.how == "key" && !typing && strings.EqualFold(last, "delete"):
@@ -162,8 +177,13 @@ func (a *Agent) mayAct(ctx context.Context, s step) string {
 		return l.send.may(s, func(ref string) (string, string) { return tracker.Region(ctx, ref) })
 	}
 	why := s.why()
-	if !strings.EqualFold(strings.TrimSpace(s.commits), commitsNothing) {
+	shows, nothing := declaredNothing(s.commits)
+	switch {
+	case !nothing:
 		why = "it commits you to this: " + s.commits
+	case why == noName && s.how == "click" && shows != "":
+		// Enter is not let through: in a chat it sends, whatever has the keyboard.
+		why = ""
 	}
 	if why == "" {
 		return ""
@@ -184,6 +204,8 @@ func (a *Agent) mayAct(ctx context.Context, s step) string {
 	case pending.asked.key == key && (pending.approved || said && answering):
 	case !answering && state.spent != turn && (goAllowed(ctx) || verb != "" && consented(question, verb)):
 		state.spent = turn
+	case why == noName && s.how == "click":
+		return sayWhat
 	default:
 		pending.asked, pending.approved = askedStep{key, turn, verb}, false
 		prompt := consentMark + "go ahead\" and I will."

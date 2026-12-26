@@ -57,6 +57,8 @@ func NewTextEngine(cfg config.JuneConfig) *TextEngine {
 		// Measured rather than guessed: one real working-state prompt built from this store — five stable notes and eight recent summaries — came to 29,293 characters, which llama-server tokenised as 6,757 tokens. The production prompt is larger again (ten summaries, ten notes and the live threads), so 8192 overflows and the server answers 400. Thirty-two thousand leaves room for the largest prompt the job can build and for the reply after it.
 		"-c", "32768",
 		"-ngl", "99",
+		// Errors only: it writes several lines for every text, and a store being indexed has tens of thousands.
+		"-lv", "1",
 	}
 	if dev := cfg.LocalText.ResolvedDevice(cfg); dev != "" {
 		args = append(args, "-dev", dev)

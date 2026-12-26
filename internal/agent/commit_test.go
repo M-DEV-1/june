@@ -281,3 +281,22 @@ func TestInputOnlyBehindTheGate(t *testing.T) {
 		}
 	}
 }
+
+// On a control the list has no name for, the model says what it shows. The owner is asked when that commits to something, and always for Enter, which sends in a chat.
+func TestNamelessControl(t *testing.T) {
+	for _, c := range []struct{ how, keys, commits, answer string }{
+		{"click", "", "nothing", sayWhat},
+		{"click", "", "Nothing: the Play button of the song", ""},
+		{"click", "", "nothing: the Send button", consentMark},
+		{"click", "", "nothing: the Merge button", consentMark},
+		{"click", "", "nothing: a paper plane", consentMark},
+		{"click", "", "plays the song", consentMark},
+		{"key", "Enter", "nothing: the first song", consentMark},
+		{"type", "hello", "nothing: the message box", consentMark},
+	} {
+		got := (&Agent{}).mayAct(t.Context(), step{how: c.how, keys: c.keys, enter: c.how == "type", commits: c.commits, item: act.Item{Ref: "4,5"}})
+		if (got == "") != (c.answer == "") || !strings.Contains(got, c.answer) {
+			t.Errorf("%+v: %q", c, got)
+		}
+	}
+}
