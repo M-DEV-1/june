@@ -1,6 +1,6 @@
 /** The turn list: everything said in one conversation, oldest first, with a heading between one day and the next, the question in flight, and a "do:" job's own turn at the end. */
 
-import { shownQuestion } from "../box";
+import { stepLabel } from "../state";
 import { Fragment, lazy, Suspense } from "react";
 
 import { Button } from "@/components/ui/button";
@@ -42,7 +42,7 @@ function Working({ run }: { run: Run }) {
             >
               {/* A face only where one means something: a step the daemon marked failed. A face on every row would be a bullet point wearing a face, which is the thing to avoid. */}
               {s.failed ? <Face state="refused" className="text-micro" /> : null}
-              <span className="font-medium text-foreground">{s.name}</span>
+              <span className="font-medium text-foreground">{stepLabel(s.name, "")}</span>
               {s.detail ? (
                 <span className="ml-2" title={s.detail}>
                   {stepDetail(s.detail, s.name)}
@@ -123,8 +123,8 @@ function brainTrouble(text: string): boolean {
 function ThreadTurn({ turn, folded }: { turn: Turn; folded: boolean }) {
   const openSettingsAt = useOpenSettingsAt();
   if (turn.role === "you") return <Said text={turn.text} />;
-  // What the box showed is for June to read. The thread shows only its question, small and grey, as the setting of the next message.
-  if (turn.kind === "shown") return shownQuestion(turn.text) ? <p className="text-meta text-muted-foreground">{shownQuestion(turn.text)}</p> : null;
+  // What the bar showed when the words were typed is for June to read. It is often about something else, so the thread does not show it.
+  if (turn.kind === "shown") return null;
   return (
     <div id={`turn-${turn.id}`} className={turn.kind === "error" ? "border-l-2 border-destructive/40 pl-4" : ""}>
       {/* Only a reply that went wrong opens with a face. An ordinary answer does not need one announcing it — the words are the reply, and a face on every turn is decoration. */}
