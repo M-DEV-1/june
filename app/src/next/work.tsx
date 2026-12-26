@@ -9,7 +9,7 @@ import { Composer } from "./chat-composer";
 import { Blank, Scroller, MEASURE, useOpenLink } from "./parts";
 import { needs as needing } from "../barwork";
 import { askedParts, needsYou, pullNumber } from "../box";
-import { D, paint } from "../pixels";
+import { DayField } from "./day-field";
 import { isJobLive } from "../shared/job";
 import { SidebarNotice } from "./sidebar";
 import { DRAFT_CHAT, ui, useAppDispatch, useAppSelector } from "./store";
@@ -51,80 +51,32 @@ function useCalmWork(data: Work | undefined) {
   return { shown, hand, letGo: () => setPointing(false) };
 }
 
+/** The column the page's words stand in: wide, and from the left, so the day has the rest of the window. */
+const COLUMN = "w-full max-w-[1040px] px-[clamp(24px,6vw,96px)]";
+
 /** Something the owner dealt with here: the item, what to say about it, and the way back where there is one. */
 type Cleared = { item: WorkItem; words: string; undo?: () => void };
 
-/** How often the field is drawn while a square forms, leaves or moves and while it only ripples, and how long after the last pointer move, key or change it stops being drawn, in milliseconds. */
-const [MOVING_MS, RESTING_MS, STILL_AFTER_MS] = [50, 160, 20_000];
-/** The dot field in dots, the square one waiting item has in it, how far apart the squares start, and how far apart the dots are in pixels. */
-const [COLS, ROWS, SQUARE, STEP, PITCH] = [61, 9, 7, 9, 7];
-/** How long a square takes to form, and how long one dealt with takes to draw in to its middle dot and go, in seconds. */
-const [FORMS, LEAVES] = [0.4, 0.9];
-/** How many squares the field has room for. With more waiting, the words under it give the number. */
-const FIT = Math.floor((COLS + STEP - SQUARE) / STEP);
-
-/** One waiting item's square: where it is now in columns, when it formed, and when it was dealt with. */
-type Square = { id: string; x: number; born: number; gone?: number };
-
-/** The page's picture: one rippling square of the bar's dots for each thing that waits, the first one brightest. One dealt with draws in to its middle dot and goes out, then the rest move up, and with none waiting a slow wave crosses the field. It stands still for a reader who asked for less motion, while the page is hidden, and once nothing has moved for a while. The count is said in words for a screen reader, once each time it changes. */
-function Field({ needs }: { needs: string[] }) {
-  const canvas = useRef<HTMLCanvasElement>(null);
-  const squares = useRef<Square[]>([]);
-  const waiting = useRef(needs);
-  waiting.current = needs;
-  const listed = needs.join(" ");
-  useEffect(() => {
-    const still = typeof matchMedia === "function" && matchMedia("(prefers-reduced-motion: reduce)").matches;
-    const draw = () => {
-      if (!canvas.current || document.hidden) return false;
-      const t = Date.now() / 1000;
-      const ids = waiting.current.slice(0, FIT);
-      const kept = squares.current.filter((s) => (s.gone === undefined ? true : !still && t - s.gone < LEAVES));
-      for (const s of kept) if (s.gone === undefined && !ids.includes(s.id)) s.gone = t;
-      ids.forEach((id, n) => kept.some((s) => s.id === id && s.gone === undefined) || kept.push({ id, x: (n + kept.filter((s) => s.gone !== undefined).length) * STEP, born: still ? 0 : t }));
-      // The rest keep their places until the one dealt with has gone, then move up.
-      const leaving = kept.filter((s) => s.gone !== undefined).length;
-      for (const s of kept) if (s.gone === undefined) s.x = still ? ids.indexOf(s.id) * STEP : s.x + ((ids.indexOf(s.id) + leaving) * STEP - s.x) * 0.2;
-      squares.current = still ? kept.filter((s) => s.gone === undefined) : kept;
-      const at = still ? 1.2 : t;
-      paint(canvas.current, COLS, ROWS, (c, r) => {
-        for (const s of squares.current) {
-          const [x, y] = [c - Math.round(s.x), r - 1];
-          if (x < 0 || x >= SQUARE || y < 0 || y >= SQUARE) continue;
-          const left = s.gone === undefined ? 1 : 1 - (t - s.gone) / LEAVES;
-          if (left < 1) return [Math.max(0, 1 - Math.abs(Math.hypot(x - 3, y - 3) - 3.2 * left) * 0.85) * (0.3 + 0.7 * left), "a"];
-          const first = ids[0] === s.id;
-          return [D.wait[2](x, y, first ? at : 1.2)[0] * (first ? 1 : 0.45) * Math.min(1, (t - s.born) / FORMS), "a"];
-        }
-        return squares.current.length > 0 ? [0, "v"] : [0.1 + 0.5 * Math.max(0, Math.sin(c * 0.3 - at * 0.8 + Math.sin(r * 0.7 + at * 0.4))) ** 2, "v"];
-      }, PITCH);
-      return squares.current.some((s) => s.gone !== undefined || t - s.born < FORMS || Math.abs((ids.indexOf(s.id) + leaving) * STEP - s.x) > 0.05);
-    };
-    let timer: ReturnType<typeof setTimeout> | undefined;
-    let woke = Date.now();
-    const tick = () => {
-      const moving = draw();
-      timer = still || (!moving && Date.now() - woke > STILL_AFTER_MS) ? undefined : setTimeout(tick, moving ? MOVING_MS : RESTING_MS);
-    };
-    const wake = () => {
-      woke = Date.now();
-      if (timer === undefined && !still) tick();
-    };
-    tick();
-    const signs = ["pointermove", "keydown", "visibilitychange"];
-    for (const sign of signs) document.addEventListener(sign, wake);
-    return () => {
-      clearTimeout(timer);
-      for (const sign of signs) document.removeEventListener(sign, wake);
-    };
-  }, [listed]);
+/** The page at rest: what June says about the day, what she got ready without being asked, and under them each goal, which opens to its items and each item to its session. */
+function Rest({ work, items, open, onOpen, hands }: { work: Work; items: Map<string, WorkItem>; open?: number; onOpen: (goal?: number) => void; hands: Hands }) {
+  const { lead, ahead, goals = [] } = work.page;
   return (
-    <>
-      <canvas ref={canvas} aria-hidden="true" className="max-w-full" />
-      <p role="status" className={needs.length > FIT ? "text-base text-muted-foreground" : "sr-only"}>
-        {needsYou(needs.length)}
-      </p>
-    </>
+    <div className="w-full animate-in duration-500 fade-in">
+      <h1 className="max-w-[34ch] text-[clamp(24px,2.5vw,36px)] leading-[1.2] font-medium tracking-[-0.02em] text-pretty">{lead || (items.size === 0 ? "Nothing has started yet today." : "")}</h1>
+      {ahead ? <p className="mt-4 max-w-[52ch] text-lead text-pretty text-muted-foreground">{ahead}</p> : null}
+      {lead && goals.length > 0 ? (
+        <div className={`mt-6 max-w-[640px] rounded-xl ${open === undefined ? "" : "bg-background/85 backdrop-blur-sm"}`}>
+          {goals.map((g, n) => (
+            <div key={g.name}>
+              <Press open={open === n} onPress={() => onOpen(open === n ? undefined : n)} className="text-base">
+                <span className="min-w-0 flex-1">{g.text}</span>
+              </Press>
+              {open === n ? <div className="pl-3">{g.items.flatMap((id) => (items.has(id) ? [<Row key={id} item={items.get(id)!} hands={hands} />] : []))}</div> : null}
+            </div>
+          ))}
+        </div>
+      ) : null}
+    </div>
   );
 }
 
@@ -161,13 +113,13 @@ function Front({ part, item, hands }: { part: PagePart; item: WorkItem; hands: H
 function Everything({ items, days, onMonth, hands }: { items: WorkItem[]; days: number; onMonth: () => void; hands: Hands }) {
   const [open, setOpen] = useState(false);
   return (
-    <section aria-label="Everything" className="mx-auto mt-10 w-full max-w-[640px] px-6">
+    <section aria-label="Everything" className={`${COLUMN} mt-1`}>
       {items.length > 0 ? (
-        <Press open={open} onPress={() => setOpen(!open)} className="text-base text-muted-foreground">
+        <Press open={open} onPress={() => setOpen(!open)} className="max-w-[640px] text-base text-muted-foreground">
           <span className="min-w-0 flex-1">Everything</span>
         </Press>
       ) : null}
-      {open ? items.map((i) => <Row key={i.id} item={i} hands={hands} />) : null}
+      {open ? <div className="max-w-[640px] rounded-xl bg-background/85 backdrop-blur-sm">{items.map((i) => <Row key={i.id} item={i} hands={hands} />)}</div> : null}
       {days === WEEK && (open || items.length === 0) ? (
         <Button variant="ghost" className={`-ml-2 ${QUIET}`} onClick={onMonth}>
           Look back {MONTH} days
@@ -186,6 +138,7 @@ export function WorkScreen() {
   const [markWork] = useMarkWorkMutation();
   const [cleared, setCleared] = useState<Cleared[]>([]);
   const [drafts, setDrafts] = useState<Hands["drafts"]>({});
+  const [goal, setGoal] = useState<number>();
   const { notice, liveNotice, workId: picked } = useAppSelector((s) => s.ui);
   const jobs = useAppSelector((s) => s.progress.jobs);
   // A desktop job that asks something is in GET /work with its question.
@@ -230,8 +183,9 @@ export function WorkScreen() {
   const last = cleared[cleared.length - 1];
 
   return (
-    <div data-pane className="relative flex h-full min-h-0 flex-col" {...hand}>
-      <header className="flex h-12 shrink-0 items-center justify-between px-2">
+    <div data-pane className="group relative flex h-full min-h-0 flex-col" {...hand}>
+      {shown && !down ? <DayField day={shown.day ?? []} names={shown.page.goals?.map((g) => g.name) ?? []} waits={waiting.flatMap((n) => (items.get(n.id) ? [items.get(n.id)!.last_at] : []))} open={front ? undefined : goal} onPick={setGoal} className={front ? "opacity-70" : goal !== undefined ? "opacity-35" : "group-has-[section_[aria-expanded=true]]:opacity-35"} /> : null}
+      <header className="relative flex h-12 shrink-0 items-center justify-between px-2">
         <Button variant="ghost" className={QUIET} aria-expanded={menuOpen} onClick={toggleSidebar}>
           Menu
         </Button>
@@ -250,10 +204,18 @@ export function WorkScreen() {
           </div>
         ) : (
           <>
-            <div className="mx-auto flex w-full max-w-[640px] flex-col items-start gap-4 px-6 pt-[8vh]">
-              <Field needs={waiting.map((n) => n.id)} />
-              {/* With nothing waiting the dots say so, and June's own sentence stands if she wrote one. */}
-              {part && front ? <Front key={front.id} part={part} item={front} hands={hands} /> : shown.page.lead ? <h1 className="line-clamp-2 animate-in text-title text-pretty duration-500 fade-in">{shown.page.lead}</h1> : null}
+            <div className={`${COLUMN} flex flex-col items-start gap-4 pt-[5vh]`}>
+              <p role="status" className="sr-only">
+                {needsYou(waiting.length)}
+              </p>
+              {/* With something waiting the place turns to that one thing, and otherwise June says where the day stands. */}
+              {part && front ? (
+                <div className="w-full max-w-[640px] rounded-xl bg-background/80 backdrop-blur-sm">
+                  <Front key={front.id} part={part} item={front} hands={hands} />
+                </div>
+              ) : (
+                <Rest work={shown} items={items} open={goal} onOpen={setGoal} hands={hands} />
+              )}
               <p role="status" className="flex min-h-8 items-center gap-1 text-base text-muted-foreground">
                 {last ? <span className="truncate">{last.words}</span> : null}
                 {last?.undo ? (
