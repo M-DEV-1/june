@@ -409,7 +409,8 @@ func (a *Agent) Connect(ctx context.Context, micChan <-chan []byte) error {
 
 	// kickstartttterrr
 	// Only greet on a genuinely first-time connect (no stored resumption handle) — a resumed session is already mid-conversation from the server's point of view, and repeating the "just came online" greeting would talk over what the user already heard.
-	if priorHandle == "" {
+	lost, _ := a.unanswered.Load().(string)
+	if priorHandle == "" && lost == "" {
 		a.writeMu.Lock()
 		err = session.SendClientContent(genai.LiveSendClientContentParameters{
 			Turns: []*genai.Content{
@@ -428,9 +429,10 @@ func (a *Agent) Connect(ctx context.Context, micChan <-chan []byte) error {
 			slog.Error("failed to send initial client turn", "error", err)
 		}
 	} else {
-		slog.Info("resuming live session, skipping opening greeting", "resumption_handle_present", true)
+		slog.Info("resuming live session, skipping opening greeting", "resumption_handle_present", priorHandle != "")
 		// Anything a branch answered in the dead session's last seconds is not in the resumed context, so the model is told again rather than left saying the search is still running.
 		a.redeliverBranchNotes(session)
+		a.redeliverQuestion(session, lost)
 	}
 
 	// handshake complete, end span
@@ -598,6 +600,21 @@ func (a *Agent) redeliverBranchNotes(session liveSession) {
 	}
 }
 
+// redeliverQuestion tells a new session what the user had said when the last one was lost, so June answers it or asks for it again. Input: the new session and those words, "" for none. The words are kept until a turn finishes, in case this session is lost too.
+func (a *Agent) redeliverQuestion(session liveSession, lost string) {
+	if lost == "" {
+		return
+	}
+	text := fmt.Sprintf("(The connection dropped before you finished answering. The last thing the user said, as far as it was heard: %q. If you have not answered it, answer it now. If it sounds cut off, say you missed the end and ask them to say it again.)", lost)
+	a.writeMu.Lock()
+	defer a.writeMu.Unlock()
+	if err := session.SendClientContent(genai.LiveSendClientContentParameters{
+		Turns: []*genai.Content{{Role: "user", Parts: []*genai.Part{{Text: text}}}},
+	}); err != nil {
+		slog.Error("failed to re-deliver the user's question to the new session", "error", err)
+	}
+}
+
 // liveSession is the subset of *genai.Session's behavior receiveLoop depends on.
 // Extracting it as an interface lets tests exercise receiveLoop's concurrency behavior (notably: a slow tool call must not block the receive path) against a fake session instead of a live websocket.
 // *genai.Session satisfies this structurally already — no wrapping needed at call sites.
@@ -714,14 +731,23 @@ func (a *Agent) receiveLoop(ctx context.Context, session liveSession, model stri
 		return true
 	}
 
+	// keepUnanswered saves what the user said in the turn being lost, including words still arriving.
+	keepUnanswered := func() {
+		if flushInputTranscript(); lastUserSaid != "" {
+			a.unanswered.Store(lastUserSaid)
+		}
+	}
+
 	for {
 		select {
 		case <-recvCtx.Done():
+			keepUnanswered()
 			return
 		default:
 		}
 		msg, err := session.Receive()
 		if err != nil {
+			keepUnanswered()
 			recvSpan.RecordError(err)
 			recvSpan.SetStatus(codes.Error, "receive failed")
 			// A resumed session that dies before the server has said anything is most likely one whose handle the server will not resume from, which would fail every redial the same way, so the next dial starts a fresh session. A session cut off after it has been talking keeps its handle, and so does one that is being shut down on purpose.
@@ -741,6 +767,7 @@ func (a *Agent) receiveLoop(ctx context.Context, session liveSession, model stri
 		if msg.GoAway != nil {
 			slog.Warn("live session GoAway received, closing the session so the reconnect happens on our terms",
 				"time_left", msg.GoAway.TimeLeft)
+			keepUnanswered()
 			a.waitForSpeakerQuiet(goAwayDrainLimit)
 			if err := session.Close(); err != nil {
 				slog.Warn("closing the live session after a GoAway failed", "error", err)
@@ -888,6 +915,7 @@ func (a *Agent) receiveLoop(ctx context.Context, session liveSession, model stri
 			// Forgotten before the flush below, which may set it again from speech that arrived after the turn's last word. Only TurnComplete counts: GenerationComplete can arrive part-way through a run of tool calls that is still one turn.
 			if msg.ServerContent.TurnComplete {
 				lastUserSaid = ""
+				a.unanswered.Store("")
 			}
 			flushInputTranscript()
 			flushJuneSpeech()

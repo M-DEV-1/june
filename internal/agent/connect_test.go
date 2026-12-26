@@ -1243,3 +1243,47 @@ func TestReceiveLoop_EndConversation_ClosesOnceTheGoodbyeIsHeard(t *testing.T) {
 		})
 	}
 }
+
+// TestReceiveLoop_LostSession_KeepsOnlyAnUnansweredQuestion verifies what the user said in a turn that never finished, including words still arriving, is told to the next session, and that a question whose turn finished is not asked again.
+func TestReceiveLoop_LostSession_KeepsOnlyAnUnansweredQuestion(t *testing.T) {
+	heard := func(text string) *genai.LiveServerMessage {
+		return &genai.LiveServerMessage{ServerContent: &genai.LiveServerContent{InputTranscription: &genai.Transcription{Text: text}}}
+	}
+	reply := &genai.LiveServerMessage{ServerContent: &genai.LiveServerContent{OutputTranscription: &genai.Transcription{Text: "On Friday."}}}
+	done := &genai.LiveServerMessage{ServerContent: &genai.LiveServerContent{TurnComplete: true}}
+	for _, tc := range []struct {
+		name string
+		msgs []*genai.LiveServerMessage
+		want string
+	}{
+		{"cut off while speaking", []*genai.LiveServerMessage{heard("when does "), heard("the parcel")}, "when does the parcel"},
+		{"cut off part-way through the reply", []*genai.LiveServerMessage{heard("when does it land"), reply}, "when does it land"},
+		{"answered", []*genai.LiveServerMessage{heard("when does it land"), reply, done}, ""},
+		{"nothing but noise", []*genai.LiveServerMessage{heard("<noise>")}, ""},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			a := NewAgent(nil, nil, nil, nil, "")
+			fs := &fakeLiveSession{msgCh: make(chan *genai.LiveServerMessage, len(tc.msgs)), closeErr: errors.New("close 1006"), sentContent: make(chan genai.LiveSendClientContentParameters, 1)}
+			for _, m := range tc.msgs {
+				fs.msgCh <- m
+			}
+			close(fs.msgCh)
+			a.receiveLoop(context.Background(), fs, "test-model", make(chan error, 1))
+
+			lost, _ := a.unanswered.Load().(string)
+			if lost != tc.want {
+				t.Fatalf("unanswered = %q, want %q", lost, tc.want)
+			}
+			a.redeliverQuestion(fs, lost)
+			if tc.want == "" {
+				if len(fs.sentContent) != 0 {
+					t.Error("the next session was told of a question that is owed no answer")
+				}
+				return
+			}
+			if text := (<-fs.sentContent).Turns[0].Parts[0].Text; !strings.Contains(text, tc.want) {
+				t.Errorf("the next session was told %q, want it to carry %q", text, tc.want)
+			}
+		})
+	}
+}
