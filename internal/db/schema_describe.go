@@ -3,6 +3,7 @@ package db
 import (
 	"context"
 	"fmt"
+	"slices"
 	"sort"
 	"strings"
 )
@@ -16,6 +17,9 @@ const (
 
 // indexTableSuffixes are the tables behind the search indexes: the five sqlite creates for a full-text index, and the _vectors tables of embeddings. They hold blobs, sizes and copies of text kept elsewhere, and no question anyone asks is answered by reading them.
 var indexTableSuffixes = []string{"_data", "_idx", "_content", "_docsize", "_config", "_vectors"}
+
+// countingTables are what June learns from by counting. No question is answered from them, and their keys would put folder and repository names into every prompt.
+var countingTables = []string{"presses", "rules"}
 
 // DescribeSchema returns the store's tables, their columns, and — for any column that only ever holds a handful of short values — the values themselves.
 //
@@ -52,7 +56,7 @@ func (s *Store) DescribeSchema(ctx context.Context) (string, error) {
 	return b.String(), nil
 }
 
-// describableTables lists the tables worth describing, in a stable order and without the tables behind the search indexes.
+// describableTables lists the tables worth describing, in a stable order and without the tables behind the search indexes or the counting.
 func (s *Store) describableTables(ctx context.Context) ([]string, error) {
 	rows, err := s.db.QueryContext(ctx, `SELECT name FROM sqlite_master WHERE type='table' AND name NOT LIKE 'sqlite_%'`)
 	if err != nil {
@@ -66,7 +70,7 @@ func (s *Store) describableTables(ctx context.Context) ([]string, error) {
 		if err := rows.Scan(&name); err != nil {
 			return nil, err
 		}
-		if isIndexTable(name) {
+		if isIndexTable(name) || slices.Contains(countingTables, name) {
 			continue
 		}
 		out = append(out, name)
