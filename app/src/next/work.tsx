@@ -4,17 +4,18 @@ import { useEffect, useRef, useState } from "react";
 
 import { Button } from "@/components/ui/button";
 import { useSidebar } from "@/components/ui/sidebar";
-import { useMarkWorkMutation, useWorkQuery, type PagePart, type Work, type WorkItem } from "./api";
+import { useMarkWorkMutation, useNameGoalMutation, useWorkQuery, type PageGoal, type PagePart, type Work, type WorkItem } from "./api";
 import { Composer } from "./chat-composer";
 import { Blank, Scroller, MEASURE, useOpenLink } from "./parts";
 import { needs as needing } from "../barwork";
-import { askedParts, needsYou, pullNumber } from "../box";
-import { D, paint } from "../pixels";
+import { askedParts, boxModel, boxSaid, needsYou, pullNumber } from "../box";
+import { DayField } from "./day-field";
+import { Face, useJuneState } from "./face";
 import { isJobLive } from "../shared/job";
 import { SidebarNotice } from "./sidebar";
 import { DRAFT_CHAT, ui, useAppDispatch, useAppSelector } from "./store";
-import { Act, folder, Press, QUIET, Row, type Hands } from "./work-row";
-import { WorkingGrid } from "./working-grid";
+import { Act, folder, QUIET, Row, type Hands } from "./work-row";
+import { WorkingDots } from "./working-dots";
 
 /** How far back the page looks at first and when asked for more, in days. */
 const WEEK = 7;
@@ -51,124 +52,108 @@ function useCalmWork(data: Work | undefined) {
   return { shown, hand, letGo: () => setPointing(false) };
 }
 
+/** How many waiting things have a lamp of their own. The rest share one that opens everything. */
+const LAMPS = 7;
+
+/** The column the page's words stand in: wide, and from the left, so the day has the rest of the window. */
+const COLUMN = "w-full max-w-[1040px] px-[clamp(24px,6vw,96px)]";
+
 /** Something the owner dealt with here: the item, what to say about it, and the way back where there is one. */
 type Cleared = { item: WorkItem; words: string; undo?: () => void };
 
-/** How often the field is drawn while a square forms, leaves or moves and while it only ripples, and how long after the last pointer move, key or change it stops being drawn, in milliseconds. */
-const [MOVING_MS, RESTING_MS, STILL_AFTER_MS] = [50, 160, 20_000];
-/** The dot field in dots, the square one waiting item has in it, how far apart the squares start, and how far apart the dots are in pixels. */
-const [COLS, ROWS, SQUARE, STEP, PITCH] = [61, 9, 7, 9, 7];
-/** How long a square takes to form, and how long one dealt with takes to draw in to its middle dot and go, in seconds. */
-const [FORMS, LEAVES] = [0.4, 0.9];
-/** How many squares the field has room for. With more waiting, the words under it give the number. */
-const FIT = Math.floor((COLS + STEP - SQUARE) / STEP);
-
-/** One waiting item's square: where it is now in columns, when it formed, and when it was dealt with. */
-type Square = { id: string; x: number; born: number; gone?: number };
-
-/** The page's picture: one rippling square of the bar's dots for each thing that waits, the first one brightest. One dealt with draws in to its middle dot and goes out, then the rest move up, and with none waiting a slow wave crosses the field. It stands still for a reader who asked for less motion, while the page is hidden, and once nothing has moved for a while. The count is said in words for a screen reader, once each time it changes. */
-function Field({ needs }: { needs: string[] }) {
-  const canvas = useRef<HTMLCanvasElement>(null);
-  const squares = useRef<Square[]>([]);
-  const waiting = useRef(needs);
-  waiting.current = needs;
-  const listed = needs.join(" ");
-  useEffect(() => {
-    const still = typeof matchMedia === "function" && matchMedia("(prefers-reduced-motion: reduce)").matches;
-    const draw = () => {
-      if (!canvas.current || document.hidden) return false;
-      const t = Date.now() / 1000;
-      const ids = waiting.current.slice(0, FIT);
-      const kept = squares.current.filter((s) => (s.gone === undefined ? true : !still && t - s.gone < LEAVES));
-      for (const s of kept) if (s.gone === undefined && !ids.includes(s.id)) s.gone = t;
-      ids.forEach((id, n) => kept.some((s) => s.id === id && s.gone === undefined) || kept.push({ id, x: (n + kept.filter((s) => s.gone !== undefined).length) * STEP, born: still ? 0 : t }));
-      // The rest keep their places until the one dealt with has gone, then move up.
-      const leaving = kept.filter((s) => s.gone !== undefined).length;
-      for (const s of kept) if (s.gone === undefined) s.x = still ? ids.indexOf(s.id) * STEP : s.x + ((ids.indexOf(s.id) + leaving) * STEP - s.x) * 0.2;
-      squares.current = still ? kept.filter((s) => s.gone === undefined) : kept;
-      const at = still ? 1.2 : t;
-      paint(canvas.current, COLS, ROWS, (c, r) => {
-        for (const s of squares.current) {
-          const [x, y] = [c - Math.round(s.x), r - 1];
-          if (x < 0 || x >= SQUARE || y < 0 || y >= SQUARE) continue;
-          const left = s.gone === undefined ? 1 : 1 - (t - s.gone) / LEAVES;
-          if (left < 1) return [Math.max(0, 1 - Math.abs(Math.hypot(x - 3, y - 3) - 3.2 * left) * 0.85) * (0.3 + 0.7 * left), "a"];
-          const first = ids[0] === s.id;
-          return [D.wait[2](x, y, first ? at : 1.2)[0] * (first ? 1 : 0.45) * Math.min(1, (t - s.born) / FORMS), "a"];
-        }
-        return squares.current.length > 0 ? [0, "v"] : [0.1 + 0.5 * Math.max(0, Math.sin(c * 0.3 - at * 0.8 + Math.sin(r * 0.7 + at * 0.4))) ** 2, "v"];
-      }, PITCH);
-      return squares.current.some((s) => s.gone !== undefined || t - s.born < FORMS || Math.abs((ids.indexOf(s.id) + leaving) * STEP - s.x) > 0.05);
-    };
-    let timer: ReturnType<typeof setTimeout> | undefined;
-    let woke = Date.now();
-    const tick = () => {
-      const moving = draw();
-      timer = still || (!moving && Date.now() - woke > STILL_AFTER_MS) ? undefined : setTimeout(tick, moving ? MOVING_MS : RESTING_MS);
-    };
-    const wake = () => {
-      woke = Date.now();
-      if (timer === undefined && !still) tick();
-    };
-    tick();
-    const signs = ["pointermove", "keydown", "visibilitychange"];
-    for (const sign of signs) document.addEventListener(sign, wake);
-    return () => {
-      clearTimeout(timer);
-      for (const sign of signs) document.removeEventListener(sign, wake);
-    };
-  }, [listed]);
+/** June's sentence with each goal's name in it as something to press, which opens that goal. */
+function Said({ text, goals, open, onOpen }: { text: string; goals: PageGoal[]; open?: string; onOpen: (goal?: string) => void }) {
+  const names = goals.map((g) => g.name.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")).filter(Boolean);
+  if (names.length === 0) return <>{text}</>;
   return (
     <>
-      <canvas ref={canvas} aria-hidden="true" className="max-w-full" />
-      <p role="status" className={needs.length > FIT ? "text-base text-muted-foreground" : "sr-only"}>
-        {needsYou(needs.length)}
-      </p>
+      {text.split(new RegExp(`(${names.join("|")})`, "gi")).map((piece, at) => {
+        const id = goals.find((g) => g.name.toLowerCase() === piece.toLowerCase())?.id;
+        return id === undefined ? (
+          piece
+        ) : (
+          <button key={at} type="button" aria-expanded={open === id} className="rounded-sm underline decoration-muted-foreground/50 decoration-dotted decoration-2 underline-offset-[0.2em] outline-none hover:decoration-foreground focus-visible:ring-2 focus-visible:ring-ring aria-expanded:decoration-foreground aria-expanded:decoration-solid" onClick={() => onOpen(open === id ? undefined : id)}>
+            {piece}
+          </button>
+        );
+      })}
     </>
   );
 }
 
+/** The page at rest: one sentence from June on what the owner is getting done, one quiet line on what she has ready, and under them the items of the goal that was opened from the sentence or from its hill. */
+function Rest({ work, items, open, onOpen, hands }: { work: Work; items: Map<string, WorkItem>; open?: string; onOpen: (goal?: string) => void; hands: Hands }) {
+  const { lead, ahead, goals = [] } = work.page;
+  const goal = goals.find((g) => g.id === open);
+  const [nameGoal] = useNameGoalMutation();
+  return (
+    <div className="w-full animate-in duration-500 fade-in">
+      <h1 className="max-w-[30ch] text-[clamp(26px,2.7vw,40px)] leading-[1.18] font-medium tracking-[-0.02em] text-pretty">{lead ? <Said text={lead} goals={goals} open={open} onOpen={onOpen} /> : work.page.at ? "Nothing needs you." : ""}</h1>
+      {ahead ? <p className="mt-3 max-w-[60ch] text-lead text-pretty text-muted-foreground">{ahead}</p> : null}
+      {goal ? (
+        <div className="mt-5 max-w-[640px] rounded-xl bg-background/90 px-3 py-1">
+          {/* The goal's name can be changed here: Enter keeps it, Escape leaves it, and an empty one gives the naming back to June. */}
+          <input
+            key={goal.id + goal.name}
+            defaultValue={goal.name}
+            aria-label="Name of this goal"
+            className="w-full rounded-sm bg-transparent py-2 text-base font-medium outline-none focus-visible:ring-2 focus-visible:ring-ring"
+            onKeyDown={(e) => {
+              if (e.key === "Enter") void nameGoal({ id: goal.id, name: e.currentTarget.value.trim() });
+              if (e.key === "Escape") e.currentTarget.value = goal.name;
+              if (e.key === "Enter" || e.key === "Escape") e.currentTarget.blur();
+            }}
+          />
+          {goal.items.flatMap((id) => (items.has(id) ? [<Row key={id} item={items.get(id)!} hands={hands} />] : []))}
+        </div>
+      ) : null}
+    </div>
+  );
+}
+
+/** A line reduced to its letters and digits, to compare what two lines say. */
 /** One thing that needs the owner: its project and pull request, its subject, what it is about, its question in its own words with a fold only for what is too long, and the answer given right here. */
 function Front({ part, item, hands }: { part: PagePart; item: WorkItem; hands: Hands }) {
   const openLink = useOpenLink();
   const pull = pullNumber(item.pr);
-  const [asked, rest] = askedParts(item.question ?? "");
+  const [asked, rest] = askedParts(item.question ?? "", part.text);
   return (
-    <article className="w-full animate-in duration-300 fade-in slide-in-from-right-8">
-      <p className="flex gap-2 text-base text-muted-foreground">
-        <span className="font-medium text-foreground">{folder(item.dir) || item.title}</span>
-        {pull && item.pr ? (
-          <button type="button" className="rounded-sm underline underline-offset-2 outline-none focus-visible:ring-2 focus-visible:ring-ring" onClick={() => openLink(item.pr!)}>
-            pull request {pull}
-          </button>
-        ) : null}
-      </p>
-      <h1 className="my-2 text-title text-pretty wrap-anywhere">{part.text}</h1>
-      {part.about ? <p className="text-lead text-pretty wrap-anywhere">{part.about}</p> : null}
-      {asked ? <blockquote className="my-3 border-l-2 border-hairline-strong pl-3 text-base text-pretty wrap-anywhere text-muted-foreground">{asked}</blockquote> : null}
+    <article className="w-full max-w-[640px] animate-in rounded-2xl border border-hairline-strong bg-card px-5 pt-4 pb-4 shadow-lg duration-300 fade-in slide-in-from-bottom-2">
+      <h1 className="text-title text-pretty wrap-anywhere">{part.text}</h1>
+      {part.about ? <p className="mt-2 text-base text-pretty wrap-anywhere">{part.about}</p> : null}
+      {asked ? <blockquote className="mt-2 border-l-2 border-hairline-strong pl-3 text-base text-pretty wrap-anywhere text-muted-foreground">{asked}</blockquote> : null}
       {rest ? (
-        <details className="mb-3 text-base text-muted-foreground">
+        <details className="mt-2 text-base text-muted-foreground">
           <summary className="w-fit cursor-pointer rounded-sm">The rest of what it asked</summary>
           <p className="pt-2 text-pretty wrap-anywhere">{rest}</p>
         </details>
       ) : null}
-      <Act item={item} replies={part.replies} hands={hands} />
+      {/* The answers on the left, the project and pull request small on the right. */}
+      <div className="mt-3 flex items-end justify-between gap-3">
+        <div className="min-w-0 flex-1">
+          <Act item={item} replies={part.replies} hands={hands} field={false} />
+        </div>
+        <p className="flex max-w-[45%] shrink-0 gap-2 truncate pb-2 text-ui text-muted-foreground">
+          <span>{folder(item.dir) || item.title}</span>
+          {pull && item.pr ? (
+            <button type="button" className="rounded-sm underline underline-offset-2 outline-none focus-visible:ring-2 focus-visible:ring-ring" onClick={() => openLink(item.pr!)}>
+              pull request {pull}
+            </button>
+          ) : null}
+        </p>
+      </div>
     </article>
   );
 }
 
-/** Every item as a line of text, one press away, with the way to look further back. */
+/** Every item as a line of text, with the way to look further back. The word beside Menu opens it. */
 function Everything({ items, days, onMonth, hands }: { items: WorkItem[]; days: number; onMonth: () => void; hands: Hands }) {
-  const [open, setOpen] = useState(false);
   return (
-    <section aria-label="Everything" className="mx-auto mt-10 w-full max-w-[640px] px-6">
-      {items.length > 0 ? (
-        <Press open={open} onPress={() => setOpen(!open)} className="text-base text-muted-foreground">
-          <span className="min-w-0 flex-1">Everything</span>
-        </Press>
-      ) : null}
-      {open ? items.map((i) => <Row key={i.id} item={i} hands={hands} />) : null}
-      {days === WEEK && (open || items.length === 0) ? (
+    <section aria-label="Everything" className="w-full max-w-[640px] rounded-xl bg-background/85 px-3 py-1 backdrop-blur-sm">
+      {items.map((i) => (
+        <Row key={i.id} item={i} hands={hands} />
+      ))}
+      {days === WEEK ? (
         <Button variant="ghost" className={`-ml-2 ${QUIET}`} onClick={onMonth}>
           Look back {MONTH} days
         </Button>
@@ -186,6 +171,9 @@ export function WorkScreen() {
   const [markWork] = useMarkWorkMutation();
   const [cleared, setCleared] = useState<Cleared[]>([]);
   const [drafts, setDrafts] = useState<Hands["drafts"]>({});
+  const [goal, setGoal] = useState<string>();
+  const [all, setAll] = useState(false);
+  const june = useJuneState(!down);
   const { notice, liveNotice, workId: picked } = useAppSelector((s) => s.ui);
   const jobs = useAppSelector((s) => s.progress.jobs);
   // A desktop job that asks something is in GET /work with its question.
@@ -227,18 +215,40 @@ export function WorkScreen() {
   const need = waiting.find((n) => n.id === picked) ?? waiting[0];
   const part = shown?.page.parts.find((p) => p.item === need?.id);
   const front = part && items.get(part.item);
+  // What is in front, as the box would say it, goes with what is typed.
+  const box = front && need && boxModel({ needs: [need], page: shown?.page, running: 0 });
   const last = cleared[cleared.length - 1];
 
   return (
-    <div data-pane className="relative flex h-full min-h-0 flex-col" {...hand}>
-      <header className="flex h-12 shrink-0 items-center justify-between px-2">
-        <Button variant="ghost" className={QUIET} aria-expanded={menuOpen} onClick={toggleSidebar}>
-          Menu
-        </Button>
+    <div data-pane className="group relative flex h-full min-h-0 flex-col" {...hand}>
+      {shown && !down ? (
+        <DayField
+          day={shown.day ?? []}
+          goals={shown.page.goals ?? []}
+          waits={waiting.slice(0, LAMPS).flatMap((n) => (items.get(n.id) ? [{ id: n.id, at: items.get(n.id)!.last_at, subject: shown.page.parts.find((p) => p.item === n.id)?.text ?? items.get(n.id)!.title }] : [])).sort((a, b) => a.at.localeCompare(b.at))}
+          more={Math.max(0, waiting.length - LAMPS)}
+          onMore={() => setAll(true)}
+          front={front?.id}
+          open={front ? undefined : goal}
+          low={!!front || goal !== undefined}
+          onPick={setGoal}
+          onFront={(id) => dispatch(ui.workPicked(id))}
+          className={`bottom-20 ${all ? "opacity-30" : ""}`}
+        />
+      ) : null}
+      <header className="relative flex h-12 shrink-0 items-center justify-between px-2">
+        <span className="flex">
+          <Button variant="ghost" className={QUIET} aria-expanded={menuOpen} onClick={toggleSidebar}>
+            Menu
+          </Button>
+          <Button variant="ghost" className={QUIET} aria-expanded={all} onClick={() => setAll(!all)}>
+            Everything
+          </Button>
+        </span>
         <span role="status" className="flex items-center gap-2 px-2 text-base text-muted-foreground">
           {data?.writing && !down ? (
             <>
-              June is writing <WorkingGrid width={4} />
+              June is writing <WorkingDots />
             </>
           ) : null}
         </span>
@@ -250,10 +260,28 @@ export function WorkScreen() {
           </div>
         ) : (
           <>
-            <div className="mx-auto flex w-full max-w-[640px] flex-col items-start gap-4 px-6 pt-[8vh]">
-              <Field needs={waiting.map((n) => n.id)} />
-              {/* With nothing waiting the dots say so, and June's own sentence stands if she wrote one. */}
-              {part && front ? <Front key={front.id} part={part} item={front} hands={hands} /> : shown.page.lead ? <h1 className="line-clamp-2 animate-in text-title text-pretty duration-500 fade-in">{shown.page.lead}</h1> : null}
+            <div className={`${COLUMN} flex flex-col items-start gap-4 pt-[5vh]`}>
+              <p role="status" className="sr-only">
+                {needsYou(waiting.length)}
+              </p>
+              {/* With something waiting the place turns to that one thing, and otherwise June says where the day stands. */}
+              {/* June's face goes with her own words: noticing when something waits, and otherwise what she is doing. */}
+              {all ? null : <Face state={front ? "noticed" : june} className="text-base" still />}
+              {all ? (
+                <Everything
+                  items={[...items.values()]}
+                  days={days}
+                  onMonth={() => {
+                    letGo();
+                    setDays(MONTH);
+                  }}
+                  hands={hands}
+                />
+              ) : part && front ? (
+                <Front key={front.id} part={part} item={front} hands={hands} />
+              ) : (
+                <Rest work={shown} items={items} open={goal} onOpen={setGoal} hands={hands} />
+              )}
               <p role="status" className="flex min-h-8 items-center gap-1 text-base text-muted-foreground">
                 {last ? <span className="truncate">{last.words}</span> : null}
                 {last?.undo ? (
@@ -263,15 +291,6 @@ export function WorkScreen() {
                 ) : null}
               </p>
             </div>
-            <Everything
-              items={[...items.values()]}
-              days={days}
-              onMonth={() => {
-                letGo();
-                setDays(MONTH);
-              }}
-              hands={hands}
-            />
           </>
         )}
       </Scroller>
@@ -281,8 +300,8 @@ export function WorkScreen() {
           <SidebarNotice live={liveNotice} notice={notice} now={new Date()} />
         </div>
       ) : null}
-      {/* The same box as a new chat. A job's question in front has its own answer field, which is then the only one. */}
-      {front?.asks ? null : <Composer draftKey={DRAFT_CHAT} fresh wide={false} railed={false} />}
+      {/* The same box as a new chat, always there: what is typed in it goes to June with the question in front, so she can pass an answer on, and the buttons on the thing in front answer it directly. */}
+      <Composer draftKey={DRAFT_CHAT} fresh wide={false} railed={false} placeholder={box?.answers ? "Your answer" : undefined} said={box && boxSaid(box)} />
     </div>
   );
 }

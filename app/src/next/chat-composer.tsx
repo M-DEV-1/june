@@ -21,6 +21,7 @@ import {
   useStartJobMutation,
   useStopDictationMutation,
 } from "./api";
+import type { Said } from "../box";
 import { isJobLive, jobGoal } from "../shared/job";
 import { Reading, useOpenSettingsAt } from "./parts";
 import { progress, ui, useAppDispatch, useAppSelector, type JobRun, type RootState } from "./store";
@@ -31,6 +32,7 @@ function useSend({
   conversationId,
   brain,
   context,
+  said,
   start,
   fresh,
   draft,
@@ -40,6 +42,7 @@ function useSend({
   conversationId?: string;
   brain?: string;
   context?: string;
+  said?: Said;
   start?: () => Promise<string | undefined>;
   fresh: boolean;
   draft: string;
@@ -101,6 +104,7 @@ function useSend({
         conversation_id: id,
         brain,
         context,
+        said,
       }).unwrap();
       dispatch(
         progress.askAccepted({
@@ -286,6 +290,7 @@ export function Composer({
   placeholder = "Ask June, or give it something to do",
   idle = "Open a chat first, or start a new one",
   context,
+  said,
   start,
   wide = false,
   railed = false,
@@ -298,6 +303,8 @@ export function Composer({
   /** What the box says while there is nowhere to send to: on Tasks that is no task picked, which "Open a chat first" did not describe. */
   idle?: string;
   context?: string;
+  /** What stands above the box that the words may be an answer to. */
+  said?: Said;
   start?: () => Promise<string | undefined>;
   wide?: boolean;
   /** Whether the thread above this composer has a rail beside it. When it has, the composer reserves the same width so it sits under the words rather than under the middle of the pane; when it has not, it is the same single centred column the thread is. */
@@ -312,7 +319,7 @@ export function Composer({
   const mineJob = useAppSelector((s) => (key ? s.progress.jobs[key] : undefined));
   const running =
     useAppSelector((s) => Boolean(s.progress.run)) || Boolean(mineJob && isJobLive(mineJob.state) && !mineJob.question);
-  const { send, ready } = useSend({ key, conversationId, brain, context, start, fresh, draft, job: mineJob });
+  const { send, ready } = useSend({ key, conversationId, brain, context, said, start, fresh, draft, job: mineJob });
   const box = useRef<HTMLTextAreaElement>(null);
   const { dictating, notice: dictateNotice, toggle: toggleDictate, stopWaiting } = useDictation(key);
 

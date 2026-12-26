@@ -5,10 +5,9 @@ import type { Notice } from "./shared/wire";
 
 export interface Page {
   lead: string;
-  bar: string;
   /** The items that need the owner, in order. Every count and list of them is this one. */
   needs?: string[] | null;
-  parts: { item: string; tier: string; text: string; about?: string; replies: string[] | null; offer: { label: string; goal: string; dir: string } | null }[] | null;
+  parts: { item: string; tier: string; text: string; about?: string; replies?: string[] | null; offer?: { label: string; goal: string; dir: string } | null }[] | null;
 }
 
 export interface Facts {
@@ -93,8 +92,12 @@ export interface Box {
 /** How long a question may be before the rest of it goes behind a fold, in characters. */
 const ASKED_MOST = 240;
 
-/** A question as it is shown: all of it, or its sentences that fit in ASKED_MOST and the rest for a fold. */
-export function askedParts(question: string): [shown: string, rest: string] {
+/** The letters and digits of a line, for telling whether two lines say the same. */
+const plain = (line: string) => line.toLowerCase().replace(/[^\p{L}\p{N}]+/gu, " ").trim();
+
+/** A question as it is shown: nothing when the subject above it says it already, all of it, or its sentences that fit in ASKED_MOST and the rest for a fold. */
+export function askedParts(question: string, subject = ""): [shown: string, rest: string] {
+  if (plain(subject).includes(plain(question))) return ["", ""];
   if (question.length <= ASKED_MOST) return [question, ""];
   const ends = [...question.slice(0, ASKED_MOST).matchAll(/[.!?…]\s/g)];
   const cut = ends.length ? ends[ends.length - 1].index + 1 : question.lastIndexOf(" ", ASKED_MOST);
@@ -140,11 +143,20 @@ export function boxModel({ notice, pressed, needs, page, running, recording, tal
     const own = { draft: ["send", "Send"], session: ["open", "Open it"] }[need.source ?? ""];
     const replies = own ? [own] : (about?.replies ?? []).map((label) => [label, label]);
     box.answers = need.asks && replies.length === 0;
-    const [asked, rest] = askedParts(need.question);
+    const [asked, rest] = askedParts(need.question, need.line);
     box.question = { need, text: need.line, about: need.about, asked, rest, where: whereOf(need.dir, need.pr), replies: [...replies.map(([key, label], i): Reply => ({ key, label, look: i === 0 ? "yes" : "" })), later], draft: need.draft };
   } else box.offer = page?.parts?.find((p) => p.offer)?.offer ?? undefined;
   return box;
 }
+
+/** What goes with the owner's words so June knows what they are about: what was shown, and the work item with its question. */
+export interface Said {
+  text: string;
+  item: string;
+  question: string;
+}
+
+export const boxSaid = (box: Box): Said => ({ text: boxText(box), item: box.question?.need?.id ?? "", question: box.question?.need?.question ?? "" });
 
 /** What the box says in plain text, sent with what the owner types so June knows what they answer. Input: the box. Output: its sentence, question with where it is from and its item, choices, draft and offer, or "" while it holds a conversation or voice. */
 export function boxText({ lead, question, offer, talk, voice }: Box): string {

@@ -10,7 +10,7 @@ import { errorStatus, useActDraftMutation, useAnswerCodeMutation, useOpenWorkMut
 import { waited } from "./format";
 import { useOpenLink } from "./parts";
 import { ui, useAppDispatch } from "./store";
-import { WorkingGrid } from "./working-grid";
+import { WorkingDots } from "./working-dots";
 
 /** What an item can do to the page: put a mark on itself, keep the answer being typed for it, and say that one was sent. */
 export type Hands = { mark: (item: WorkItem, mark: "done" | "hidden") => void; answered: (item: WorkItem, words: string) => void; drafts: Record<string, string | undefined>; draft: (id: string, text?: string) => void };
@@ -27,7 +27,7 @@ export function Press({ open, onPress, className = "", running, children }: { op
   return (
     <button type="button" aria-expanded={open} onClick={onPress} className={`-mx-3 flex w-[calc(100%+1.5rem)] items-center gap-3 rounded-md px-3 py-2 text-left outline-none hover:bg-hover focus-visible:ring-2 focus-visible:ring-ring ${className}`}>
       {children}
-      {running ? <WorkingGrid width={4} label="Running" /> : null}
+      {running ? <WorkingDots label="Running" /> : null}
       <ChevronRight className={`size-4 shrink-0 text-muted-foreground transition-transform duration-200 ${open ? "rotate-90" : ""}`} />
     </button>
   );
@@ -57,7 +57,7 @@ function OpenIt({ item, hands }: { item: WorkItem; hands: Hands }) {
 }
 
 /** The answers June suggests for a job's question, each sent when pressed, the way to put it off, and one field for any other answer. */
-function Answer({ item, replies, hands }: { item: WorkItem; replies: string[]; hands: Hands }) {
+function Answer({ item, replies, hands, field }: { item: WorkItem; replies: string[]; hands: Hands; field: boolean }) {
   const dispatch = useAppDispatch();
   const [answer, { isLoading }] = useAnswerCodeMutation();
   const text = hands.drafts[item.id] ?? "";
@@ -83,14 +83,16 @@ function Answer({ item, replies, hands }: { item: WorkItem; replies: string[]; h
           Not now
         </Button>
       </div>
-      <form
-        onSubmit={(e) => {
-          e.preventDefault();
-          send(text);
-        }}
-      >
-        <Input value={text} onChange={(e) => hands.draft(item.id, e.target.value)} aria-label={`Answer for ${item.title}`} placeholder={replies.length > 0 ? "Or type your answer, then Enter" : "Your answer, then Enter"} className="h-10 px-3 text-base md:text-base" />
-      </form>
+      {field ? (
+        <form
+          onSubmit={(e) => {
+            e.preventDefault();
+            send(text);
+          }}
+        >
+          <Input value={text} onChange={(e) => hands.draft(item.id, e.target.value)} aria-label={`Answer for ${item.title}`} placeholder={replies.length > 0 ? "Or type your answer, then Enter" : "Your answer, then Enter"} className="h-10 px-3 text-base md:text-base" />
+        </form>
+      ) : null}
     </div>
   );
 }
@@ -141,7 +143,7 @@ const prepared = (item: WorkItem) => item.source === "draft" || item.source === 
 const own = (item: WorkItem) => item.source === "task" || item.source === "meeting";
 
 /** The one thing to do about an item, or nothing when it asks for nothing. */
-export function Act({ item, replies = [], hands }: { item: WorkItem; replies?: string[]; hands: Hands }) {
+export function Act({ item, replies = [], hands, field = true }: { item: WorkItem; replies?: string[]; hands: Hands; field?: boolean }) {
   if (prepared(item)) return item.state === "needs_you" || item.state === "set_aside" ? <Draft item={item} hands={hands} /> : null;
   if (own(item) && item.state !== "done")
     return (
@@ -149,7 +151,7 @@ export function Act({ item, replies = [], hands }: { item: WorkItem; replies?: s
         Mark done
       </Button>
     );
-  if (item.asks) return <Answer item={item} replies={replies} hands={hands} />;
+  if (item.asks) return <Answer item={item} replies={replies} hands={hands} field={field} />;
   return item.resume && item.state !== "done" ? <OpenIt item={item} hands={hands} /> : null;
 }
 

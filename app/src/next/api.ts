@@ -4,6 +4,7 @@ import { createAction } from "@reduxjs/toolkit";
 import { createApi, fetchBaseQuery, type BaseQueryFn, type FetchArgs, type FetchBaseQueryError } from "@reduxjs/toolkit/query/react";
 import { invoke } from "@tauri-apps/api/core";
 
+import type { Said } from "../box";
 import { TOKEN_HEADER, devToken } from "../shared/token";
 import { openStream, type DaemonEvent, type Evidence, type Spend } from "../shared/wire";
 import { DAEMON_HOST_PORT } from "./daemon-url";
@@ -363,11 +364,20 @@ export type PagePart = {
   offer?: { label: string; goal: string; dir: string } | null;
 };
 
-/** The Work page: what June says first, a part for every item that is not done, in the order they matter, and the items that need the owner, which every count and list of them reads. */
-export type WorkPage = { at: string; lead: string; parts: PagePart[]; needs: string[] };
+/** The Work page: what June says first, what she has got ready without being asked, the goals the items belong to, a part for every item that is not done, in the order they matter, and the items that need the owner, which every count and list of them reads. */
+export type WorkPage = { at: string; lead: string; parts: PagePart[]; needs: string[]; ahead?: string; goals?: PageGoal[] };
+
+/** One thing the owner is trying to get done: the name June or the owner gave it, as it stands in June's sentence, and the items under it. */
+export type PageGoal = { id: string; name: string; named_by_owner?: boolean; items: string[] };
+
+/** Ten minutes of the owner's day: when they began, how many times June saw the screen change in them, and the id of the goal they were for, or "" for none. */
+export type Stretch = { at: string; seen: number; goal: string };
+
+/** One day's stretches, with its date as YYYY-MM-DD. */
+export type Day = { date: string; stretches: Stretch[] };
 
 /** What GET /work answers. writing is true while June is writing the next page. */
-export type Work = { items: WorkItem[]; page: WorkPage; writing: boolean };
+export type Work = { items: WorkItem[]; page: WorkPage; writing: boolean; day?: Day[] };
 
 /** GET /setup: whether first-run setup is finished, and what its screens say. Mirrors ipc.SetupView. brain_ready is true once anything can answer (a key or a signed-in login); restart_pending says a change is waiting on a restart; hotkey is spelled the way a person reads it ("Ctrl+Alt+Space"). */
 export type SetupView = {
@@ -505,11 +515,11 @@ export const juneApi = createApi({
       invalidatesTags: (_result, _error, { id }) => ["Conversation", { type: "Conversation" as const, id }],
     }),
     /** Posts a question. The daemon answers 202 straight away with the id to watch on the event stream and the conversation the question landed in — the one named, or a fresh one the daemon opens for a question that named none, which is how a new chat's first message is what actually creates it. The list is told to read itself again straight away rather than waiting for the answer to finish, so a fresh conversation shows up in the sidebar the moment it exists. */
-    ask: build.mutation<{ id: string; conversation_id: string }, { question: string; conversation_id?: string; brain?: string; context?: string }>({
-      query: ({ question, conversation_id, brain, context }) => ({
+    ask: build.mutation<{ id: string; conversation_id: string }, { question: string; conversation_id?: string; brain?: string; context?: string; said?: Said }>({
+      query: ({ question, conversation_id, brain, context, said }) => ({
         url: "/ask",
         method: "POST",
-        body: { question, conversation_id: conversation_id ?? "", brain: brain ?? "", context: context ?? "" },
+        body: { question, conversation_id: conversation_id ?? "", brain: brain ?? "", context: context ?? "", ...(said && { shown: said.text, item: said.item, item_question: said.question }) },
       }),
       invalidatesTags: ["Conversation"],
     }),
@@ -728,8 +738,13 @@ export const juneApi = createApi({
     /** The work list and June's page about it, as many days back as asked for. */
     work: build.query<Work, number>({
       query: (days) => `/work?days=${days}`,
-      transformResponse: (r: Partial<Work>) => ({ items: r.items ?? [], page: { at: "", lead: "", ...r.page, parts: r.page?.parts ?? [], needs: r.page?.needs ?? [] }, writing: r.writing ?? false }),
+      transformResponse: (r: Partial<Work>) => ({ items: r.items ?? [], page: { at: "", lead: "", ...r.page, parts: r.page?.parts ?? [], needs: r.page?.needs ?? [] }, writing: r.writing ?? false, day: r.day }),
       providesTags: ["Work"],
+    }),
+    /** Gives a goal the owner's name for it; an empty name gives the naming back to June. */
+    nameGoal: build.mutation<unknown, { id: string; name: string }>({
+      query: ({ id, name }) => ({ url: `/work/goals/${encodeURIComponent(id)}/name`, method: "POST", body: { name }, responseHandler: "content-type" }),
+      invalidatesTags: ["Work"],
     }),
     /** Marks a row done or hidden; an empty mark takes the mark back. */
     markWork: build.mutation<unknown, { id: string; mark: "done" | "hidden" | "" }>({
@@ -873,6 +888,7 @@ export const juneApi = createApi({
 export const {
   useWorkQuery,
   useMarkWorkMutation,
+  useNameGoalMutation,
   useOpenWorkMutation,
   useStartCodeMutation,
   useActDraftMutation,
