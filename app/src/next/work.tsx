@@ -16,7 +16,7 @@ import { Face, useJuneState } from "./face";
 import { isJobLive } from "../shared/job";
 import { SidebarNotice } from "./sidebar";
 import { DRAFT_CHAT, ui, useAppDispatch, useAppSelector } from "./store";
-import { Act, folder, QUIET, Row, type Hands } from "./work-row";
+import { Act, folder, QUIET, Row, useAnswer, type Hands } from "./work-row";
 import { WorkingDots } from "./working-dots";
 
 /** How far back the page looks at first and when asked for more, in days. */
@@ -235,14 +235,17 @@ export function WorkScreen() {
   // What was picked in the bar is in front, and otherwise the first that needs the owner.
   // Words being typed stay with the thing they were begun under, unless another is picked.
   const typed = useAppSelector((s) => Boolean(s.ui.ask[DRAFT_CHAT]));
-  const begun = useRef<{ picked?: string; id?: string; said?: Said }>({});
+  const begun = useRef<{ picked?: string; id?: string; said?: Said; answers?: WorkItem }>({});
   const under = typed && begun.current.picked === picked ? begun.current : undefined;
   const need = waiting.find((n) => n.id === (under?.id ?? picked)) ?? waiting[0];
   const part = shown?.page.parts.find((p) => p.item === need?.id);
   const front = part && items.get(part.item);
   // What is in front, as the box would say it, goes with what is typed.
   const box = shown && boxModel({ needs: front && need ? [need] : [], page: shown.page, running: 0 });
-  if (!under) begun.current = { picked, id: front?.id, said: box && boxSaid(box) };
+  // A job's question with no replies to press is answered by the words themselves.
+  if (!under) begun.current = { picked, id: front?.id, said: box && boxSaid(box), answers: box?.answers ? front : undefined };
+  const [answer] = useAnswer(hands);
+  const asked = begun.current.answers;
   // Another thing that takes the front's place is not pressed by a click meant for the one before.
   const place = useRef<{ id?: string; at: number }>({ at: 0 });
   if (front?.id !== place.current.id) place.current = { id: front?.id, at: place.current.id ? Date.now() : 0 };
@@ -331,8 +334,8 @@ export function WorkScreen() {
           <SidebarNotice live={liveNotice} notice={notice} now={new Date()} />
         </div>
       ) : null}
-      {/* The same box as a new chat, always there: what is typed in it goes to June with the question in front, so she can pass an answer on, and the buttons on the thing in front answer it directly. */}
-      <Composer draftKey={DRAFT_CHAT} fresh wide={false} railed={false} placeholder={box?.answers ? "Your answer" : undefined} said={begun.current.said} />
+      {/* The same box as a new chat, always there. Under a job's question with no replies to press it is the answer, sent to the job the words were begun under; anything else typed goes to June with the question in front. */}
+      <Composer draftKey={DRAFT_CHAT} fresh wide={false} railed={false} placeholder={box?.answers ? "Your answer" : undefined} said={begun.current.said} instead={asked ? (words) => answer(asked, words) : undefined} />
     </div>
   );
 }

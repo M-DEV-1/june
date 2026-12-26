@@ -222,6 +222,41 @@ describe("the window the hotkey shows", () => {
     expect(calls.filter((c) => c !== "raise")).toEqual(once);
   });
 
+  it("sends words typed under a question without replies straight to the job, and gives them back when it does not take them", async () => {
+    document.body.innerHTML = `<div id="bar"><canvas></canvas><div class="say"></div></div><div id="box"></div>`;
+    localStorage.clear();
+    const { jobAnswer, ask: daemonAsk, workList } = await import("./daemon");
+    vi.mocked(daemonAsk).mockClear();
+    vi.mocked(jobAnswer).mockClear().mockResolvedValueOnce(false).mockResolvedValue(true);
+    const { wireWindow } = await import("./main");
+    const { shell } = fakeShell();
+    let emit: (ev: DaemonEvent) => void = () => {};
+    wireWindow({ ...shell, onDaemonEvent: (run) => (emit = run), bar: { monitor: async () => null, clickable: async () => true } });
+    const bar = document.getElementById("bar") as HTMLElement;
+    const ask = { id: "job:a", title: "Fix login", question: "Ship <it>?", dir: "/x/june" };
+    vi.mocked(workList).mockResolvedValue(paged([{ ...ask, state: "needs_you", source: "job", asks: true }]));
+    await vi.waitFor(() => {
+      emit({ id: "work", type: "work", detail: JSON.stringify({ needs_you: 1, ask, ping: false }) } as DaemonEvent);
+      expect(bar.dataset.state).toBe("ask");
+    });
+    bar.click();
+    const box = document.getElementById("box") as HTMLElement;
+    const type = (text: string) => {
+      box.querySelector("input")!.value = text;
+      box.querySelector("form")!.dispatchEvent(new Event("submit", { bubbles: true, cancelable: true }));
+    };
+    await vi.waitFor(() => expect(box.querySelector("input")?.placeholder).toBe("Your answer"));
+    type("yes");
+    // The job did not take them, so the words are back in the field with the sentence for it.
+    await vi.waitFor(() => expect([box.querySelector("input")!.value, box.textContent?.includes("Could not send. Try again.")]).toEqual(["yes", true]));
+    vi.mocked(workList).mockResolvedValue(paged([]));
+    type("yes");
+    await vi.waitFor(() => expect(box.querySelector(".need")).toBeNull());
+    expect(vi.mocked(jobAnswer).mock.calls).toEqual([["a", "yes", "Ship <it>?"], ["a", "yes", "Ship <it>?"]]);
+    expect(daemonAsk).not.toHaveBeenCalled();
+    vi.mocked(workList).mockResolvedValue(null);
+  });
+
   it("shows a job's question, sends typed words to June with it, and keeps a closed one closed", async () => {
     document.body.innerHTML = `<div id="bar"><canvas></canvas><div class="say"></div></div><div id="box"></div>`;
     localStorage.clear();
@@ -236,7 +271,8 @@ describe("the window the hotkey shows", () => {
     const bar = document.getElementById("bar") as HTMLElement;
     const ask = { id: "job:a", title: "Fix login", question: "Ship <it>?", dir: "/x/june" };
     const listed = (on = true, replies: string[] | null = null) => vi.mocked(workList).mockResolvedValue(paged(on ? [{ ...ask, state: "needs_you", source: "job", asks: true }] : [], replies));
-    listed();
+    // The question has replies to press, so the field still goes to June.
+    listed(true, ["Ship", "Hold"]);
     const work = () => emit({ id: "work", type: "work", detail: JSON.stringify({ needs_you: 1, ask, ping: false }) } as DaemonEvent);
     await vi.waitFor(() => {
       work();

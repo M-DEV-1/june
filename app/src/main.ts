@@ -1337,7 +1337,17 @@ export function wireWindow(shell: Shell): void {
     input.value = "";
     // The keyboard is in use, so there is no pointer to keep the box under.
     boxEl.style.minHeight = "";
-    // What is typed goes to June, who passes on only a real answer to a waiting question; the buttons answer it directly.
+    // Under a job's question with no replies to press the field is the answer, so the words go straight to the job with the question that was shown, and come back when it does not take them.
+    const { talk, answers, question } = shownBox ?? boxNow();
+    if (!talk && answers && question?.need) {
+      return void answerAsk(question.need, text).then(async (sent) => {
+        if (sent) return;
+        await tryAgain("Could not send. Try again.");
+        const field = boxEl.querySelector("input");
+        if (field) field.value = text;
+      });
+    }
+    // Anything else typed goes to June, who passes on only a real answer to a waiting question; the buttons answer it directly.
     ask(text, false);
   });
   leaveScreen = hide = closeBox;

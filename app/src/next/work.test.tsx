@@ -62,8 +62,10 @@ test("a suggested answer goes to the job, and the one field on the page is where
   cleanup();
   const typed = renderApp({ work: [ask], page: page("One is stuck", part(ask)) }, { place: "work" });
   await userEvent.type(await screen.findByPlaceholderText("Your answer"), "Tabs, please{Enter}");
-  // June is told which item the words are about, with the question it asked.
-  await waitFor(() => expect(typed.calls.find((c) => c.path === "/ask")?.body).toMatchObject({ question: "Tabs, please", item: "job:j1", item_question: "Tabs?", shown: expect.stringContaining("Item: job:j1") }));
+  // The words are the answer: they go to the job with the question it asked, the owner stays on the page, and June is not asked.
+  await waitFor(() => expect(typed.calls).toContainEqual({ method: "POST", path: "/jobs/j1/answer", body: { text: "Tabs, please", question: "Tabs?" } }));
+  expect(await screen.findByText("Sent: Tabs, please")).toBeTruthy();
+  expect(typed.calls.some((c) => c.path === "/ask")).toBe(false);
   expect(screen.queryByRole("textbox", { name: "Answer for Export" })).toBeNull();
 });
 
@@ -76,7 +78,7 @@ test("words begun under one thing go with it when another takes its place", asyn
   act(() => void store.dispatch(juneApi.util.updateQueryData("work", 7, (w) => void w.items.splice(0, 1))));
   expect(await screen.findByRole("heading", { name: "About Parser" })).toBeTruthy();
   await userEvent.type(field, "{Enter}");
-  await waitFor(() => expect(calls.find((c) => c.path === "/ask")?.body).toMatchObject({ question: "Tabs", item: "job:j1", item_question: "Tabs?" }));
+  await waitFor(() => expect(calls).toContainEqual({ method: "POST", path: "/jobs/j1/answer", body: { text: "Tabs", question: "Tabs?" } }));
 });
 
 test("a refused answer says nothing was sent, beside the question the job asks now", async () => {

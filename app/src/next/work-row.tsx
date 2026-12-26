@@ -56,21 +56,32 @@ function OpenIt({ item, hands }: { item: WorkItem; hands: Hands }) {
   );
 }
 
-/** The answers June suggests for a job's question, each sent when pressed, the way to put it off, and one field for any other answer. */
-function Answer({ item, replies, hands, field }: { item: WorkItem; replies: string[]; hands: Hands; field: boolean }) {
+/** Sends an answer, pressed or typed, to the job that asked, with the question the owner saw. Output: the way to send one, which says whether the job took it and tells the owner when it did not, and whether one is on its way. */
+export function useAnswer(hands: Hands): [send: (item: WorkItem, said: string) => Promise<boolean>, busy: boolean] {
   const dispatch = useAppDispatch();
   const [answer, { isLoading }] = useAnswerCodeMutation();
-  const text = hands.drafts[item.id] ?? "";
-  const send = (said: string) => {
-    if (!said.trim() || isLoading) return;
+  const send = (item: WorkItem, said: string) =>
     answer({ id: jobId(item), text: said.trim(), question: item.question ?? "" })
       .unwrap()
-      .then(() => {
-        hands.draft(item.id);
-        hands.answered(item, `Sent: ${said.trim()}`);
-      })
-      .catch((e) => dispatch(ui.noticed({ text: errorStatus(e) === 409 ? "The job is not asking that any more, so nothing was sent" : "Could not send that answer", kind: "error" })));
-  };
+      .then(
+        () => {
+          hands.draft(item.id);
+          hands.answered(item, `Sent: ${said.trim()}`);
+          return true;
+        },
+        (e) => {
+          dispatch(ui.noticed({ text: errorStatus(e) === 409 ? "The job is not asking that any more, so nothing was sent" : "Could not send that answer", kind: "error" }));
+          return false;
+        },
+      );
+  return [send, isLoading];
+}
+
+/** The answers June suggests for a job's question, each sent when pressed, the way to put it off, and one field for any other answer. */
+function Answer({ item, replies, hands, field }: { item: WorkItem; replies: string[]; hands: Hands; field: boolean }) {
+  const [answer, isLoading] = useAnswer(hands);
+  const text = hands.drafts[item.id] ?? "";
+  const send = (said: string) => void (said.trim() && !isLoading && answer(item, said));
   return (
     <div className="flex flex-col gap-3 py-1">
       <div className="flex flex-wrap items-center gap-2">
