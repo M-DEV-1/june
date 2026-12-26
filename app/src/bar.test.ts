@@ -1,6 +1,6 @@
 // @vitest-environment jsdom
 import { describe, expect, it, vi } from "vitest";
-import { barState, createBar, elapsed, latestWords, leavesPicture, type BarInput } from "./bar";
+import { barState, createBar, elapsed, latestWords, leavesPicture, PASS_MS, PAUSE_MS, type BarInput } from "./bar";
 import { boxModel } from "./box";
 import { wave } from "./pixels";
 import { needs } from "./barwork";
@@ -103,8 +103,51 @@ describe("the bar", () => {
     const words = () => el.querySelector(".words")?.textContent ?? "";
     bar.show(idle);
     expect(leavesPicture(false, words())).toBe(false);
+    bar.show({ ...idle, ready: true });
+    expect(leavesPicture(false, words())).toBe(false);
     bar.show({ ...idle, notice: true, words: "Brief is ready" });
     expect(leavesPicture(false, words())).toBe(true);
+  });
+
+  it("moves the resting line in passes with a still pause between them, on one timer, and only while it can be seen resting", () => {
+    vi.useFakeTimers();
+    const random = vi.spyOn(Math, "random").mockReturnValue(0.5);
+    const pauseMs = (PAUSE_MS[0] + PAUSE_MS[1]) / 2;
+    const el = document.createElement("div");
+    el.innerHTML = `<canvas></canvas><div class="say"></div>`;
+    const frames = vi.spyOn(el.querySelector("canvas")!, "getContext");
+    const bar = createBar(el, () => undefined, false);
+    bar.show(idle);
+    // The pass is drawn, and then nothing is for the pause, and being shown again in the middle of it does not start it over.
+    vi.advanceTimersByTime(PASS_MS + 200);
+    const drawn = frames.mock.calls.length;
+    expect(drawn).toBeGreaterThan(20);
+    vi.advanceTimersByTime(pauseMs / 2);
+    expect(frames.mock.calls.length).toBe(drawn);
+    bar.show(idle);
+    const shown = frames.mock.calls.length;
+    vi.advanceTimersByTime(pauseMs / 2 + 200);
+    expect(frames.mock.calls.length).toBeGreaterThan(shown);
+    // Through three more passes and their pauses there is never more than one timer.
+    for (let ms = 0; ms < 3 * (PASS_MS + pauseMs); ms += 50) {
+      vi.advanceTimersByTime(50);
+      expect(vi.getTimerCount()).toBe(1);
+    }
+    // Off the screen, in another state and for a reader who asked for less motion nothing is booked, and it starts again when it is back.
+    document.body.classList.add("away");
+    bar.show(idle);
+    expect(vi.getTimerCount()).toBe(0);
+    document.body.classList.remove("away");
+    bar.show(idle);
+    expect(vi.getTimerCount()).toBe(1);
+    bar.show({ ...idle, jobs: [{ id: "a", state: "failed", moves: 1 }] });
+    expect(vi.getTimerCount()).toBe(0);
+    const still = createBar(el, () => undefined, true);
+    still.show(idle);
+    vi.advanceTimersByTime(60_000);
+    expect(vi.getTimerCount()).toBe(0);
+    random.mockRestore();
+    vi.useRealTimers();
   });
 
   it("keeps the newest words of a long reply, whole", () => {

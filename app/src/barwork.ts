@@ -18,6 +18,9 @@ export interface Ask {
 }
 
 /** The part of one GET /work row the bar reads. */
+/** Whether something is there to read: a text June made on any part of the page, which is also how a finished review arrives, or a reply she prepared that still waits. The pill's last dot is lit for it. */
+export const toRead = (items: WorkRow[], page?: { parts?: { ready?: unknown }[] | null } | null): boolean => (page?.parts ?? []).some((p) => p.ready) || items.some((i) => i.state === "needs_you" && !!i.draft);
+
 export interface WorkRow {
   id: string;
   state: string;

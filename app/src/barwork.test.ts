@@ -1,6 +1,6 @@
 /** @vitest-environment jsdom */
 import { describe, expect, it } from "vitest";
-import { jobMoved, jobOf, jobsOn, needs, type Job } from "./barwork";
+import { jobMoved, jobOf, jobsOn, needs, toRead, type Job } from "./barwork";
 
 const run = (events: [string, string][]) => events.reduce<Job[]>((jobs, [id, state]) => jobMoved(jobs, { id, state }), []);
 
@@ -30,4 +30,13 @@ describe("what needs the owner", () => {
     expect(needs(rows, page).map((n) => [n.id, n.line])).toEqual([["draft:1", "Ines gets a yes"], ["job:a", "The login fix can ship"]]);
     expect(jobOf(needs(rows, page)[1])).toBe("a");
   });
+});
+
+it("something is there to read when June made a text or a prepared reply still waits", () => {
+  const row = (over: object) => ({ id: "draft:1", state: "needs_you", source: "draft", ...over });
+  expect(toRead([], null)).toBe(false);
+  expect(toRead([row({})], { parts: [{ ready: null }] })).toBe(false);
+  expect(toRead([row({ draft: "Hello" })], null)).toBe(true);
+  expect(toRead([row({ draft: "Hello", state: "done" })], { parts: null })).toBe(false);
+  expect(toRead([], { parts: [{}, { ready: { text: "A review" } }] })).toBe(true);
 });

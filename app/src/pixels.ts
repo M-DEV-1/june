@@ -17,7 +17,8 @@ const loud = (level: number) => Math.min(1, Math.max(0, level)) ** 0.42;
 const scatter = (c: number, r: number) => (((Math.sin(c * 127.1 + r * 311.7) * 43758.5) % 1) + 1) % 1;
 
 export const D = {
-  rest: [11, 1, (c, _r, t) => [0.28 + 0.55 * Math.max(0, 1 - Math.abs(((t * 2.1) % 26) - c) / 3), "v"]],
+  /* One soft light crosses the line once, in under three seconds, and leaves it level. While something June prepared is ready (jobs is "p") the last dot stays lit. */
+  rest: [11, 1, (c, _r, t, jobs) => [Math.max(0.28 + 0.5 * Math.max(0, 1 - Math.abs(t * 6 - 3 - c) / 3.5) ** 2, jobs === "p" && c === 10 ? 0.72 : 0), "v"]],
   think: [7, 7, (c, r, t) => {
     const x = c - 3, y = r - 3, d = Math.hypot(x, y), a = (Math.atan2(y, x) / 6.2832 + d * 0.13 + t * 0.75) % 1, p = 2.6 + Math.sin(t * 2.2) * 0.9;
     return [Math.max(0.08, (1 - ((a + 1) % 1) * 1.5) * (d < p + 0.6 ? 1 : 0.25)), "v"];
@@ -59,7 +60,7 @@ export const D = {
 
 /** How bright the resting pill's dot in column c is at t seconds, and its colour. */
 function restDot(c: number, t: number): [number, Ink] {
-  return D.rest[2](c, 0, t);
+  return D.rest[2](c, 0, t, "");
 }
 
 export type PixelId = keyof typeof D;
