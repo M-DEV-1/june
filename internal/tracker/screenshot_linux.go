@@ -14,7 +14,6 @@ import (
 	"time"
 
 	"github.com/godbus/dbus/v5"
-	"github.com/jezek/xgb"
 	"github.com/jezek/xgb/randr"
 	"github.com/jezek/xgb/xproto"
 )
@@ -173,7 +172,7 @@ func WarmUpScreenshotPermission(ctx context.Context) {
 // Returns (nil, (-1,-1)) when X or RandR is unreachable (headless, or a compositor with no XWayland), which leaves stored frames whole-canvas.
 func screenLayout() ([]image.Rectangle, image.Point) {
 	unknown := image.Pt(-1, -1)
-	conn, err := xgb.NewConn()
+	conn, err := dialX()
 	if err != nil {
 		return nil, unknown
 	}

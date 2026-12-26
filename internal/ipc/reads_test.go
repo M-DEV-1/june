@@ -49,90 +49,48 @@ const sampleMinutes = `# Lodestone sync
 - Sorrek — owns the TDL task
 `
 
-func TestContext_ReadsTheLatestCapture(t *testing.T) {
+// TestContext_WindowInFrontWithItsOwnText covers what a question is told about the screen: the window in front with that window's text and its age, or nothing at all.
+func TestContext_WindowInFrontWithItsOwnText(t *testing.T) {
 	store := dbtest.Open(t)
-	ctx := context.Background()
-	if _, err := store.WriteEpisode(ctx, db.EpisodeWrite{App: "Brave", Title: "an old tab", ScreenText: "older text"}); err != nil {
-		t.Fatalf("seed episode: %v", err)
+	for _, e := range []db.EpisodeWrite{
+		{App: "Ghostty", Title: "logs", ScreenText: strings.Repeat("x", 900)},
+		{App: "Ghostty", Title: "notes", ScreenText: "another window of the same app"},
+		{App: "Brave", Title: "docs", ScreenText: "doc text"},
+	} {
+		if _, err := store.WriteEpisode(context.Background(), e); err != nil {
+			t.Fatalf("seed episode: %v", err)
+		}
 	}
-
 	cases := []struct {
-		name              string
-		screen            func() []tracker.Activity
-		wantApp, wantText string
+		name  string
+		front *tracker.Activity
+		want  ContextView
 	}{
-		{
-			name: "the live buffer wins when the tracker has something",
-			screen: func() []tracker.Activity {
-				return []tracker.Activity{{App: "Slack", Title: "a", ScreenText: "first"}, {App: "Ghostty", Title: "june", ScreenText: strings.Repeat("x", 900)}}
-			},
-			wantApp:  "Ghostty",
-			wantText: strings.Repeat("x", 600),
-		},
-		{
-			name: "the window itself is never the context: the newest capture that is not June wins",
-			screen: func() []tracker.Activity {
-				return []tracker.Activity{{App: "Slack", Title: "a", ScreenText: "slack text"}, {App: "June", Title: "June", ScreenText: "Ask, or hold space"}}
-			},
-			wantApp:  "Slack",
-			wantText: "slack text",
-		},
-		{
-			name: "the XWayland frame of the window, named by its title, is June too",
-			screen: func() []tracker.Activity {
-				return []tracker.Activity{{App: "Brave", Title: "docs", ScreenText: "doc text"}, {App: "mutter-x11-frames", Title: "June", ScreenText: "Ask"}}
-			},
-			wantApp:  "Brave",
-			wantText: "doc text",
-		},
-		{
-			name:     "a buffer holding only June falls back to the newest stored episode",
-			screen:   func() []tracker.Activity { return []tracker.Activity{{App: "june", Title: "June", ScreenText: "Ask"}} },
-			wantApp:  "Brave",
-			wantText: "older text",
-		},
-		{
-			name:     "an empty buffer falls back to the newest stored episode",
-			screen:   func() []tracker.Activity { return nil },
-			wantApp:  "Brave",
-			wantText: "older text",
-		},
-		{
-			name:     "no tracker at all is not an error",
-			screen:   nil,
-			wantApp:  "Brave",
-			wantText: "older text",
-		},
+		{"its own text goes along, trimmed", &tracker.Activity{App: "Ghostty", Title: "logs"}, ContextView{App: "Ghostty", Title: "logs", Text: strings.Repeat("x", 600)}},
+		{"a window nothing captured goes without text", &tracker.Activity{App: "Ghostty", Title: "new"}, ContextView{App: "Ghostty", Title: "new"}},
+		{"no window known sends nothing, whatever is stored", nil, ContextView{}},
 	}
 	for _, c := range cases {
 		t.Run(c.name, func(t *testing.T) {
-			srv := newTestServer(t, &fakeAsker{}, store, c.screen, nil)
+			srv := newTestServer(t, &fakeAsker{}, store, nil, func(context.Context) (tracker.Activity, bool) {
+				if c.front == nil {
+					return tracker.Activity{}, false
+				}
+				return *c.front, true
+			})
 			var got ContextView
 			getJSON(t, srv, "/context", &got)
-			if got.App != c.wantApp {
-				t.Errorf("app = %q, want %q", got.App, c.wantApp)
+			if c.want.Text != "" {
+				age, text, _ := strings.Cut(got.Text, "\n")
+				if !strings.HasPrefix(age, "(read ") || !strings.HasSuffix(age, " seconds ago)") {
+					t.Errorf("first line = %q, want how long ago the text was read", age)
+				}
+				got.Text = text
 			}
-			if got.Text != c.wantText {
-				t.Errorf("text = %q (len %d), want %q (len %d)", got.Text, len(got.Text), c.wantText, len(c.wantText))
+			if got != c.want {
+				t.Errorf("got %+v, want %+v", got, c.want)
 			}
 		})
-	}
-}
-
-// TestContext_LiveFocusWinsOverBuffer covers the reported lag: the hotkey must name the window in focus right now, even when the tracker's sampled buffer still holds an older, different window.
-func TestContext_LiveFocusWinsOverBuffer(t *testing.T) {
-	store := dbtest.Open(t)
-	screen := func() []tracker.Activity {
-		return []tracker.Activity{{App: "Slack", Title: "a", ScreenText: "slack text"}}
-	}
-	focused := func(context.Context) (tracker.Activity, bool) {
-		return tracker.Activity{App: "Ghostty", Title: "june repo", ScreenText: "live text"}, true
-	}
-	srv := newTestServer(t, &fakeAsker{}, store, screen, focused)
-	var got ContextView
-	getJSON(t, srv, "/context", &got)
-	if got.App != "Ghostty" || got.Text != "live text" {
-		t.Errorf("got %+v, want the live focused window, not the buffer", got)
 	}
 }
 
@@ -357,49 +315,6 @@ func TestPeople_PersonalEntriesThenHeardOnlyNames(t *testing.T) {
 	}
 	if second.Name != "Oshveln" || second.Seen || !second.HeardOnly {
 		t.Errorf("second person = %+v, want a heard-only Oshveln", second)
-	}
-}
-
-// TestContext_StoredEpisodeFallbackSkipsJune covers the last resort: no live focus, no buffer, and the newest episodes in the store are June's own window, filed before the tracker learned to skip it. The answer must be the newest episode that is some other window.
-func TestContext_StoredEpisodeFallbackSkipsJune(t *testing.T) {
-	store := dbtest.Open(t)
-	ctx := context.Background()
-	for _, e := range []db.EpisodeWrite{
-		{App: "Brave", Title: "docs", ScreenText: "doc text"},
-		{App: "june", Title: "June", ScreenText: "Ask, or hold space"},
-		{App: "mutter-x11-frames", Title: "June", ScreenText: "Ask"},
-	} {
-		if _, err := store.WriteEpisode(ctx, e); err != nil {
-			t.Fatalf("seed episode: %v", err)
-		}
-	}
-
-	focused := func(context.Context) (tracker.Activity, bool) { return tracker.Activity{}, false }
-	srv := newTestServer(t, &fakeAsker{}, store, func() []tracker.Activity { return nil }, focused)
-	var got ContextView
-	getJSON(t, srv, "/context", &got)
-	if got.App != "Brave" || got.Text != "doc text" {
-		t.Errorf("got %+v, want the newest stored episode that is not June's own window", got)
-	}
-}
-
-// The hotkey's live read must refuse the same windows the tracker refuses. /context filtered June's own window and nothing else, so pressing the hotkey with a password manager in front answered {"app":"1Password","title":"Vault — Personal"} and that is what the window fed into the model's prompt — a row the episode store would never hold, because the tracker's own skip drops it before it is written.
-func TestContext_LiveFocusOnTheBlocklistFallsThroughToBuffer(t *testing.T) {
-	tracker.SetBlocklist([]string{"1password"})
-	t.Cleanup(func() { tracker.SetBlocklist(nil) })
-
-	store := dbtest.Open(t)
-	screen := func() []tracker.Activity {
-		return []tracker.Activity{{App: "Slack", Title: "a", ScreenText: "slack text"}}
-	}
-	focused := func(context.Context) (tracker.Activity, bool) {
-		return tracker.Activity{App: "1Password", Title: "Vault — Personal", ScreenText: "the master password list"}, true
-	}
-	srv := newTestServer(t, &fakeAsker{}, store, screen, focused)
-	var got ContextView
-	getJSON(t, srv, "/context", &got)
-	if got.App != "Slack" || got.Text != "slack text" {
-		t.Errorf("got %+v, want the buffer's window since the live read named a blocked application", got)
 	}
 }
 

@@ -316,6 +316,9 @@ func (a *Agent) runTool(ctx context.Context, name string, args map[string]any) s
 		app, title, nodes, err := a.observe(ctx)
 		if err != nil {
 			slog.Warn("observe_screen failed", "error", err)
+			if !inJob(ctx) && !errors.Is(err, tracker.ErrPaused) {
+				return toolError("could not list the screen: " + err.Error() + "; call look to see it as a picture")
+			}
 			return toolError("could not look at the screen: " + err.Error())
 		}
 		items := act.Filter(nodes)

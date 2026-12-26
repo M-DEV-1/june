@@ -276,3 +276,29 @@ func buildA11yTree(ctx context.Context, conn *dbus.Conn, ref aref, depth int, vi
 	}
 	return node
 }
+
+func init() {
+	var mu sync.Mutex
+	var asked time.Time
+	var up bool
+	accessibilityUp = func() bool {
+		mu.Lock()
+		defer mu.Unlock()
+		// Asked at most once per sightCheckEvery, because a Wayland desktop with no window in front asks on every tick.
+		if time.Since(asked) < sightCheckEvery-time.Second {
+			return up
+		}
+		ctx, cancel := context.WithTimeout(context.Background(), dbusProbeTimeout)
+		defer cancel()
+		up = withBudget(ctx, func() bool {
+			conn, err := dialTheBus(ctx)
+			if err != nil {
+				return false
+			}
+			conn.Close()
+			return true
+		})
+		asked = time.Now()
+		return up
+	}
+}

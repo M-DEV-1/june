@@ -1,8 +1,12 @@
 package tracker
 
 import (
+	"bytes"
 	"context"
 	"errors"
+	"hash/maphash"
+	"image"
+	"image/png"
 	"log/slog"
 	"strings"
 	"sync/atomic"
@@ -13,7 +17,11 @@ import (
 	"go.opentelemetry.io/otel/attribute"
 )
 
+// recaptureInterval is how often a window that stays in front is read again.
 const recaptureInterval = 5 * time.Minute
+
+// RecentCapture is how old a capture may be and still count as what the screen shows now: one missed recapture. Past it the window may show something else.
+const RecentCapture = 2 * recaptureInterval
 
 // Tiered-capture tuning. AT-SPI/UIA text is tried first (free); vision (screenshot -> LLM) only fires when that text comes up nearly empty, and no more often than minVisionInterval.
 const (
@@ -77,8 +85,18 @@ type Daemon struct {
 	lastCapture atomic.Int64
 	// lastSeen is the window the tick loop most recently polled, including one it went on to skip. It is atomic because a capture goroutine reads it while the loop writes it, and it is what a finished capture checks the text it just read against.
 	lastSeen atomic.Pointer[Activity]
-	// lastReal is the newest window the tick loop did not skip, written the moment the loop sees the user arrive in it, before any dwell. It is atomic because /context reads it from a request goroutine (see LastWindow).
+	// lastReal is the window the user is in, or was in just before June or the shell took the focus, and nil when the tick loop cannot say or may not. It is atomic because /context reads it from a request goroutine (see WindowInFront).
 	lastReal atomic.Pointer[Activity]
+	// windowUnread is true while the reader of the window in front fails.
+	windowUnread atomic.Bool
+
+	// seenAgain is told of a window that was read again and had not changed.
+	seenAgain func(app, title string)
+	// behindJune is the package's windowBehindJune.
+	behindJune func() (*Activity, error)
+	// frontPixels is the package's reader of the same name, and lastRead the application and picture OCR last read, which only the capture touches.
+	frontPixels func(shotWidth int) (app string, rect image.Rectangle, ok bool)
+	lastRead    ocrRead
 }
 
 // withBudget runs work and returns what it produced, or the zero value once ctx's deadline passes, whichever happens first. Input: a context carrying the deadline and a function doing the work. Output: the work's value, or the zero value when the deadline won.
@@ -114,6 +132,15 @@ func (d *Daemon) lastCaptureAt() time.Time {
 // sessionLocked reports whether the desktop session's lock screen is up; the platform file sets it (Linux: GNOME's screensaver over D-Bus). Nil means no way to know, which reads as unlocked.
 var sessionLocked func() bool
 
+// accessibilityUp reports whether the desktop's accessibility bus can be reached; the Linux file sets it. Nil means window text does not depend on such a bus.
+var accessibilityUp func() bool
+
+// windowBehindJune names the window in front, passing over June's own; the X11 file sets it. Nil where only the tick loop's last poll can say.
+var windowBehindJune func() (*Activity, error)
+
+// frontPixels says which application is in front, passing over June, and where its window is in a screenshot of the given width; the X11 file sets it. ok is false when that could not be read or a blocked window would be in the picture. Nil on a desktop that never says.
+var frontPixels func(shotWidth int) (app string, rect image.Rectangle, ok bool)
+
 // SessionLocked is the exported read of the lock probe for other packages (the overnight dreaming loop uses it as its idle signal). False when the platform gives no way to know.
 func SessionLocked() bool { return sessionLocked != nil && sessionLocked() }
 
@@ -143,6 +170,9 @@ func (d *Daemon) IsPaused() bool { return d.paused.Load() }
 func (d *Daemon) SetVisionFn(fn func(ctx context.Context, png []byte) Sight) {
 	d.visionFn = fn
 }
+
+// SetSeenAgain wires what is told when a window was read again and had not changed, since such a read stores nothing. Input: a function taking the window's app and title.
+func (d *Daemon) SetSeenAgain(fn func(app, title string)) { d.seenAgain = fn }
 
 // MatchesBlocklist reports whether app should be blocked from tracking. Normalizes both sides (lowercase, trim, strip trailing ".exe") and matches by substring, so one blocklist entry works across platforms — Windows names carry ".exe", Linux names (AT-SPI/X11/Wayland) never do and often show up reverse-DNS or lowercase ("org.keepassxc.KeePassXC", "1password").
 func MatchesBlocklist(app string, blocklist []string) bool {
@@ -200,12 +230,14 @@ func NewDaemon(eye Tracker, interval time.Duration, dwellTime time.Duration, blo
 		dwellTime = 3 * time.Second // default dwell time
 	}
 
-	return &Daemon{
+	d := &Daemon{
 		eye: eye, interval: interval, dwellTime: dwellTime, blocklist: blocklist, eventChan: eventChan,
 		text: extractText, media: mediaPlaying, screenshot: grabScreen, ocr: NewOCR(),
-		meeting: extractMeetingWindow, meetingEvery: meetingCaptureInterval,
+		behindJune: windowBehindJune, frontPixels: frontPixels, meeting: extractMeetingWindow, meetingEvery: meetingCaptureInterval,
 		bounds: captureBounds{text: textReadTimeout, media: mediaProbeTimeout, screenshot: screenshotTimeout, vision: visionTimeout, ocr: ocrTimeout, lock: lockProbeTimeout},
 	}
+	watching.Store(d)
+	return d
 }
 
 func (d *Daemon) Start(ctx context.Context) {
@@ -243,6 +275,7 @@ func (d *Daemon) Start(ctx context.Context) {
 			return
 		case <-ticker.C:
 			if d.paused.Load() {
+				d.lastReal.Store(nil)
 				continue
 			}
 
@@ -250,6 +283,7 @@ func (d *Daemon) Start(ctx context.Context) {
 
 			// A locked screen is not the user's activity: capturing through the shield files the lock clock and "press a key to unlock" as episodes, which then surface in summaries as the day's doings. The pending activity is left alone for the same reason as a skipped window below — the user comes back to the window they locked the screen in.
 			if d.screenLocked() {
+				d.lastReal.Store(nil)
 				span.SetAttributes(attribute.Bool("tracker.locked", true))
 				span.End()
 				continue
@@ -258,10 +292,14 @@ func (d *Daemon) Start(ctx context.Context) {
 			activity, err := d.eye.GetActiveWindow()
 			if err != nil {
 				span.RecordError(err)
-				slog.Error("tracker: failed to get active window", "error", err)
+				if !d.windowUnread.Swap(true) {
+					slog.Error("tracker: failed to get active window", "error", err)
+				}
+				d.noteWindow(Activity{})
 				span.End()
 				continue
 			}
+			d.windowUnread.Store(false)
 			d.noteWindow(*activity)
 
 			// A window that is not the user's activity is a transient skip, and the pending activity is deliberately left as it was. The user is glancing at June's hover or a password manager and comes straight back to the window they were in; the loop then sees that window as unchanged, and only a pending activity can be emitted, so clearing it here meant a window with a steady title was never recorded for as long as the user stayed in it.
@@ -275,7 +313,6 @@ func (d *Daemon) Start(ctx context.Context) {
 
 			if changed {
 				lastActivity = activity
-				d.lastReal.Store(&Activity{App: activity.App, Title: activity.Title})
 				pendingActivity = activity
 				pendingSince = time.Now()
 				emittedCurrent = false
@@ -330,10 +367,14 @@ func (d *Daemon) captureAndEmit(ctx context.Context, ev Activity, capture func(A
 		defer d.capturing.Store(false)
 		out := capture(ev)
 		// The capture reads whatever has focus while it runs, which is up to three seconds after the tick loop decided which window this episode is for and ran skipReason against it. So the window is read again here, and text that came out of a different application is dropped rather than filed under this one: dwell in Brave, Alt-Tab to KeePassXC, and the vault's contents were written as app=Brave with the blocklist never consulted.
-		if d.movedOn(ev) {
+		moved := d.movedOn(ev)
+		if moved {
 			out = captureOut{}
 		}
 		if dropIfUnchanged && out.text == "" {
+			if !moved && d.seenAgain != nil {
+				d.seenAgain(ev.App, ev.Title)
+			}
 			return
 		}
 		applyCapture(&ev, out)
@@ -366,17 +407,54 @@ func (d *Daemon) movedOn(ev Activity) bool {
 	return now.App != ev.App
 }
 
-// noteWindow records the window the tick loop just polled, whether or not it is one worth recording. Input: the polled activity. Output: none. A window that is about to be skipped is exactly the one a capture in flight needs to know about, so this runs before skipReason.
-func (d *Daemon) noteWindow(a Activity) { d.lastSeen.Store(&a) }
+// noteWindow records the window the tick loop just polled, whether or not it is one worth recording. Input: the polled activity, empty when the poll failed. Output: none. A window that is about to be skipped is exactly the one a capture in flight needs to know about, so this runs before skipReason.
+func (d *Daemon) noteWindow(a Activity) {
+	d.lastSeen.Store(&a)
+	if passedOver(a) {
+		return
+	}
+	if a.App == "" || d.skipReason(a) != "" {
+		d.lastReal.Store(nil)
+		return
+	}
+	d.lastReal.Store(&Activity{App: a.App, Title: a.Title})
+}
 
-// LastWindow is the last window the user was in that the tick loop would record, for /context to name while June's own window, the shell or a blocked application has the focus. Input: none. Output: its app and title, with no text, and false before the loop has seen one. The compiler's buffer only learns of a window once the dwell has passed and the capture has run, so a window left a few seconds before the hotkey was pressed is in here and nowhere else.
-func (d *Daemon) LastWindow() (Activity, bool) {
-	a := d.lastReal.Load()
-	if a == nil {
+// windowInFrontWait bounds each of the two reads WindowInFront makes, which a question waits for.
+const windowInFrontWait = 300 * time.Millisecond
+
+// WindowInFront names the window the user is in right now, passing over June's own and the Windows shell. Input: a context. Output: its app and title, with no text, and false when observation is paused, the screen is locked, a blocked application is in front, or nothing can tell. Where the window behind June cannot be read live, it is the one the tick loop last polled, which the loop forgets as soon as it cannot see.
+func (d *Daemon) WindowInFront(ctx context.Context) (Activity, bool) {
+	if d.paused.Load() || d.screenLocked() {
 		return Activity{}, false
 	}
-	return *a, true
+	read := func(reader func() (*Activity, error)) *Activity {
+		ctx, cancel := context.WithTimeout(ctx, windowInFrontWait)
+		defer cancel()
+		return withBudget(ctx, func() *Activity {
+			a, err := reader()
+			if err != nil {
+				return nil
+			}
+			return a
+		})
+	}
+	a := read(d.eye.GetActiveWindow)
+	if a == nil || passedOver(*a) {
+		if d.behindJune != nil {
+			a = read(d.behindJune)
+		} else {
+			a = d.lastReal.Load()
+		}
+	}
+	if a == nil || d.skipReason(*a) != "" {
+		return Activity{}, false
+	}
+	return Activity{App: a.App, Title: a.Title}, true
 }
+
+// passedOver reports whether a window is June's own or the Windows shell's, which the user goes through on the way to the window they mean.
+func passedOver(a Activity) bool { return IsShell(a.App) || IsJuneWindow(a.App, a.Title) }
 
 // watchMeetingWindow reads the window of a call in progress once a minute, whether or not it has focus, and emits it as an activity of its own.
 // The focused window is the wrong window during a meeting: on 2026-08-31 a thirty-nine minute standup produced twenty-seven episodes and not one was the call, because the user spent it in ClickUp and a terminal. Participant tiles and presenter labels are the only things on the machine that name who is talking, and none of them were ever captured.
@@ -426,6 +504,43 @@ func (d *Daemon) watchMeetingWindow(ctx context.Context) {
 
 // CanOCR reports whether this machine has the local OCR program the capture falls back on, which takes screenshots of its own even when no vision model is set up.
 func (d *Daemon) CanOCR() bool { return d.ocr != nil }
+
+// ocrRead identifies one picture OCR read: the application in it and a hash of its pixels, 0 when they were not hashed.
+type ocrRead struct {
+	app string
+	sum uint64
+}
+
+var pixelSeed = maphash.MakeSeed()
+
+// ocrPicture cuts a screenshot down to the window in front, so OCR reads no other window and an unchanged one is recognised. Input: the application the capture is for and the screenshot. Output: the picture to read and what identifies it; the whole screenshot on a desktop that never says where a window is; false when it did not say this time, a blocked window would be in the picture, or another application is in front by now.
+func (d *Daemon) ocrPicture(app string, shot []byte) ([]byte, ocrRead, bool) {
+	if d.frontPixels == nil {
+		return shot, ocrRead{}, true
+	}
+	img, _, err := image.Decode(bytes.NewReader(shot))
+	if err != nil {
+		return shot, ocrRead{}, true
+	}
+	front, rect, ok := d.frontPixels(img.Bounds().Dx())
+	if !ok {
+		return nil, ocrRead{}, false
+	}
+	rect = rect.Intersect(img.Bounds())
+	if front != app || rect.Empty() {
+		return nil, ocrRead{}, false
+	}
+	window := shrink(img, rect, rect.Dx(), rect.Dy())
+	read := ocrRead{app: app, sum: maphash.Bytes(pixelSeed, window.Pix)}
+	if read == d.lastRead {
+		return nil, read, true
+	}
+	var out bytes.Buffer
+	if err := (&png.Encoder{CompressionLevel: png.BestSpeed}).Encode(&out, window); err != nil {
+		return nil, ocrRead{}, false
+	}
+	return out.Bytes(), read, true
+}
 
 // screenRead is what one accessibility read of the focused window returned: its text, and the address of the web page it shows when it shows one.
 type screenRead struct {
@@ -515,10 +630,17 @@ func (d *Daemon) tieredCapture(ctx context.Context, act Activity, lastA11yText, 
 	// Searchable text is the model's structured description, else the OCR text, else the window title.
 	desc := sight.Text()
 	if desc == "" && ocrEnabled {
+		pic, read, ok := d.ocrPicture(act.App, png)
+		if !ok || (read.sum != 0 && read == d.lastRead) {
+			return withURL(captureOut{})
+		}
 		ocrCtx, cancelOCR := context.WithTimeout(ctx, d.bounds.ocr)
 		started := time.Now()
-		desc = withBudget(ocrCtx, func() string { return d.ocr(ocrCtx, png) })
+		desc = withBudget(ocrCtx, func() string { return d.ocr(ocrCtx, pic) })
 		cancelOCR()
+		if desc != "" {
+			d.lastRead = read
+		}
 		slog.Debug("read the screenshot by OCR", "app", act.App, "runes", len([]rune(desc)), "elapsed", time.Since(started))
 	}
 	if desc == "" {

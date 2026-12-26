@@ -130,6 +130,8 @@ type Compiler struct {
 	buffer    []tracker.Activity
 	wordCount int
 	lastFlush time.Time
+	// lastSeen is when the newest activity in buffer arrived or was seen again.
+	lastSeen time.Time
 }
 
 func NewCompiler(llm Summarizer, store Storage) *Compiler {
@@ -165,6 +167,7 @@ func (c *Compiler) Ingest(ctx context.Context, act tracker.Activity) {
 
 	c.wordCount += incoming
 	c.buffer = append(c.buffer, act)
+	c.lastSeen = time.Now()
 	c.mu.Unlock()
 
 	if flushedBuf != nil {
@@ -338,10 +341,22 @@ func (c *Compiler) ForceFlush(ctx context.Context) {
 	}
 }
 
-// GetCurrentBuffer returns a copy so callers (the /buffer HTTP handler, Agent.Connect) never read a slice that Ingest/flush might be mutating concurrently.
+// SeenAgain records that the window of the newest activity was read again and had not changed, which keeps the buffer current. Input: the window's app and title.
+func (c *Compiler) SeenAgain(app, title string) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	if n := len(c.buffer); n > 0 && c.buffer[n-1].App == app && c.buffer[n-1].Title == title {
+		c.lastSeen = time.Now()
+	}
+}
+
+// GetCurrentBuffer returns what the user is working on now: a copy of the buffer, or nothing when its newest activity was last seen longer ago than tracker.RecentCapture, since the buffer is only flushed when another activity arrives.
 func (c *Compiler) GetCurrentBuffer() []tracker.Activity {
 	c.mu.Lock()
 	defer c.mu.Unlock()
+	if time.Since(c.lastSeen) > tracker.RecentCapture {
+		return nil
+	}
 	buf := make([]tracker.Activity, len(c.buffer))
 	copy(buf, c.buffer)
 	return buf

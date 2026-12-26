@@ -555,10 +555,11 @@ function askNextDevQuestion(): void {
 /** The context read fired off behind the last show, still in flight, or already settled, or undefined before the first one. A question asked in the first seconds after the hotkey waits on it (see startAsk) so it goes with the screen text rather than without it; nothing else does, and it never rejects. */
 let contextRead: Promise<void> | undefined;
 
-/** Refreshes the context chip from the daemon, and the matters list behind it. Nothing on the window draws the matters yet — the user is still deciding what belongs in the empty state — but the reducer keeps them so a later screen can read them without another round trip. Input: none. Output: nothing; leaves the current state alone when a call fails. */
+/** Refreshes the context chip from the daemon, and the matters list behind it. Nothing on the window draws the matters yet — the user is still deciding what belongs in the empty state — but the reducer keeps them so a later screen can read them without another round trip. Input: none. Output: nothing. */
 async function loadFromDaemon(): Promise<void> {
   const [ctx, rows] = await Promise.all([context(), matters()]);
-  if (ctx) dispatch({ kind: "contextLoaded", ctx });
+  // A read that failed clears the last one, so a question never goes out with an earlier screen.
+  dispatch({ kind: "contextLoaded", ctx: ctx ?? { app: "", title: "", text: "" } });
   if (rows) dispatch({ kind: "mattersLoaded", rows });
 }
 
@@ -681,7 +682,7 @@ function startAsk(q: string, conversation: string | undefined): void {
     boxSaid = { ...said, text: "" };
     // Only the newest ask may name itself, so a late reply to an older one changes nothing.
     const sent = ++asksSent;
-    // The screen context is read behind the show rather than before it (see hydrate), and a question about what is on screen is worth nothing without it, so the ask waits for that read. The wait is bounded by the read's own deadline: readJson gives up after READ_TIMEOUT_MS (3s, see daemon.ts) and answers null, which leaves contextText as it was and sends the question with whatever the matter already carried.
+    // The screen context is read behind the show rather than before it (see hydrate), and a question about what is on screen is worth nothing without it, so the ask waits for that read. The wait is bounded by the read's own deadline: readJson gives up after READ_TIMEOUT_MS (3s, see daemon.ts) and answers null, which empties contextText and sends the question with whatever the matter already carried.
     void Promise.resolve(contextRead)
       .then(() => ask(q, view.contextText || m.context, conversation, said.text, said.item, said.question))
       .then((res) => {

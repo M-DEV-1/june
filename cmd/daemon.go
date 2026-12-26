@@ -348,6 +348,7 @@ func startDaemonServices(ctx context.Context, listener net.Listener) (stop func(
 		go tracker.WarmUpScreenshotPermission(ctx)
 	}
 
+	daemon.SetSeenAgain(compiler.SeenAgain)
 	// tracker loop entry point
 	go daemon.Start(ctx)
 
@@ -681,22 +682,15 @@ func startDaemonServices(ctx context.Context, listener net.Listener) (stop func(
 		})
 	}
 
-	// The window's read routes draw on the same store the daemon writes, on the compiler's live activity buffer for what is on screen this second, and on the tracker's own active-window read for what has focus right now: the buffer only updates on the tracker's sampling interval, so a hotkey pressed between samples would otherwise name a window the user has already left.
+	// The window's read routes draw on the same store the daemon writes, on the compiler's buffer for what the user has been working on, and on the tracker's own read for the window in front right now.
 	// What the user is in the middle of, which restartBlocker reads (see busyState): every asker is counted, so an answer being written holds off a restart nobody asked for.
 	busy := &busyState{}
 	ipcServer := ipc.New(countedAsker{inner: askAgent, busy: busy}, store, func() []tracker.Activity {
-		if compiler == nil {
+		if daemon.IsPaused() {
 			return nil
 		}
 		return compiler.GetCurrentBuffer()
-	}, func(context.Context) (tracker.Activity, bool) {
-		// The tracker's own read has no cancellable form, so a context here can only bound how long the caller waits on it (see ipc.readFocused), not interrupt the call itself.
-		a, err := trackerImpl.GetActiveWindow()
-		if err != nil || a == nil || (a.App == "Unknown" && a.Title == "Unknown") {
-			return tracker.Activity{}, false
-		}
-		return *a, true
-	})
+	}, daemon.WindowInFront)
 	eventServer.Store(ipcServer)
 	// June's own hover is drawn over whatever the user was looking at, so a picture of the screen taken while it is up has June's card sitting in the middle of the thing the question was about. The window takes itself off the screen for the moment the picture is taken and puts itself back exactly as it was — a window already hidden stays hidden, so this costs nothing when the hover is not up.
 	// ponytail: a fixed settle wait rather than an acknowledgement from the window. The instruction reaches it over the event stream in a millisecond or two and the compositor needs a frame to redraw; if that ever proves too short the window should answer that it is hidden and this should wait for that instead.
@@ -720,6 +714,7 @@ func startDaemonServices(ctx context.Context, listener net.Listener) (stop func(
 			go ipcServer.StreamMeetingLevels(meetingRecorder)
 		}
 	})
+	go daemon.WatchSight(ctx, filepath.Join(config.DataDir(), "sight-trouble-told"), func(text string) { proactive.Notify("dialog-warning", "I can't see your screen properly", text) })
 	dreamer.OnNight = func(running bool) { ipcServer.Announce("dreaming", onOff(running)) }
 
 	// A proactive moment goes to June's own card in the hover window when a window is there to show it, and falls back to the desktop's notifications only when none has been listening for a minute. Returning false is what makes that fallback happen, so a window that has just gone away does not swallow the notice.
