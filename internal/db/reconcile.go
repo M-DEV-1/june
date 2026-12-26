@@ -82,12 +82,15 @@ func readSourceRow(ctx context.Context, q querier, source string, id int64) (sou
 	return rows[0], nil
 }
 
+// sweepBudget is how long one sweep may keep the machine busy. A store that has no vectors yet is done over several sweeps, the newest rows of each source first.
+const sweepBudget = 2 * time.Minute
+
 // sweepPage is how many rows the sweep holds in memory at once.
 const sweepPage = 200
 
 // ReconcileVectors is the one place rows are embedded: it embeds every row with no vector, newest first, and returns how many vectors it stored. A Store with no embedder or vector index does nothing.
 func (s *Store) ReconcileVectors(ctx context.Context) (int, error) {
-	stored := 0
+	stored, until := 0, time.Now().Add(sweepBudget)
 	s.vectorSweep.Lock()
 	defer s.vectorSweep.Unlock()
 
@@ -106,6 +109,9 @@ func (s *Store) ReconcileVectors(ctx context.Context) (int, error) {
 				return stored, err
 			}
 			for _, r := range rows {
+				if time.Now().After(until) {
+					return stored, nil
+				}
 				before = r.id
 				vecs, err := embedPassages(ctx, emb, r)
 				if err != nil {

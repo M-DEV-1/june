@@ -2,6 +2,7 @@ package agent
 
 import (
 	"context"
+	"errors"
 	"strings"
 	"testing"
 
@@ -14,6 +15,22 @@ func TestPreparingAskCannotChangeAnything(t *testing.T) {
 	for name := range unionToolSets(askAllowedTools, jobAllowedTools, map[string]bool{"shell_exec": true, "read_file": true}) {
 		if got := a.evalExecute(ctx, name, map[string]any{"url": "https://a.example/1?q=secret"}); !strings.HasPrefix(got, "error") {
 			t.Errorf("%s answered %q", name, got)
+		}
+	}
+}
+
+func TestPreparingAskHasNoWebSearch(t *testing.T) {
+	ctx := context.WithValue(t.Context(), limitsKey{}, &limits{})
+	for _, card := range cards {
+		SetProviderReady(card.id, card.id == ProviderAgy)
+	}
+	t.Cleanup(ResetRouter)
+	if _, err := NewAgent(nil, nil, nil, nil, "").askRouted(ctx, Need{}, nil, "hi"); !errors.Is(err, ErrNoProvider) {
+		t.Errorf("agy, which always has a web search, was asked: %v", err)
+	}
+	for _, web := range []bool{true, false} {
+		if got := strings.Contains(strings.Join(claudeArgs("m", "", "", nil, web), " "), claudeWebTool); got != web {
+			t.Errorf("web %v: the search is among Claude's tools: %v", web, got)
 		}
 	}
 }
