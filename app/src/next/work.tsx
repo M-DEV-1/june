@@ -83,9 +83,12 @@ function Said({ text, goals, open, onOpen }: { text: string; goals: PageGoal[]; 
   );
 }
 
-/** The page at rest: one sentence from June on what the owner is getting done, one quiet line on what she has ready, and under them the items of the goal that was opened from the sentence or from its hill. */
-function Rest({ work, items, open, onOpen, hands }: { work: Work; items: Map<string, WorkItem>; open?: string; onOpen: (goal?: string) => void; hands: Hands }) {
+/** The page at rest: one sentence from June on what the owner is getting done, one quiet line on the jobs of hers that run, one on what she has ready, and under them the items of the goal that was opened from the sentence or from its hill. */
+function Rest({ work, items, open, onOpen, onAll, hands }: { work: Work; items: Map<string, WorkItem>; open?: string; onOpen: (goal?: string) => void; onAll: () => void; hands: Hands }) {
   const { lead, ahead, goals = [] } = work.page;
+  // June's own jobs that run now, never the owner's sessions: two by name, the rest as a count.
+  const running = [...items.values()].filter((i) => i.source === "job" && i.running);
+  const names = [...running.slice(0, 2).map((i) => i.title), ...(running.length > 2 ? [`${running.length - 2} more`] : [])].join(" · ");
   const goal = goals.find((g) => g.id === open);
   const step = work.page.parts.find((p) => stepStage(p));
   const [nameGoal] = useNameGoalMutation();
@@ -93,6 +96,12 @@ function Rest({ work, items, open, onOpen, hands }: { work: Work; items: Map<str
     <div className="w-full animate-in duration-500 fade-in">
       <h1 className="max-w-[30ch] text-[clamp(26px,2.7vw,40px)] leading-[1.18] font-medium tracking-[-0.02em] text-pretty">{lead ? <Said text={lead} goals={goals} open={open} onOpen={onOpen} /> : work.page.at ? "Nothing needs you." : ""}</h1>
       {ahead ? <p className="mt-3 max-w-[60ch] text-lead text-pretty text-muted-foreground">{ahead}</p> : null}
+      {running.length > 0 ? (
+        <button type="button" onClick={onAll} aria-label={`June is running ${names}. Opens Everything.`} className="mt-3 flex max-w-full items-center gap-2 rounded-sm text-left text-base text-muted-foreground outline-none hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring">
+          <WorkingDots />
+          <span className="truncate">{names}</span>
+        </button>
+      ) : null}
       {/* Her first step stands under her words as the one thing to press: the hills are for looking and this is for doing. */}
       {step ? (
         <div className="mt-5">
@@ -324,7 +333,7 @@ export function WorkScreen() {
                   <Front key={front.id} part={part} item={front} hands={hands} />
                 </div>
               ) : (
-                <Rest work={shown} items={items} open={goal} onOpen={setGoal} hands={hands} />
+                <Rest work={shown} items={items} open={goal} onOpen={setGoal} onAll={() => setAll(true)} hands={hands} />
               )}
               <p role="status" className="flex min-h-8 items-center gap-1 text-base text-muted-foreground">
                 {last ? <span className="truncate">{last.words}</span> : null}

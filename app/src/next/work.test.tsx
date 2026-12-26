@@ -78,6 +78,19 @@ test("a step that lacks something takes the words typed on the page as what was 
   expect(calls.some((c) => c.path === "/ask")).toBe(false);
 });
 
+test("the page at rest names June's own running jobs, two by name and the rest as a count, and a press opens everything", async () => {
+  const job = (n: number, title: string) => item(`job:r${n}`, { source: "job", running: true, title });
+  const jobs = [job(1, "Restore the backup"), job(2, "Write the picker tests"), job(3, "Tidy the exports")];
+  const session = item("session:mine", { running: true, title: "My own session" });
+  renderApp({ work: [...jobs, session], page: page("A quiet day") }, { place: "work" });
+  await userEvent.click(await screen.findByRole("button", { name: /Restore the backup · Write the picker tests · 1 more/ }));
+  expect(await screen.findByRole("region", { name: "Everything" })).toBeTruthy();
+  cleanup();
+  renderApp({ work: [session], page: page("A quiet day") }, { place: "work" });
+  await screen.findByText("A quiet day");
+  expect(screen.queryByText(/My own session/)).toBeNull();
+});
+
 test("words begun under one thing go with it when another takes its place", async () => {
   const other = item("job:j2", { state: "needs_you", source: "job", title: "Parser", question: "Merge?", asks: true });
   const { calls, store } = renderApp({ work: [ask, other], page: page("", part(ask), part(other)) }, { place: "work" });
