@@ -2,7 +2,7 @@ What June keeps, and what it sends where
 
 June keeps its memory on this computer, in %LOCALAPPDATA%\june. June's developers receive nothing: no analytics, no telemetry, no June account.
 
-- Once you finish setup in June's window, June notes the app and window you are using and the text on screen. Common password managers are skipped. Pause it any time from June's tray icon.
+- Once you finish setup in June's window, June notes the app and window you are using and the text on screen. June has no text recognition on Windows yet, so she remembers a window that publishes no text only by its title. Common password managers are skipped. Pause it any time from June's tray icon.
 - Meetings are recorded only when you say so, and are transcribed on this computer.
 - Your questions, and the parts of your memory needed to answer them, go to the AI you pick in setup (Claude Code, Codex, Antigravity or Gemini), under your own account and that service's privacy terms. If that AI is out of allowance or signed out, June asks another of these AIs you are signed in to here. A task June carries out on your screen that your AI cannot finish goes on to Claude Code, if you are signed in to it.
 - Meeting minutes, the morning brief, the evening close and overnight notes go to the AI you pick too, even once on-device models are added.
