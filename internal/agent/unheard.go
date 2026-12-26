@@ -14,22 +14,29 @@ const (
 	// minUnheardSpeech is how much loud audio makes a question rather than a cough or a key press.
 	minUnheardSpeech = 400 * time.Millisecond
 
-	// speechGap is the longest pause inside one stretch of speech.
-	speechGap = 2 * time.Second
+	// speechGap is the longest pause inside one stretch of sound: the silence the server itself takes for the end of a turn.
+	speechGap = silenceDurationMs * time.Millisecond
+
+	// maxQuestion is the longest stretch that can be a question the server never got to; anything longer is the room. In 26 spoken lines on 2026-12-26 the longest ran 6.7 s.
+	maxQuestion = 10 * time.Second
+
+	// minLoudShare is how much of a stretch must be loud for it to be speech. Those lines were loud for 75% or more, and typing is loud only at each key.
+	minLoudShare = 0.6
 
 	// echoTail is how long after June was last audible the microphone can still be hearing her.
 	echoTail = time.Second
 
-	// unheardWindow is how long before a drop the speech may have ended and still be what the drop cut off. Speech the server let pass for longer was not meant for June.
-	unheardWindow = 5 * time.Second
+	// unheardWindow is how long before a drop the speech may have ended and still be what the drop cut off. On 2026-12-26 the server's transcript came 1.2 to 3.8 s after the end of a line, so by then it had let the speech pass.
+	unheardWindow = 4 * time.Second
 )
 
-// unheardSpeech measures the speech the microphone has sent that the server has shown no sign of hearing. It keeps times and lengths only, never audio. audioSendLoop adds to it, and receiveLoop clears it when a transcript or a reply arrives.
+// unheardSpeech measures the latest stretch of sound the microphone has sent, to tell whether a drop cut off a question the server never got to. It keeps times and lengths only, never audio. audioSendLoop adds to it, and receiveLoop marks it heard when a transcript or a reply arrives.
 type unheardSpeech struct {
-	mu        sync.Mutex
-	spoken    time.Duration
-	last      time.Time
-	juneHeard time.Time
+	mu          sync.Mutex
+	first, last time.Time
+	loud        time.Duration
+	heard       bool
+	juneHeard   time.Time
 }
 
 // add counts one chunk of 24 kHz 16-bit microphone audio. Input: the chunk, whether June is audible right now, and now.
@@ -42,25 +49,28 @@ func (u *unheardSpeech) add(pcm []byte, juneAudible bool, now time.Time) {
 	if now.Sub(u.juneHeard) < echoTail || audio.PCMLevel(pcm) < speechLevel {
 		return
 	}
-	if now.Sub(u.last) > speechGap {
-		u.spoken = 0
+	length := time.Duration(len(pcm)/2) * time.Second / 24000
+	if now.Sub(u.last) > speechGap+length {
+		u.first, u.loud, u.heard = now.Add(-length), 0, false
 	}
-	u.spoken += time.Duration(len(pcm)/2) * time.Second / 24000
+	u.loud += length
 	u.last = now
 }
 
-// clear forgets the speech so far, because the server has heard it.
-func (u *unheardSpeech) clear() {
+// markHeard records that the server has heard the current stretch, however much longer it goes on.
+func (u *unheardSpeech) markHeard() {
 	u.mu.Lock()
 	defer u.mu.Unlock()
-	u.spoken = 0
+	u.heard = true
 }
 
-// take returns when the speech a drop cut off ended, and forgets it. Input: the time of the drop. Output: false when there was too little speech, or it ended too long before.
+// take returns when the question a drop cut off ended, and marks it heard. Input: the time of the drop. Output: false when the latest stretch was heard, is too short, too long or too broken up to be one, or ended too long before.
 func (u *unheardSpeech) take(dropped time.Time) (time.Time, bool) {
 	u.mu.Lock()
 	defer u.mu.Unlock()
-	missed := u.spoken >= minUnheardSpeech && dropped.Sub(u.last) <= unheardWindow
-	u.spoken = 0
+	length := u.last.Sub(u.first)
+	missed := !u.heard && u.loud >= minUnheardSpeech && length <= maxQuestion &&
+		u.loud.Seconds() >= minLoudShare*length.Seconds() && dropped.Sub(u.last) <= unheardWindow
+	u.heard = true
 	return u.last, missed
 }

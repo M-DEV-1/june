@@ -737,7 +737,7 @@ func (a *Agent) receiveLoop(ctx context.Context, session liveSession, model stri
 	beginReply := func() {
 		replied = true
 		a.unanswered.Store(spokenWords{})
-		a.unheard.clear()
+		a.unheard.markHeard()
 	}
 
 	// stopClosing cancels closeAfterGoodbye, nil when it is not running. keepOpen calls off an ending, for a user who speaks again.
@@ -855,7 +855,7 @@ func (a *Agent) receiveLoop(ctx context.Context, session liveSession, model stri
 		if msg.ServerContent != nil && msg.ServerContent.InputTranscription != nil {
 			it := msg.ServerContent.InputTranscription
 			inputTranscriptBuf.WriteString(it.Text)
-			a.unheard.clear()
+			a.unheard.markHeard()
 			if !isNonSpeechTranscript(it.Text) {
 				lastHeard = time.Now()
 				clock.userSpoke(lastHeard)
