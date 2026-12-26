@@ -141,6 +141,18 @@ test("a finished review is approved or its note copied, and a session that takes
   await waitFor(() => expect(first.calls.filter((c) => c.method === "POST" && c.path === "/reviews/1/approve").length).toBe(1), { timeout: HOLD_MS + 2000 });
   expect(await screen.findByText("Approved #7")).toBeTruthy();
   cleanup();
+  // Once it is on its way there is no Undo, however long the answer takes.
+  renderApp({ work: [ready], page: page("", part(ready)) }, { place: "work" });
+  const quick = globalThis.fetch;
+  let went = false;
+  vi.stubGlobal("fetch", async (input: Request | string, init?: RequestInit) => ((typeof input === "string" ? input : input.url).endsWith("/approve") ? ((went = true), new Promise(() => {})) : quick(input, init)));
+  await userEvent.click(await screen.findByRole("button", { name: "Approve #7" }));
+  expect(await screen.findByRole("button", { name: "Undo" })).toBeTruthy();
+  await waitFor(() => expect(went).toBe(true), { timeout: HOLD_MS + 2000 });
+  await waitFor(() => expect(screen.queryByRole("button", { name: "Undo" })).toBeNull());
+  expect(screen.queryByRole("button", { name: "Approve #7" })).toBeNull();
+  vi.unstubAllGlobals();
+  cleanup();
   // An approval the daemon refuses brings the review back in front, with the reason.
   const refusing = renderApp({ work: [ready], page: page("", part(ready)) }, { place: "work" });
   const daemon = globalThis.fetch;

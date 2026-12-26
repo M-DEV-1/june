@@ -1,6 +1,6 @@
 /** The Work page, what the window opens on: the one thing that needs the owner, as the daemon names it (see WorkPage in api.ts), with its answer under it, and everything else behind one press. */
 
-import { NOT_IN_FRONT, say, verdictOf } from "../actions";
+import { hold, holding, NOT_IN_FRONT, say, verdictOf } from "../actions";
 import { useEffect, useRef, useState } from "react";
 
 import { Button } from "@/components/ui/button";
@@ -274,7 +274,13 @@ export function WorkScreen() {
     setCleared((all) => all.filter((c) => c.item.id !== item.id));
   };
   const hands: Hands = {
-    held: (item, words, undo) => {
+    held: (item, words, go) => {
+      const undo = hold(item.id, () => {
+        // From here it cannot be taken back, so Undo goes before it does.
+        setCleared((all) => all.map((c) => (c.item.id === item.id ? { item, words } : c)));
+        go();
+      });
+      if (!undo) return;
       setAway((all) => [...all, item.id]);
       clear({ item, words, undo: () => (undo(), back(item)) });
     },
@@ -294,7 +300,7 @@ export function WorkScreen() {
   };
 
   const items = new Map([...(shown?.items ?? []), ...deskJobs].map((i) => [i.id, i]));
-  const waiting = needing([...items.values()], shown?.page).filter((n) => !away.includes(n.id));
+  const waiting = needing([...items.values()], shown?.page).filter((n) => !away.includes(n.id) && !holding(n.id));
   // What was picked in the bar is in front, and otherwise the first that needs the owner.
   // Words being typed stay with the thing they were begun under, unless another is picked.
   const typed = useAppSelector((s) => Boolean(s.ui.ask[DRAFT_CHAT]));

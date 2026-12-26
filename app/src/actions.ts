@@ -73,6 +73,9 @@ export function hold(key: string, go: () => void): (() => void) | undefined {
   };
 }
 
+/** Whether something held under a key still waits, also after the view it was pressed in has gone. */
+export const holding = (key: string): boolean => held.has(key);
+
 /** What a surface says while an approval waits. */
 export const approving = (review: Review): string => `Approving #${review.number}`;
 

@@ -1,6 +1,6 @@
 /** One item on the Work page: the line that names it, what can be done about it, and what is behind it. */
 
-import { actionsFor, approve, approving, hold, replyOf, say } from "../actions";
+import { actionsFor, approve, approving, replyOf, say } from "../actions";
 import { useState, type ReactNode } from "react";
 import { ChevronRight } from "lucide-react";
 
@@ -14,7 +14,7 @@ import { ui, useAppDispatch } from "./store";
 import { WorkingDots } from "./working-dots";
 
 /** What an item can do to the page: put a mark on itself, keep the answer being typed for it, and say that one was sent. */
-export type Hands = { mark: (item: WorkItem, mark: "done" | "hidden") => void; answered: (item: WorkItem, words: string) => void; /** Puts an item out of the way while something about it waits to go, with the words to say and the way to take it back. */ held: (item: WorkItem, words: string, undo: () => void) => void; /** Puts an item back in front after what waited did not go. */ back: (item: WorkItem) => void; /** Says something in the page's status line without moving anything. */ told: (words: string) => void; drafts: Record<string, string | undefined>; draft: (id: string, text?: string) => void };
+export type Hands = { mark: (item: WorkItem, mark: "done" | "hidden") => void; answered: (item: WorkItem, words: string) => void; /** Puts an item out of the way while something about it waits to go, with the words to say and what sends it once it can no longer be taken back. */ held: (item: WorkItem, words: string, go: () => void) => void; /** Puts an item back in front after what waited did not go. */ back: (item: WorkItem) => void; /** Says something in the page's status line without moving anything. */ told: (words: string) => void; drafts: Record<string, string | undefined>; draft: (id: string, text?: string) => void };
 
 export const jobId = (item: WorkItem) => item.id.replace(/^job:/, "");
 export const folder = (dir = "") => dir.split(/[\\/]/).filter(Boolean).pop() ?? "";
@@ -53,8 +53,7 @@ function Pressed({ item, replies, hands }: { item: WorkItem; replies: string[]; 
     if (key === "approve" && item.review) {
       // An approval is seen by others at once, so it waits as on the pill: the review steps aside, and comes back when it is taken back or does not go.
       const review = item.review;
-      const undo = hold(item.id, () => void approve(review, posted).then((r) => (r.done ? hands.answered(item, r.says) : (hands.back(item), tell(r.says)))));
-      return undo && hands.held(item, approving(review), undo);
+      return hands.held(item, approving(review), () => void approve(review, posted).then((r) => (r.done ? hands.answered(item, r.says) : (hands.back(item), tell(r.says)))));
     }
     if (words !== undefined) return say(item, words, posted).then((r) => (r.done ? hands.answered(item, r.says) : tell(r.says)));
     return open(item.id)
@@ -151,8 +150,7 @@ function Draft({ item, hands }: { item: WorkItem; hands: Hands }) {
       const refused = (e: unknown) => dispatch(ui.noticed({ text: errorStatus(e) === 409 ? "That has changed since you read it, so nothing was sent" : "Could not do that", kind: "error" }));
       // A reply that goes out waits as on the pill, and can be taken back; a yes or a no goes at once.
       if (action === "send") {
-        const undo = hold(item.id, () => void go().then(() => (hands.draft(item.id), hands.answered(item, words)), (e) => (hands.back(item), refused(e))));
-        return void (undo && hands.held(item, `Sending: ${text}`, undo));
+        return hands.held(item, `Sending: ${text}`, () => void go().then(() => (hands.draft(item.id), hands.answered(item, words)), (e) => (hands.back(item), refused(e))));
       }
       await go();
       hands.draft(item.id);

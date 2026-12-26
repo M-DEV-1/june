@@ -7,8 +7,8 @@ import { isoDay } from "./format";
 
 /** How far apart the dots are in pixels, and the hour the day starts at when nothing was seen earlier. */
 const [PITCH, FIRST_HOUR] = [8, 6];
-/** How often the pointer is followed, and how often the sun moves on, in milliseconds. */
-const [POINTER_MS, SUN_MS] = [83, 60_000];
+/** How often the pointer is followed, how often the sun moves on, and how long a window has kept its size before it is drawn again, in milliseconds. */
+const [POINTER_MS, SUN_MS, SETTLED_MS] = [83, 60_000, 100];
 /** How many dots of light the sun has around it, how many columns apart two lamps stand at least, and how many minutes a stretch is. */
 const [HALO, APART, STRETCH_MIN] = [13, 5, 10];
 
@@ -239,12 +239,17 @@ export function DayField({ day, goals, waits, more = 0, front, open, low = false
     document.addEventListener("visibilitychange", draw);
     document.addEventListener("pointermove", move);
     document.addEventListener("click", press);
-    const sized = typeof ResizeObserver === "function" ? new ResizeObserver(() => (Math.floor(cv.parentElement!.clientWidth / PITCH) !== cols || Math.floor(cv.parentElement!.clientHeight / PITCH) !== rows) && draw()) : undefined;
+    let settling: ReturnType<typeof setTimeout> | undefined;
+    const sized = typeof ResizeObserver === "function" ? new ResizeObserver(() => {
+            clearTimeout(settling);
+            if (Math.floor(cv.parentElement!.clientWidth / PITCH) !== cols || Math.floor(cv.parentElement!.clientHeight / PITCH) !== rows) settling = setTimeout(draw, SETTLED_MS);
+          }) : undefined;
     sized?.observe(cv.parentElement!);
     const themed = new MutationObserver(draw);
     themed.observe(document.documentElement, { attributeFilter: ["data-theme"] });
     return () => {
       clearInterval(timer);
+      clearTimeout(settling);
       sized?.disconnect();
       themed.disconnect();
       document.body.style.cursor = "";
