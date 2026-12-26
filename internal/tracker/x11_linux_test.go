@@ -35,3 +35,18 @@ func TestDialX_FindsTheServerWithoutItsSocketFile(t *testing.T) {
 		t.Error("dialX never tried the abstract socket")
 	}
 }
+
+// TestFrontWithoutBus_NamesTheWindowBehindJune checks that a picture taken without the accessibility bus is still checked against a blocked window.
+func TestFrontWithoutBus_NamesTheWindowBehindJune(t *testing.T) {
+	t.Setenv("DISPLAY", "")
+	xorg.Lock()
+	xorg.conn = nil
+	xorg.Unlock()
+	t.Cleanup(func() { behindJune.Store(nil) })
+	d := &Daemon{blocklist: []string{"vault"}}
+	d.noteWindow(Activity{App: "Vault", Title: "keys"})
+	d.noteWindow(Activity{App: "june", Title: "June"})
+	if app, ok := frontWithoutBus(); !ok || app != "Vault" {
+		t.Errorf("frontWithoutBus = %q, %v; want the blocked window behind June", app, ok)
+	}
+}

@@ -386,6 +386,7 @@ func (d *Daemon) noteWindow(a Activity) {
 	if IsShell(a.App) || IsJuneWindow(a.App, a.Title) {
 		return
 	}
+	behindJune.Store(&a)
 	if a.App == "" || d.skipReason(a) != "" {
 		d.lastReal.Store(nil)
 		return

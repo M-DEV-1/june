@@ -73,14 +73,25 @@ func atShotScale(r image.Rectangle, ratio float64) image.Rectangle {
 	return image.Rect(int(float64(r.Min.X)*ratio), int(float64(r.Min.Y)*ratio), int(float64(r.Max.X)*ratio), int(float64(r.Max.Y)*ratio))
 }
 
-// frontApp names the application whose window has focus, for the check a capture makes before it grabs anything. Output: the application name and true, or false when the accessibility bus is unreachable or no window has taken focus. It is a variable so a test can stand in for the bus.
+// frontApp names the application whose window has focus, for the check a capture makes before it grabs anything. It asks the accessibility bus, then X, then the tick loop when June herself is in front. Output: the application name and true, or false when none of them can name one. It is a variable so a test can stand in for the bus.
 var frontApp = func() (string, bool) {
-	w := focus()
-	if w == nil {
-		return "", false
+	if w := focus(); w != nil {
+		if _, app, ok := w.state.get(); ok {
+			return app, true
+		}
 	}
-	_, app, ok := w.state.get()
-	return app, ok
+	return frontWithoutBus()
+}
+
+// frontWithoutBus is frontApp's answer when the accessibility bus has none.
+func frontWithoutBus() (string, bool) {
+	if a, err := x11Window(); err == nil && a.App != "Unknown" && !IsJuneWindow(a.App, a.Title) {
+		return a.App, true
+	}
+	if a := behindJune.Load(); a != nil && a.App != "" && a.App != "Unknown" {
+		return a.App, true
+	}
+	return "", false
 }
 
 // frontWindowRect reads where the window in front sits on the screen, so a look is of that window rather than of the whole desktop. Input: a context. Output: the rectangle in screen coordinates, and false when no window has focus on the accessibility bus or it reports no rectangle.
