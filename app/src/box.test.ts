@@ -27,6 +27,17 @@ describe("a failed question that was typed as an answer", () => {
   });
 });
 
+describe("a press that did not take", () => {
+  it("is said by the box itself: in the head row when that is free, under a question when it holds the subject", async () => {
+    const { boxHtml } = await import("./box-view");
+    const line = "Could not send. Try again.";
+    const alone = boxModel({ needs: [], page, running: 0, refused: line });
+    const under = boxModel({ needs: [need], page, running: 2, refused: line });
+    expect([alone.lead, alone.quiet, under.lead, under.quiet]).toEqual([line, "", "", line]);
+    expect(boxHtml(under)).toContain(`<p class="quiet">${line}</p>`);
+  });
+});
+
 describe("a question as the box shows it", () => {
   it("is whole when it is short, cut at a sentence when it is long, and names its project and pull request", () => {
     const short = "Do you want me to merge #412 now?";

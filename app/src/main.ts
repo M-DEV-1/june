@@ -59,7 +59,7 @@ import { barPlacement, usableArea, threadMaxHeight, type MonitorLike, type WinLi
 
 const reduce = matchMedia("(prefers-reduced-motion: reduce)").matches;
 /** How long the pointer rests on the pill before the box opens, and is away before it closes. */
-const HOVER_OPEN_MS = 110;
+const HOVER_OPEN_MS = 300;
 const HOVER_CLOSE_MS = 320;
 /** How long June says it is recording before it leaves the screen for the rest of the call. */
 const ANNOUNCE_MS = 4000;
@@ -106,7 +106,9 @@ let shellEvents = false;
 const bar: Bar | undefined = barEl ? createBar(barEl, levels, reduce) : undefined;
 
 const surfaceEl = document.getElementById("surface");
-const surface: Surface | undefined = surfaceEl ? createSurface(surfaceEl, document.getElementById("sheet") as HTMLElement, reduce) : undefined;
+/** Tells the shell where the open box takes clicks. The surface calls it whenever what is laid out on it changes size, whatever changed it. */
+const boxSized = (): void => void (boxed && boxEl && barShown({ width: boxEl.offsetWidth, height: boxEl.offsetHeight }, false));
+const surface: Surface | undefined = surfaceEl ? createSurface(surfaceEl, document.getElementById("sheet") as HTMLElement, reduce, boxSized) : undefined;
 let shown: string | undefined;
 
 /** When June leaves the screen for the call under way, and whether the hotkey has brought it back for one use. */
@@ -132,9 +134,10 @@ function showBar(): void {
   const said = voice === "speaking" ? turn?.a : voice === "listening" ? turn?.q : undefined;
   // An answer that came while the box was closed waits on the pill, under its question, until it is read.
   const answer = talking && !seen && !boxed && !thinking && !!turn?.a;
-  const words = view.notice?.title ?? said ?? (thinking || voice === "thinking" ? turn?.q : ask ? barwork.needs(items, page)[0]?.line : answer || acting ? turn?.q : jobs.find((j) => j.state === "running")?.title);
+  // A live voice session's own words stay on the pill, ahead of a notice.
+  const words = (voice ? said : view.notice?.title) ?? (thinking || voice === "thinking" ? turn?.q : ask ? barwork.needs(items, page)[0]?.line : answer || acting ? turn?.q : jobs.find((j) => j.state === "running")?.title);
   const size = bar.show({ notice: view.notice !== undefined, voice, call, done, failed, words, jobs, ask, thinking, acting, answer });
-  if (boxed && boxEl) return barShown({ width: boxEl.offsetWidth, height: boxEl.offsetHeight }, false);
+  if (boxed && boxEl) return boxSized();
   if (barEl && barEl.dataset.state !== shown) {
     shown = barEl.dataset.state;
     surface?.enter(...barEl.children);
@@ -338,10 +341,9 @@ let releaseKeyboard: () => void = () => {};
 
 /** Says that a press did not take, after drawing the box again from fresh data. */
 async function tryAgain(line: string): Promise<void> {
+  refused = line;
   await syncPage();
-  drawn = "";
   drawBox(true);
-  boxEl?.insertAdjacentHTML("beforeend", `<p class="quiet nf">${line}</p>`);
 }
 
 /** Sends a drafted reply, or decides on a chat. */
@@ -598,8 +600,8 @@ function actOnNotice(n: Notice, act: string): void {
 
 /** Says in the box that a notice's button did not take. */
 function noticeFailed(): void {
-  if (!boxEl?.querySelector(".nf"))
-    boxEl?.insertAdjacentHTML("beforeend", `<p class="quiet nf">Could not do that</p>`);
+  refused = "Could not do that";
+  drawBox(true);
 }
 
 /** How long a notice stays up (NOTICE_MS). Input: the view. Output: nothing; the timer is cleared and started again from the top whenever the notice itself changes, and left cleared while the pointer is over the card, which is what pauses it — the card then gets its full six seconds again when the pointer leaves. The card is asked directly whether the pointer is on it rather than only reading noticeHeld, because a notice landing under a pointer that is already there fires no pointerenter of its own, so the flag would say the card is free while the user is reading it (a tick can post five notices in a row; see maybeTaskNotices in internal/proactive/notify.go). */
@@ -952,6 +954,8 @@ export function wireWindow(shell: Shell): void {
   /** Whether this system can pass clicks through part of a window. If it can, one window is placed once and never hidden, moved or resized, and the bar and the card are both drawn in it. If it cannot, the window is only as big as the pill or the card, and is hidden while there is nothing to show. */
   let passes = false;
   let placed = "";
+  /** The window being sized and shown where it is not always up, which a raise waits for. */
+  let showing: Promise<unknown> = Promise.resolve();
   /** Sizes the window and centres it under the main monitor's top bar. The height is the work area's when none is given. Does nothing when nothing changed. */
   const place = async (width: number, height?: number): Promise<void> => {
     const monitor = await shell.bar?.monitor();
@@ -974,7 +978,7 @@ export function wireWindow(shell: Shell): void {
       void shell.bar?.clickable([Math.round((HOVER_WIDTH - pill.width) / 2), Math.round(top), Math.ceil(pill.width), height]);
       return;
     }
-    void (async () => {
+    showing = (async () => {
       if (resting) return win.hide();
       // The open box keeps the room its shadow falls in.
       await place(pill.width + (boxed ? BOX_GUTTER : 0), pill.height + BAR_MARGIN + (boxed ? BOX_GUTTER / 2 : 0));
@@ -1016,8 +1020,9 @@ export function wireWindow(shell: Shell): void {
   const takeKeys = async (): Promise<void> => {
     if (hasKeys) return;
     hasKeys = held = true;
-    // The screen is read before this window takes the keyboard.
-    await beforeShow();
+    // The window takes the keyboard at once, so the first keys land in the field; the daemon's state is read beside it.
+    void beforeShow();
+    await showing;
     if (!hasKeys) return;
     await shell.raise();
     if (!hasKeys) return shell.release?.();
@@ -1061,7 +1066,8 @@ export function wireWindow(shell: Shell): void {
     over = true;
     clearTimeout(closing);
     dispatch({ kind: "noticeHold" });
-    if (!boxed) opening = setTimeout(() => openBox(false), HOVER_OPEN_MS);
+    // The pill at rest opens only by a press or the hotkey; with something on it, a pointer that stays opens it.
+    if (!boxed && barEl?.dataset.state !== "rest") opening = setTimeout(() => openBox(false), HOVER_OPEN_MS);
   });
   surfaceEl?.addEventListener("pointerleave", () => {
     over = false;
@@ -1074,9 +1080,6 @@ export function wireWindow(shell: Shell): void {
   });
   surfaceEl?.addEventListener("pointermove", (e) => {
     pointerY = e.clientY - surfaceEl.getBoundingClientRect().top;
-    // A box held tall under the pointer follows it up.
-    const kept = parseFloat(boxEl?.style.minHeight ?? "");
-    if (boxEl && kept > pointerY + 22) boxEl.style.minHeight = `${pointerY + 22}px`;
   });
   window.addEventListener("blur", () => {
     held = hasKeys = false;
@@ -1118,6 +1121,8 @@ export function wireWindow(shell: Shell): void {
     // A press on a question that has only just taken another's place is not meant for it, and neither is the second press of a double click when the first one changed what is under the pointer.
     if ((t.closest(".need") && Date.now() < deafUntil) || (e.detail > 1 && draws !== drawsAtPress)) return;
     drawsAtPress = draws;
+    // What could not be done was said about the last press.
+    if (button) refused = "";
     // The box keeps its height under the pointer while an answer changes what is in it, until the pointer leaves or, with no button under it, for a moment.
     boxEl.style.minHeight = over ? `${pointerY + 22}px` : "";
     clearTimeout(lettingGo);
