@@ -24,7 +24,6 @@ import type {
   PagePart,
   WorkItem,
   WorkPage,
-  CodeJob,
 } from "./api";
 import type { DaemonEvent } from "../shared/wire";
 import pages from "./mock-pages.json";
@@ -33,11 +32,10 @@ import { isoDay } from "./format";
 /** What the fake daemon holds. Anything left out answers as an empty list or an empty object, which is what a daemon with nothing recorded would say. */
 export type Canned = {
   conversations?: ConversationSummary[];
-  /** The rows of GET /work, and the records of GET /code/{id} by job id. */
+  /** The rows of GET /work. */
   work?: WorkItem[];
   /** The page June wrote about that work, left out for a daemon with nothing to write one. */
   page?: WorkPage;
-  codeJobs?: Record<string, CodeJob>;
   /** One entry per conversation id, the answer to GET /conversations/{id}. */
   turns?: Record<string, ConversationView>;
   tasks?: Task[];
@@ -305,7 +303,6 @@ export function daemonFetch(canned: Canned = {}, calls: Call[] = [], emit?: (ev:
 
   let work = [...(canned.work ?? [])];
   const marks = new Map<string, string>();
-  const codeJobs: Record<string, CodeJob> = { ...(canned.codeJobs ?? {}) };
   const changed = () => emit?.({ id: "work", type: "work", text: "" });
   /** The items the owner has changed, which the page June wrote is no longer true about. */
   const touched = new Set<string>();
@@ -326,10 +323,9 @@ export function daemonFetch(canned: Canned = {}, calls: Call[] = [], emit?: (ev:
     const lead = canned.page && touched.size === 0 ? canned.page.lead : now.length + next.length === 0 ? "Nothing needs you" : "";
     return { at: canned.page?.at ?? new Date().toISOString(), lead, parts };
   };
-  /** Moves a job's row and record on, as the daemon does when a job changes. */
-  const moveJob = (id: string, state: WorkItem["state"], running: boolean, last: string) => {
+  /** Moves a job's row on, as the daemon does when a job changes. */
+  const moveJob = (id: string, state: WorkItem["state"], running: boolean) => {
     work = work.map((i) => (i.id === `job:${id}` ? { ...i, state, running, question: undefined, last_at: new Date().toISOString() } : i));
-    codeJobs[id] = { ...codeJobs[id], state: running ? "running" : "stopped", last };
     touched.add(`job:${id}`);
     changed();
   };
@@ -347,7 +343,6 @@ export function daemonFetch(canned: Canned = {}, calls: Call[] = [], emit?: (ev:
     const jobPause = /^\/act\/([^/]+)\/pause$/.exec(path);
     const jobResume = /^\/act\/([^/]+)\/resume$/.exec(path);
     const mark = /^\/work\/([^/]+)\/mark$/.exec(path);
-    const code = /^\/code\/([^/]+)$/.exec(path);
     const control = /^\/jobs\/([^/]+)\/(answer|stop)$/.exec(path);
     if (method === "GET" && path === "/work") {
       const items = work.map((i) => (marks.get(i.id) === "hidden" ? { ...i, state: "set_aside" } : marks.get(i.id) === "done" ? { ...i, state: "done", running: false, asks: false, question: undefined } : i));
@@ -362,10 +357,8 @@ export function daemonFetch(canned: Canned = {}, calls: Call[] = [], emit?: (ev:
       const { goal, dir } = body as { goal: string; dir: string };
       const id = `new-${work.length}`;
       work = [{ id: `job:${id}`, state: "in_progress", running: true, source: "job", title: goal, dir, last_at: new Date().toISOString() }, ...work];
-      codeJobs[id] = { id, goal, state: "running", last: "Copying the project" };
       return { status: 202, body: { id } };
     }
-    if (method === "GET" && code && codeJobs[code[1]]) return { status: 200, body: codeJobs[code[1]] };
     const drafted = /^\/drafts\/([^/]+)\/(\w+)$/.exec(path);
     if (method === "POST" && drafted) {
       const { reply } = body as { reply: string };
@@ -376,8 +369,8 @@ export function daemonFetch(canned: Canned = {}, calls: Call[] = [], emit?: (ev:
       return { status: 204, body: null };
     }
     if (method === "POST" && control) {
-      if (control[2] === "answer") moveJob(control[1], "in_progress", true, "Reading your answer");
-      else moveJob(control[1], "done", false, "Stopped");
+      if (control[2] === "answer") moveJob(control[1], "in_progress", true);
+      else moveJob(control[1], "done", false);
       return { status: 204, body: null };
     }
     if (method === "GET" && path === "/conversations") return { status: 200, body: { conversations } };
@@ -685,10 +678,6 @@ function moment(n: number): { work: WorkItem[]; page?: WorkPage } {
 
 export const demo: Canned = {
   ...moment(1),
-  codeJobs: {
-    j1: { id: "j1", goal: "Add CSV export to the tide tables", state: "stuck" },
-    j2: { id: "j2", goal: "Cut the cold start of the reader app", state: "running", last: "Measuring the start before changing anything" },
-  },
   conversations: [
     { id: "c1", title: "Flights to Zurich", brain: "claude", last: "Both are refundable until the 12th.", updated: ago(0, 15, 12) },
     { id: "c2", title: "Meridian statement pattern analysis", brain: "claude", last: "She wants the file before Friday.", updated: ago(0, 11, 40) },

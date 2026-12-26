@@ -1,9 +1,12 @@
 // @vitest-environment jsdom
-import { cleanup, screen, waitFor, within } from "@testing-library/react";
+import { act, cleanup, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { afterEach, expect, test, vi } from "vitest";
 
+import { OPEN_AT_KEY } from "../app/state";
+import { closeNotice } from "../shared/notice";
 import type { PagePart, WorkItem } from "./api";
+import { ui } from "./store";
 import { renderApp } from "./testing";
 
 afterEach(() => {
@@ -99,4 +102,36 @@ test("a changed reply is stored before it is sent, and a chat is answered yes or
     { method: "POST", path: "/drafts/7/send", body: { reply: "Looks good!" } },
     { method: "POST", path: "/drafts/8/yes", body: { reply: "" } },
   ]);
+});
+
+test("putting off a prepared reply only sets it aside, and can be undone", async () => {
+  const reply = item("draft:7", { state: "needs_you", source: "draft", title: "Ines: review", question: "Before Friday", draft: "Looks good" });
+  const { calls } = renderApp({ work: [reply] }, { place: "work" });
+  await userEvent.click(await screen.findByRole("button", { name: "Not now" }));
+  await userEvent.click(await screen.findByRole("button", { name: "Undo" }));
+  expect(await screen.findByRole("textbox", { name: "Reply for Ines: review" })).toBeTruthy();
+  expect(calls.filter((c) => c.method === "POST")).toEqual([{ mark: "hidden" }, { mark: "" }].map((body) => ({ method: "POST", path: "/work/draft%3A7/mark", body })));
+});
+
+test("an item opened from the bar is the card, whether the window was open or not", async () => {
+  const other = item("session:o", { state: "needs_you", title: "Parser", question: "Merge?" });
+  const page = { at, lead: "Two wait", parts: [part(ask), part(other, { tier: "next", why: ["waits", "Waits for your answer"] })] };
+  const target = (id: string) => localStorage.setItem(OPEN_AT_KEY, JSON.stringify({ place: "work", id }));
+  target(other.id);
+  renderApp({ work: [ask, other], page }, { place: "chats" });
+  expect(await screen.findByRole("heading", { name: "About Parser" })).toBeTruthy();
+  target(ask.id);
+  window.dispatchEvent(new StorageEvent("storage", { key: OPEN_AT_KEY, newValue: "x" }));
+  expect(await screen.findByRole("heading", { name: "About Export" })).toBeTruthy();
+});
+
+test("a notice closed in the bar goes from the app", async () => {
+  const { store } = renderApp({ work: [ask] }, { place: "work" });
+  await screen.findByRole("textbox", { name: "Answer for Export" });
+  act(() => void store.dispatch(ui.liveNoticeSet({ kind: "brief", id: "", title: "Brief", body: "", at: Date.now() })));
+  expect(screen.getAllByRole("group", { name: "Notice from June" }).length).toBeGreaterThan(0);
+  closeNotice({ kind: "brief", id: "", title: "Brief" });
+  const key = "june-notice-closed";
+  act(() => void window.dispatchEvent(new StorageEvent("storage", { key, newValue: localStorage.getItem(key) })));
+  expect(screen.queryByRole("group", { name: "Notice from June" })).toBeNull();
 });

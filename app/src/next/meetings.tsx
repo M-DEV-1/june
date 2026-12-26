@@ -112,12 +112,15 @@ function MeetingView({ meeting, tasks, wide, now }: { meeting: Meeting; tasks: T
 export function MeetingsScreen() {
   const dispatch = useAppDispatch();
   const { meetingId, query } = useAppSelector((s) => s.ui);
+  const recording = useAppSelector((s) => s.progress.recording);
   const { data: meetings = [], isError, isLoading } = useMeetingsQuery();
   const { data: tasks = [] } = useTasksQuery();
   const { data: daemon } = useSettingsQuery();
   const [asking, setAsking] = useState(false);
   const [wide, pane] = useWide();
 
+  // The daemon says when a recording starts and stops, and the list has it only once it is written down.
+  const none = recording ? "June is recording a call." : recording === false ? "The call is recorded and is being written down." : "No meetings recorded yet.";
   const now = new Date();
   const shown = meetingsShown(meetings, query.meetings);
   const selected = meetings.find((m) => m.id === meetingId) ?? shown[0];
@@ -136,7 +139,7 @@ export function MeetingsScreen() {
           placeholder="Search meetings"
           options={options}
           selected={selected?.id}
-          empty={meetings.length ? `Nothing matches “${query.meetings}”.` : "No meetings recorded yet."}
+          empty={meetings.length ? `Nothing matches “${query.meetings}”.` : none}
           onPick={(id) => dispatch(ui.meetingOpened(id))}
         />
         {/* Only offered while a recording is open, because it is that recording it deletes. Named for the meeting so it is not a bare bin icon beside a picker holding thirty of them. */}
@@ -153,7 +156,7 @@ export function MeetingsScreen() {
           <Blank
             up={!isError}
             loading={isLoading}
-            empty="No meetings recorded yet."
+            empty={none}
             // meetings_enabled is the daemon's own "offers to record, or records" (meetings.offer, on unless turned off, or meetings.auto_record), so the hint says what will actually happen on the next call rather than asking for a setting that is already on. It names the Settings control rather than the config file, which a person should never have to open.
             // meetings_enabled is fixed when the daemon starts, while meetings_offer is the setting as it is now: Off holds at once, and Ask only from the next start, so the setting decides "off" and the pair decides "not yet".
             hint={

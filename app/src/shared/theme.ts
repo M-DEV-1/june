@@ -1,4 +1,4 @@
-/** Light, dark or system, and the one localStorage key both windows keep that choice under: the app window's Settings screen writes it and the hover reads it, the same way the hover position is shared (see HOVER_POSITION_KEY in winplace.ts). */
+/** Light, dark or system, and the one localStorage key both windows keep that choice under: the app window's Settings screen writes it and the hover reads it. */
 
 import { invoke } from "@tauri-apps/api/core";
 

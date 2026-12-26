@@ -4,8 +4,8 @@
 export interface Job {
   id: string;
   state: "queued" | "running" | "done" | "stuck" | "failed";
-  /** The newest step line. */
-  last?: string;
+  /** What the job is for. */
+  title?: string;
   moves: number;
 }
 
@@ -53,10 +53,10 @@ const CLOSED_KEPT = 50;
 const under = (j: Job) => j.state === "queued" || j.state === "running";
 
 /** The jobs after one "code" event. Done and stuck blocks stay while another job is queued or running, a failed one stays until the box has shown it, and a stopped one drops out. */
-export function jobMoved(jobs: Job[], event: { id: string; state: string; last?: string }): Job[] {
+export function jobMoved(jobs: Job[], event: { id: string; state: string; goal?: string }): Job[] {
   const old = jobs.find((j) => j.id === event.id);
   let next: Job | undefined;
-  if (event.state === "queued" || event.state === "running") next = { id: event.id, state: event.state, moves: (old?.moves ?? 0) + 1, last: event.last };
+  if (event.state === "queued" || event.state === "running") next = { id: event.id, state: event.state, moves: (old?.moves ?? 0) + 1, title: event.goal };
   else if ((event.state === "done" || event.state === "stuck" || event.state === "failed") && old) next = { ...old, state: event.state };
   const after = old ? jobs.flatMap((j) => (j !== old ? [j] : next ? [next] : [])) : next ? [...jobs, next] : jobs;
   // A failed block stays until it has been seen.
@@ -73,7 +73,7 @@ export function seen(jobs: Job[]): Job[] {
 export function jobsOn(rows: WorkRow[]): Job[] {
   return rows
     .filter((r) => r.source === "job" && (r.state === "in_progress" || r.state === "not_started"))
-    .map((r) => ({ id: r.id.replace(JOB_PREFIX, ""), state: r.state === "in_progress" ? "running" : "queued", moves: 0 }));
+    .map((r) => ({ id: r.id.replace(JOB_PREFIX, ""), state: r.state === "in_progress" ? "running" : "queued", moves: 0, title: r.title }));
 }
 
 /** The id the job routes know the asking job by. */

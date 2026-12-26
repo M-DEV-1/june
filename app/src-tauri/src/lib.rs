@@ -3,7 +3,7 @@ mod overlay;
 use std::path::PathBuf;
 #[cfg(target_os = "linux")]
 use std::sync::atomic::{AtomicU64, Ordering};
-use tauri::{AppHandle, Emitter, Manager};
+use tauri::{utils::config::Csp, AppHandle, Emitter, Manager};
 
 /// The WM_CLASS instance name the overlay window carries. It has to be the StartupWMClass of the hidden june-overlay.desktop entry the daemon writes (overlayDesktopEntry in cmd/desktop_entry_linux.go), because that match is what files the overlay under an application of its own instead of under June's dock entry.
 #[cfg(target_os = "linux")]
@@ -779,7 +779,20 @@ pub(crate) fn window_command(app: &AppHandle, payload: &str) -> bool {
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
     // Wayland lets a client neither place its own window nor grab a global key, so the process asks for the X11 backend in main() before GTK has chosen one; see prefer_x11_backend there. Setting it at this point would be too late.
+    let port = overlay::daemon_port();
+    let mut context = tauri::generate_context!();
+    // The pages may talk to the daemon's port and to no other.
+    if let Some(Csp::DirectiveMap(rules)) = &mut context.config_mut().app.security.csp {
+        if let Some(connect) = rules.get_mut("connect-src") {
+            connect.push(format!("http://127.0.0.1:{port}"));
+        }
+    }
     tauri::Builder::default()
+        .plugin(
+            tauri::plugin::Builder::<tauri::Wry>::new("daemon-port")
+                .js_init_script(format!("window.JUNE_PORT = {port}"))
+                .build(),
+        )
         .invoke_handler(tauri::generate_handler![
             ipc_token,
             system_theme,
@@ -819,7 +832,7 @@ pub fn run() {
             register_toggle_hotkey(app.handle());
             Ok(())
         })
-        .build(tauri::generate_context!())
+        .build(context)
         .expect("error while running tauri application")
         .run(|_app, _event| {
             // The pid file is removed on the way out, because the hotkey sends SIGHUP to whatever pid it names and SIGHUP's default disposition is terminate: a file left behind by a window that has gone aims that signal at whichever unrelated process the kernel later gives that number to. A kill -9 still leaves the file behind, so the shortcut should also check /proc/<pid>/cmdline before signalling.

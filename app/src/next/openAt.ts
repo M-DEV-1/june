@@ -3,7 +3,7 @@
 import { useEffect } from "react";
 
 import { OPEN_AT_KEY } from "../app/state";
-import { ui, useAppDispatch, type Place } from "./store";
+import { ui, useAppDispatch, type AppDispatch, type Place } from "./store";
 
 /** Every place a notice may name here, kept local rather than shared with the old window's own list (src/app/state.ts's PLACES), which has no "routines" — the two windows' Place types have diverged and each reads its own notices against its own screens. */
 const places: Place[] = ["work", "chats", "tasks", "days", "meetings", "settings", "routines"];
@@ -23,33 +23,46 @@ export function parseOpenAt(text: string | null): { place: Place; id?: string } 
   return { place: place as Place, id: typeof id === "string" && id !== "" ? id : undefined };
 }
 
-/** Opens this window at what a clicked notice named, once, the moment it is shown. Input: none. Output: nothing — call once near the top of App. */
+/** Opens this window at what was pressed in the bar, when the window starts and, for one that is open already, as the bar names it. Call once near the top of App. */
 export function useOpenAtOnShow(): void {
   const dispatch = useAppDispatch();
   useEffect(() => {
-    const target = parseOpenAt(localStorage.getItem(OPEN_AT_KEY));
-    localStorage.removeItem(OPEN_AT_KEY);
-    if (!target) return;
-    dispatch(ui.placeShown(target.place));
-    if (!target.id) return;
-    switch (target.place) {
-      case "chats":
-        dispatch(ui.conversationOpened(target.id));
-        break;
-      case "tasks":
-        dispatch(ui.taskOpened(target.id));
-        break;
-      case "days":
-        dispatch(ui.dayOpened(target.id));
-        break;
-      case "meetings":
-        dispatch(ui.meetingOpened(target.id));
-        break;
-      case "routines":
-        dispatch(ui.routineOpened(target.id));
-        break;
-      case "settings":
-        break;
-    }
+    openAt(dispatch);
+    const heard = (e: StorageEvent) => {
+      if (e.key === OPEN_AT_KEY && e.newValue) openAt(dispatch);
+    };
+    window.addEventListener("storage", heard);
+    return () => window.removeEventListener("storage", heard);
   }, [dispatch]);
+}
+
+/** Shows the place and the row left under OPEN_AT_KEY, and clears it so that it is followed once. */
+function openAt(dispatch: AppDispatch): void {
+  const target = parseOpenAt(localStorage.getItem(OPEN_AT_KEY));
+  localStorage.removeItem(OPEN_AT_KEY);
+  if (!target) return;
+  dispatch(ui.placeShown(target.place));
+  if (!target.id) return;
+  switch (target.place) {
+    case "work":
+      dispatch(ui.workPicked(target.id));
+      break;
+    case "chats":
+      dispatch(ui.conversationOpened(target.id));
+      break;
+    case "tasks":
+      dispatch(ui.taskOpened(target.id));
+      break;
+    case "days":
+      dispatch(ui.dayOpened(target.id));
+      break;
+    case "meetings":
+      dispatch(ui.meetingOpened(target.id));
+      break;
+    case "routines":
+      dispatch(ui.routineOpened(target.id));
+      break;
+    case "settings":
+      break;
+  }
 }

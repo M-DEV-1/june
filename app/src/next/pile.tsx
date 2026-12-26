@@ -3,9 +3,10 @@
 import { useEffect, useRef, useState, type KeyboardEvent } from "react";
 
 import { Button } from "@/components/ui/button";
-import { useCodeJobQuery, type PagePart, type WorkItem, type WorkPage } from "./api";
+import { type PagePart, type WorkItem, type WorkPage } from "./api";
+import { needsYou } from "../box";
 import { waited } from "./format";
-import { Act, Detail, jobId, Offer, prepared, type Hands } from "./work-row";
+import { Act, Detail, Offer, prepared, type Hands } from "./work-row";
 
 /** Something the owner dealt with here: the item, what to say about it, and the way back where there is one. */
 export type Cleared = { item: WorkItem; words: string; undo?: () => void };
@@ -31,8 +32,6 @@ const BLOCKS: Record<PagePart["tier"], string> = {
 const GROUND = 80;
 
 const CARD = "shadow-[0_0_0_1.5px_var(--foreground)]";
-/** How many things are for now, in words. The daemon puts at most three there. */
-const NEED = ["Nothing urgent", "One needs you", "Two need you", "Three need you"];
 
 const DECK = "shadow-[0_0_0_1.5px_var(--foreground),6px_6px_0_-1.5px_var(--background),6px_6px_0_0_var(--muted-foreground),12px_12px_0_-1.5px_var(--background),12px_12px_0_0_var(--border-strong)]";
 
@@ -65,11 +64,12 @@ function walk(e: KeyboardEvent<HTMLElement>) {
 export function Pile({ page, items, front, onPick, cleared, hands }: { page: WorkPage; items: Map<string, WorkItem>; front?: PagePart; onPick: (id: string) => void; cleared: Cleared[]; hands: Hands }) {
   const heading = useRef<HTMLHeadingElement>(null);
   const item = front && items.get(front.item);
-  const { data: job } = useCodeJobQuery(item ? jobId(item) : "", { skip: !item?.running || !/^job:(?!act-)/.test(item.id) });
   // The button that was pressed goes with its card, so the keyboard goes on from the next one.
   useEffect(() => {
     if (cleared.length > 0 && document.activeElement === document.body) heading.current?.focus({ preventScroll: true });
   }, [cleared.length, front?.item]);
+  // An item opened from the bar can be the card of a page that was scrolled away.
+  useEffect(() => heading.current?.scrollIntoView({ block: "nearest" }), [front?.item]);
   const tier = (...of: PagePart["tier"][]) => page.parts.filter((p) => of.includes(p.tier));
   const yours = tier("now", "next");
   const next = yours.find((p) => p !== front);
@@ -101,7 +101,7 @@ export function Pile({ page, items, front, onPick, cleared, hands }: { page: Wor
               <i key={`${id} ${n}`} className={`size-2.5 rounded-[1px] bg-done ${cleared.some((c) => c.item.id === id) ? "animate-in duration-300 slide-in-from-top-16 zoom-in-400" : ""}`} />
             ))}
           </div>
-          <p className="mt-2 line-clamp-3 min-h-6 text-base wrap-anywhere text-muted-foreground @2xl:min-h-18">{told ? `${told.why[1]}: ${told.text}` : yours.length > 0 ? NEED[tier("now").length] : ""}</p>
+          <p className="mt-2 line-clamp-3 min-h-6 text-base wrap-anywhere text-muted-foreground @2xl:min-h-18">{told ? `${told.why[1]}: ${told.text}` : yours.length > 0 ? needsYou(page) : ""}</p>
         </div>
         <div className="min-w-0">
           {front && item ? (
@@ -113,7 +113,6 @@ export function Pile({ page, items, front, onPick, cleared, hands }: { page: Wor
                   {front.text}
                 </h1>
                 {front.more && front.more !== front.text ? <p className="mb-2 text-base text-pretty wrap-anywhere text-muted-foreground">{front.more}</p> : null}
-                {job?.last ? <p className="text-base text-muted-foreground">{job.last}</p> : null}
                 <Act item={item} replies={front.replies} hands={hands} />
                 {front.offer ? <Offer offer={front.offer} at={page.at} main={!item.asks} /> : null}
                 {prepared(item) ? null : (

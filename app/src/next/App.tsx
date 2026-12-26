@@ -34,6 +34,7 @@ import {
 } from "./api";
 import { activeDays, chatsShown, daysShown, meetingsShown, shortWhen, step, tasksShown } from "./format";
 import { useOpenAtOnShow } from "./openAt";
+import { onNoticeClosed } from "../shared/notice";
 import { ChatsScreen } from "./chats";
 import { WorkScreen } from "./work";
 import { TasksScreen } from "./tasks";
@@ -98,6 +99,10 @@ export default function App() {
   const theme = useAppSelector((s) => s.settings.theme);
   const restart = useAppSelector((s) => s.setup.restart);
   useOpenAtOnShow();
+  useEffect(() => onNoticeClosed((closed) => {
+    const { liveNotice } = store.getState().ui;
+    if (liveNotice && closed(liveNotice)) dispatch(ui.liveNoticeSet(undefined));
+  }), [store, dispatch]);
 
   const [setupUnanswered, setSetupUnanswered] = useState(true);
   const { data: setup, error: setupError } = useSetupQuery(undefined, { pollingInterval: setupUnanswered ? SETUP_RETRY_MS : 0 });

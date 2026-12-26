@@ -35,6 +35,7 @@ import {
 // The key a clicked notice's target is left under is defined beside the code in the app window that reads it, so there is one spelling of it rather than two.
 import { OPEN_AT_KEY } from "./app/state";
 import { isJobLive } from "./shared/job";
+import { closeNotice, onNoticeClosed } from "./shared/notice";
 import { costLine } from "./next/format";
 import type { DaemonEvent, Notice } from "./shared/wire";
 import { FACE_TICK_MS, face } from "./shared/faces";
@@ -79,7 +80,6 @@ import {
   usableArea,
   resolveContext,
   threadMaxHeight,
-  storedHoverPosition,
   toggleWindow,
   type Desktop,
   type MonitorLike,
@@ -132,10 +132,9 @@ const DONE_MS = 2400;
 let heard: LevelDetail | undefined;
 /** The sound the dots move to. */
 const levels = () => (view.voice ? view.voiceLevel : heard);
-/** The coding jobs under way, the newest question and how many things need the owner. */
+/** The coding jobs under way and the newest question. */
 let jobs: barwork.Job[] = [];
 let asked: barwork.Ask | undefined;
-let needsYou = 0;
 /** True inside the desktop shell, which reads the daemon's stream itself and hands each event to this page. */
 let shellEvents = false;
 
@@ -165,11 +164,9 @@ function showBar(): void {
   const acting = turn?.job !== undefined && isJobLive(turn.job.state);
   // A question waits until the call or the voice session is over.
   const ask = asked && !barwork.isClosed(asked) && !call && !voice ? asked : undefined;
-  const step = turn?.steps?.[turn.steps.length - 1];
-  const doing = step ? stepLabel(step.name, step.detail) : (turn?.q ?? "");
   const said = voice === "speaking" ? turn?.a : voice === "listening" ? turn?.q : undefined;
-  const words = view.notice?.title ?? said ?? (thinking || acting || voice === "thinking" ? doing : ask ? page?.bar : jobs.map((j) => j.last).filter(Boolean).pop());
-  const size = bar.show({ notice: view.notice !== undefined, voice, call, done, failed, words, jobs, needsYou, ask, thinking, acting });
+  const words = view.notice?.title ?? said ?? (thinking || acting || voice === "thinking" ? turn?.q : ask ? page?.bar : jobs.find((j) => j.state === "running")?.title);
+  const size = bar.show({ notice: view.notice !== undefined, voice, call, done, failed, words, jobs, ask, thinking, acting });
   if (boxed && boxEl) return barShown({ width: boxEl.offsetWidth, height: boxEl.offsetHeight }, false);
   if (barEl && barEl.dataset.state !== shown) {
     shown = barEl.dataset.state;
@@ -218,9 +215,30 @@ async function syncCall(): Promise<void> {
 /** June's page about the work list, from the last GET /work. */
 let page: Page | null = null;
 let items: barwork.WorkRow[] = [];
-/** Whether the box is open. */
+/** Whether the box is open, and whether the work list has been read since it opened. */
 let boxed = false;
+let read = false;
+/** Whether the pointer is on the pill or the box. */
+let over = false;
+/** The markup of the box as it is on screen, and what it was made from, which is what a press is about. */
 let drawn = "";
+let shownBox: Box | undefined;
+/** A notice that came while the owner was at another one. */
+let waiting: Notice | undefined;
+
+const fields = () => [...(boxEl?.querySelectorAll<HTMLInputElement | HTMLTextAreaElement>("input, textarea") ?? [])];
+
+/** Whether the owner is at the box, so that it must stay as it is. */
+const busy = () => boxed && read && (over || fields().some((f) => f.value !== f.defaultValue));
+
+/** Shows the news that waited until the owner was done with the box. */
+function catchUp(): void {
+  if (busy()) return;
+  const notice = waiting;
+  waiting = undefined;
+  if (notice) dispatch({ kind: "notice", notice });
+  else drawBox();
+}
 
 function boxNow(): Box {
   const pressed = view.notice && noticeActionLine(view.notice, new Date());
@@ -234,16 +252,18 @@ let deafUntil = 0;
 /** How long a block that has just changed takes no clicks, so a second click does not answer the next question. */
 const DEAF_MS = 400;
 
-/** Writes the box, only when what it says changed, so a half typed line survives the events around it. */
-function drawBox(): void {
-  const html = boxEl ? boxHtml(boxNow()) : "";
-  if (boxEl && html !== drawn) {
-    const old = [...boxEl.querySelectorAll<HTMLInputElement | HTMLTextAreaElement>("input, textarea")];
+/** Writes the box when what it says changed. News waits while the owner is at the box, and `answer` marks what follows from their own press, which does not. */
+function drawBox(answer = false): void {
+  const now = boxNow();
+  const html = boxEl ? boxHtml(now) : "";
+  if (boxEl && html !== drawn && (answer || !busy())) {
+    const old = fields();
+    shownBox = now;
     const active = old.find((f) => f === document.activeElement)?.tagName;
     boxEl.innerHTML = drawn = html;
     const need = boxEl.querySelector<HTMLElement>(".need")?.dataset.need;
     if (need && shownNeed && need !== shownNeed) deafUntil = Date.now() + DEAF_MS;
-    for (const field of boxEl.querySelectorAll<HTMLInputElement | HTMLTextAreaElement>("input, textarea")) {
+    for (const field of fields()) {
       const before = old.find((f) => f.tagName === field.tagName);
       // A reply belongs to its own question; the line for June stays.
       // A draft keeps only what the owner changed, so a newer one from June shows.
@@ -256,9 +276,8 @@ function drawBox(): void {
   showBar();
 }
 
-/** Takes the counts and the newest question off the work list. */
-function workChanged(headline: { needs_you: number; ask: barwork.Ask | null }): void {
-  needsYou = headline.needs_you;
+/** Takes the newest question off the work list. */
+function workChanged(headline: { ask: barwork.Ask | null }): void {
   asked = headline.ask ?? undefined;
   drawBox();
   if (boxed) void syncPage();
@@ -281,6 +300,7 @@ async function syncWork(): Promise<void> {
   page = list.page ?? null;
   items = list.items;
   workChanged(list.headline);
+  read = true;
 }
 
 /** Set by the shell wiring. */
@@ -288,13 +308,13 @@ let releaseKeyboard: () => void = () => {};
 
 /** Says that a press did not take, after drawing the box again from fresh data. */
 async function tryAgain(line: string): Promise<void> {
-  drawn = "";
   await syncPage();
-  drawBox();
+  drawn = "";
+  drawBox(true);
   boxEl?.insertAdjacentHTML("beforeend", `<p class="quiet nf">${line}</p>`);
 }
 
-/** Sends, puts off or decides on a drafted reply or a chat. */
+/** Sends a drafted reply, or decides on a chat. */
 async function pressDraft(need: barwork.Need, act: string, text: string): Promise<void> {
   // Send takes the stored reply only, so changed text is stored first. What the daemon stored differently is shown and waits for another press.
   const stored = act !== "send" || text === need.draft ? text : await draftPress(need.id, "reply", text);
@@ -303,8 +323,7 @@ async function pressDraft(need: barwork.Need, act: string, text: string): Promis
     if (field) field.defaultValue = field.value;
     return tryAgain("It goes out on one line. Read it once more, then press Send.");
   }
-  const action = act === "" ? "dismiss" : (act as "send" | "yes" | "no");
-  if (stored !== undefined && (await draftPress(need.id, action, act === "send" ? text : "")) !== undefined) return closeAsk(need);
+  if (stored !== undefined && (await draftPress(need.id, act as "send" | "yes" | "no", act === "send" ? text : "")) !== undefined) return closeAsk(need);
   await tryAgain("Could not do that. It may have changed.");
 }
 
@@ -317,7 +336,7 @@ async function answerAsk(ask: barwork.Ask | undefined, text: string): Promise<bo
 
 function closeAsk(ask = asked): void {
   if (ask) barwork.close(ask);
-  drawBox();
+  drawBox(true);
 }
 
 /** The view before anything has been asked: one placeholder matter, no context chip. Input: none. Output: the view. */
@@ -364,7 +383,8 @@ function daemonUpAfter(probed: boolean): boolean {
 function onDaemonEvent(ev: DaemonEvent): void {
   // June speaking first, which is nobody's answer and belongs to no session: taken before every filter below, all of which are about matching an event to something this window asked for.
   if (ev.type === "notice" && ev.notice) {
-    dispatch({ kind: "notice", notice: ev.notice });
+    if (view.notice && !ev.notice.action && busy()) waiting = ev.notice;
+    else dispatch({ kind: "notice", notice: ev.notice });
     return;
   }
   if (ev.type === "code") {
@@ -599,7 +619,8 @@ let drawnNotice: Notice | undefined;
 function renderNotice(v: View): void {
   if (v.notice === drawnNotice) return;
   drawnNotice = v.notice;
-  drawBox();
+  // A notice goes or changes to its answer because it was pressed or ran out.
+  drawBox(!v.notice || Boolean(v.notice.action));
 }
 
 /** How long a question has left, in milliseconds. Input: the notice and the current moment. Output: the milliseconds remaining, or undefined for a notice with no answer window at all. Never negative — a bar given a negative duration never animates and would sit there full. */
@@ -1266,8 +1287,8 @@ function scheduleAnswer(matterId: string): void {
 document.addEventListener(
   "keydown",
   (e) => {
-    // The bar's own answer field takes its spaces.
-    if ((e.target as HTMLElement | null)?.closest?.("#bar input")) return;
+    // A key typed into any field but the question's own belongs to that field.
+    if ((e.target as HTMLElement | null)?.matches?.("input:not(.q), textarea")) return;
     if (e.code === "Space" && e.shiftKey) {
       e.preventDefault();
       void toggleVoice();
@@ -1440,7 +1461,7 @@ export function wireWindow(shell: Shell): void {
   };
   hide = () => (passes ? closeCard() : card.hide());
 
-  // The monitor, dock and chosen position this open used, held for as long as the window stays up so that an answer growing the window keeps sitting where it opened instead of following the pointer onto another screen.
+  // The monitor and dock this open used, held for as long as the window stays up so that an answer growing the window keeps sitting where it opened instead of following the pointer onto another screen.
   let placeCtx: PlaceContext | null = null;
 
   // The card does not fill the window: the body keeps a gutter around it so the card's shadow has somewhere to fall, so the window has to be as tall as the card's bottom edge plus that gutter. Growing it downwards alone would walk it off the position it opened at, so every height change is followed by a move (see winplace.fitWindow).
@@ -1500,7 +1521,6 @@ export function wireWindow(shell: Shell): void {
   // The desktop hotkey signals the Rust side, which emits an event the shell passes on here; showing and hiding from here keeps every window call on the main loop.
   let ready: Promise<void> = Promise.resolve();
   // The box: the pill grown, for one-press answers. It takes the keyboard only when pressed or opened by the hotkey.
-  let over = false;
   let held = false;
   let hasKeys = false;
   let pointerY = 0;
@@ -1519,6 +1539,7 @@ export function wireWindow(shell: Shell): void {
   const openBox = (keys: boolean): void => {
     if (cardOpen) return;
     boxed = true;
+    read = false;
     document.body.classList.add("boxed");
     drawBox();
     surface?.enter(...(boxEl ? [boxEl] : []));
@@ -1539,7 +1560,7 @@ export function wireWindow(shell: Shell): void {
     jobs = barwork.seen(jobs);
     failed = false;
     shown = undefined;
-    showBar();
+    catchUp();
   };
   surfaceEl?.addEventListener("pointerenter", () => {
     over = true;
@@ -1551,6 +1572,7 @@ export function wireWindow(shell: Shell): void {
     over = false;
     clearTimeout(opening);
     dispatch({ kind: "noticeRelease" });
+    catchUp();
     closing = setTimeout(() => held || closeBox(), HOVER_CLOSE_MS);
   });
   surfaceEl?.addEventListener("pointermove", (e) => {
@@ -1569,10 +1591,12 @@ export function wireWindow(shell: Shell): void {
   boxEl?.addEventListener("input", () => {
     held = true;
     fitDraft(boxEl);
+    catchUp();
   });
   boxEl?.addEventListener("keydown", (e) => {
     if (e.key !== "Escape") return;
-    if (view.notice) {
+    if (view.notice && !shownBox?.question?.need) {
+      closeNotice(view.notice);
       dispatch({ kind: "noticeRelease" });
       dispatch({ kind: "noticeGone" });
     }
@@ -1581,30 +1605,34 @@ export function wireWindow(shell: Shell): void {
   boxEl?.addEventListener("click", (e) => {
     const t = e.target as HTMLElement;
     const button = t.closest("button");
-    const { question, offer } = boxNow();
-    // A press on a question that is no longer the one drawn, or has only just taken its place, is not meant for it.
-    const block = t.closest<HTMLElement>(".need");
-    if (block && (Date.now() < deafUntil || block.dataset.need !== (question?.need?.id ?? "notice"))) return;
+    const { question, offer } = shownBox ?? boxNow();
+    // A press on a question that has only just taken another's place is not meant for it.
+    if (t.closest(".need") && Date.now() < deafUntil) return;
     // The box keeps its height under the pointer while an answer changes what is in it.
     boxEl.style.minHeight = over ? `${pointerY + 22}px` : "";
     if (button?.matches(".more")) return openNotice("work", "");
-    if (button?.matches("[data-stop]")) return void meetingStop().then((ok) => void (ok || tryAgain("Could not stop the recording.")));
+    if (button?.matches("[data-stop]")) {
+      button.disabled = true;
+      return void meetingStop().then((ok) => void (ok || tryAgain("Could not stop the recording.")));
+    }
     if (button?.matches("[data-offer]") && offer) {
       button.disabled = true;
       return void codeStart(offer.goal, offer.dir).then((ok) => void (ok || tryAgain("Could not start it.")));
     }
     const act = button?.dataset.act;
     if (question && !question.need && view.notice && (act !== undefined || t.closest(".need"))) {
+      const { notice } = view;
       // The pointer is on the box, and a held notice ignores noticeGone.
       dispatch({ kind: "noticeRelease" });
-      if (act === "dismiss") return dispatch({ kind: "noticeGone" });
-      if (act === "open" && view.notice.kind === "card") actOnNotice(view.notice, act);
-      return dispatch(act ? { kind: "noticeAct", act } : { kind: "noticeClick" });
+      if (act === "open" && notice.kind === "card") actOnNotice(notice, act);
+      dispatch(act === "dismiss" ? { kind: "noticeGone" } : act ? { kind: "noticeAct", act } : { kind: "noticeClick" });
+      if (!view.notice) closeNotice(notice);
+      return;
     }
     const need = question?.need;
     if (!need || act === undefined) return;
-    if (need.source === "draft" || need.source === "chat") void pressDraft(need, act, boxEl.querySelector("textarea")?.value ?? "");
-    else if (act === "") closeAsk(need);
+    if (act === "") closeAsk(need);
+    else if (need.source === "draft" || need.source === "chat") void pressDraft(need, act, boxEl.querySelector("textarea")?.value ?? "");
     else if (act === "open") openNotice("work", need.id);
     else void answerAsk(need, act).then((sent) => void (sent || tryAgain("Could not send. Try again.")));
   });
@@ -1616,7 +1644,7 @@ export function wireWindow(shell: Shell): void {
     input.value = "";
     // The keyboard is in use, so there is no pointer to keep the box under.
     boxEl.style.minHeight = "";
-    const { answers, question } = boxNow();
+    const { answers, question } = shownBox ?? boxNow();
     if (answers)
       return void answerAsk(question?.need, text).then((sent) => {
         if (sent) return;
@@ -1666,8 +1694,7 @@ export function wireWindow(shell: Shell): void {
         lastHeight = 0;
       },
       openContext: async () => {
-        // The position is re-read from storage on every open, so choosing a different one on the Settings screen takes effect on the next hotkey press without a restart.
-        placeCtx = await resolveContext(desktop, storedHoverPosition());
+        placeCtx = await resolveContext(desktop);
         await capThread(placeCtx);
         return placeCtx;
       },
@@ -1758,6 +1785,13 @@ if (!devTheme) {
     if (choice) void applyTheme(choice).then(showBar);
   });
 }
+
+onNoticeClosed((closed) => {
+  if (waiting && closed(waiting)) waiting = undefined;
+  if (!view.notice || !closed(view.notice)) return;
+  dispatch({ kind: "noticeRelease" });
+  dispatch({ kind: "noticeGone" });
+});
 
 /** Dev switch ?bar=rest|listen|speak|record|done|notice|jobs|ask: closes the card into the bar with made-up facts, so each state can be photographed. */
 const devBar = devMode ? params.get("bar") : null;

@@ -110,5 +110,5 @@ func portRefused(err error) bool { return errors.Is(err, windows.WSAEACCES) }
 // portRefusedHint is what to do about a refused port. Input: the port. Output: the advice, as sentences.
 // An administered exclusion still lets a program bind the port explicitly; what it stops is the reserved ranges being handed out over it again, and winnat holds those ranges, which is why it is stopped around the change.
 func portRefusedHint(port string) string {
-	return "Windows reserves port ranges for Hyper-V, WSL and Docker, and `netsh int ipv4 show excludedportrange protocol=tcp` lists them. To keep the port for June, run from an administrator prompt: `net stop winnat`, then `netsh int ipv4 add excludedportrange protocol=tcp startport=" + port + " numberofports=1`, then `net start winnat`. JUNE_PORT starts the daemon on another port, but the desktop window only talks to 6942."
+	return "Windows reserves port ranges for Hyper-V, WSL and Docker, and `netsh int ipv4 show excludedportrange protocol=tcp` lists them. To keep the port for June, run from an administrator prompt: `net stop winnat`, then `netsh int ipv4 add excludedportrange protocol=tcp startport=" + port + " numberofports=1`, then `net start winnat`. JUNE_PORT starts the daemon on another port."
 }
