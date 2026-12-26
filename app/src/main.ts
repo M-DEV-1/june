@@ -1155,7 +1155,7 @@ export function wireWindow(shell: Shell): void {
     if (!need || act === undefined) return;
     if (act === "") closeAsk(need, true);
     else if (need.source === "draft") void pressDraft(need, act, boxEl.querySelector("textarea")?.value ?? "");
-    else if (need.source === "session") void post(`/work/${encodeURIComponent(need.id)}/open`).then((r) => (r?.ok ? closeAsk(need) : tryAgain(r?.status === 409 ? "It is already open in a terminal." : "Could not open it.")));
+    else if (need.source === "session") void post(`/work/${encodeURIComponent(need.id)}/open`).then((r) => (r?.ok ? closeAsk(need) : tryAgain(r?.status === 409 ? `It is open in a terminal in ${need.dir.split("/").pop()}, and June could not bring that window forward.` : "Could not open it.")));
     else void answerAsk(need, act).then((sent) => void (sent || tryAgain("Could not send. Try again.")));
   });
   /** Asks June in the box, where the answer is written under the question. */

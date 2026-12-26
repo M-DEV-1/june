@@ -7,6 +7,7 @@ import { useSidebar } from "@/components/ui/sidebar";
 import { useMarkWorkMutation, useWorkQuery, type PagePart, type Work, type WorkItem } from "./api";
 import { Composer } from "./chat-composer";
 import { Blank, Scroller, MEASURE } from "./parts";
+import { needs as needing } from "../barwork";
 import { needsYou } from "../box";
 import { D, paint } from "../pixels";
 import { isJobLive } from "../shared/job";
@@ -53,17 +54,19 @@ function useCalmWork(data: Work | undefined) {
 /** Something the owner dealt with here: the item, what to say about it, and the way back where there is one. */
 type Cleared = { item: WorkItem; words: string; undo?: () => void };
 
-/** How often the dots are drawn again, in milliseconds. */
-const DOTS_MS = 50;
+/** How often the field is drawn while a square forms, leaves or moves and while it only ripples, and how long after the last pointer move, key or change it stops being drawn, in milliseconds. */
+const [MOVING_MS, RESTING_MS, STILL_AFTER_MS] = [50, 160, 20_000];
 /** The dot field in dots, the square one waiting item has in it, how far apart the squares start, and how far apart the dots are in pixels. */
 const [COLS, ROWS, SQUARE, STEP, PITCH] = [61, 9, 7, 9, 7];
 /** How long a square takes to form, and how long one dealt with takes to draw in to its middle dot and go, in seconds. */
 const [FORMS, LEAVES] = [0.4, 0.9];
+/** How many squares the field has room for. With more waiting, the words under it give the number. */
+const FIT = Math.floor((COLS + STEP - SQUARE) / STEP);
 
 /** One waiting item's square: where it is now in columns, when it formed, and when it was dealt with. */
 type Square = { id: string; x: number; born: number; gone?: number };
 
-/** The page's picture: one rippling square of the bar's dots for each thing that waits, the first one brightest. One dealt with draws in to its middle dot and goes out, then the rest move up, and with none waiting a slow wave crosses the field. It stands still for a reader who asked for less motion and is not drawn while the page is hidden. */
+/** The page's picture: one rippling square of the bar's dots for each thing that waits, the first one brightest. One dealt with draws in to its middle dot and goes out, then the rest move up, and with none waiting a slow wave crosses the field. It stands still for a reader who asked for less motion, while the page is hidden, and once nothing has moved for a while. The count is said in words for a screen reader, once each time it changes. */
 function Field({ needs }: { needs: string[] }) {
   const canvas = useRef<HTMLCanvasElement>(null);
   const squares = useRef<Square[]>([]);
@@ -73,9 +76,9 @@ function Field({ needs }: { needs: string[] }) {
   useEffect(() => {
     const still = typeof matchMedia === "function" && matchMedia("(prefers-reduced-motion: reduce)").matches;
     const draw = () => {
-      if (!canvas.current || document.hidden) return;
+      if (!canvas.current || document.hidden) return false;
       const t = Date.now() / 1000;
-      const ids = waiting.current;
+      const ids = waiting.current.slice(0, FIT);
       const kept = squares.current.filter((s) => (s.gone === undefined ? true : !still && t - s.gone < LEAVES));
       for (const s of kept) if (s.gone === undefined && !ids.includes(s.id)) s.gone = t;
       ids.forEach((id, n) => kept.some((s) => s.id === id && s.gone === undefined) || kept.push({ id, x: (n + kept.filter((s) => s.gone !== undefined).length) * STEP, born: still ? 0 : t }));
@@ -95,13 +98,34 @@ function Field({ needs }: { needs: string[] }) {
         }
         return squares.current.length > 0 ? [0, "v"] : [0.1 + 0.5 * Math.max(0, Math.sin(c * 0.3 - at * 0.8 + Math.sin(r * 0.7 + at * 0.4))) ** 2, "v"];
       }, PITCH);
+      return squares.current.some((s) => s.gone !== undefined || t - s.born < FORMS || Math.abs((ids.indexOf(s.id) + leaving) * STEP - s.x) > 0.05);
     };
-    draw();
-    if (still) return;
-    const timer = setInterval(draw, DOTS_MS);
-    return () => clearInterval(timer);
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    let woke = Date.now();
+    const tick = () => {
+      const moving = draw();
+      timer = still || (!moving && Date.now() - woke > STILL_AFTER_MS) ? undefined : setTimeout(tick, moving ? MOVING_MS : RESTING_MS);
+    };
+    const wake = () => {
+      woke = Date.now();
+      if (timer === undefined && !still) tick();
+    };
+    tick();
+    const signs = ["pointermove", "keydown", "visibilitychange"];
+    for (const sign of signs) document.addEventListener(sign, wake);
+    return () => {
+      clearTimeout(timer);
+      for (const sign of signs) document.removeEventListener(sign, wake);
+    };
   }, [listed]);
-  return <canvas ref={canvas} role="img" aria-label={needsYou({ needs })} className="max-w-full" />;
+  return (
+    <>
+      <canvas ref={canvas} aria-hidden="true" className="max-w-full" />
+      <p role="status" className={needs.length > FIT ? "text-base text-muted-foreground" : "sr-only"}>
+        {needsYou(needs.length)}
+      </p>
+    </>
+  );
 }
 
 /** One thing that needs the owner: where it is, June's line, the item's own words behind a fold, and the answer given right here. */
@@ -185,9 +209,10 @@ export function WorkScreen() {
   };
 
   const items = new Map([...(shown?.items ?? []), ...deskJobs].map((i) => [i.id, i]));
-  const needs = shown?.page.needs ?? [];
+  const waiting = needing([...items.values()], shown?.page);
   // What was picked in the bar is in front, and otherwise the first that needs the owner.
-  const part = shown?.page.parts.find((p) => p.item === (picked && needs.includes(picked) ? picked : needs[0]));
+  const need = waiting.find((n) => n.id === picked) ?? waiting[0];
+  const part = shown?.page.parts.find((p) => p.item === need?.id);
   const front = part && items.get(part.item);
   const last = cleared[cleared.length - 1];
 
@@ -213,9 +238,9 @@ export function WorkScreen() {
         ) : (
           <>
             <div className="mx-auto flex w-full max-w-[640px] flex-col items-start gap-4 px-6 pt-[8vh]">
-              <Field needs={front ? needs : []} />
+              <Field needs={waiting.map((n) => n.id)} />
               {/* With nothing waiting the dots say so, and June's own sentence stands if she wrote one. */}
-              {part && front ? <Front key={front.id} part={part} item={front} hands={hands} /> : <h1 className="line-clamp-2 animate-in text-title text-pretty duration-500 fade-in">{shown.page.lead}</h1>}
+              {part && front ? <Front key={front.id} part={part} item={front} hands={hands} /> : shown.page.lead ? <h1 className="line-clamp-2 animate-in text-title text-pretty duration-500 fade-in">{shown.page.lead}</h1> : null}
               <p role="status" className="flex min-h-8 items-center gap-1 text-base text-muted-foreground">
                 {last ? <span className="truncate">{last.words}</span> : null}
                 {last?.undo ? (

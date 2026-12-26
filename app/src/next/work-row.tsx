@@ -41,7 +41,7 @@ function OpenIt({ item, hands }: { item: WorkItem; hands: Hands }) {
     open(item.id)
       .unwrap()
       .then(() => dispatch(ui.noticed({ text: "Opened in your terminal", kind: "info" })))
-      .catch((e) => dispatch(errorStatus(e) === 409 ? ui.noticed({ text: "It is already open in a terminal", kind: "info" }) : ui.noticed({ text: "Could not open it", kind: "error" })));
+      .catch((e) => dispatch(errorStatus(e) === 409 ? ui.noticed({ text: `It is open in a terminal in ${folder(item.dir)}, and June could not bring that window forward`, kind: "info" }) : ui.noticed({ text: "Could not open it", kind: "error" })));
   return (
     <div className="flex flex-wrap items-center gap-2 py-1">
       <Button className={`${PILL} ${MAIN}`} disabled={isLoading} onClick={() => void press()}>
