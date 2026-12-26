@@ -490,6 +490,41 @@ describe("the window the hotkey shows", () => {
     document.body.className = "";
   });
 
+  it("follows a job in an open box that holds nothing to press, and never leaves a line standing that is no longer true", async () => {
+    document.body.innerHTML = `<div id="surface"><div id="bar"><canvas></canvas><div class="say"></div></div><div id="box"></div></div>`;
+    localStorage.clear();
+    vi.stubGlobal("ResizeObserver", class { observe() {} });
+    const { workList } = await import("./daemon");
+    vi.mocked(workList).mockResolvedValue(paged([]));
+    const { wireWindow } = await import("./main");
+    const { shell } = fakeShell();
+    let emit: (ev: DaemonEvent) => void = () => {};
+    wireWindow({ ...shell, onDaemonEvent: (run) => (emit = run), bar: { monitor: async () => null, clickable: async () => true } });
+    await new Promise((r) => setTimeout(r, 0));
+    const box = document.getElementById("box") as HTMLElement;
+    const code = (state: string) => emit({ id: "", type: "code", detail: JSON.stringify({ id: "j1", state, goal: "Export the prices" }) } as DaemonEvent);
+    const work = () => emit({ id: "work", type: "work", detail: JSON.stringify({ needs_you: 1, ask: null }) } as DaemonEvent);
+    code("running");
+    document.getElementById("bar")!.click();
+    document.getElementById("surface")!.dispatchEvent(new Event("pointerenter"));
+    await vi.waitFor(() => expect(box.textContent).toContain("1 job is running."));
+    // The job asks while the pointer rests on the box: nothing was in front, so the question shows at once.
+    const asks = { id: "job:j1", title: "Export the prices", question: "Tabs or commas?", state: "needs_you", source: "job", asks: true };
+    vi.mocked(workList).mockResolvedValue(paged([asks]));
+    code("stuck");
+    work();
+    await vi.waitFor(() => expect(box.querySelector("h1")?.textContent).toBe("Tabs or commas?"));
+    expect(box.textContent).not.toContain("is running");
+    // With that question in front another one comes up: the box keeps the first and says in one line that something else waits.
+    const other = { id: "job:j2", title: "Parser", question: "Merge it?", state: "needs_you", source: "job", asks: true };
+    vi.mocked(workList).mockResolvedValue(paged([other, asks]));
+    work();
+    await vi.waitFor(() => expect(box.querySelector(":scope > p.quiet")?.textContent).toBe("Something else waits."));
+    expect(box.querySelector("h1")?.textContent).toBe("Tabs or commas?");
+    vi.mocked(workList).mockResolvedValue(null);
+    vi.unstubAllGlobals();
+  });
+
   it("keeps what it shows while the owner is at it, and takes the keys typed into its fields", async () => {
     document.body.innerHTML = `<div id="surface"><div id="bar"><canvas></canvas><div class="say"></div></div><div id="box"></div></div>`;
     localStorage.clear();

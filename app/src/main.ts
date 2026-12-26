@@ -54,7 +54,7 @@ import { renderLevelEvent, type LevelDetail } from "./waveform";
 import { animateDots, createBar, leavesPicture, type Bar, type BarInput } from "./bar";
 import { markPageSeen, pageSeen, SEEN_KEY } from "./shared/seen";
 import { boxStep } from "./box-step";
-import { type Box, boxModel, boxSaid, boxShowsToRead, DEAF_MS, type Page, type Said, type Talk, type Voice } from "./box";
+import { type Box, boxModel, boxSaid, boxShowsToRead, DEAF_MS, needsYou, type Page, type Said, type Talk, type Voice } from "./box";
 import { boxHtml, endOfField, fitDraft } from "./box-view";
 import { createSurface, type Surface } from "./surface";
 import * as barwork from "./barwork";
@@ -350,6 +350,28 @@ const TALL_MS = 1200;
 /** What keeps its place in the box while the words above it change. */
 const GLIDES = ["form", "[data-back]"];
 
+/** What a kept box says when another thing has come up behind what it shows. */
+const ELSE_WAITS = "Something else waits.";
+
+/** Brings the lines of a kept box up to date without moving the rest: its head when that only said how things stand, and one quiet line with how things stand now and whether something else waits. Input: the box as drawn and as it would be drawn now. */
+function refreshLines(was: Box, now: Box): void {
+  if (!boxEl || was.talk || was.voice) return;
+  const fronts = (b: Box) => b.question?.need?.id ?? b.question?.text ?? b.step?.item;
+  const other = fronts(now) !== undefined && fronts(now) !== fronts(was);
+  const head = boxEl.querySelector(".head h1");
+  if (head && !was.question && !was.step) head.textContent = other ? `${needsYou(Math.max(1, needsNow().length))}.` : now.lead;
+  const says = [now.quiet, other && (was.question || was.step) ? ELSE_WAITS : ""].filter(Boolean).join(" ");
+  let line = boxEl.querySelector<HTMLElement>(":scope > p.quiet");
+  if (!says) return line?.remove();
+  if (!line) {
+    line = document.createElement("p");
+    line.className = "quiet";
+    line.setAttribute("role", "status");
+    boxEl.querySelector("form")?.before(line);
+  }
+  if (line.textContent !== says) line.textContent = says;
+}
+
 /** Writes the box when what it says changed. News waits while the owner is at the box, and `answer` marks what follows from their own press, which does not. */
 function drawBox(answer = false): void {
   let tops: (number | undefined)[] = [];
@@ -357,7 +379,14 @@ function drawBox(answer = false): void {
   const html = boxEl ? boxHtml(now) : "";
   // How a step the owner pressed goes on is the answer to that press.
   const moved = !!shownBox?.step && shownBox.step.item === now.step?.item && shownBox.step.stage.at !== now.step.stage.at;
-  if (boxEl && html !== drawn && (answer || moved || !busy())) {
+  // A box with nothing in front, no words in its field and no conversation holds nothing the owner could press or type under, so news shows in it at once, wherever the pointer is.
+  const idle = !!shownBox && !shownBox.question && !shownBox.step && !shownBox.talk && !shownBox.voice && !fields().some((f) => f.value.trim());
+  const kept = !!boxEl && html !== drawn && !(answer || moved || idle || !busy());
+  // What is kept still never says what is no longer true.
+  if (kept && shownBox) refreshLines(shownBox, now);
+  if (boxEl && html !== drawn && !kept) {
+    // What has just come under the pointer is not what a press there was meant for.
+    if (idle && busy() && (now.question || now.step)) deafUntil = Date.now() + DEAF_MS;
     // Voice has no fields, so the last ones are kept for their words until there are fields again.
     const old = fields().length ? fields() : lastFields;
     lastFields = old;
@@ -537,7 +566,8 @@ function onDaemonEvent(ev: DaemonEvent): void {
     const job = JSON.parse(ev.detail ?? "{}");
     jobs = barwork.jobMoved(jobs, job);
     if (job.state === "failed") finished(true);
-    showBar();
+    // The box says how the jobs stand too, so it is drawn with the pill.
+    drawBox();
     return;
   }
   if (ev.type === "work") {
