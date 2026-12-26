@@ -74,8 +74,11 @@ body.away #surface { visibility: hidden; }
 #box .ans > :first-child { margin-top: 0; }
 #box .ans > :last-child { margin-bottom: 0; }
 #box .doing { animation: box-in 0.28s ease-out; }
+/* The sources wait until the field has moved out of their place. */
+#box .ans ~ details { animation: box-in 0.28s 0.12s ease-out backwards; }
+#box.same .ans, #box.same .ans ~ details { animation: none; }
 @keyframes box-in { from { opacity: 0; transform: translateY(4px); } }
-@media (prefers-reduced-motion: reduce) { #box .ans, #box .doing { animation: none; } }
+@media (prefers-reduced-motion: reduce) { #box .ans, #box .doing, #box .ans ~ details { animation: none; } }
 #box .why { margin-top: 4px; }
 #box .why::first-letter { text-transform: uppercase; }
 #box details { margin-top: 10px; font-size: 14px; color: var(--mute); }

@@ -265,12 +265,12 @@ function drawBox(answer = false): void {
     // Where the field and the last line are, so they can glide to their new places.
     tops = GLIDES.map((g) => boxEl.querySelector(g)?.getBoundingClientRect().top);
     shownBox = now;
+    // Only new words fade in.
+    boxEl.classList.toggle("same", same);
     boxEl.innerHTML = drawn = html;
     if (same) boxEl.querySelectorAll("details").forEach((d, i) => (d.open = folds[i] ?? false));
     const ans = boxEl.querySelector(".ans");
     if (same && ans) ans.scrollTop = place;
-    // Only new words fade in.
-    if (same && ans instanceof HTMLElement) ans.style.animation = "none";
     const need = boxEl.querySelector<HTMLElement>(".need")?.dataset.need;
     if (need && shownNeed && need !== shownNeed) deafUntil = Date.now() + DEAF_MS;
     for (const field of fields()) {
