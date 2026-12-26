@@ -223,8 +223,8 @@ let over = false;
 /** The markup of the box as it is on screen, and what it was made from, which is what a press is about. */
 let drawn = "";
 let shownBox: Box | undefined;
-/** A notice that came while the owner was at another one. */
-let waiting: Notice | undefined;
+/** The notices that came while the owner was at the box, oldest first. */
+let waiting: Notice[] = [];
 
 const fields = () => [...(boxEl?.querySelectorAll<HTMLInputElement | HTMLTextAreaElement>("input, textarea") ?? [])];
 
@@ -234,8 +234,7 @@ const busy = () => boxed && read && (over || fields().some((f) => f.value !== f.
 /** Shows the news that waited until the owner was done with the box. */
 function catchUp(): void {
   if (busy()) return;
-  const notice = waiting;
-  waiting = undefined;
+  const notice = view.notice ? undefined : waiting.shift();
   if (notice) dispatch({ kind: "notice", notice });
   else drawBox();
 }
@@ -383,7 +382,8 @@ function daemonUpAfter(probed: boolean): boolean {
 function onDaemonEvent(ev: DaemonEvent): void {
   // June speaking first, which is nobody's answer and belongs to no session: taken before every filter below, all of which are about matching an event to something this window asked for.
   if (ev.type === "notice" && ev.notice) {
-    if (view.notice && !ev.notice.action && busy()) waiting = ev.notice;
+    // One that asks for an answer in time is shown at once.
+    if (busy() && !ev.notice.action && !ev.notice.expires) waiting.push(ev.notice);
     else dispatch({ kind: "notice", notice: ev.notice });
     return;
   }
@@ -619,8 +619,8 @@ let drawnNotice: Notice | undefined;
 function renderNotice(v: View): void {
   if (v.notice === drawnNotice) return;
   drawnNotice = v.notice;
-  // A notice goes or changes to its answer because it was pressed or ran out.
-  drawBox(!v.notice || Boolean(v.notice.action));
+  drawBox(true);
+  if (!v.notice && waiting.length > 0) queueMicrotask(catchUp);
 }
 
 /** How long a question has left, in milliseconds. Input: the notice and the current moment. Output: the milliseconds remaining, or undefined for a notice with no answer window at all. Never negative — a bar given a negative duration never animates and would sit there full. */
@@ -1550,7 +1550,8 @@ export function wireWindow(shell: Shell): void {
   };
   const closeBox = (): void => {
     if (!boxed) return;
-    boxed = held = summoned = false;
+    // A window that is hidden or shrinks away from the pointer hears of no leaving.
+    boxed = held = summoned = over = false;
     clearTimeout(closing);
     if (boxEl) boxEl.style.minHeight = "";
     (document.activeElement as HTMLElement | null)?.blur?.();
@@ -1787,7 +1788,7 @@ if (!devTheme) {
 }
 
 onNoticeClosed((closed) => {
-  if (waiting && closed(waiting)) waiting = undefined;
+  waiting = waiting.filter((n) => !closed(n));
   if (!view.notice || !closed(view.notice)) return;
   dispatch({ kind: "noticeRelease" });
   dispatch({ kind: "noticeGone" });

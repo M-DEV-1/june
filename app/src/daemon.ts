@@ -1,4 +1,4 @@
-/** HTTP/SSE client for the local daemon at http://127.0.0.1:6942. No DOM or state here, just I/O. */
+/** HTTP/SSE client for the local daemon. No DOM or state here, just I/O. */
 
 import type { Page } from "./box";
 import { TOKEN_HEADER, devToken } from "./shared/token";
@@ -177,7 +177,7 @@ export async function matters(): Promise<MatterRow[] | null> {
 }
 
 /** The work list, or null on any failure. */
-export async function workList(): Promise<{ headline: { needs_you: number; ask: Ask | null }; items: WorkRow[]; page?: Page | null } | null> {
+export async function workList(): Promise<{ headline: { ask: Ask | null }; items: WorkRow[]; page?: Page | null } | null> {
   return readJson("/work");
 }
 

@@ -255,7 +255,7 @@ describe("the window the hotkey shows", () => {
     localStorage.clear();
     const { workList, draftPress } = await import("./daemon");
     const row = (n: number, source: string) => ({ id: `${source}:${n}`, state: "needs_you", source, title: "Asha", question: `Lunch ${n}?`, draft: source === "draft" ? "Yes, at one." : undefined });
-    vi.mocked(workList).mockResolvedValue({ headline: { needs_you: 2, ask: null }, items: [row(1, "draft"), row(2, "chat")] });
+    vi.mocked(workList).mockResolvedValue({ headline: { ask: null }, items: [row(1, "draft"), row(2, "chat")] });
     // The daemon stores a reply on one line.
     vi.mocked(draftPress).mockClear().mockImplementation(async (_id, _action, reply = "") => reply.replace(/\n/g, " "));
     const { wireWindow } = await import("./main");
@@ -267,7 +267,7 @@ describe("the window the hotkey shows", () => {
     (document.getElementById("bar") as HTMLElement).click();
     await vi.waitFor(() => expect(box.querySelector("textarea")).not.toBeNull());
     box.querySelector("textarea")!.value = "Yes,\nat two.";
-    vi.mocked(workList).mockResolvedValue({ headline: { needs_you: 2, ask: null }, items: [{ ...row(1, "draft"), draft: "Yes, at two." }, row(2, "chat")] });
+    vi.mocked(workList).mockResolvedValue({ headline: { ask: null }, items: [{ ...row(1, "draft"), draft: "Yes, at two." }, row(2, "chat")] });
     press("send");
     await vi.waitFor(() => expect(box.querySelector("textarea")?.value).toBe("Yes, at two."));
     expect(draftPress).toHaveBeenCalledTimes(1);
@@ -290,7 +290,7 @@ describe("the window the hotkey shows", () => {
     const { workList, draftPress, startDictation } = await import("./daemon");
     vi.mocked(draftPress).mockClear();
     const row = (n: number, asks = false) => ({ id: `draft:${n}`, state: "needs_you", source: "draft", title: "Asha", question: `Lunch ${n}?`, draft: "Yes.", asks });
-    const list = (...items: ReturnType<typeof row>[]) => vi.mocked(workList).mockResolvedValue({ headline: { needs_you: items.length, ask: null }, items });
+    const list = (...items: ReturnType<typeof row>[]) => vi.mocked(workList).mockResolvedValue({ headline: { ask: null }, items });
     list(row(1));
     const { wireWindow } = await import("./main");
     const { shell } = fakeShell();
@@ -303,7 +303,7 @@ describe("the window the hotkey shows", () => {
       emit({ id: "work", type: "work", detail: JSON.stringify({ needs_you: 1, ask: null }) } as DaemonEvent);
       await new Promise((r) => setTimeout(r, 0));
     };
-    const notice = (title: string) => emit({ id: "notice", type: "notice", notice: { title, body: "", place: "", id: "", kind: "brief", action: "", until: "" } } as unknown as DaemonEvent);
+    const notice = (title: string, expires?: string) => emit({ id: "notice", type: "notice", notice: { expires, title, body: "", place: "", id: "", kind: "brief", action: "", until: "" } } as unknown as DaemonEvent);
     await new Promise((r) => setTimeout(r, 0));
     surface.dispatchEvent(new Event("pointerenter"));
     document.getElementById("bar")!.click();
@@ -324,12 +324,21 @@ describe("the window the hotkey shows", () => {
 
     // Putting it off is the owner's own press, so the box goes on, and nothing is deleted.
     box.querySelector<HTMLButtonElement>('button[data-act=""]')!.click();
-    expect(says()).toBe("Brief");
+    expect(says()).toBe("Lunch 2?");
     expect(draftPress).not.toHaveBeenCalled();
     notice("Second");
-    expect(says()).toBe("Brief");
+    expect(says()).toBe("Lunch 2?");
+    // A question with an answer window cannot wait.
+    notice("Record it?", new Date(Date.now() + 60_000).toISOString());
+    expect(says()).toBe("Record it?");
     surface.dispatchEvent(new Event("pointerleave"));
-    expect(says()).toBe("Second");
+    expect(says()).toBe("Record it?");
+    // What waited comes in order, each once the one before is gone.
+    for (const next of ["Brief", "Second"]) {
+      await new Promise((r) => setTimeout(r, 450));
+      box.querySelector<HTMLButtonElement>('button[data-act="dismiss"]')!.click();
+      await vi.waitFor(() => expect(says()).toBe(next));
+    }
 
     // Closing it in the app closes it here too.
     localStorage.clear();
