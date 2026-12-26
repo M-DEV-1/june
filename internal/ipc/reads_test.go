@@ -56,6 +56,7 @@ func TestContext_WindowInFrontWithItsOwnText(t *testing.T) {
 		{App: "Ghostty", Title: "logs", ScreenText: strings.Repeat("x", 900)},
 		{App: "Ghostty", Title: "notes", ScreenText: "another window of the same app"},
 		{App: "Brave", Title: "docs", ScreenText: "doc text"},
+		{App: "Ghostty", Title: "build", ScreenText: strings.Repeat("x", 900) + "newest"},
 	} {
 		if _, err := store.WriteEpisode(context.Background(), e); err != nil {
 			t.Fatalf("seed episode: %v", err)
@@ -67,6 +68,7 @@ func TestContext_WindowInFrontWithItsOwnText(t *testing.T) {
 		want  ContextView
 	}{
 		{"its own text goes along, trimmed", &tracker.Activity{App: "Ghostty", Title: "logs"}, ContextView{App: "Ghostty", Title: "logs", Text: strings.Repeat("x", 600)}},
+		{"text read off a picture keeps its end", &tracker.Activity{App: "Ghostty", Title: "build", FromPicture: true}, ContextView{App: "Ghostty", Title: "build", Text: strings.Repeat("x", 594) + "newest"}},
 		{"a window nothing captured goes without text", &tracker.Activity{App: "Ghostty", Title: "new"}, ContextView{App: "Ghostty", Title: "new"}},
 		{"no window known sends nothing, whatever is stored", nil, ContextView{}},
 	}

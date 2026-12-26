@@ -91,6 +91,8 @@ type Daemon struct {
 	// ocrBudget is when OCR may run, and readAgain when a window OCR could not read yet is worth another try, as Unix nanoseconds, 0 for none; the tick loop reads that one.
 	ocrBudget ocrBudget
 	readAgain atomic.Int64
+	// lastPictured is the window OCR last read, which WindowInFront reads from a request goroutine.
+	lastPictured atomic.Pointer[ocrWindow]
 }
 
 // withBudget runs work and returns what it produced, or the zero value once ctx's deadline passes, whichever happens first. Input: a context carrying the deadline and a function doing the work. Output: the work's value, or the zero value when the deadline won.
@@ -424,7 +426,7 @@ func (d *Daemon) noteWindow(a Activity) {
 // windowInFrontWait bounds each of the two reads WindowInFront makes, which a question waits for.
 const windowInFrontWait = 300 * time.Millisecond
 
-// WindowInFront names the window the user is in right now, passing over June's own and the Windows shell. Input: a context. Output: its app and title, with no text, and false when observation is paused, the screen is locked, a blocked application is in front, or nothing can tell. Where the window behind June cannot be read live, it is the one the tick loop last polled, which the loop forgets as soon as it cannot see.
+// WindowInFront names the window the user is in right now, passing over June's own and the Windows shell. Input: a context. Output: its app and title, with no text but whether OCR read what was last seen in it, and false when observation is paused, the screen is locked, a blocked application is in front, or nothing can tell. Where the window behind June cannot be read live, it is the one the tick loop last polled, which the loop forgets as soon as it cannot see.
 func (d *Daemon) WindowInFront(ctx context.Context) (Activity, bool) {
 	if d.paused.Load() || d.screenLocked() {
 		return Activity{}, false
@@ -451,7 +453,8 @@ func (d *Daemon) WindowInFront(ctx context.Context) (Activity, bool) {
 	if a == nil || d.skipReason(*a) != "" {
 		return Activity{}, false
 	}
-	return Activity{App: a.App, Title: a.Title}, true
+	pictured := d.lastPictured.Load()
+	return Activity{App: a.App, Title: a.Title, FromPicture: pictured != nil && *pictured == ocrWindow{a.App, a.Title}}, true
 }
 
 // passedOver reports whether a window is June's own or the Windows shell's, which the user goes through on the way to the window they mean.
@@ -518,10 +521,13 @@ type captureOut struct {
 	text string
 	// url is the address of the page in the focused window, or "" when it shows none.
 	url string
+	// fromPicture is whether OCR read the text.
+	fromPicture bool
 }
 
 func applyCapture(ev *Activity, out captureOut) {
 	ev.ScreenText = out.text
+	ev.FromPicture = out.fromPicture
 	ev.URL = out.url
 }
 
@@ -593,7 +599,8 @@ func (d *Daemon) tieredCapture(ctx context.Context, act Activity, lastA11yText, 
 	slog.Debug("read the screenshot by OCR", "app", act.App, "runes", len([]rune(seen)), "elapsed", time.Since(started))
 	// The little a window publishes is better evidence than a picture that gave less.
 	if len([]rune(seen)) > len([]rune(text)) {
-		out.text = diff(lastOCRText, seen)
+		out.text, out.fromPicture = diff(lastOCRText, seen), true
+		d.lastPictured.Store(&window)
 	}
 	return out
 }

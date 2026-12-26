@@ -12,6 +12,8 @@ type Activity struct {
 	App        string
 	Title      string
 	ScreenText string
+	// FromPicture is whether OCR read ScreenText off a picture of the window, so its newest lines are at the end.
+	FromPicture bool
 	// URL is the address of the web page the focused window shows, without query string or fragment, or "" when it shows none or the browser publishes no address.
 	URL string
 }

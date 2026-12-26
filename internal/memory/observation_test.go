@@ -17,11 +17,14 @@ func TestNormalizeFull_StripsChromeAndKeepsTheRest(t *testing.T) {
 	}
 }
 
-func TestOpening_CutsAfterTheWordLimit(t *testing.T) {
+func TestOpeningAndClosing_CutAtTheWordLimit(t *testing.T) {
 	for _, words := range []int{0, 1, openingWords, openingWords + 1, 5 * openingWords} {
 		got := Opening(strings.Repeat("é\n ", words))
 		if n := CountWords(got); n != min(words, openingWords) {
 			t.Errorf("%d words became %d", words, n)
+		}
+		if got := Closing(strings.Repeat("é\n ", words) + "last"); CountWords(got) != min(words+1, openingWords) || !strings.HasSuffix(got, "last") {
+			t.Errorf("the end of %d words became %q", words+1, got)
 		}
 	}
 }

@@ -69,6 +69,8 @@ func cleanFallback(raw string) string {
 // EpisodeWrite is one capture to persist. LogEpisode fills only App/Title/ScreenText.
 type EpisodeWrite struct {
 	App, Title, ScreenText string
+	// FromPicture is whether OCR read ScreenText, which is then cut at its start when it is too long.
+	FromPicture bool
 	// URL is the address of the web page the window showed, already stripped of query string and fragment by the tracker, or "".
 	URL string
 }
@@ -90,7 +92,11 @@ func (s *Store) WriteEpisode(ctx context.Context, w EpisodeWrite) (int64, error)
 	if content == "" {
 		content = cleanFallback(w.ScreenText)
 	}
-	content = util.Runes(content, maxCaptureRunes)
+	if w.FromPicture {
+		content = util.LastRunes(content, maxCaptureRunes)
+	} else {
+		content = util.Runes(content, maxCaptureRunes)
+	}
 
 	// The title stays off the span: a window title is often the subject line of a mail or the name of a document, and traces are kept in a less guarded place than the store.
 	span.SetAttributes(

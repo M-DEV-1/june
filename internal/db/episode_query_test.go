@@ -5,10 +5,12 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 	"time"
 
 	"june/internal/db"
+	"june/internal/db/dbtest"
 )
 
 func TestAgeEpisodeImages_DropsOldJPEGsKeepsDescription(t *testing.T) {
@@ -96,5 +98,24 @@ func TestWriteEpisode_StoresThePageURL(t *testing.T) {
 	}
 	if urls["Brave"] != "https://github.com/acme/billing/pull/88" || urls["Terminal"] != "" {
 		t.Errorf("page addresses read back as %v", urls)
+	}
+}
+
+// A capture too long to store is cut at its end, and one read off a picture at its start, where a terminal has its oldest lines.
+func TestWriteEpisode_CutsALongCapture(t *testing.T) {
+	store := dbtest.Open(t)
+	text := "first " + strings.Repeat("word ", 5000) + "last"
+	for _, fromPicture := range []bool{false, true} {
+		if _, err := store.WriteEpisode(t.Context(), db.EpisodeWrite{App: "Terminal", Title: "zsh", ScreenText: text, FromPicture: fromPicture}); err != nil {
+			t.Fatal(err)
+		}
+		eps, err := store.ListEpisodes(t.Context(), db.EpisodeQuery{Limit: 1, NewestFirst: true})
+		if err != nil || len(eps) != 1 {
+			t.Fatal(eps, err)
+		}
+		got := eps[0].ScreenText
+		if len(got) >= len(text) || strings.HasPrefix(got, "first") == fromPicture || strings.HasSuffix(got, "last") != fromPicture {
+			t.Errorf("read off a picture = %v: kept %d characters, from %q to %q", fromPicture, len(got), got[:10], got[len(got)-10:])
+		}
 	}
 }

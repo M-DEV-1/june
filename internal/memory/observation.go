@@ -6,6 +6,7 @@ package memory
 import (
 	"strings"
 	"unicode"
+	"unicode/utf8"
 
 	"june/internal/util"
 )
@@ -47,6 +48,24 @@ func Opening(text string) string {
 			}
 			words++
 		}
+	}
+	return text
+}
+
+// Closing is the last openingWords words of a capture read off a picture, for the same prompts: in a terminal or a chat the newest lines are at the bottom. Input: the capture's text. Output: the text from that many words before its end, with its line breaks kept.
+func Closing(text string) string {
+	words, inWord := 0, false
+	for i := len(text); i > 0; {
+		r, size := utf8.DecodeLastRuneInString(text[:i])
+		if unicode.IsSpace(r) {
+			inWord = false
+		} else if !inWord {
+			if inWord = true; words == openingWords {
+				return strings.TrimSpace(text[i:])
+			}
+			words++
+		}
+		i -= size
 	}
 	return text
 }

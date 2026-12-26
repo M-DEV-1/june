@@ -71,6 +71,9 @@ func TestTieredCapture_OCRFallback(t *testing.T) {
 			if out.text != c.wantText {
 				t.Errorf("text = %q, want %q", out.text, c.wantText)
 			}
+			if want := c.wantText != "" && c.wantText == c.ocrText; out.fromPicture != want {
+				t.Errorf("marked as read off a picture = %v, want %v", out.fromPicture, want)
+			}
 			if shots != c.wantShots || reads != c.wantOCR {
 				t.Errorf("screenshots = %d, OCR runs = %d, want %d and %d", shots, reads, c.wantShots, c.wantOCR)
 			}
