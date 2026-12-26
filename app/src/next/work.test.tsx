@@ -50,28 +50,27 @@ test("a session's question is opened in the terminal with one press, and is then
   expect(await screen.findByText("Nothing needs you")).toBeTruthy();
 });
 
-test("a suggested answer and a typed one both go to the job", async () => {
+test("a suggested answer goes to the job, and the one field on the page is where an answer is typed", async () => {
   const { calls } = renderApp({ work: [ask], page: page("One is stuck", part(ask, { replies: ["Use tabs"] })) }, { place: "work" });
   await userEvent.click(await screen.findByRole("button", { name: "Use tabs" }));
   await waitFor(() => expect(calls).toContainEqual({ method: "POST", path: "/jobs/j1/answer", body: { text: "Use tabs", question: "Tabs?" } }));
   cleanup();
-  const typed = renderApp({ work: [ask] }, { place: "work" });
-  await userEvent.type(await screen.findByRole("textbox", { name: "Answer for Export" }), "no{Enter}");
-  await waitFor(() => expect(typed.calls).toContainEqual({ method: "POST", path: "/jobs/j1/answer", body: { text: "no", question: "Tabs?" } }));
+  renderApp({ work: [ask] }, { place: "work" });
+  expect(await screen.findByPlaceholderText("Your answer")).toBeTruthy();
+  expect(screen.queryByRole("textbox", { name: "Answer for Export" })).toBeNull();
 });
 
-test("a refused answer stays in its field, beside the question the job asks now", async () => {
-  renderApp({ work: [ask] }, { place: "work" });
+test("a refused answer says nothing was sent, beside the question the job asks now", async () => {
+  renderApp({ work: [ask], page: page("One is stuck", part(ask, { replies: ["Use tabs"] })) }, { place: "work" });
   const daemon = globalThis.fetch;
   vi.stubGlobal("fetch", async (input: Request | string, init?: RequestInit) => {
     const url = typeof input === "string" ? input : input.url;
     if (url.endsWith("/answer")) return new Response("it asks something else", { status: 409 });
     if (!url.includes("/work?")) return daemon(input, init);
-    return Response.json({ items: [{ ...ask, question: "Spaces?" }], page: page("", part(ask, { text: "It asks about spaces" })) });
+    return Response.json({ items: [{ ...ask, question: "Spaces?" }], page: page("", part(ask, { text: "It asks about spaces", replies: ["Use tabs"] })) });
   });
-  await userEvent.type(await screen.findByRole("textbox", { name: "Answer for Export" }), "no{Enter}");
-  expect(await screen.findByText("Spaces?")).toBeTruthy();
-  expect(screen.getByRole<HTMLInputElement>("textbox", { name: "Answer for Export" }).value).toBe("no");
+  await userEvent.click(await screen.findByRole("button", { name: "Use tabs" }));
+  expect(await screen.findByText("It asks about spaces")).toBeTruthy();
   expect(await screen.findByText(/nothing was sent/)).toBeTruthy();
 });
 
@@ -80,7 +79,7 @@ test("putting a question off can be undone", async () => {
   await userEvent.click(await screen.findByRole("button", { name: "Not now" }));
   await userEvent.click(await screen.findByRole("button", { name: "Undo" }));
   await waitFor(() => expect(calls.filter((c) => c.path === "/work/job%3Aj1/mark").map((c) => c.body)).toEqual([{ mark: "hidden" }, { mark: "" }]));
-  expect(await screen.findByRole("textbox", { name: "Answer for Export" })).toBeTruthy();
+  expect(await screen.findByRole("button", { name: "Not now" })).toBeTruthy();
 });
 
 test("a changed reply is stored before it is sent", async () => {
@@ -118,7 +117,7 @@ test("an item opened from the bar is the card, whether the window was open or no
 
 test("a notice closed in the bar goes from the app", async () => {
   const { store } = renderApp({ work: [ask] }, { place: "work" });
-  await screen.findByRole("textbox", { name: "Answer for Export" });
+  await screen.findByRole("button", { name: "Not now" });
   act(() => void store.dispatch(ui.liveNoticeSet({ kind: "brief", id: "", title: "Brief", body: "", at: Date.now() })));
   expect(screen.getAllByRole("group", { name: "Notice from June" }).length).toBeGreaterThan(0);
   closeNotice({ kind: "brief", id: "", title: "Brief" });

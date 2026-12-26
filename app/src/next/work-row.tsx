@@ -57,7 +57,7 @@ function OpenIt({ item, hands }: { item: WorkItem; hands: Hands }) {
 }
 
 /** The answers June suggests for a job's question, each sent when pressed, the way to put it off, and one field for any other answer. */
-function Answer({ item, replies, hands }: { item: WorkItem; replies: string[]; hands: Hands }) {
+function Answer({ item, replies, hands, field }: { item: WorkItem; replies: string[]; hands: Hands; field: boolean }) {
   const dispatch = useAppDispatch();
   const [answer, { isLoading }] = useAnswerCodeMutation();
   const text = hands.drafts[item.id] ?? "";
@@ -83,14 +83,16 @@ function Answer({ item, replies, hands }: { item: WorkItem; replies: string[]; h
           Not now
         </Button>
       </div>
-      <form
-        onSubmit={(e) => {
-          e.preventDefault();
-          send(text);
-        }}
-      >
-        <Input value={text} onChange={(e) => hands.draft(item.id, e.target.value)} aria-label={`Answer for ${item.title}`} placeholder={replies.length > 0 ? "Or type your answer, then Enter" : "Your answer, then Enter"} className="h-10 px-3 text-base md:text-base" />
-      </form>
+      {field ? (
+        <form
+          onSubmit={(e) => {
+            e.preventDefault();
+            send(text);
+          }}
+        >
+          <Input value={text} onChange={(e) => hands.draft(item.id, e.target.value)} aria-label={`Answer for ${item.title}`} placeholder={replies.length > 0 ? "Or type your answer, then Enter" : "Your answer, then Enter"} className="h-10 px-3 text-base md:text-base" />
+        </form>
+      ) : null}
     </div>
   );
 }
@@ -141,7 +143,7 @@ const prepared = (item: WorkItem) => item.source === "draft" || item.source === 
 const own = (item: WorkItem) => item.source === "task" || item.source === "meeting";
 
 /** The one thing to do about an item, or nothing when it asks for nothing. */
-export function Act({ item, replies = [], hands }: { item: WorkItem; replies?: string[]; hands: Hands }) {
+export function Act({ item, replies = [], hands, field = true }: { item: WorkItem; replies?: string[]; hands: Hands; field?: boolean }) {
   if (prepared(item)) return item.state === "needs_you" || item.state === "set_aside" ? <Draft item={item} hands={hands} /> : null;
   if (own(item) && item.state !== "done")
     return (
@@ -149,7 +151,7 @@ export function Act({ item, replies = [], hands }: { item: WorkItem; replies?: s
         Mark done
       </Button>
     );
-  if (item.asks) return <Answer item={item} replies={replies} hands={hands} />;
+  if (item.asks) return <Answer item={item} replies={replies} hands={hands} field={field} />;
   return item.resume && item.state !== "done" ? <OpenIt item={item} hands={hands} /> : null;
 }
 

@@ -369,11 +369,14 @@ export type WorkPage = { at: string; lead: string; parts: PagePart[]; needs: str
 /** One thing the owner is trying to get done: the name June or the owner gave it, as it stands in June's sentence, and the items under it. */
 export type PageGoal = { id: string; name: string; named_by_owner?: boolean; items: string[] };
 
-/** One stretch of the owner's day: when it began, how many minutes it ran, how many times June saw the screen change in it, and the id of the goal it was for, or "" for none. */
-export type DaySpan = { at: string; mins: number; seen: number; goal: string };
+/** Ten minutes of the owner's day: when they began, how many times June saw the screen change in them, and the id of the goal they were for, or "" for none. */
+export type Stretch = { at: string; seen: number; goal: string };
+
+/** One day's stretches, with its date as YYYY-MM-DD. */
+export type Day = { date: string; stretches: Stretch[] };
 
 /** What GET /work answers. writing is true while June is writing the next page. */
-export type Work = { items: WorkItem[]; page: WorkPage; writing: boolean; day?: DaySpan[] };
+export type Work = { items: WorkItem[]; page: WorkPage; writing: boolean; day?: Day[] };
 
 /** GET /setup: whether first-run setup is finished, and what its screens say. Mirrors ipc.SetupView. brain_ready is true once anything can answer (a key or a signed-in login); restart_pending says a change is waiting on a restart; hotkey is spelled the way a person reads it ("Ctrl+Alt+Space"). */
 export type SetupView = {
@@ -737,6 +740,11 @@ export const juneApi = createApi({
       transformResponse: (r: Partial<Work>) => ({ items: r.items ?? [], page: { at: "", lead: "", ...r.page, parts: r.page?.parts ?? [], needs: r.page?.needs ?? [] }, writing: r.writing ?? false, day: r.day }),
       providesTags: ["Work"],
     }),
+    /** Gives a goal the owner's name for it; an empty name gives the naming back to June. */
+    nameGoal: build.mutation<unknown, { id: string; name: string }>({
+      query: ({ id, name }) => ({ url: `/work/goals/${encodeURIComponent(id)}/name`, method: "POST", body: { name }, responseHandler: "content-type" }),
+      invalidatesTags: ["Work"],
+    }),
     /** Marks a row done or hidden; an empty mark takes the mark back. */
     markWork: build.mutation<unknown, { id: string; mark: "done" | "hidden" | "" }>({
       query: ({ id, mark }) => ({ url: `/work/${encodeURIComponent(id)}/mark`, method: "POST", body: { mark }, responseHandler: "content-type" }),
@@ -879,6 +887,7 @@ export const juneApi = createApi({
 export const {
   useWorkQuery,
   useMarkWorkMutation,
+  useNameGoalMutation,
   useOpenWorkMutation,
   useStartCodeMutation,
   useActDraftMutation,

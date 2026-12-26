@@ -21,7 +21,7 @@ import type {
   UpdateView,
   Usage,
   Voice,
-  DaySpan,
+  Day,
   PagePart,
   WorkItem,
   WorkPage,
@@ -38,7 +38,7 @@ export type Canned = {
   /** The page June wrote about that work, left out for a daemon with nothing to write one. */
   page?: WorkPage;
   /** The owner's day so far, as GET /work would give it. */
-  day?: DaySpan[];
+  day?: Day[];
   /** One entry per conversation id, the answer to GET /conversations/{id}. */
   turns?: Record<string, ConversationView>;
   tasks?: Task[];
@@ -309,6 +309,8 @@ export function daemonFetch(canned: Canned = {}, calls: Call[] = [], emit?: (ev:
   const changed = () => emit?.({ id: "work", type: "work", text: "" });
   /** The items the owner has changed, which the page June wrote is no longer true about. */
   const touched = new Set<string>();
+  /** The name June gave each goal the owner has renamed. */
+  const firstNames = new Map<string, string>();
   /** The page as the daemon orders it, reduced to the states the fixtures have. */
   const pageOf = (items: WorkItem[]): WorkPage => {
     const part = (i: WorkItem): PagePart => {
@@ -349,6 +351,18 @@ export function daemonFetch(canned: Canned = {}, calls: Call[] = [], emit?: (ev:
     const jobResume = /^\/act\/([^/]+)\/resume$/.exec(path);
     const mark = /^\/work\/([^/]+)\/(?:mark|open)$/.exec(path);
     const control = /^\/jobs\/([^/]+)\/(answer|stop)$/.exec(path);
+    const named = /^\/work\/goals\/([^/]+)\/name$/.exec(path);
+    if (method === "POST" && named && canned.page?.goals) {
+      // The owner's name stands in the goal and in June's sentence; an empty one gives the first name back.
+      const { name } = body as { name: string };
+      const goal = canned.page.goals.find((g) => g.id === named[1]);
+      if (!goal) return { status: 404, body: {} };
+      const next = name || firstNames.get(goal.id) || goal.name;
+      firstNames.set(goal.id, firstNames.get(goal.id) ?? goal.name);
+      canned = { ...canned, page: { ...canned.page, lead: canned.page.lead.replace(goal.name, next), goals: canned.page.goals.map((g) => (g === goal ? { ...g, name: next, named_by_owner: !!name } : g)) } };
+      changed();
+      return { status: 200, body: {} };
+    }
     if (method === "GET" && path === "/work") {
       const items = work.map((i) => (marks.get(i.id) === "hidden" ? { ...i, state: "set_aside" } : marks.get(i.id) === "done" ? { ...i, state: "done", running: false, asks: false, question: undefined } : i));
       return { status: 200, body: { items, page: pageOf(items as WorkItem[]), writing: false, day: canned.day } };
@@ -675,21 +689,21 @@ function featuresFixture(gpu: boolean, states: Record<string, Feature["state"]> 
 
 /** What ?mock=1 shows: enough of every screen to see the design working — a conversation with an answer, its sources and a failed ask; work of both kinds; a recording with real minutes; a day's page; brains signed in and not; and a week of token use. This is the only fixture the browser mode has, because its whole job is to make one page look at. */
 /** Work and a page June really wrote about it from an invented list, moved to four minutes ago. 0 is the first one's work without its page. */
-/** An invented yesterday and today: stretches of ten minutes from half past eight, yesterday until six and today until now, in blocks of uneven weight with breaks between them, each block for one of the goals. With thin today is only its first twenty minutes. */
-function dayOf(goals: string[], thin = false): DaySpan[] {
-  const spans: DaySpan[] = [];
-  for (const back of [1, 0]) {
+/** An invented earlier day, three days back, and today: stretches of ten minutes from half past eight, the earlier day until six and today until now, in blocks of uneven weight with breaks between them, each block for one of the goals. With thin today is only its first twenty minutes. */
+function dayOf(goals: string[], thin = false): Day[] {
+  return [3, 0].map((back) => {
+    const stretches: Day["stretches"] = [];
     const start = new Date().setHours(8, 30, 0, 0) - back * 86_400_000;
     const end = back ? start + 9.5 * 3_600_000 : Date.now();
     for (let n = 0, t = start; t + 600_000 <= end && !(thin && !back && n > 1); n++, t += 600_000) {
-      const block = Math.floor(n / 8) + back * 3;
+      const block = Math.floor(n / 8) + back;
       // The end of every block and the hour after one is a break.
       if (n % 8 > 5 || new Date(t).getHours() === 13) continue;
       const weight = 0.25 + 0.75 * Math.abs(Math.sin(block * 2.3 + 0.6));
-      spans.push({ at: new Date(t).toISOString(), mins: 10, seen: Math.max(1, Math.round(9 * weight * (0.7 + 0.3 * Math.abs(Math.sin(n * 1.7))))), goal: goals[(block * 2 + (block >> 1)) % (goals.length || 1)] ?? "" });
+      stretches.push({ at: new Date(t).toISOString(), seen: Math.max(1, Math.round(9 * weight * (0.7 + 0.3 * Math.abs(Math.sin(n * 1.7))))), goal: goals[(block * 2 + (block >> 1)) % (goals.length || 1)] ?? "" });
     }
-  }
-  return spans;
+    return { date: isoDay(new Date(start)), stretches };
+  });
 }
 
 /** What June says, what she got ready and the goals on the quiet evening, written by hand. The other moments get a goal for each project folder. */
@@ -702,7 +716,7 @@ const evening: Pick<WorkPage, "lead" | "ahead" | "goals"> = {
   ],
 };
 
-function moment(n: number): { work: WorkItem[]; page?: WorkPage; day?: DaySpan[] } {
+function moment(n: number): { work: WorkItem[]; page?: WorkPage; day?: Day[] } {
   const { items, page } = pages[Math.max(0, n - 1)] as unknown as { items: WorkItem[]; page: WorkPage };
   const moved = (at: string) => new Date(Date.parse(at) + Date.now() - 4 * 60_000 - Date.parse(page.at)).toISOString();
   const dirs = [...new Set(items.flatMap((i) => (i.dir ? [i.dir] : [])))];

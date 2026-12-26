@@ -5,10 +5,10 @@ import { useEffect, useState } from "react";
 import { FACES, FACE_TICK_MS, face, type JuneState } from "../shared/faces";
 import { useAppSelector } from "./store";
 
-/** Input: the state, and the chip's text size class (text-meta by default; text-micro for a signature). Output: the chip. */
-export function Face({ state, className = "text-meta" }: { state: JuneState; className?: string }) {
+/** Input: the state, the chip's text size class (text-meta by default; text-micro for a signature), and whether to keep the state's first face and never alternate. Output: the chip. */
+export function Face({ state, className = "text-meta", still = false }: { state: JuneState; className?: string; still?: boolean }) {
   const [tick, setTick] = useState(0);
-  const many = FACES[state].length > 1;
+  const many = !still && FACES[state].length > 1;
   useEffect(() => {
     if (!many) return;
     const id = setInterval(() => setTick((t) => t + 1), FACE_TICK_MS);

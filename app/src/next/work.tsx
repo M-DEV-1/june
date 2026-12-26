@@ -4,7 +4,7 @@ import { useEffect, useRef, useState } from "react";
 
 import { Button } from "@/components/ui/button";
 import { useSidebar } from "@/components/ui/sidebar";
-import { useMarkWorkMutation, useWorkQuery, type PageGoal, type PagePart, type Work, type WorkItem } from "./api";
+import { useMarkWorkMutation, useNameGoalMutation, useWorkQuery, type PageGoal, type PagePart, type Work, type WorkItem } from "./api";
 import { Composer } from "./chat-composer";
 import { Blank, Scroller, MEASURE, useOpenLink } from "./parts";
 import { needs as needing } from "../barwork";
@@ -52,6 +52,9 @@ function useCalmWork(data: Work | undefined) {
   return { shown, hand, letGo: () => setPointing(false) };
 }
 
+/** How many waiting things have a lamp of their own. The rest share one that opens everything. */
+const LAMPS = 7;
+
 /** The column the page's words stand in: wide, and from the left, so the day has the rest of the window. */
 const COLUMN = "w-full max-w-[1040px] px-[clamp(24px,6vw,96px)]";
 
@@ -82,14 +85,36 @@ function Said({ text, goals, open, onOpen }: { text: string; goals: PageGoal[]; 
 function Rest({ work, items, open, onOpen, hands }: { work: Work; items: Map<string, WorkItem>; open?: string; onOpen: (goal?: string) => void; hands: Hands }) {
   const { lead, ahead, goals = [] } = work.page;
   const goal = goals.find((g) => g.id === open);
+  const [nameGoal] = useNameGoalMutation();
   return (
     <div className="w-full animate-in duration-500 fade-in">
-      <h1 className="max-w-[30ch] text-[clamp(26px,2.7vw,40px)] leading-[1.18] font-medium tracking-[-0.02em] text-pretty">{lead ? <Said text={lead} goals={goals} open={open} onOpen={onOpen} /> : "Nothing needs you."}</h1>
+      <h1 className="max-w-[30ch] text-[clamp(26px,2.7vw,40px)] leading-[1.18] font-medium tracking-[-0.02em] text-pretty">{lead ? <Said text={lead} goals={goals} open={open} onOpen={onOpen} /> : work.page.at ? "Nothing needs you." : ""}</h1>
       {ahead ? <p className="mt-3 max-w-[60ch] text-lead text-pretty text-muted-foreground">{ahead}</p> : null}
-      {goal ? <div className="mt-5 max-w-[640px] animate-in rounded-xl bg-background/85 px-3 py-1 backdrop-blur-sm duration-200 fade-in">{goal.items.flatMap((id) => (items.has(id) ? [<Row key={id} item={items.get(id)!} hands={hands} />] : []))}</div> : null}
+      {goal ? (
+        <div className="mt-5 max-w-[640px] rounded-xl bg-background/90 px-3 py-1">
+          {/* The goal's name can be changed here: Enter keeps it, Escape leaves it, and an empty one gives the naming back to June. */}
+          <input
+            key={goal.id + goal.name}
+            defaultValue={goal.name}
+            aria-label="Name of this goal"
+            className="w-full rounded-sm bg-transparent py-2 text-base font-medium outline-none focus-visible:ring-2 focus-visible:ring-ring"
+            onKeyDown={(e) => {
+              if (e.key === "Enter") void nameGoal({ id: goal.id, name: e.currentTarget.value.trim() });
+              if (e.key === "Escape") e.currentTarget.value = goal.name;
+              if (e.key === "Enter" || e.key === "Escape") e.currentTarget.blur();
+            }}
+          />
+          {goal.items.flatMap((id) => (items.has(id) ? [<Row key={id} item={items.get(id)!} hands={hands} />] : []))}
+        </div>
+      ) : null}
     </div>
   );
 }
+
+/** A line reduced to its letters and digits, to compare what two lines say. */
+const plain = (line: string) => line.toLowerCase().replace(/[^\p{L}\p{N}]+/gu, " ").trim();
+/** Whether a question in its own words says more than the subject above it, so the same sentence is not shown twice. */
+const saysMore = (asked: string, subject: string) => !plain(subject).includes(plain(asked));
 
 /** One thing that needs the owner: its project and pull request, its subject, what it is about, its question in its own words with a fold only for what is too long, and the answer given right here. */
 function Front({ part, item, hands }: { part: PagePart; item: WorkItem; hands: Hands }) {
@@ -100,7 +125,7 @@ function Front({ part, item, hands }: { part: PagePart; item: WorkItem; hands: H
     <article className="w-full max-w-[640px] animate-in rounded-2xl border border-hairline-strong bg-card px-5 pt-4 pb-4 shadow-lg duration-300 fade-in slide-in-from-bottom-2">
       <h1 className="text-title text-pretty wrap-anywhere">{part.text}</h1>
       {part.about ? <p className="mt-2 text-base text-pretty wrap-anywhere">{part.about}</p> : null}
-      {asked ? <blockquote className="mt-2 border-l-2 border-hairline-strong pl-3 text-base text-pretty wrap-anywhere text-muted-foreground">{asked}</blockquote> : null}
+      {asked && saysMore(asked, part.text) ? <blockquote className="mt-2 border-l-2 border-hairline-strong pl-3 text-base text-pretty wrap-anywhere text-muted-foreground">{asked}</blockquote> : null}
       {rest ? (
         <details className="mt-2 text-base text-muted-foreground">
           <summary className="w-fit cursor-pointer rounded-sm">The rest of what it asked</summary>
@@ -110,7 +135,7 @@ function Front({ part, item, hands }: { part: PagePart; item: WorkItem; hands: H
       {/* The answers on the left, the project and pull request small on the right. */}
       <div className="mt-3 flex items-end justify-between gap-3">
         <div className="min-w-0 flex-1">
-          <Act item={item} replies={part.replies} hands={hands} />
+          <Act item={item} replies={part.replies} hands={hands} field={false} />
         </div>
         <p className="flex max-w-[45%] shrink-0 gap-2 truncate pb-2 text-ui text-muted-foreground">
           <span>{folder(item.dir) || item.title}</span>
@@ -202,7 +227,9 @@ export function WorkScreen() {
         <DayField
           day={shown.day ?? []}
           goals={shown.page.goals ?? []}
-          waits={waiting.flatMap((n) => (items.get(n.id) ? [{ id: n.id, at: items.get(n.id)!.last_at, subject: shown.page.parts.find((p) => p.item === n.id)?.text ?? items.get(n.id)!.title }] : [])).sort((a, b) => a.at.localeCompare(b.at))}
+          waits={waiting.slice(0, LAMPS).flatMap((n) => (items.get(n.id) ? [{ id: n.id, at: items.get(n.id)!.last_at, subject: shown.page.parts.find((p) => p.item === n.id)?.text ?? items.get(n.id)!.title }] : [])).sort((a, b) => a.at.localeCompare(b.at))}
+          more={Math.max(0, waiting.length - LAMPS)}
+          onMore={() => setAll(true)}
           front={front?.id}
           open={front ? undefined : goal}
           low={!!front || goal !== undefined}
@@ -241,7 +268,7 @@ export function WorkScreen() {
               </p>
               {/* With something waiting the place turns to that one thing, and otherwise June says where the day stands. */}
               {/* June's face goes with her own words: noticing when something waits, and otherwise what she is doing. */}
-              {all ? null : <Face state={front ? "noticed" : june} className="text-base" />}
+              {all ? null : <Face state={front ? "noticed" : june} className="text-base" still />}
               {all ? (
                 <Everything
                   items={[...items.values()]}
@@ -275,8 +302,8 @@ export function WorkScreen() {
           <SidebarNotice live={liveNotice} notice={notice} now={new Date()} />
         </div>
       ) : null}
-      {/* The same box as a new chat, always there: what is typed in it goes to June, and the buttons on the thing in front answer it directly. */}
-      <Composer draftKey={DRAFT_CHAT} fresh wide={false} railed={false} />
+      {/* The same box as a new chat, always there: what is typed in it goes to June with the question in front, so she can pass an answer on, and the buttons on the thing in front answer it directly. */}
+      <Composer draftKey={DRAFT_CHAT} fresh wide={false} railed={false} placeholder={front?.asks ? "Your answer" : undefined} context={front?.asks && part ? `Question: ${part.text}\nItem: ${front.id}` : undefined} />
     </div>
   );
 }
