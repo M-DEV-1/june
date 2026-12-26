@@ -825,6 +825,14 @@ func startDaemonServices(ctx context.Context, listener net.Listener) (stop func(
 	}
 	workList := work.New(store, filepath.Join(claudeDir, "projects"), config.DataDir())
 	askAgent.SessionEnd = workList.Said
+	askAgent.Waits = func(ctx context.Context) []agent.Waiting {
+		var waits []agent.Waiting
+		for _, it := range workList.Waits(ctx) {
+			waits = append(waits, agent.Waiting{ID: it.ID, Dir: it.Dir, Question: it.Question})
+		}
+		return waits
+	}
+	ipcServer.Waiting = askAgent.WaitingBlock
 	askAgent.PutOff = func(ctx context.Context, item string) error { return workList.Mark(ctx, item, work.MarkHidden) }
 	workList.ReadCodex(util.CodexHome())
 	workList.Raise = windowRaiser.ByPid

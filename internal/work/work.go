@@ -488,6 +488,21 @@ func settle(it Item, now time.Time) Item {
 	return it
 }
 
+// Waits returns the items that need the owner, in the order of the page's needs, for June to know what a typed answer may be about.
+func (s *Service) Waits(ctx context.Context) []Item {
+	list, err := s.List(ctx, DefaultDays)
+	if err != nil || list.Page == nil {
+		return nil
+	}
+	var waits []Item
+	for _, id := range list.Page.Needs {
+		if i := slices.IndexFunc(list.Items, func(it Item) bool { return it.ID == id }); i >= 0 {
+			waits = append(waits, list.Items[i])
+		}
+	}
+	return waits
+}
+
 // Said returns the last exchange of the session behind a work item, for June to explain it when the owner asks. Input: the item's id. Output: the end of the owner's last message and of the reply to it, or "" when the item is not a session or nothing is known.
 func (s *Service) Said(item string) string {
 	id, ok := strings.CutPrefix(item, "session:")

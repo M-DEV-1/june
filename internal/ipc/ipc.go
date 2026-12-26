@@ -255,6 +255,8 @@ func (h *hub) clientCounts(role string) (all, named int) {
 
 // Server holds the state every route shares: the asker that answers questions, the hub that broadcasts their progress, the store the read-only screens are drawn from, the tracker's live activity buffer, and a read of the window the user is in right now.
 type Server struct {
+	// Waiting returns the quoted block of what waits for the owner's answer, "" for nothing; nil when no work list is wired.
+	Waiting func(ctx context.Context) string
 	// CodeJobs is handed to each voice session's agent; the daemon sets it before serving.
 	CodeJobs *codejob.Runner
 	asker    Asker
@@ -504,6 +506,10 @@ func (s *Server) run(asker Asker, id string, convID int64, question, screenConte
 	q := question
 	if box.material != "" {
 		q = agent.Shown(box.material) + q
+	}
+	// What waits for the owner goes ahead of every typed question, so words that answer a waiting job are not taken for new work.
+	if s.Waiting != nil {
+		q = s.Waiting(context.WithoutCancel(context.Background())) + q
 	}
 	if screenContext != "" {
 		q = db.ScreenAsk(screenContext, q)
