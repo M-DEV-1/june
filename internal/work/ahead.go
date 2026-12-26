@@ -49,7 +49,9 @@ func (s *Service) prepare(ctx context.Context) {
 		delete(s.ahead, item.ID)
 		waiting := s.pressed[item.ID]
 		delete(s.pressed, item.ID)
-		if err != nil {
+		if ctx.Err() != nil {
+			// June is stopping, so nothing is known of the step and it is taken again after she starts.
+		} else if err != nil {
 			if s.cache.Tried == nil {
 				s.cache.Tried = map[string]tried{}
 			}

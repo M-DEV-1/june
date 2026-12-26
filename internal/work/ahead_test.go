@@ -205,3 +205,23 @@ func TestAWrittenPageIsPreparedFor(t *testing.T) {
 	}
 	t.Fatal("what she prepared was not kept as hers")
 }
+
+// A step cut off because June stops is not a step she failed at.
+func TestAStepCutOffByAStopIsTakenAgain(t *testing.T) {
+	s, _ := aheadService(t)
+	s.cache.Page = &Page{Parts: []Part{{Item: "task:1", Offer: &Offer{Kind: StepAsk, Label: "Draft it", Goal: "Write it."}}}}
+	if _, err := s.store.AddUserTask(context.Background(), "Send Mira the numbers", 0); err != nil {
+		t.Fatal(err)
+	}
+	ctx, stop := context.WithCancel(context.Background())
+	runs := 0
+	s.AskerAhead = func(ctx context.Context, _ string) (string, error) {
+		runs++
+		stop()
+		return "", ctx.Err()
+	}
+	s.prepare(ctx)
+	if runs != 1 || len(s.cache.Tried) != 0 {
+		t.Errorf("%d runs, remembered as failed: %v", runs, s.cache.Tried)
+	}
+}
