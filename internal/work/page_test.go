@@ -356,3 +356,25 @@ func TestAReadyDraftGivesItsWholeReply(t *testing.T) {
 		t.Errorf("list %+v, error %v", list, err)
 	}
 }
+
+// A suggested reply that asks something is dropped, and an item marked unclear comes after the clear ones.
+func TestCheckDropsQuestionRepliesAndPutsUnclearLast(t *testing.T) {
+	list := List{Items: []Item{{ID: "session:a", Title: "One", State: NeedsYou}, {ID: "job:b", Title: "Two", State: NeedsYou, Asks: true, Question: "Drop it?"}}}
+	page, err := check(`{"lead":"Two waits.","parts":[{"item":1,"tier":"next","text":"One waits for an answer.","unclear":true},{"item":2,"tier":"now","text":"Two asks about dropping.","replies":["Drop it","Why drop it?"]}]}`, list, time.Now())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(page.Parts) != 2 || page.Parts[0].Item != "job:b" || !page.Parts[1].Unclear || !slices.Equal(page.Parts[0].Replies, []string{"Drop it"}) {
+		t.Fatalf("parts = %+v", page.Parts)
+	}
+}
+
+// A waiting session's last reply reaches the writer, and one that does not wait sends none.
+func TestPromptGivesTheEndOfAWaitingSessionOnly(t *testing.T) {
+	now := time.Now()
+	list := List{Items: []Item{{ID: "session:a", Title: "One", State: NeedsYou, Question: "Go?", said: "the end of one", LastAt: now}, {ID: "session:b", Title: "Two", State: InProgress, said: "the end of two", LastAt: now}}}
+	p := prompt(list, nil, "", now)
+	if !strings.Contains(p, "the end of one") || strings.Contains(p, "the end of two") {
+		t.Fatal(p)
+	}
+}

@@ -82,6 +82,8 @@ type Item struct {
 	pull string
 	// due is when it has to be done, if June has read that from its words.
 	due due
+	// said is the end of the session's last reply, which the page's writer reads for an item that waits for the owner.
+	said string
 	// failed means the item is a job that ended in an error.
 	failed bool
 }
@@ -281,6 +283,10 @@ func (s *Service) Scan(ctx context.Context) bool {
 		}
 		s.mu.Lock()
 		old := s.cache.Files[path]
+		// A question read before the exchange was kept is read again from the start, once, since the read fills it in.
+		if old.Question != "" && old.Reply == "" {
+			old = session{}
+		}
 		s.mu.Unlock()
 		if info.Size() == old.Offset {
 			continue
@@ -451,7 +457,7 @@ func sessionItem(f session, pr pull, now time.Time) (Item, bool) {
 	case pr.final():
 		it.State = Done
 	case !f.Open && f.Question != "":
-		it.State, it.Question = NeedsYou, f.Question
+		it.State, it.Question, it.said = NeedsYou, f.Question, f.Reply
 	case f.Open && now.Sub(f.Last) < runningFor:
 		it.State, it.Running = InProgress, true
 	default:
@@ -477,8 +483,8 @@ func (s *Service) Said(item string) string {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	for path, f := range s.cache.Files {
-		if strings.HasSuffix(strings.TrimSuffix(filepath.Base(path), ".jsonl"), id) && f.Asked+f.Reply != "" {
-			return "They last wrote there: " + f.Asked + "\nIt last replied: " + f.Reply
+		if name := strings.TrimSuffix(filepath.Base(path), ".jsonl"); (name == id || sessionID.FindString(name) == id) && f.said() != "" {
+			return f.said()
 		}
 	}
 	return ""
