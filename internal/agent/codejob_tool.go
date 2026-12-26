@@ -1,11 +1,17 @@
 package agent
 
 import (
+	"cmp"
 	"context"
 	"fmt"
+	"os/exec"
 	"path/filepath"
+	"regexp"
+	"slices"
 	"strings"
+	"time"
 
+	"june/internal/hide"
 	"june/internal/util"
 
 	"google.golang.org/genai"
@@ -17,18 +23,19 @@ var codeJobTool = &genai.FunctionDeclaration{
 	Behavior: genai.BehaviorNonBlocking,
 	Name:     "code_job",
 	Description: "Run coding work in the background with a coding tool in a private clone of a git repository; several can run at once and this returns immediately. " +
-		"action start needs goal and dir, status needs id, about needs item (a work item's id, such as the one the box showed) and returns how that session ended, for when they ask what it is about, answer needs id, text (the user's answer) and question (as the box or the waiting list gave it) and is only for words that clearly answer that question, otherwise ask them, later needs nothing and puts off the item the box showed, as its Not now button does, stop needs id. " +
+		"action start needs goal and dir, status needs id, about needs item (a work item's id, or none for the one the box showed) and returns that session's last turns with its question, branch and pull request, pr needs number (and item) and returns that pull request as GitHub has it, both read only, answer needs id, text (the user's answer) and question (as the box or the waiting list gave it) and is only for words that clearly answer that question, otherwise ask them, later needs nothing and puts off the item the box showed, as its Not now button does, stop needs id. " +
 		"A job cannot see this conversation, so the goal must say everything. It cannot read other projects, push, send, delete outside its clone or pay. A finished job leaves branch june/<id> in the repository. Do not wait for it or poll it.",
 	Parameters: &genai.Schema{
 		Type: genai.TypeObject,
 		Properties: map[string]*genai.Schema{
-			"action":   {Type: genai.TypeString, Enum: []string{"start", "status", "about", "answer", "later", "stop"}},
+			"action":   {Type: genai.TypeString, Enum: []string{"start", "status", "about", "pr", "answer", "later", "stop"}},
 			"goal":     {Type: genai.TypeString, Description: "What to do and how to know it is done."},
 			"dir":      {Type: genai.TypeString, Description: "A directory inside the git repository."},
 			"cli":      {Type: genai.TypeString, Enum: codejob.Names(), Description: "The coding tool, only when the user names one."},
 			"id":       {Type: genai.TypeString},
 			"text":     {Type: genai.TypeString},
 			"item":     {Type: genai.TypeString},
+			"number":   {Type: genai.TypeString},
 			"new":      {Type: genai.TypeBoolean, Description: "With start: start although a job of this project waits for an answer."},
 			"question": {Type: genai.TypeString},
 		},
@@ -36,7 +43,7 @@ var codeJobTool = &genai.FunctionDeclaration{
 	},
 }
 
-// Waiting is one job that waits for the owner's answer: its work-list id, the directory of its project and the question as it stands.
+// Waiting is one item that needs the owner: its work-list id, the directory of its project and the question as it stands.
 type Waiting struct{ ID, Dir, Question string }
 
 // waitingMost is how many waiting jobs an ask is told about, about 40 tokens each.
@@ -45,23 +52,38 @@ const waitingMost = 3
 // WaitingHead starts the quoted block that tells the model what waits for the owner's answer.
 const WaitingHead = "What waits for their answer, the first in front:"
 
-// WaitingBlock renders what waits for the owner as quoted material to put ahead of a typed question, one job a line with its id, project and question, or "" when nothing waits. Lines that name a secret are dropped.
+// WaitingBlock renders what waits for the owner as quoted material to put ahead of a typed question, one job a line with its id, project and question, or "" when nothing waits. Secret values are taken out and the rest stays.
 func (a *Agent) WaitingBlock(ctx context.Context) string {
 	if a.Waits == nil {
 		return ""
 	}
 	var b strings.Builder
-	for i, w := range a.Waits(ctx) {
-		if i == waitingMost {
-			break
-		}
+	// Only a job can be answered from here, so nothing else is told.
+	jobs := slices.DeleteFunc(a.Waits(ctx), func(w Waiting) bool { return !strings.HasPrefix(w.ID, "job:") })
+	for _, w := range jobs[:min(len(jobs), waitingMost)] {
 		fmt.Fprintf(&b, "%s · %s · %s\n", w.ID, filepath.Base(w.Dir), util.OneLine(w.Question))
 	}
-	lines := strings.TrimSpace(RedactBlock(b.String()))
+	lines := strings.TrimSpace(hide.Secrets(b.String()))
 	if lines == "" {
 		return ""
 	}
 	return WaitingHead + "\n" + util.Quote(lines) + "\n"
+}
+
+// prNumber is a pull request's number, the only thing of the model's that reaches the gh command line.
+var prNumber = regexp.MustCompile(`^[0-9]{1,9}$`)
+
+// prBytes is how much of a pull request June is given, about 1,500 tokens.
+const prBytes = 6000
+
+// viewPR reads one pull request with gh in a project's directory, within ten seconds. Input: the directory and the number. Output: gh's JSON of its title, body, state, size, files and checks. A variable so a test can stand in for gh.
+var viewPR = func(ctx context.Context, dir, number string) (string, error) {
+	ctx, cancel := context.WithTimeout(ctx, 10*time.Second)
+	defer cancel()
+	cmd := exec.CommandContext(ctx, "gh", "pr", "view", number, "--json", "title,body,url,state,isDraft,additions,deletions,changedFiles,files,statusCheckRollup")
+	cmd.Dir = dir
+	out, err := cmd.Output()
+	return string(out), err
 }
 
 // codeJob runs the code_job tool.
@@ -69,19 +91,36 @@ func (a *Agent) codeJob(ctx context.Context, args map[string]any) string {
 	arg := func(name string) string { s, _ := args[name].(string); return s }
 	id := arg("id")
 	if arg("action") == "about" {
-		// The end of a session is read for the item the box showed, or for one that waits on the work list, which SessionEnd checks.
-		item := arg("item")
-		if shown, _ := ctx.Value(shownItemKey{}).([2]string); item == "" {
-			item = shown[0]
-		}
-		if a.SessionEnd == nil || item == "" {
+		// The end of a session is read only in a turn the owner started, for the item the box showed or for one that waits on the work list, which SessionEnd checks.
+		shown, owner := ctx.Value(shownItemKey{}).([2]string)
+		item := cmp.Or(arg("item"), shown[0])
+		if !owner || a.SessionEnd == nil || item == "" {
 			return toolError("nothing more is known about that item")
 		}
-		end := strings.TrimSpace(RedactBlock(a.SessionEnd(item)))
+		end := strings.TrimSpace(hide.Secrets(a.SessionEnd(item)))
 		if end == "" {
 			return toolError("nothing more is known about that item")
 		}
 		return util.Quote(end)
+	}
+	// A pull request is looked at, never changed, and only in a turn the owner started, in the project of the item they are talking about or one that waits.
+	if arg("action") == "pr" {
+		shown, owner := ctx.Value(shownItemKey{}).([2]string)
+		item := cmp.Or(arg("item"), shown[0])
+		if !owner || a.Waits == nil || !prNumber.MatchString(arg("number")) {
+			return toolError("a pull request is read by its number, when they have just asked about it")
+		}
+		for _, w := range a.Waits(ctx) {
+			if w.ID != item || w.Dir == "" {
+				continue
+			}
+			out, err := viewPR(ctx, w.Dir, arg("number"))
+			if err != nil {
+				return toolError("the pull request could not be read: " + err.Error())
+			}
+			return util.Quote(util.UTF8Bytes(hide.Secrets(out), prBytes))
+		}
+		return toolError("that item is not one that waits for them, so its project is not known")
 	}
 	// An item is put off only in a turn the owner started, and only the one the box showed them.
 	if arg("action") == "later" {
@@ -122,7 +161,7 @@ func (a *Agent) codeJob(ctx context.Context, args map[string]any) string {
 	// A job of the same project that waits for an answer is named first, so a new one is started on purpose and not in place of an answer.
 	if fresh, _ := args["new"].(bool); arg("action") == "start" && !fresh && a.Waits != nil {
 		for _, w := range a.Waits(ctx) {
-			if in, err := filepath.Rel(w.Dir, arg("dir")); err == nil && w.Dir != "" && filepath.IsLocal(in) {
+			if in, err := filepath.Rel(w.Dir, arg("dir")); err == nil && strings.HasPrefix(w.ID, "job:") && w.Dir != "" && filepath.IsLocal(in) {
 				return fmt.Sprintf("Nothing was started. Job %s in this project waits for an answer to %q. If their words answer that, use action answer with that id and question; to start another job all the same, call start again with new set to true.", strings.TrimPrefix(w.ID, "job:"), w.Question)
 			}
 		}

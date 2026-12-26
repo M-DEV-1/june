@@ -488,7 +488,7 @@ func settle(it Item, now time.Time) Item {
 	return it
 }
 
-// Waits returns the jobs that wait for the owner's answer, in the order of the page's needs, for June to know what a typed answer may be about. Reading them does not count as the owner looking at the page.
+// Waits returns the items that need the owner, in the order of the page's needs, for June to know what their words may be about. Reading them does not count as the owner looking at the page.
 func (s *Service) Waits(ctx context.Context) []Item {
 	list, err := s.build(ctx, DefaultDays)
 	if err != nil {
@@ -499,31 +499,43 @@ func (s *Service) Waits(ctx context.Context) []Item {
 	s.mu.Unlock()
 	var waits []Item
 	for _, id := range page.Needs {
-		if i := slices.IndexFunc(list.Items, func(it Item) bool { return it.ID == id && it.Source == "job" }); i >= 0 {
+		if i := slices.IndexFunc(list.Items, func(it Item) bool { return it.ID == id }); i >= 0 {
 			waits = append(waits, list.Items[i])
 		}
 	}
 	return waits
 }
 
-// Said returns the last exchange of the session behind a work item, for June to explain it when the owner asks. Input: the item's id. Output: the end of the owner's last message and of the reply to it, or "" when the item is not a session or nothing is known.
+// Said reads the end of the session behind a work item from its file, for June to explain it when the owner asks; nothing is changed. Input: the item's id. Output: the item's question, project, branch and pull request, then its last turns (see lastTurns), or "" when the item is not a session that waits for the owner or its file cannot be read.
 func (s *Service) Said(item string) string {
 	id, ok := strings.CutPrefix(item, "session:")
 	if !ok || id == "" {
 		return ""
 	}
 	s.mu.Lock()
-	defer s.mu.Unlock()
-	for path, f := range s.cache.Files {
-		if name := strings.TrimSuffix(filepath.Base(path), ".jsonl"); (name == id || sessionID.FindString(name) == id) && f.said() != "" {
+	var path string
+	var it Item
+	for p, f := range s.cache.Files {
+		if name := strings.TrimSuffix(filepath.Base(p), ".jsonl"); name == id || sessionID.FindString(name) == id {
 			// Only a session that waits for the owner is read out, as the work list shows it.
-			if it, ok := sessionItem(f, s.cache.PRs[f.PR], time.Now()); !ok || it.State != NeedsYou {
-				return ""
+			if found, ok := sessionItem(f, s.cache.PRs[f.PR], time.Now()); ok && found.State == NeedsYou {
+				path, it = p, found
 			}
-			return f.said()
+			break
 		}
 	}
-	return ""
+	s.mu.Unlock()
+	if path == "" {
+		return ""
+	}
+	about := []string{"Its question: " + it.Question, "Project: " + filepath.Base(it.Dir)}
+	if it.Branch != "" {
+		about = append(about, "Branch: "+it.Branch)
+	}
+	if it.PR != "" {
+		about = append(about, "Pull request: "+it.PR)
+	}
+	return strings.Join(about, "\n") + "\n\nHow the session ended:\n" + lastTurns(path)
 }
 
 func (s *Service) build(ctx context.Context, days int) (List, error) {

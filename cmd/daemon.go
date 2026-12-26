@@ -867,7 +867,7 @@ func startDaemonServices(ctx context.Context, listener net.Listener) (stop func(
 	}
 	workList.Waiting, workList.Paused = actRunner.Waiting, daemon.IsPaused
 	workList.Brain = func(ctx context.Context, prompt string) (string, error) {
-		return dutyBrain("main page")(ctx, agent.RedactBlock(prompt))
+		return dutyBrain("main page")(ctx, hide.Secrets(prompt))
 	}
 	// Every tool call a job makes is filed with the ask's and the voice session's, under path "act" and the job's id as its turn.
 	actRunner.UseJobContext(func(ctx context.Context, id string) context.Context {

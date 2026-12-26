@@ -50,6 +50,8 @@ func TestText(t *testing.T) {
 		"IBAN %s, thanks":                     "GB29 NWBK 6016 1331 9268 19",
 		"export OPENAI_API_KEY=%s":            "sk-proj-Ab12Cd34Ef56Gh78",
 		"DB_PASSWORD=%s":                      "correct-horse",
+		"SECRET_KEY_BASE=%s":                  "plainwords",
+		"DB_PASS=%s":                          "plainwords",
 		"the wifi password is %s":             "mango-tree-77",
 		"Your OTP is %s. Do not share it":     "483920",
 		"postgres://admin:%s@db.internal:543": "s3cret",
@@ -69,6 +71,7 @@ func TestText(t *testing.T) {
 		"Accuracy went from 0.8123 to 0.8457 after 120000 steps",
 		"npm warn deprecated inflight@1.0.6: this module is not supported",
 		"The password is wrong and the token expired",
+		"The card game keeps a key: value list and reads 1500 tokens: enough to pass",
 	} {
 		if sent, _ := hidden(text, nil, nil); sent != text {
 			t.Errorf("%q was changed to %q", text, sent)

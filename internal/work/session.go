@@ -59,14 +59,6 @@ type record struct {
 	} `json:"message"`
 }
 
-// said returns the end of the owner's last message and of the reply to it as two labelled lines, or "" when neither is known.
-func (s *session) said() string {
-	if s.Asked+s.Reply == "" {
-		return ""
-	}
-	return "They last wrote there: " + s.Asked + "\nIt last replied: " + s.Reply
-}
-
 // headless reports a session that a program started, which is never shown.
 func (s *session) headless() bool {
 	return strings.HasPrefix(s.Entry, "sdk") || s.Entry == "exec" || strings.HasPrefix(s.Entry, "{")

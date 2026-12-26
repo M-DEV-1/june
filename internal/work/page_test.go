@@ -324,7 +324,8 @@ func TestAHiddenDraft(t *testing.T) {
 	if err := store.MoveDraft(t.Context(), db.Draft{ID: 1, Reply: "Here it is", State: db.DraftReady}, db.DraftQueued); err != nil {
 		t.Fatal(err)
 	}
-	for mark, want := range map[string]State{MarkHidden: SetAside, "": NeedsYou} {
+	for _, mark := range []string{MarkHidden, ""} {
+		want := map[string]State{MarkHidden: SetAside, "": NeedsYou}[mark]
 		if err := s.Mark(t.Context(), "draft:1", mark); err != nil {
 			t.Fatal(err)
 		}
@@ -332,6 +333,12 @@ func TestAHiddenDraft(t *testing.T) {
 		if err != nil || len(l.Items) != 1 || l.Items[0].State != want || l.Items[0].Draft != "Here it is" || l.Items[0].Title != "Tomas wants the report" {
 			t.Fatalf("marked %q: %+v, error %v", mark, l.Items, err)
 		}
+	}
+	// What waits is not only jobs, so June can read what any of it is about.
+	l, _ := s.build(t.Context(), DefaultDays)
+	s.cache.Page, s.cache.Written = &Page{Parts: []Part{{Item: "draft:1", Tier: Now, Text: "Tomas wants the report"}}}, factsOf(l.Items)
+	if waits := s.Waits(t.Context()); len(waits) != 1 || waits[0].ID != "draft:1" {
+		t.Errorf("what waits = %+v", waits)
 	}
 	if err := s.Mark(t.Context(), "draft:1", MarkHidden); err != nil {
 		t.Fatal(err)
