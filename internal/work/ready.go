@@ -426,12 +426,12 @@ func (s *Service) dress(page *Page, items []Item) *Page {
 	return page
 }
 
-// Worth reports whether an item is worth a notice of its own: the page names a step for it, or it has a time the owner set. Input: the item's id; a task of the owner's own answers under "task:" as well as "owed:".
+// Worth reports whether an item is worth a notice of its own: the page names a step for it, taken already or not, or it has a time the owner set. Input: the item's id; a task of the owner's own answers under "task:" as well as "owed:".
 func (s *Service) Worth(item string) bool {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	for _, id := range []string{item, "task:" + strings.TrimPrefix(item, "owed:")} {
-		if _, err := s.stepOf(id); err == nil {
+		if _, err := s.stepOf(id); err != ErrNoStep {
 			return true
 		}
 		if _, ok := s.cache.Dues[id]; ok {

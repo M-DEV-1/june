@@ -92,6 +92,9 @@ func TestStepsAndPreparedTextsAreRecordedOnce(t *testing.T) {
 	}
 	answer = `{"text":"Hi.","note":""}`
 	take()
+	if !s.Worth(ids[0]) || s.Worth(ids[1]) {
+		t.Error("an item is worth a notice while June has its text ready, and not without a step")
+	}
 	old := Ready{Ahead: true, Text: "Hi.", At: time.Now().Add(-aheadFor)}
 	s.cache.Ready[ids[1]], s.cache.Ready[ids[2]] = old, old
 	if err := s.Mark(ctx, ids[1], MarkHidden); err != nil {
