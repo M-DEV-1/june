@@ -601,9 +601,6 @@ func (d *Daemon) tieredCapture(ctx context.Context, act Activity, lastA11yText, 
 	}
 	if grab.err != nil || len(grab.png) == 0 {
 		slog.Debug("took no picture of the window", "app", act.App, "error", grab.err)
-		if ocrDue {
-			d.readAgain.Store(now.Add(minVisionInterval).UnixNano())
-		}
 		return unread()
 	}
 	var sight Sight
@@ -623,6 +620,7 @@ func (d *Daemon) tieredCapture(ctx context.Context, act Activity, lastA11yText, 
 	}
 	if desc == "" && ocrDue {
 		if d.ocrBudget.known(window, now) && grab.sum == d.ocrBudget.reads[window].sum {
+			d.ocrBudget.read(window, now, grab.sum)
 			return withURL(captureOut{})
 		}
 		ocrCtx, cancelOCR := context.WithTimeout(ctx, d.bounds.ocr)

@@ -227,6 +227,11 @@ type Referencer interface {
 	ActReferenceFor(ctx context.Context, goal string, now time.Time) string
 }
 
+// ScreenPauser says whether the owner has paused June while this job works on their screen. Optional: when missing, a job waits only when it is paused itself.
+type ScreenPauser interface {
+	ScreenPaused(ctx context.Context) bool
+}
+
 // PreChecker tests whether an expected change already holds on the screen before the action runs, off a single reading. Optional: when missing, HeldBefore stays false.
 type PreChecker interface {
 	CheckHolds(ctx context.Context, expect act.Check) bool
@@ -375,6 +380,9 @@ func (r *Runner) Resume(ctx context.Context, id string, budget Budget) error {
 	l, claimed := r.claim(id)
 	if !claimed {
 		if !l.paused.Load() {
+			if l.snapshot().State == Paused {
+				return errors.New("June is paused; the job carries on when she is resumed")
+			}
 			return fmt.Errorf("job %s is not paused", id)
 		}
 		l.paused.Store(false)
@@ -551,7 +559,7 @@ func (r *Runner) loop(ctx context.Context, l *live) {
 	}
 
 	for {
-		if !l.waitWhilePaused(ctx) {
+		if !r.waitWhileHeld(ctx, l) {
 			r.endedWaiting(ctx, l)
 			return
 		}
@@ -670,7 +678,7 @@ func (r *Runner) loop(ctx context.Context, l *live) {
 		if r.ended(ctx, l) {
 			return
 		}
-		if l.paused.Load() {
+		if l.paused.Load() || r.screenPaused(ctx) {
 			continue
 		}
 		l.set(func(j *Job) { j.State = Stepping })

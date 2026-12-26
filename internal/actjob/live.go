@@ -101,6 +101,48 @@ func wallGuard(l *live, wall time.Duration) {
 	}
 }
 
+// screenPausePoll is how often a job held because June is paused looks whether she is back.
+const screenPausePoll = 250 * time.Millisecond
+
+// screenPaused reports whether June is paused while the job works on the owner's screen.
+func (r *Runner) screenPaused(ctx context.Context) bool {
+	p, ok := r.exec.(ScreenPauser)
+	return ok && p.ScreenPaused(ctx)
+}
+
+// waitWhileHeld holds the loop while the job itself is paused or June is. Input: the job's context and the live job. Output: true to carry on, false to end.
+func (r *Runner) waitWhileHeld(ctx context.Context, l *live) bool {
+	for l.paused.Load() || r.screenPaused(ctx) {
+		if !l.waitWhilePaused(ctx) || !r.waitWhileScreenPaused(ctx, l) {
+			return false
+		}
+	}
+	return ctx.Err() == nil
+}
+
+// waitWhileScreenPaused shows the job as paused until June is resumed. Input and output are those of waitWhileHeld. The checkpoint keeps the state from before, because only a pause of the job itself has to outlive the daemon.
+func (r *Runner) waitWhileScreenPaused(ctx context.Context, l *live) bool {
+	if !r.screenPaused(ctx) {
+		return ctx.Err() == nil
+	}
+	l.beginWait()
+	defer l.endWait()
+	job := l.set(func(j *Job) { j.State = Paused })
+	r.emit(Event{Job: job.ID, Kind: "paused", State: Paused, Text: "June is paused, so this waits until she is resumed."})
+	for r.screenPaused(ctx) {
+		select {
+		case <-ctx.Done():
+			return false
+		case <-time.After(screenPausePoll):
+		}
+	}
+	if !l.paused.Load() {
+		l.set(func(j *Job) { j.State = Stepping })
+		r.emit(Event{Job: job.ID, Kind: "resumed", State: Stepping})
+	}
+	return true
+}
+
 // waitWhilePaused holds the loop still while the job is paused, ending the wait and returning true when a resume arrives or false when the context is cancelled. Input: the job's context and the live job. Output: true to carry on, false to end.
 func (l *live) waitWhilePaused(ctx context.Context) bool {
 	for l.paused.Load() {

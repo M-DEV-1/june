@@ -5,8 +5,10 @@ import (
 	"database/sql"
 	"encoding/json"
 	"io"
+	"slices"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -400,6 +402,65 @@ func TestRunner_PauseAndResume(t *testing.T) {
 	}
 	if job := waitState(t, r, id, Done, Failed, Stuck); job.State != Done {
 		t.Fatalf("state = %q, want done once resumed", job.State)
+	}
+}
+
+// pausedExec is an executor whose owner can pause June.
+type pausedExec struct {
+	fakeExec
+	paused atomic.Bool
+}
+
+func (p *pausedExec) ScreenPaused(context.Context) bool { return p.paused.Load() }
+
+// TestRunner_WaitsWhileJuneIsPaused checks that a job runs no tool and spends none of its time while June is paused, says why, still honours its own pause, and carries on by itself once both are over.
+func TestRunner_WaitsWhileJuneIsPaused(t *testing.T) {
+	exec := &pausedExec{}
+	thinking, think := make(chan struct{}, 9), make(chan struct{})
+	next := script(stepReply("click", "S16 E8"), stepReply("click", "S16 E8"), doneReply("Playing."))
+	r, _, events := newRunner(t, exec, func(ctx context.Context, prompt string) (string, Usage, error) {
+		thinking <- struct{}{}
+		<-think
+		return next(ctx, prompt)
+	})
+	id, err := r.Start(context.Background(), "play S16 E8", Opts{Budget: Budget{Wall: time.Second}})
+	if err != nil {
+		t.Fatalf("Start: %v", err)
+	}
+	// June is paused while the model thinks, so the action it names must not run.
+	<-thinking
+	exec.paused.Store(true)
+	close(think)
+	waitState(t, r, id, Paused)
+	time.Sleep(1200 * time.Millisecond)
+	if got := exec.names(); !slices.Equal(got, []string{"observe_screen"}) {
+		t.Errorf("tools run while June was paused: %v, want only the reading from before", got)
+	}
+	if err := r.Resume(context.Background(), id, Budget{}); err == nil || !strings.Contains(err.Error(), "June is paused") {
+		t.Errorf("resuming the job itself = %v, want to be told that June is paused", err)
+	}
+	if err := r.Pause(id); err != nil {
+		t.Fatalf("Pause: %v", err)
+	}
+	exec.paused.Store(false)
+	time.Sleep(2 * screenPausePoll)
+	if job := mustJob(t, r, id); job.State != Paused {
+		t.Errorf("state = %q, want the job's own pause to outlast June's", job.State)
+	}
+	if err := r.Resume(context.Background(), id, Budget{}); err != nil {
+		t.Fatalf("Resume: %v", err)
+	}
+	if job := waitState(t, r, id, Done, Failed, Stuck, Stopped); job.State != Done {
+		t.Fatalf("state = %q (%s), want done once June is back", job.State, job.Err)
+	}
+	told := 0
+	for _, ev := range events() {
+		if ev.Kind == "paused" && strings.Contains(ev.Text, "June is paused") {
+			told++
+		}
+	}
+	if told != 1 {
+		t.Errorf("said %d times that June is paused, want once", told)
 	}
 }
 
