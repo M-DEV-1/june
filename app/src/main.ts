@@ -277,8 +277,7 @@ function drawBox(answer = false): void {
       const before = old.find((f) => f.tagName === field.tagName);
       // A reply belongs to its own question; the line for June stays.
       // A draft keeps only what the owner changed, so a newer one from June shows.
-      // What was typed stays, except that an empty field takes the words the box puts back after a failed answer.
-      if (before && ((field.tagName === "INPUT" && (before.value || !field.value)) || (need === shownNeed && before.value !== before.defaultValue))) field.value = before.value;
+      if (before && (field.tagName === "INPUT" || (need === shownNeed && before.value !== before.defaultValue))) field.value = before.value;
       if (field.tagName === active) {
         field.focus();
         if (field.tagName === "INPUT") field.setSelectionRange(caret[0] ?? null, caret[1] ?? null);
@@ -650,6 +649,10 @@ export function dispatch(event: Parameters<typeof step>[1]): void {
   if (event.kind === "dictated" && field) field.value = view.input;
   // What has just ended leaves the box too, wherever the pointer is.
   if (event.kind !== "type") drawBox(held || mine());
+  // Words typed as an answer go back in the field once, when June fails on them.
+  const last = (v: typeof view) => v.matters[v.current]?.turns.slice(-1)[0];
+  const typed = boxEl?.querySelector("input");
+  if (typedUnder && typed && !last(before)?.failed && last(view)?.failed) typed.value = last(view)?.q ?? "";
   if (boxEl && view.voice) animateDots(boxEl, levels);
   if (result.effect?.kind === "openNotice") openNotice(result.effect.place, result.effect.id);
   if (result.effect?.kind === "noticeAct") actOnNotice(result.effect.notice, result.effect.act);
@@ -1105,8 +1108,22 @@ export function wireWindow(shell: Shell): void {
     }
     if (button?.matches("[data-retry]")) return ask(shownBox?.talk?.q ?? "", false);
     if (button?.matches("[data-direct]")) {
+      // One press sends once: the button and the words go at once, and come back only if the job did not take them.
+      const need = typedUnder;
+      if (!need) return;
+      const words = shownBox?.talk?.q ?? "";
+      const field = boxEl.querySelector("input");
+      typedUnder = undefined;
       talking = false;
-      return void answerAsk(typedUnder, shownBox?.talk?.q ?? "").then((sent) => void (sent || tryAgain("Could not send. Try again.")));
+      if (field) field.value = "";
+      return void answerAsk(need, words).then(async (sent) => {
+        if (sent) return;
+        typedUnder = need;
+        talking = true;
+        await tryAgain("Could not send. Try again.");
+        const again = boxEl.querySelector("input");
+        if (again) again.value = words;
+      });
     }
     const job = currentJobView();
     if (button?.dataset.job === "stop" && job) return void jobStop(job.id);
@@ -1146,10 +1163,9 @@ export function wireWindow(shell: Shell): void {
     const input = boxEl.querySelector("input");
     if (input) input.value = "";
     const box = shownBox ?? boxNow();
-    if (!box.talk) {
-      boxSaid = { text: boxText(box), item: box.question?.need?.id ?? "", question: box.question?.need?.question ?? "" };
-      typedUnder = box.answers ? box.question?.need : undefined;
-    }
+    if (!box.talk) boxSaid = { text: boxText(box), item: box.question?.need?.id ?? "", question: box.question?.need?.question ?? "" };
+    // Only words typed directly under a question without choices can still go to its job.
+    typedUnder = !box.talk && box.answers ? box.question?.need : undefined;
     talking = true;
     seen = false;
     refused = "";
