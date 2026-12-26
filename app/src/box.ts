@@ -89,6 +89,9 @@ export interface Box {
   canTalk: boolean;
 }
 
+/** How long a press is ignored after another thing took the place of the one shown, in milliseconds. */
+export const DEAF_MS = 400;
+
 /** How long a question may be before the rest of it goes behind a fold, in characters. */
 const ASKED_MOST = 240;
 

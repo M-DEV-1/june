@@ -4,8 +4,9 @@ import userEvent from "@testing-library/user-event";
 import { afterEach, expect, test, vi } from "vitest";
 
 import { OPEN_AT_KEY } from "../app/state";
+import { DEAF_MS } from "../box";
 import { closeNotice } from "../shared/notice";
-import type { PagePart, WorkItem, WorkPage } from "./api";
+import { juneApi, type PagePart, type WorkItem, type WorkPage } from "./api";
 import { ui } from "./store";
 import { renderApp } from "./testing";
 
@@ -34,6 +35,10 @@ test("the count is how many can be gone through, one at a time, and it goes down
   expect(await screen.findByRole("heading", { name: "About Parser" })).toBeTruthy();
   expect(screen.getByText("One needs you")).toBeTruthy();
   expect(screen.getByText("Sent: Use tabs")).toBeTruthy();
+  // A second click right after belonged to the one before.
+  await userEvent.click(screen.getByRole("button", { name: "Not now" }));
+  expect(screen.getByRole("heading", { name: "About Parser" })).toBeTruthy();
+  await new Promise((done) => setTimeout(done, DEAF_MS));
   await userEvent.click(screen.getByRole("button", { name: "Not now" }));
   expect(await screen.findByText("Nothing needs you")).toBeTruthy();
   expect(screen.queryByRole("article")).toBeNull();
@@ -60,6 +65,18 @@ test("a suggested answer goes to the job, and the one field on the page is where
   // June is told which item the words are about, with the question it asked.
   await waitFor(() => expect(typed.calls.find((c) => c.path === "/ask")?.body).toMatchObject({ question: "Tabs, please", item: "job:j1", item_question: "Tabs?", shown: expect.stringContaining("Item: job:j1") }));
   expect(screen.queryByRole("textbox", { name: "Answer for Export" })).toBeNull();
+});
+
+test("words begun under one thing go with it when another takes its place", async () => {
+  const other = item("job:j2", { state: "needs_you", source: "job", title: "Parser", question: "Merge?", asks: true });
+  const { calls, store } = renderApp({ work: [ask, other], page: page("", part(ask), part(other)) }, { place: "work" });
+  const field = await screen.findByPlaceholderText("Your answer");
+  await userEvent.type(field, "Tabs");
+  // The first is answered elsewhere, so the list comes back without it.
+  act(() => void store.dispatch(juneApi.util.updateQueryData("work", 7, (w) => void w.items.splice(0, 1))));
+  expect(await screen.findByRole("heading", { name: "About Parser" })).toBeTruthy();
+  await userEvent.type(field, "{Enter}");
+  await waitFor(() => expect(calls.find((c) => c.path === "/ask")?.body).toMatchObject({ question: "Tabs", item: "job:j1", item_question: "Tabs?" }));
 });
 
 test("a refused answer says nothing was sent, beside the question the job asks now", async () => {
