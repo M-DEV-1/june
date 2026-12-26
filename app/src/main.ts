@@ -636,6 +636,7 @@ let showBox: () => void = () => {
 /** Applies one event to the view, redraws what it changed and runs its effect. */
 export function dispatch(event: Parameters<typeof step>[1]): void {
   const before = view;
+  const held = mine();
   const result = step(view, event);
   view = result.view;
   renderNotice(view);
@@ -646,7 +647,8 @@ export function dispatch(event: Parameters<typeof step>[1]): void {
   if ((view.voice && !before.voice) || (view.dictating && !before.dictating)) showBox();
   const field = boxEl?.querySelector("input");
   if (event.kind === "dictated" && field) field.value = view.input;
-  if (event.kind !== "type") drawBox(mine());
+  // What has just ended leaves the box too, wherever the pointer is.
+  if (event.kind !== "type") drawBox(held || mine());
   if (boxEl && view.voice) animateDots(boxEl, levels);
   if (result.effect?.kind === "openNotice") openNotice(result.effect.place, result.effect.id);
   if (result.effect?.kind === "noticeAct") actOnNotice(result.effect.notice, result.effect.act);
@@ -1087,6 +1089,7 @@ export function wireWindow(shell: Shell): void {
     // The box keeps its height under the pointer while an answer changes what is in it.
     boxEl.style.minHeight = over ? `${pointerY + 22}px` : "";
     if (button?.matches("[data-voice]")) return void toggleVoice();
+    if (button?.matches("[data-hush]")) return void stopVoice();
     if (button?.matches("[data-back]")) {
       talking = false;
       drawBox(true);

@@ -470,6 +470,20 @@ describe("the window the hotkey shows", () => {
     vi.unstubAllGlobals();
   });
 
+  it("takes the voice view away when the session ends, with the pointer still on the box", async () => {
+    const { workList } = await import("./daemon");
+    vi.mocked(workList).mockResolvedValue({ headline: { ask: null }, items: [] });
+    const { box, dispatch } = await boxPage();
+    await new Promise((r) => setTimeout(r, 0));
+    document.getElementById("surface")!.dispatchEvent(new Event("pointerenter"));
+    dispatch({ kind: "voiceOn", id: "v1" });
+    expect(box.querySelector(".voice")).not.toBeNull();
+    dispatch({ kind: "voiceOff" });
+    expect(box.querySelector(".voice")).toBeNull();
+    vi.mocked(workList).mockResolvedValue(null);
+    vi.unstubAllGlobals();
+  });
+
   it("holds a notice behind a conversation, counts it on Done and shows it when Done is pressed", async () => {
     const { box, send, ask } = await boxPage();
     await ask("what is on my screen");

@@ -85,9 +85,9 @@ export interface Box {
 
 const COUNTED = ["Nothing urgent", "One needs you", "Two need you", "Three need you"];
 
-/** How much needs the owner, in the same words in the bar and the app: the page's parts for now, or the waiting items while there is no page. */
-export function needsYou(page: { parts: { tier: string }[] | null } | null | undefined, waiting = 0): string {
-  const n = page ? (page.parts ?? []).filter((p) => p.tier === "now").length : waiting;
+/** How much needs the owner, in the same words in the bar and the app: the page's parts for now, or the waiting items while there is no page, and the notices held back. */
+export function needsYou(page: { parts: { tier: string }[] | null } | null | undefined, waiting = 0, held = 0): string {
+  const n = held + (page ? (page.parts ?? []).filter((p) => p.tier === "now").length : waiting);
   return COUNTED[n] ?? `${n} need you`;
 }
 
@@ -102,9 +102,9 @@ export function boxModel({ notice, pressed, needs, page, running, recording, tal
   // The page's sentence already speaks of the running jobs.
   const box: Box = { lead: notice || pressed ? "" : refused ? refused : down ? "June is not running. Start June, then ask again." : fromPage || `${counted}.`, quiet: running && !fromPage ? `${running} ${running === 1 ? "job is" : "jobs are"} running.` : "", answers: false, recording, waiting: "", hint, canTalk };
   if (voice) return { ...box, lead: "", quiet: "", voice };
-  // A notice still comes first; anything else waits behind the conversation.
+  // A notice still to be answered comes first; anything else waits behind the conversation.
   // A refusal is said under the answer, and the Done line counts the notices that wait with what needs the owner.
-  if (talk && !notice && !pressed) return { ...box, lead: "", quiet: refused, talk, waiting: held ? needsYou(undefined, held + needs.length) : need ? counted : "" };
+  if (talk && (pressed || !notice)) return { ...box, lead: "", quiet: refused, talk, waiting: held || need ? needsYou(page, needs.length, held) : "" };
   const later: Reply = { key: "", label: "Not now", look: "later" };
   if (pressed) box.question = { text: pressed, where: "", replies: [] };
   else if (notice) {

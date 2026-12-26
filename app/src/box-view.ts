@@ -24,7 +24,7 @@ function talkHtml({ q, doing, a, failed, detail, sources, spend, job }: Talk): s
 
 /** The live voice session: the wave is the picture, with the state, the words heard and said, and one way to stop. */
 function voiceHtml({ state, speaking, you, june }: Voice): string {
-  return `<div class="voice"><canvas data-dots="${speaking ? "speak" : "listen"}" aria-hidden="true"></canvas><small>${esc(state)}</small>${you ? `<p class="you" dir="auto">${esc(you)}</p>` : ""}${june ? `<p dir="auto">${esc(june)}</p>` : ""}<div class="acts"><button type="button" data-voice>Stop</button></div></div>`;
+  return `<div class="voice"><canvas data-dots="${speaking ? "speak" : "listen"}" aria-hidden="true"></canvas><small>${esc(state)}</small>${you ? `<p class="you" dir="auto">${esc(you)}</p>` : ""}${june ? `<p dir="auto">${esc(june)}</p>` : ""}<div class="acts"><button type="button" data-hush>Stop</button></div></div>`;
 }
 
 export function boxHtml({ lead, question, offer, quiet, answers, recording, talk, waiting, voice, hint: says, canTalk }: Box): string {

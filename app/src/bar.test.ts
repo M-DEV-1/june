@@ -93,6 +93,10 @@ describe("the bar", () => {
 describe("a question asked in the box", () => {
   const talk = { q: "What is on my screen?", doing: "Reading the screen", a: "", failed: false, detail: "", sources: [], spend: "" };
   const facts = { needs: [], running: 0 };
+  it("counts a notice that waits on top of what June's page says needs the owner", () => {
+    const page = { lead: "", bar: "", parts: ["now", "now", "later"].map((tier, i) => ({ item: `job:${i}`, tier, text: "", replies: null, offer: null })) };
+    expect(boxModel({ ...facts, page, talk, held: 1 }).waiting).toBe("Three need you");
+  });
   it("is answered in the box, with no mark for a step that failed on the way", async () => {
     const { boxHtml } = await import("./box-view");
     const thinking = boxHtml(boxModel({ ...facts, talk }));
