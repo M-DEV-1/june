@@ -34,7 +34,7 @@ func (d *Daemon) sightTrouble() string {
 // accessibilityAdvice holds both where the service failed and where the user turned it off.
 const accessibilityAdvice = " For that I need this computer's accessibility service. If you turned it off, nothing is broken. If you didn't, logging out and back in starts it again."
 
-// WatchSight tells the user once when June stops being able to read the screen, and again only after it has worked in between. Input: the context that ends it, the file that keeps it from telling again after a restart, and what shows the user one sentence. It checks nothing while observation is paused or the screen is locked.
+// WatchSight tells the user once when June stops being able to read the screen, and again when it has worked in between or the trouble became another one. Input: the context that ends it, the file that holds the trouble last told, so a restart does not tell it again, and what shows the user one sentence. It checks nothing while observation is paused or the screen is locked.
 func (d *Daemon) WatchSight(ctx context.Context, toldFile string, tell func(string)) {
 	d.watchSight(ctx, sightCheckEvery, toldFile, d.sightTrouble, tell)
 }
@@ -43,8 +43,8 @@ func (d *Daemon) WatchSight(ctx context.Context, toldFile string, tell func(stri
 func (d *Daemon) watchSight(ctx context.Context, interval time.Duration, toldFile string, trouble func() string, tell func(string)) {
 	tick := time.NewTicker(interval)
 	defer tick.Stop()
-	_, err := os.Stat(toldFile)
-	told, times := err == nil, 0
+	was, _ := os.ReadFile(toldFile)
+	told, last, times := string(was), "", 0
 	for {
 		select {
 		case <-ctx.Done():
@@ -55,18 +55,19 @@ func (d *Daemon) watchSight(ctx context.Context, interval time.Duration, toldFil
 			continue
 		}
 		now := trouble()
-		if now == "" {
-			if told {
-				_ = os.Remove(toldFile)
-			}
-			told, times = false, 0
+		if now != last {
+			last, times = now, 0
+		}
+		times++
+		if now == "" && told != "" {
+			told = ""
+			_ = os.Remove(toldFile)
+		}
+		if now == told || times < sightChecksBeforeTelling {
 			continue
 		}
-		if times++; times < sightChecksBeforeTelling || told {
-			continue
-		}
-		told = true
-		if err := os.WriteFile(toldFile, nil, 0o600); err != nil {
+		told = now
+		if err := os.WriteFile(toldFile, []byte(now), 0o600); err != nil {
 			slog.Warn("could not record that the user was told June cannot see", "error", err)
 		}
 		tell(now)
