@@ -49,19 +49,20 @@ func TestRulesFromPresses(t *testing.T) {
 		key0 bool
 		told int
 	}{
-		"one later":                    {steps: []step{{press: Later, n: 1}}},
-		"four later and one ignored":   {steps: []step{{press: Later, n: 4}, {press: Ignored, n: 1}}, key0: true, told: 1},
-		"took starts over":             {steps: []step{{press: Later, n: 4}, {press: Took, n: 1}, {press: Later, n: 4}}},
-		"later of 31 days ago":         {steps: []step{{press: Later, n: 5, ago: 31}}, told: 1},
-		"a took after a rule":          {steps: []step{{press: Later, n: 5}, {press: Took, n: 1}, {press: Later, n: 4}}, told: 1},
-		"twelve later on three keys":   {steps: []step{{press: Later, n: 12, keys: 3}}},
-		"ten later on one key":         {steps: []step{{press: Later, n: 10}}, key0: true, told: 1},
-		"one of five undone":           {steps: []step{{press: Later, n: 4}, {press: Back, n: 1}, {press: Later, n: 1}}},
-		"the fifth undone":             {steps: []step{{press: Later, n: 5}, {press: Back, n: 1}}, told: 1},
-		"undone after a sixth":         {steps: []step{{press: Later, n: 6}, {press: Back, n: 1}}, key0: true, told: 1},
-		"a lapsed rule":                {steps: []step{{press: Later, n: 5, ago: 31}, {press: Later, n: 4}}, told: 1},
-		"a lapsed rule made again":     {steps: []step{{press: Later, n: 5, ago: 31}, {press: Later, n: 5}}, key0: true, told: 2},
-		"presses during a lapsed rule": {steps: []step{{press: Later, n: 5, ago: 45}, {press: Later, n: 5, ago: 20}, {press: Later, n: 4}}, told: 1},
+		"one later":                     {steps: []step{{press: Later, n: 1}}},
+		"four later and one ignored":    {steps: []step{{press: Later, n: 4}, {press: Ignored, n: 1}}, key0: true, told: 1},
+		"took starts over":              {steps: []step{{press: Later, n: 4}, {press: Took, n: 1}, {press: Later, n: 4}}},
+		"later of 31 days ago":          {steps: []step{{press: Later, n: 5, ago: 31}}, told: 1},
+		"a took after a rule":           {steps: []step{{press: Later, n: 5}, {press: Took, n: 1}, {press: Later, n: 4}}, told: 1},
+		"twelve later on three keys":    {steps: []step{{press: Later, n: 12, keys: 3}}},
+		"ten later on one key":          {steps: []step{{press: Later, n: 10}}, key0: true, told: 1},
+		"one of five undone":            {steps: []step{{press: Later, n: 4}, {press: Back, n: 1}, {press: Later, n: 1}}},
+		"the fifth undone":              {steps: []step{{press: Later, n: 5}, {press: Back, n: 1}}, told: 1},
+		"undone after a sixth":          {steps: []step{{press: Later, n: 5, ago: 1}, {press: Later, n: 1}, {press: Back, n: 1}}, key0: true, told: 1},
+		"undone when old ones are gone": {steps: []step{{press: Later, n: 4, ago: 29}, {press: Later, n: 1, ago: 20}, {press: Later, n: 1, ago: -5}, {press: Back, n: 1, ago: -5}}, key0: true, told: 1},
+		"a lapsed rule":                 {steps: []step{{press: Later, n: 5, ago: 31}, {press: Later, n: 4}}, told: 1},
+		"a lapsed rule made again":      {steps: []step{{press: Later, n: 5, ago: 31}, {press: Later, n: 5}}, key0: true, told: 2},
+		"presses during a lapsed rule":  {steps: []step{{press: Later, n: 5, ago: 45}, {press: Later, n: 5, ago: 20}, {press: Later, n: 4}}, told: 1},
 	} {
 		t.Run(name, func(t *testing.T) {
 			r, told := newRules(t)

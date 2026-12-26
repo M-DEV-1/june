@@ -83,10 +83,9 @@ func (r *Rules) press(ctx context.Context, kind, key, press string) (*db.Rule, e
 		}
 	}
 	if press == Back {
-		if err := r.store.DropLastPress(ctx, kind, key, Later); err != nil {
-			return nil, err
-		}
-	} else if err := r.store.AddPress(ctx, kind, key, press, now); err != nil {
+		return nil, r.store.TakeBack(ctx, kind, key)
+	}
+	if err := r.store.AddPress(ctx, kind, key, press, now); err != nil {
 		return nil, err
 	}
 	if press == Took {
@@ -101,10 +100,7 @@ func (r *Rules) press(ctx context.Context, kind, key, press string) (*db.Rule, e
 		since = lapsed
 	}
 	count, err := r.store.CountPresses(ctx, kind, key, since)
-	if err == nil && press == Back && count < minPresses {
-		err = r.store.DropRule(ctx, kind, key)
-	}
-	if err != nil || press == Back || count < minPresses {
+	if err != nil || count < minPresses {
 		return nil, err
 	}
 	rule := db.Rule{Kind: kind, Key: key, Made: now, Count: count}

@@ -34,10 +34,16 @@ func (s *Store) AddPress(ctx context.Context, kind, key, press string, at time.T
 	return nil
 }
 
-// DropLastPress takes away the newest press of one sort on the key.
-func (s *Store) DropLastPress(ctx context.Context, kind, key, press string) error {
-	if _, err := s.db.ExecContext(ctx, `DELETE FROM presses WHERE id = (SELECT MAX(id) FROM presses WHERE kind = ? AND key = ? AND press = ?)`, kind, key, press); err != nil {
-		return fmt.Errorf("drop last press: %w", err)
+// TakeBack takes away the newest put-off on the key, and the rule if that press made it.
+func (s *Store) TakeBack(ctx context.Context, kind, key string) error {
+	const newest = `(SELECT MAX(id) FROM presses WHERE kind = ?1 AND key = ?2 AND press = 'later')`
+	for _, q := range []string{
+		`DELETE FROM rules WHERE kind = ?1 AND key = ?2 AND state = 'on' AND made_at = (SELECT at FROM presses WHERE id = ` + newest + `)`,
+		`DELETE FROM presses WHERE id = ` + newest,
+	} {
+		if _, err := s.db.ExecContext(ctx, q, kind, key); err != nil {
+			return fmt.Errorf("take back press: %w", err)
+		}
 	}
 	return nil
 }
