@@ -330,13 +330,16 @@ fn open_app(app: &AppHandle) {
     let Some(w) = ensure_window(app, "app") else {
         return;
     };
-    // A key pressed while a new window is on its way makes the desktop refuse it the keyboard, so it asks again once it is on the screen.
+    // A key pressed while a new window is on its way makes the desktop refuse it the keyboard, so it asks again the first time it is on the screen, and never on a later return to it.
     #[cfg(target_os = "linux")]
     if let (true, Ok(gtk_win)) = (new, w.gtk_window()) {
         use gtk::prelude::WidgetExtManual;
         let shown = w.clone();
+        let asked = std::cell::Cell::new(false);
         gtk_win.connect_map_event(move |_, _| {
-            to_front(&shown);
+            if !asked.replace(true) {
+                to_front(&shown);
+            }
             gtk::glib::Propagation::Proceed
         });
     }
