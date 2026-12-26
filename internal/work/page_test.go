@@ -9,6 +9,7 @@ import (
 	"time"
 
 	"june/internal/actjob"
+	"june/internal/db"
 	"june/internal/db/dbtest"
 )
 
@@ -130,4 +131,30 @@ func TestPageIsWrittenOncePerChange(t *testing.T) {
 			t.Errorf("asked %d times, want another try after %v", len(asked), retryAfter)
 		}
 	})
+}
+
+func TestUndecidedChatIsNotShownToTheBrain(t *testing.T) {
+	s := New(dbtest.Open(t), t.TempDir(), t.TempDir())
+	if err := s.store.AddDraft(t.Context(), db.Draft{Place: "chat.example", Chat: "Maa", State: db.ChatAsked}); err != nil {
+		t.Fatal(err)
+	}
+	list, err := s.build(t.Context(), DefaultDays)
+	if err != nil || list.Headline.NeedsYou != 1 || strings.Contains(prompt(list, nil, "", time.Now()), "Maa") {
+		t.Errorf("list %+v, error %v", list, err)
+	}
+}
+
+func TestAReadyDraftGivesItsWholeReply(t *testing.T) {
+	s := New(dbtest.Open(t), t.TempDir(), t.TempDir())
+	if err := s.store.AddDraft(t.Context(), db.Draft{Chat: "Arjun", Want: "a review", State: db.DraftQueued}); err != nil {
+		t.Fatal(err)
+	}
+	reply := strings.Repeat("It is safe to merge. ", 70)
+	if err := s.store.MoveDraft(t.Context(), db.Draft{ID: 1, Reply: reply, Note: "Look first.", State: db.DraftReady}, db.DraftQueued); err != nil {
+		t.Fatal(err)
+	}
+	list, err := s.build(t.Context(), DefaultDays)
+	if err != nil || len(list.Items) != 1 || list.Items[0].Draft != reply || list.Items[0].Question != "a review Look first." {
+		t.Errorf("list %+v, error %v", list, err)
+	}
 }

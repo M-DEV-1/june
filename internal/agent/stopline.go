@@ -9,6 +9,7 @@ import (
 	"unicode"
 
 	"june/internal/act"
+	"june/internal/tracker"
 )
 
 // actionPattern matches the words and short phrases a control's own label or window title uses when pressing it, or typing into what it names, commits to something that cannot be undone from the screen: sending, submitting, posting, publishing, paying, buying, confirming or placing an order, checking out, deleting, removing, unsubscribing, signing out, or transferring. It is checked against the label a control carries as observe_screen showed it, not against free speech, so the phrases are the exact words a button or a page title actually uses ("Confirm Order"), not the looser way a person says the same thing ("confirm the order") — consentPattern below is the loosened form of the same list, for reading that back out of what the user said. \b anchors only the left edge of each word, not the right, so "Sender" and "posting" still trip it — deliberately: catching a compound like that costs nothing but an extra question, where missing one risks an unwanted send.
@@ -154,6 +155,12 @@ type askedStep struct{ key, turn, verb string }
 
 // mayAct is the one gate every input goes through: it returns "" when the step may run, or the question to put to the owner. An OK covers one step on one target.
 func (a *Agent) mayAct(ctx context.Context, s step) string {
+	if l := a.askState(ctx).limits; l != nil {
+		if l.send == nil {
+			return "" // refuse has already let this through.
+		}
+		return l.send.may(s, func(ref string) (string, string) { return tracker.Region(ctx, ref) })
+	}
 	why := s.why()
 	if !strings.EqualFold(strings.TrimSpace(s.commits), commitsNothing) {
 		why = "it commits you to this: " + s.commits

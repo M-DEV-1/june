@@ -323,9 +323,12 @@ func (a *Agent) askWithTools(ctx context.Context, c toolModel, history History, 
 		injected = nil
 	}
 
-	decls := a.askToolDeclarations()
+	decls := a.offered(ctx)
 	tools := codexTools(decls)
-	plainDecls := withoutDeclarations(decls, screenActionTools)
+	plainDecls := decls
+	if !preparing(ctx) {
+		plainDecls = withoutDeclarations(decls, screenActionTools)
+	}
 	plainTools := codexTools(plainDecls)
 	screenTools := codexTools(trimToDeclarations(decls, screenRoundTools))
 	// One key names this ask to the backend for the whole of it. What ties its rounds to the prompt cache is codexPromptCacheKey, which is the same on every ask.
@@ -366,7 +369,7 @@ func (a *Agent) askWithTools(ctx context.Context, c toolModel, history History, 
 	for i := 0; i < maxAskRounds; i++ {
 		prompt, thread, offered := instruction, historyItems, plainTools
 		offeredNames := declNames(plainDecls)
-		if screenAsk || screenTaskStarted(tr.ToolHops) {
+		if !preparing(ctx) && (screenAsk || screenTaskStarted(tr.ToolHops)) {
 			offered, offeredNames = tools, declNames(decls)
 			if screenPrompt == "" {
 				screenPrompt = screenTaskInstruction()

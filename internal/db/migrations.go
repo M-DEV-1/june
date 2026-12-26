@@ -697,6 +697,15 @@ var migrations = []Migration{
 			return nil
 		},
 	},
+	{
+		Version: 15,
+		Name:    "0015_add_drafts",
+		Up: func(ctx context.Context, tx *sql.Tx) error {
+			_, err := tx.ExecContext(ctx, `
+				CREATE TABLE drafts (id INTEGER PRIMARY KEY AUTOINCREMENT, place TEXT NOT NULL, chat TEXT NOT NULL, message TEXT NOT NULL, want TEXT NOT NULL, prepared TEXT NOT NULL DEFAULT '', reply TEXT NOT NULL DEFAULT '', state TEXT NOT NULL, note TEXT NOT NULL DEFAULT '', job TEXT NOT NULL DEFAULT '', updated_at DATETIME NOT NULL)`)
+			return err
+		},
+	},
 }
 
 // runMigrations applies all pending schema migrations sequentially in transactions.

@@ -108,6 +108,8 @@ type ToolActivity struct {
 type JobRequest struct{ Goal, Window, ID, Answer string }
 
 type Agent struct {
+	// sends holds the approvedSend of each sending job, by its goal.
+	sends sync.Map
 	// evalWrites lets the eval entry points run write tools; see AllowEvalWrites.
 	evalWrites bool
 	mic        audio.Microphone

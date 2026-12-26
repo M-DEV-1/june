@@ -210,7 +210,7 @@ func (a *Agent) startClaudeToolServer(ctx context.Context) (*claudeToolServer, e
 	s := &claudeToolServer{
 		agent:    a,
 		askCtx:   ctx,
-		decls:    a.askToolDeclarations(),
+		decls:    a.offered(ctx),
 		path:     "/" + hex.EncodeToString(buf[:]),
 		listener: listener,
 	}
@@ -556,7 +556,7 @@ func (a *Agent) askClaude(ctx context.Context, run claudeRunner, model string, h
 	instruction := a.LeanPrompt(ctx, start)
 	var handshake []string
 	// A screen task (see isScreenTask in ask.go) gets the short screen prompt instead of the full handshake, and later, once the tool server exists, the short screen tool set instead of every tool the ask gate allows.
-	screenTask := isScreenTask(question, nil)
+	screenTask := !preparing(ctx) && isScreenTask(question, nil)
 	if screenTask {
 		instruction = screenTaskInstruction()
 	}

@@ -665,7 +665,7 @@ func (a *Agent) askText(ctx context.Context, model string, history []*genai.Cont
 	for i := 0; i < maxAskRounds; i++ {
 		prompt, thread := instruction, history
 		cfg.Tools = plainTools
-		if screenAsk || screenTaskStarted(tr.ToolHops) {
+		if !preparing(ctx) && (screenAsk || screenTaskStarted(tr.ToolHops)) {
 			prompt, thread = screenTaskInstruction(), screenThread
 			cfg.Tools = tools
 			if screenRoundToolsSuffice(tr.ToolHops) {
@@ -1132,6 +1132,9 @@ func (a *Agent) evalExecute(ctx context.Context, name string, args map[string]an
 	defer span.End()
 	if !a.evalWrites && !subtaskAllowedTools[name] && !askAllowedTools[name] && !(jobAllowedTools[name] && inJob(ctx)) {
 		return fmt.Sprintf("error: tool %q %s", name, askGateMark)
+	}
+	if refusal := a.refuse(ctx, name, args); refusal != "" {
+		return refusal
 	}
 	return a.executeTool(ctx, name, args)
 }
