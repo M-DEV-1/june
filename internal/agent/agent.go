@@ -183,8 +183,10 @@ type Agent struct {
 	resumeHandle atomic.Value
 	// ending is true from an accepted end_conversation call until the session closes, or until the user speaks again.
 	ending atomic.Bool
-	// unanswered is the spokenWords June has neither begun to reply to nor run a tool for, so a session that replaces a lost one can be told them (see redeliverQuestion). Unset or empty means there are none.
+	// unanswered is the spokenWords June has not answered, so a session that replaces a lost one can be told them (see redeliverQuestion). Unset or empty means there are none.
 	unanswered atomic.Value
+	// unheard is the speech of the current live session the server has not transcribed or replied to.
+	unheard unheardSpeech
 	// voiceUsage holds the Live API token usage of this session's most recently completed voice turn. receiveLoop writes it once per finished turn while whatever goroutine is draining TextResponseChan reads it, so it is an atomic.Value, the same pattern as resumeHandle above; unset means no turn has finished yet. See VoiceUsage in connect.go.
 	voiceUsage atomic.Value
 

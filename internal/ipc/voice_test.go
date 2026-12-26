@@ -295,6 +295,34 @@ func TestVoiceEvents_HeardSaidAndStateReachASubscriber(t *testing.T) {
 	}
 }
 
+// TestVoiceSaid_SpacesOneReplyFromTheNext verifies the first piece of a reply that follows another carries the space between them, after a finished turn or a cut one, while pieces of one reply are passed on as they come.
+func TestVoiceSaid_SpacesOneReplyFromTheNext(t *testing.T) {
+	srv, _, _, _, run := newVoiceServer(t)
+	events, closeSSE := readSSE(t, srv)
+	defer closeSSE()
+	voicePost(t, srv, "/voice/start").Body.Close()
+	<-run.running
+
+	run.text <- agent.ResponseChunk{Text: "Good"}
+	run.text <- agent.ResponseChunk{Text: "bye then."}
+	run.text <- agent.ResponseChunk{TurnBoundary: true}
+	run.text <- agent.ResponseChunk{Text: "Right, you"}
+	run.text <- agent.ResponseChunk{Text: "[connection lost]", Sender: agent.SenderSystem}
+	run.text <- agent.ResponseChunk{Text: "Hello there."}
+
+	want := "Goodbye then. Right, you Hello there."
+	said := ""
+	for len(said) < len(want)-2 {
+		if ev := mustEvent(t, events); ev.Type == "said" {
+			said += ev.Text
+		}
+	}
+	if said != want {
+		t.Errorf("said = %q, want %q", said, want)
+	}
+	voicePost(t, srv, "/voice/stop").Body.Close()
+}
+
 // TestVoiceSession_FilesWhatWasSaidAsVoiceTurns verifies a session's speech lands in one conversation as voice turns: each side's pieces joined into one turn, a turn filed when the other side starts or the turn ends, and whatever is still held filed when the session stops.
 func TestVoiceSession_FilesWhatWasSaidAsVoiceTurns(t *testing.T) {
 	store := dbtest.Open(t)
@@ -337,6 +365,59 @@ func TestVoiceSession_FilesWhatWasSaidAsVoiceTurns(t *testing.T) {
 			t.Errorf("turn %d = %s/%q/%s, want %s/%q/voice", i, turns[i].Role, turns[i].Text, turns[i].Kind, w.role, w.text)
 		}
 	}
+}
+
+// TestVoiceState_FollowsTheSpeakerAfterTheTurnEnds verifies the session stays "speaking" while a finished turn is still being played, through a short pause in it, and is "listening" once the speaker is silent, while the turn itself is filed at once.
+func TestVoiceState_FollowsTheSpeakerAfterTheTurnEnds(t *testing.T) {
+	store := dbtest.Open(t)
+	srv, _, _, spk, run := newVoiceServerStore(t, store)
+	voicePost(t, srv, "/voice/start").Body.Close()
+	<-run.running
+
+	stillSpeaking := func(during string, wait time.Duration) {
+		t.Helper()
+		for end := time.Now().Add(wait); time.Now().Before(end); time.Sleep(20 * time.Millisecond) {
+			if _, _, state := voiceStatus(t, srv); state != "speaking" {
+				t.Fatalf("state = %q during %s, want speaking", state, during)
+			}
+		}
+	}
+	spk.setAmplitude(0.4)
+	run.text <- agent.ResponseChunk{Text: "A long answer."}
+	waitState(t, srv, "speaking")
+	run.text <- agent.ResponseChunk{TurnBoundary: true}
+	stillSpeaking("playback", voiceQuietAfter+200*time.Millisecond)
+	convs, err := store.ListConversations(context.Background(), 10)
+	if err != nil || len(convs) != 1 {
+		t.Fatalf("%d conversations filed while the answer was still playing, want 1 (error %v)", len(convs), err)
+	}
+	spk.setAmplitude(0)
+	stillSpeaking("a pause", voiceQuietAfter/3)
+	spk.setAmplitude(0.4)
+	stillSpeaking("the rest of the answer", voiceQuietAfter)
+	spk.setAmplitude(0)
+	waitState(t, srv, "listening")
+	voicePost(t, srv, "/voice/stop").Body.Close()
+}
+
+// TestVoiceState_SpeakingWhileHeardDuringATool verifies a tool June calls while her voice is still playing shows as thinking only once she has fallen silent.
+func TestVoiceState_SpeakingWhileHeardDuringATool(t *testing.T) {
+	srv, _, _, spk, run := newVoiceServer(t)
+	voicePost(t, srv, "/voice/start").Body.Close()
+	<-run.running
+
+	spk.setAmplitude(0.4)
+	run.text <- agent.ResponseChunk{Text: "Let me look."}
+	waitState(t, srv, "speaking")
+	run.tools <- agent.ToolActivity{Name: "query_memory", Phase: agent.ToolStarted}
+	for end := time.Now().Add(voiceQuietAfter); time.Now().Before(end); time.Sleep(20 * time.Millisecond) {
+		if _, _, state := voiceStatus(t, srv); state != "speaking" {
+			t.Fatalf("state = %q while June is heard, want speaking", state)
+		}
+	}
+	spk.setAmplitude(0)
+	waitState(t, srv, "thinking")
+	voicePost(t, srv, "/voice/stop").Body.Close()
 }
 
 // TestVoiceHeard_StopEndsTheSession covers the spoken way out: the window can be hidden while a session runs, so "stop" has to end it from the daemon's side rather than from a key the hidden window never sees.

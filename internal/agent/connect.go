@@ -45,8 +45,8 @@ const (
 // bargeInConfirmWindow is how long an Interrupted that arrived with no user transcript is held open, waiting for one. The Live server raises Interrupted the moment its voice detector fires, and the matching InputTranscription fragment lands a few hundred milliseconds later, so requiring the transcript to already be there rejected real interruptions: 35 of 93 in the machine's log, 8 of them after echo cancellation was in place and the mic had stopped hearing June at all.
 const bargeInConfirmWindow = 1200 * time.Millisecond
 
-// bargeInEchoAmplitude is the speaker level above which June counts as audibly speaking. The speaker reports RMS scaled to [0,1] (see the audio package), where an idle stream sits at ~0 and speech runs 0.2-0.6, so this sits just above silence. Used to reject an interrupt that arrived with no user transcript while June's own voice was still playing — the room hearing itself, not someone cutting in.
-const bargeInEchoAmplitude = 0.05
+// SpeakerAudible is the speaker level above which June counts as audibly speaking. The speaker reports RMS scaled to [0,1] (see the audio package), where an idle stream sits at ~0 and speech runs 0.2-0.6, so this sits just above silence. The agent uses it to tell June's own voice in the room from someone cutting in, and the voice session to show her as speaking for as long as she is heard.
+const SpeakerAudible = 0.05
 
 // realtimeInputConfig builds the Live API's voice-activity-detection config. Extracted from Connect() so it's testable without dialing a real websocket.
 func realtimeInputConfig() *genai.RealtimeInputConfig {
@@ -418,7 +418,7 @@ func (a *Agent) Connect(ctx context.Context, micChan <-chan []byte) error {
 	// kickstartttterrr
 	// Only greet on a genuinely first-time connect (no stored resumption handle) — a resumed session is already mid-conversation from the server's point of view, and repeating the "just came online" greeting would talk over what the user already heard.
 	lost := a.lostQuestion(time.Now())
-	if priorHandle == "" && lost == "" {
+	if priorHandle == "" && lost == (spokenWords{}) {
 		if err := a.sendUserText(session, "(You've just come online and the user is here.) Lead with the greeting itself, spoken aloud — warm and brief, the way a friend who's been around all day would say hi. No preamble, no 'acknowledged', no narrating what you'll do — just the hello. Mention something real from their day only if it lands naturally."); err != nil {
 			span.RecordError(err)
 			slog.Error("failed to send initial client turn", "error", err)
@@ -449,7 +449,14 @@ func (a *Agent) Connect(ctx context.Context, micChan <-chan []byte) error {
 
 // sessionOver decides what a finished session means. Input: the conversation's context and what the session ended with. Output: nil when the conversation is over, which includes a session lost while June was saying goodbye, otherwise that error.
 func (a *Agent) sessionOver(ctx context.Context, err error) error {
-	if err == nil || !a.ending.Load() {
+	if err == nil {
+		return nil
+	}
+	if !a.ending.Load() {
+		now := time.Now()
+		if at, missed := a.unheard.take(now); missed && a.lostQuestion(now) == (spokenWords{}) {
+			a.unanswered.Store(spokenWords{at: at, missed: true})
+		}
 		return err
 	}
 	slog.Info("the session was lost during the goodbye, ending the conversation", "error", err)
@@ -515,7 +522,7 @@ func (a *Agent) waitForSpeakerQuiet(limit time.Duration) {
 	}
 	deadline := time.Now().Add(limit)
 	for time.Now().Before(deadline) {
-		if a.speaker.CurrentAmplitude() <= bargeInEchoAmplitude {
+		if a.speaker.CurrentAmplitude() <= SpeakerAudible {
 			return
 		}
 		time.Sleep(goAwayDrainPoll)
@@ -623,30 +630,45 @@ func (a *Agent) redeliverBranchNotes(session liveSession) {
 	}
 }
 
-// spokenWords is something the user said and when they said the last of it.
+// spokenWords is something the user said and when they said the last of it. missed marks speech that was lost before any of it was transcribed, so text is empty. begun marks words June has started to answer, and reply is what she has said so far.
 type spokenWords struct {
-	text string
-	at   time.Time
+	text   string
+	at     time.Time
+	missed bool
+	begun  bool
+	reply  string
 }
+
+// briefReply is how many words of an answer, about three seconds of speech, June may have said and still give it again after a drop. Past that the user has heard the point of it.
+const briefReply = 8
+
+// lookupTools are the tools that only read, so a question that ran one can be answered again without doing anything twice.
+var lookupTools = map[string]bool{"query_memory": true, "recall": true, "query_store": true, "action_items": true}
 
 // lostQuestionWindow is how long after it was spoken a question is still worth answering in a new session. Words June stayed silent on, such as ones said to someone else, are past it by the next drop.
 const lostQuestionWindow = 30 * time.Second
 
-// lostQuestion returns what the user said just before the last session was lost, or "" when June had begun on it or it is older than lostQuestionWindow. Input: now.
-func (a *Agent) lostQuestion(now time.Time) string {
+// lostQuestion returns what the user said just before the last session was lost, or the zero value when there is nothing, June had answered it (see briefReply and lookupTools) or it is older than lostQuestionWindow. Input: now.
+func (a *Agent) lostQuestion(now time.Time) spokenWords {
 	words, _ := a.unanswered.Load().(spokenWords)
 	if now.Sub(words.at) > lostQuestionWindow {
-		return ""
+		return spokenWords{}
 	}
-	return words.text
+	return words
 }
 
-// redeliverQuestion tells a new session the words lostQuestion returned, so June answers them or asks for them again. Input: the new session and those words, "" for none.
-func (a *Agent) redeliverQuestion(session liveSession, lost string) {
-	if lost == "" {
+// redeliverQuestion tells a new session the words lostQuestion returned, so June answers them or asks for them again. Input: the new session and those words, the zero value for none.
+func (a *Agent) redeliverQuestion(session liveSession, lost spokenWords) {
+	if lost == (spokenWords{}) {
 		return
 	}
-	text := fmt.Sprintf("(The connection dropped before you answered. The user had just said, as far as it was heard: %q. Answer it now. If it sounds cut off, say you missed the end and ask them to say it again.)", lost)
+	text := "(The connection dropped while the user was speaking, and none of it reached you. Tell them in a few words that you missed it and ask them to say it again.)"
+	if !lost.missed {
+		text = fmt.Sprintf("(The connection dropped before you had answered. The user had just said, as far as it was heard: %q. Answer it now. If it sounds cut off, say you missed the end and ask them to say it again.)", lost.text)
+		if lost.reply != "" {
+			text += fmt.Sprintf(" (They heard you begin with %q before it cut out.)", lost.reply)
+		}
+	}
 	if err := a.sendUserText(session, text); err != nil {
 		slog.Error("failed to re-deliver the user's question to the new session", "error", err)
 	}
@@ -718,14 +740,23 @@ func (a *Agent) receiveLoop(ctx context.Context, session liveSession, model stri
 	// lastUserSaid is the latest finished thing the user said, which each tool call carries as its question (see WithQuestion): the stop line before an irreversible click or key press reads the user's go-ahead from it, as it does from a typed question. It is cleared when the model's turn completes, so a go-ahead only counts in the turn it was given in. Session-scoped in the same way as the buffers above.
 	var lastUserSaid string
 
-	// userSpoke is whether the user has said anything in the current turn, without which June may not end the conversation.
+	// userSpoke is whether the current turn answers something the user said, without which June may not end the conversation.
 	var userSpoke bool
+
+	// lookedUp and acted are whether June has called a tool that only reads, or any other, in the current turn. The server can mark a turn complete as soon as it has made the call and give the answer in the next one.
+	var lookedUp, acted bool
 
 	// replied is whether June has spoken or run a tool in the current turn, and talkedOver whether the user has spoken since she did.
 	var replied, talkedOver bool
 	beginReply := func() {
 		replied = true
-		a.unanswered.Store(spokenWords{})
+		a.unheard.markHeard()
+		words, _ := a.unanswered.Load().(spokenWords)
+		words.begun, words.reply = true, strings.TrimSpace(outputTranscriptBuf.String())
+		if words.text == "" || len(strings.Fields(words.reply)) > briefReply {
+			words = spokenWords{}
+		}
+		a.unanswered.Store(words)
 	}
 
 	// stopClosing cancels closeAfterGoodbye, nil when it is not running. keepOpen calls off an ending, for a user who speaks again.
@@ -787,7 +818,7 @@ func (a *Agent) receiveLoop(ctx context.Context, session liveSession, model stri
 		slog.Info("user said (voice)", "text", utterance)
 		lastUserSaid = utterance
 		userSpoke = true
-		a.unanswered.Store(spokenWords{utterance, lastHeard})
+		a.unanswered.Store(spokenWords{text: utterance, at: lastHeard})
 		select {
 		case a.TextResponseChan <- ResponseChunk{Text: utterance, Sender: SenderYou}:
 		default:
@@ -806,6 +837,11 @@ func (a *Agent) receiveLoop(ctx context.Context, session liveSession, model stri
 		if err != nil {
 			// Words still arriving when the session was lost are kept for the next one (see lostQuestion).
 			flushInputTranscript()
+			flushJuneSpeech()
+			select {
+			case a.TextResponseChan <- ResponseChunk{Text: "[connection lost]", Sender: SenderSystem}:
+			default:
+			}
 			recvSpan.RecordError(err)
 			recvSpan.SetStatus(codes.Error, "receive failed")
 			// A resumed session that dies before the server has said anything is most likely one whose handle the server will not resume from, which would fail every redial the same way, so the next dial starts a fresh session. A session cut off after it has been talking keeps its handle, and so does one that is being shut down on purpose.
@@ -843,6 +879,7 @@ func (a *Agent) receiveLoop(ctx context.Context, session liveSession, model stri
 		if msg.ServerContent != nil && msg.ServerContent.InputTranscription != nil {
 			it := msg.ServerContent.InputTranscription
 			inputTranscriptBuf.WriteString(it.Text)
+			a.unheard.markHeard()
 			if !isNonSpeechTranscript(it.Text) {
 				lastHeard = time.Now()
 				clock.userSpoke(lastHeard)
@@ -872,8 +909,8 @@ func (a *Agent) receiveLoop(ctx context.Context, session liveSession, model stri
 			flushInputTranscript()
 			// Strip control-token artifacts here, before the text reaches either consumer below — the log line and the voice channel both read from this one spot, so cleaning it once here is enough for both. A chunk that was nothing but artifacts comes back empty and is dropped rather than logged or spoken as if it were real content.
 			if text := stripControlTokens(msg.ServerContent.OutputTranscription.Text); text != "" {
-				beginReply()
 				outputTranscriptBuf.WriteString(text)
+				beginReply()
 				select {
 				case a.TextResponseChan <- ResponseChunk{Text: text}:
 				default:
@@ -903,7 +940,7 @@ func (a *Agent) receiveLoop(ctx context.Context, session liveSession, model stri
 			// Whether the user is actually saying anything is the one signal that separates a real interruption from everything else that trips the server's voice detector.
 			interruptedByUser := flushInputTranscript()
 			// Nobody has said anything yet and June's own speaker is audibly running. This is either the room (a ceiling fan produced 47 of these in 17 minutes, every one flushing the audio mid-sentence) or a real interruption whose transcript has not landed yet — the server raises Interrupted on voice detection, and the words follow a few hundred milliseconds later. Hold it open instead of deciding now: the InputTranscription branch above cuts June off if speech arrives inside bargeInConfirmWindow, and nothing happens if it does not.
-			if !interruptedByUser && a.speaker.CurrentAmplitude() > bargeInEchoAmplitude {
+			if !interruptedByUser && a.speaker.CurrentAmplitude() > SpeakerAudible {
 				pendingBargeIn = time.Now()
 				slog.Debug("barge-in held open: no user transcript yet while june is speaking")
 				continue
@@ -983,10 +1020,15 @@ func (a *Agent) receiveLoop(ctx context.Context, session liveSession, model stri
 			if msg.ServerContent.TurnComplete {
 				lastUserSaid = ""
 			}
+			// The reply is whole, so the words it answers are owed nothing more. Words spoken over it are flushed after this.
+			if words, _ := a.unanswered.Load().(spokenWords); words.begun {
+				a.unanswered.Store(spokenWords{})
+			}
 			flushInputTranscript()
 			if msg.ServerContent.TurnComplete {
-				// Words spoken over June's reply belong to the turn that follows it.
-				userSpoke, talkedOver, replied = talkedOver, false, false
+				// The next turn answers the user when they spoke over this one, or when it gives the answer June looked up. The result of any other tool can come much later, in a turn of its own.
+				userSpoke = talkedOver || userSpoke && lookedUp && !acted
+				talkedOver, replied, lookedUp, acted = false, false, false, false
 			}
 			flushJuneSpeech()
 			flushTurnUsage()
@@ -1004,10 +1046,21 @@ func (a *Agent) receiveLoop(ctx context.Context, session liveSession, model stri
 		// One goroutine per MESSAGE, not per call: the calls of one model turn are steps of one plan and run in the order the model gave them. Measured 2026-09-09: click(tab) and press_key Ctrl+W arrived together, the key landed after 62 ms and the click after 666 ms, so the wrong tab closed; click(search box) and type_text arrived together three times and the typing finished before the click landed, so the box stayed empty. Receive() is still never blocked, which is what the goroutine is for.
 		if msg.ToolCall != nil {
 			flushInputTranscript()
-			beginReply()
+			replied = true
+			a.unheard.markHeard()
 			calls := msg.ToolCall.FunctionCalls
 			for _, fc := range calls {
 				slog.Info("tool call received", "tool", fc.Name, "args", fc.Args)
+				// What June said before a lookup was not the answer, which is still to come.
+				words, _ := a.unanswered.Load().(spokenWords)
+				words.begun, words.reply = false, ""
+				if lookupTools[fc.Name] {
+					lookedUp = true
+				} else {
+					acted = true
+					words = spokenWords{}
+				}
+				a.unanswered.Store(words)
 				// The close waits on the speaker rather than on TurnComplete, which may never follow this call.
 				if fc.Name == endConversationTool && userSpoke && !a.ending.Swap(true) {
 					closeCtx, cancel := context.WithCancel(recvCtx)
@@ -1056,9 +1109,9 @@ func scheduleFor(name string, speaking bool) genai.FunctionResponseScheduling {
 }
 
 // isSpeaking reports whether June's own voice is audible right now, the same check receiveLoop's echo guard uses.
-// Input: none, reads a.speaker. Output: false when there is no speaker (e.g. in a test harness), otherwise whether the current amplitude is above bargeInEchoAmplitude.
+// Input: none, reads a.speaker. Output: false when there is no speaker (e.g. in a test harness), otherwise whether the current amplitude is above SpeakerAudible.
 func (a *Agent) isSpeaking() bool {
-	return a.speaker != nil && a.speaker.CurrentAmplitude() > bargeInEchoAmplitude
+	return a.speaker != nil && a.speaker.CurrentAmplitude() > SpeakerAudible
 }
 
 // toolInterruptWindow is how long after an INTERRUPT-scheduled FunctionResponse send an Interrupted event is credited to that delivery instead of to the user. Production measured 72-80ms; a second is more than ten times that and still far shorter than a person deciding to cut in.
@@ -1314,6 +1367,7 @@ func (a *Agent) audioSendLoop(ctx context.Context, session *genai.Session, micCh
 				errChan <- errors.New("the microphone stopped")
 				return
 			}
+			a.unheard.add(pcm, a.isSpeaking(), time.Now())
 			input := micInput(pcm)
 
 			a.writeMu.Lock()

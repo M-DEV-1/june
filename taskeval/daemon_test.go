@@ -68,6 +68,8 @@ func startDaemon(t *testing.T, world fixture.World) *daemon {
 		"JUNE_DATA_DIR=" + data,
 		"JUNE_PORT=" + port,
 		"JUNE_NO_TRAY=1",
+		// An unset address falls back to the real session bus.
+		"DBUS_SESSION_BUS_ADDRESS=unix:path=/nonexistent/bus",
 	}
 	if live {
 		env = append(env, "GEMINI_API_KEY="+os.Getenv("GEMINI_API_KEY"))
