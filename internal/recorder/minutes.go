@@ -267,7 +267,7 @@ func (r *Recorder) primingPrompt(ctx context.Context, since, until time.Time) st
 	}
 	var people []string
 	if entries, err := r.store.PersonalContext(ctx); err == nil {
-		people = personNamesFromContext(entries)
+		people = PersonNames(entries)
 	}
 	return primingPromptFor(episodes, people)
 }

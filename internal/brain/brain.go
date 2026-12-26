@@ -11,6 +11,7 @@ import (
 
 	"june/internal/agent"
 	"june/internal/config"
+	"june/internal/hide"
 
 	"google.golang.org/genai"
 )
@@ -32,7 +33,23 @@ type Brain func(ctx context.Context, prompt string) (string, error)
 // FromConfig returns the backend cfg names, given the Gemini API key for the default path.
 // An empty provider is the Gemini API, so a config file written before this block existed keeps working exactly as it did. One June does not know is an error.
 // asker is optional and only ever read for config.BrainCodex: it is how a caller that already holds an *agent.Agent (the daemon, wrapping it as agent.CodexBrain) lets this provider answer through the user's ChatGPT login; a caller with no asker to give, such as the meeting-minutes recorder, omits it and gets a brain that fails with ErrNoBackend.
+// Private values are hidden from every provider except one on the owner's own computer or network.
 func FromConfig(cfg config.BrainConfig, apiKey string, asker ...CodexAsker) Brain {
+	hosted := backend(cfg, apiKey, asker...)
+	return func(ctx context.Context, prompt string) (string, error) {
+		if cfg.Provider == config.BrainServer && agent.ConfiguredServer().Near() {
+			return hosted(ctx, prompt)
+		}
+		answer, err := hide.Call(ctx, prompt, func(hidden string) (string, error) { return hosted(ctx, hidden) })
+		if errors.Is(err, hide.ErrNotSent) {
+			return "", fmt.Errorf("%w: %w", ErrLocalFailure, err)
+		}
+		return answer, err
+	}
+}
+
+// backend is FromConfig without the hiding.
+func backend(cfg config.BrainConfig, apiKey string, asker ...CodexAsker) Brain {
 	timeout := cfg.TimeoutSeconds
 	if timeout <= 0 {
 		timeout = config.DefaultBrainTimeoutSeconds

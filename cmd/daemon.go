@@ -24,6 +24,7 @@ import (
 	"june/internal/db"
 	"june/internal/dream"
 	"june/internal/embed"
+	"june/internal/hide"
 	"june/internal/ipc"
 	"june/internal/ipctoken"
 	"june/internal/memory"
@@ -281,6 +282,11 @@ func startDaemonServices(ctx context.Context, listener net.Listener) (stop func(
 
 	// The embedding engine is the local llama-server child process, and only that: there is no API-backed embedder any more. It stays nil when no local embedder is configured, which is what the shutdown path and the /embed IPC handler key off, and means no semantic half at all — HybridSearch already falls back to lexical-only when Store has no embedder/vector index set.
 	embedEngine := embed.NewEngine(appConfig.Embed)
+	nameServer := embed.NewNameServer()
+	hide.Use(hide.Local{Begin: nameServer.Begin, People: func(ctx context.Context) []string {
+		entries, _ := store.PersonalContext(ctx)
+		return recorder.PersonNames(entries)
+	}})
 	if embedEngine == nil {
 		slog.Warn("no local embedder configured (embed.llama_server / embed.model_path), hybrid search degrades to lexical-only")
 	}
@@ -960,6 +966,7 @@ func startDaemonServices(ctx context.Context, listener net.Listener) (stop func(
 		// Ten seconds: Close interrupts the child and waits up to five for it to exit before sending SIGKILL, then waits for the reap. That is its own five plus room for the kill, so this bound only fires if the child is unkillable.
 		within("stopping the embedding server", 10*time.Second, func() {
 			textEngine.Close()
+			nameServer.Close()
 			if embedEngine != nil {
 				embedEngine.Close()
 			}

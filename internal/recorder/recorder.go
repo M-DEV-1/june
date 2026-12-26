@@ -401,7 +401,7 @@ func (r *Recorder) LiveSnapshot(ctx context.Context) (LiveSnapshot, bool) {
 	}
 	var known []string
 	if entries, err := r.store.PersonalContext(ctx); err == nil {
-		known = personNamesFromContext(entries)
+		known = PersonNames(entries)
 	}
 	snap.Window = meetingTitle(eps)
 	snap.Participants = meetingParticipants(eps, known)

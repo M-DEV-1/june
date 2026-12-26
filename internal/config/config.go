@@ -199,6 +199,8 @@ type TranscribeConfig struct {
 type BrainConfig struct {
 	// AllowFallback lets a background duty (minutes, briefs, summaries) go to another signed-in brain when the one it was meant for fails. nil means allowed, which is how June always behaved; the window and the privacy notice let the user turn it off so nothing goes to a service they did not pick.
 	AllowFallback *bool `json:"allow_fallback,omitempty"`
+	// HidePrivate replaces names, addresses, phone numbers, emails, account numbers and keys with stand-ins in background text sent to a hosted model. Names and addresses need the local model of the "private" feature. Questions asked of June, what its tools return to them, voice and pictures of the screen are not covered yet. nil means on.
+	HidePrivate *bool `json:"hide_private,omitempty"`
 	// Provider is BrainGeminiAPI (the default) or BrainClaudeCLI to run `claude -p` under whatever Claude Code login the machine already has. A name June does not know is an error.
 	Provider string `json:"provider"`
 	// Model names the model each provider should use: a Gemini model name (defaulting to TextModel), or for claude-cli a model alias passed as --model ("sonnet", "opus"); empty means the login's default.
@@ -758,3 +760,6 @@ func (c JuneConfig) UsesLocalText(apiKey string) bool {
 
 // FallbackAllowed reports whether a background duty may go to another signed-in brain when its own fails: allowed unless the config turned it off.
 func (b BrainConfig) FallbackAllowed() bool { return b.AllowFallback == nil || *b.AllowFallback }
+
+// HidesPrivate reports whether private values are hidden from hosted models in background text: on unless the config turned it off.
+func (b BrainConfig) HidesPrivate() bool { return b.HidePrivate == nil || *b.HidePrivate }

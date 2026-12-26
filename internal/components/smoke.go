@@ -55,7 +55,7 @@ func (s *Service) smokeFeature(ctx context.Context, jobID, id string, parts []pa
 		return s.smokeWhisper(ctx, jobID, byID["whisper-bin"], model)
 	case "speakers":
 		return s.smokeSherpa(ctx, jobID, byID["sherpa-bin"], true)
-	case "memory", "summaries":
+	case "memory", "summaries", "private":
 		return s.smokePart(ctx, jobID, byID["llama-server"])
 	}
 	return nil
