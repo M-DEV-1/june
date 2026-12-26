@@ -907,7 +907,6 @@ func startDaemonServices(ctx context.Context, listener net.Listener) (stop func(
 	actJobs := ipc.NewActJobs(actRunner)
 	workList.Changed = ipcServer.WorkChanged
 	workList.Listening = func() bool { return ipcServer.Subscribed(0) }
-	go workList.Run(ctx)
 	kept := pulls.Open(filepath.Join(config.DataDir(), "reviews.json"))
 	workList.Reviews = kept.Records
 	ahead := &pulls.Watcher{Store: kept, Press: learned.Press, Less: learned.Less, Changed: func() { go workList.Refresh(ctx) }, PerDay: reviewsPerDay,
@@ -945,6 +944,7 @@ func startDaemonServices(ctx context.Context, listener net.Listener) (stop func(
 		// June looks for pull requests only when a habit that says so runs, which the owner has said yes to.
 		ipcServer.ReviewPulls = func() { go ahead.Look(ctx) }
 	}
+	go workList.Run(ctx)
 	askAgent.AnswerJob = ipc.JobAnswer(actJobs, ipcServer.CodeJobs)
 	drafts.Run(ctx)
 	// A job the last daemon left in flight is never picked up by itself: resuming one moves things on the user's screen, so it waits to be asked for by name.
