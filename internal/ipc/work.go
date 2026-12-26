@@ -78,7 +78,7 @@ func (s *Server) WorkChanged(h work.Headline, ping bool) {
 	s.Publish(Event{Type: "work", Text: h.String(), Detail: string(detail)})
 }
 
-// WorkGoalName handles POST /work/goals/{id}/name with {"name": string}, the owner's own name for a goal, and answers 204, 404 for a goal the page does not have, or 400 for an empty name.
+// WorkGoalName handles POST /work/goals/{id}/name with {"name": string}, the owner's own name for a goal, or "" to let June name it again, and answers 204, or 404 for a goal the page does not have.
 func WorkGoalName(svc *work.Service) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
 		var req struct {
@@ -91,7 +91,7 @@ func WorkGoalName(svc *work.Service) http.HandlerFunc {
 		case errors.Is(err, work.ErrNoGoal):
 			http.Error(w, err.Error(), http.StatusNotFound)
 		case err != nil:
-			http.Error(w, err.Error(), http.StatusBadRequest)
+			fail(w, err, http.StatusInternalServerError)
 		default:
 			w.WriteHeader(http.StatusNoContent)
 		}

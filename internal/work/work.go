@@ -117,8 +117,8 @@ type List struct {
 	Headline Headline `json:"headline"`
 	Items    []Item   `json:"items"`
 	Page     *Page    `json:"page"`
-	// Day is yesterday's and today's stretches in which the owner was seen at work.
-	Day []Stretch `json:"day"`
+	// Day is today's stretches in which the owner was seen at work and those of the last earlier day with any, within a week.
+	Day []Day `json:"day"`
 	// Writing means June is writing the next page now.
 	Writing bool `json:"writing"`
 }
@@ -137,6 +137,8 @@ type cache struct {
 	Page    *Page              `json:"page"`
 	Written map[string]fact    `json:"written"`
 	Dues    map[string]due     `json:"dues"`
+	// GoalSeq is the highest number a goal's id has had, so an id is never given twice.
+	GoalSeq int `json:"goal_seq"`
 }
 
 // Service holds the session cache and builds the list.
@@ -423,12 +425,8 @@ func (s *Service) List(ctx context.Context, days int) (List, error) {
 		list.front(list.Page)
 		if s.store != nil {
 			now := time.Now()
-			moments, _ := s.store.EpisodeMoments(ctx, now.AddDate(0, 0, -2), now)
-			at := make([]Moment, len(moments))
-			for i, m := range moments {
-				at[i] = Moment{m.At, m.Threads}
-			}
-			list.Day = day(at, list.Page.Goals, now)
+			moments, _ := s.store.EpisodeMoments(ctx, now.AddDate(0, 0, -dayBack), now)
+			list.Day = seenDays(moments, list.Page.Goals, now)
 		}
 		go s.checkPRs(context.WithoutCancel(ctx), days)
 	}

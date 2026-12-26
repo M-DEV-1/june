@@ -5,10 +5,13 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"maps"
 	"slices"
 	"strconv"
 	"strings"
 	"time"
+
+	"june/internal/db"
 )
 
 const (
@@ -30,12 +33,17 @@ type Goal struct {
 	Threads []int64  `json:"threads"`
 }
 
-// Stretch is ten minutes of a day in which the owner was seen at work: when it began, its length in minutes, how many captures fell in it and the goal most of them belong to, "" when that is not known.
+// Stretch is ten minutes of a day in which the owner was seen at work: the local clock time it began, how many captures fell in it and the goal most of them belong to, "" when that is not known.
 type Stretch struct {
 	At   time.Time `json:"at"`
-	Mins int       `json:"mins"`
 	Seen int       `json:"seen"`
 	Goal string    `json:"goal"`
+}
+
+// Day is one day's stretches, oldest first, with its date as 2006-01-02.
+type Day struct {
+	Date      string    `json:"date"`
+	Stretches []Stretch `json:"stretches"`
 }
 
 // ErrNoGoal means no goal has the id that was named.
@@ -54,11 +62,9 @@ func fitWords(text string, most int) string {
 	return text
 }
 
-// prepared reports whether June has something ready for the owner: a reply she drafted or a job of hers that is done.
-func prepared(items []Item) bool {
-	return slices.ContainsFunc(items, func(it Item) bool {
-		return it.Source == "draft" && it.Draft != "" || it.Source == "job" && it.State == Done
-	})
+// ready reports whether an item is something June has prepared for the owner: a reply she drafted or a job of hers that is done.
+func ready(it Item) bool {
+	return it.Source == "draft" && it.Draft != "" || it.Source == "job" && it.State == Done
 }
 
 // goalsLine tells the writer the goals of the last page and the store's threads, as one JSON line each, for her to reuse the ids.
@@ -93,32 +99,19 @@ type drawnGoal struct {
 	Threads  []int64
 }
 
-// goals checks the goals the writer drew against the last page's. Input: her goals, the last page's, the list and the threads she was told. Output: at most goalsMost goals, each with an id of the last page when she reused one and a new one otherwise, a name the owner chose kept as it is, and only items and threads that exist. A goal the owner named stays though she left it out.
-func goals(drawn []drawnGoal, current []Goal, list List, threads []Thread) []Goal {
-	next := 1
+// goals checks the goals the writer drew against the last page's. Input: her goals, the last page's, the list, the threads she was told and the highest number an id has had. Output: at most goalsMost goals and the new highest number. The goals the owner named come first, with their names and ids as they are, and are never dropped. The rest keep an id of the last page when she reused it and get a new one otherwise, so no id is given twice. Only items and threads that exist are kept, and an item stands in the first goal that names it.
+func goals(drawn []drawnGoal, current []Goal, list List, threads []Thread, seq int) ([]Goal, int) {
 	for _, g := range current {
-		if n, err := strconv.Atoi(strings.TrimPrefix(g.ID, "g")); err == nil && n >= next {
-			next = n + 1
+		if n, err := strconv.Atoi(strings.TrimPrefix(g.ID, "g")); err == nil && n > seq {
+			seq = n
 		}
 	}
-	out := []Goal{}
-	for _, d := range drawn {
-		if len(out) == goalsMost {
-			break
-		}
-		g := Goal{ID: d.ID, Name: plain(d.Name, goalNameRunes), Items: []string{}, Threads: []int64{}}
-		old := slices.IndexFunc(current, func(c Goal) bool { return c.ID == d.ID })
-		if old >= 0 && current[old].Named {
-			g.Name, g.Named = current[old].Name, true
-		}
-		if n := len(strings.Fields(g.Name)); n == 0 || n > goalWords && !g.Named {
-			continue
-		}
-		if old < 0 || slices.ContainsFunc(out, func(o Goal) bool { return o.ID == g.ID }) {
-			g.ID, next = fmt.Sprintf("g%d", next), next+1
-		}
+	taken := map[string]bool{}
+	fill := func(g Goal, d drawnGoal) Goal {
+		g.Items, g.Threads = []string{}, []int64{}
 		for _, n := range d.Items {
-			if n >= 1 && n <= len(list.Items) && !slices.Contains(g.Items, list.Items[n-1].ID) {
+			if n >= 1 && n <= len(list.Items) && !taken[list.Items[n-1].ID] {
+				taken[list.Items[n-1].ID] = true
 				g.Items = append(g.Items, list.Items[n-1].ID)
 			}
 		}
@@ -127,36 +120,63 @@ func goals(drawn []drawnGoal, current []Goal, list List, threads []Thread) []Goa
 				g.Threads = append(g.Threads, id)
 			}
 		}
-		out = append(out, g)
+		return g
 	}
+	out := []Goal{}
+	used := map[int]bool{}
 	for _, c := range current {
-		if c.Named && len(out) < goalsMost && !slices.ContainsFunc(out, func(o Goal) bool { return o.ID == c.ID }) {
-			out = append(out, c)
+		if !c.Named {
+			continue
 		}
+		d := slices.IndexFunc(drawn, func(d drawnGoal) bool { return d.ID == c.ID })
+		if d < 0 {
+			out = append(out, fill(c, drawnGoal{}))
+			continue
+		}
+		used[d] = true
+		out = append(out, fill(c, drawn[d]))
 	}
-	return out
+	for i, d := range drawn {
+		if len(out) >= goalsMost {
+			break
+		}
+		g := Goal{ID: d.ID, Name: plain(d.Name, goalNameRunes)}
+		if n := len(strings.Fields(g.Name)); used[i] || n == 0 || n > goalWords {
+			continue
+		}
+		if !slices.ContainsFunc(current, func(c Goal) bool { return c.ID == d.ID }) || slices.ContainsFunc(out, func(o Goal) bool { return o.ID == d.ID }) {
+			seq++
+			g.ID = fmt.Sprintf("g%d", seq)
+		}
+		out = append(out, fill(g, d))
+	}
+	return out, seq
 }
 
-// NameGoal gives a goal the owner's own name, which June keeps from then on. Input: the goal's id and the name. Output: ErrNoGoal when the page has no such goal, or an error for an empty name.
+// NameGoal gives a goal the owner's own name, which June keeps from then on, or with an empty name gives the naming back to June. Input: the goal's id and the name. Output: ErrNoGoal when the page has no such goal.
 func (s *Service) NameGoal(id, name string) error {
 	name = plain(name, goalNameRunes)
-	if name == "" {
-		return errors.New("a goal needs a name")
-	}
 	s.mu.Lock()
-	var i int
-	if i = -1; s.cache.Page != nil {
+	i := -1
+	if s.cache.Page != nil {
 		i = slices.IndexFunc(s.cache.Page.Goals, func(g Goal) bool { return g.ID == id })
 	}
 	if i < 0 {
 		s.mu.Unlock()
 		return ErrNoGoal
 	}
-	s.cache.Page.Goals[i].Name, s.cache.Page.Goals[i].Named = name, true
+	if g := &s.cache.Page.Goals[i]; name == "" {
+		g.Named = false
+	} else {
+		g.Name, g.Named = name, true
+	}
 	s.mu.Unlock()
 	s.save()
 	return nil
 }
+
+// goalKinds are the kinds of thread a goal can be about.
+var goalKinds = []string{"work", "project", "learning"}
 
 // threadsNow returns the store's active threads for the writer, newest first, or none when the store cannot be read.
 func (s *Service) threadsNow(ctx context.Context) []Thread {
@@ -169,24 +189,31 @@ func (s *Service) threadsNow(ctx context.Context) []Thread {
 	}
 	var out []Thread
 	for _, t := range active {
-		out = append(out, Thread{t.ID, t.Subject})
+		// Only threads the compiler filed as work reach the writer; one about a person, a routine or entertainment may come from a private chat, which the store cannot tell apart.
+		if slices.Contains(goalKinds, t.Kind) {
+			out = append(out, Thread{t.ID, t.Subject})
+		}
 	}
 	return out
 }
 
-// day returns yesterday's and today's stretches in which the owner was seen, oldest first. Input: when each capture was made with the threads it belongs to, the goals and the time now. Output: one Stretch for every ten minutes with a capture; no app or title is in it.
-func day(moments []Moment, goals []Goal, now time.Time) []Stretch {
-	from := time.Date(now.Year(), now.Month(), now.Day()-1, 0, 0, 0, 0, now.Location())
+// dayBack is how far back the last earlier day with captures is looked for.
+const dayBack = 7
+
+// seenDays returns today's stretches and those of the last earlier day within dayBack on which the owner was seen, the earlier day first. Input: when each capture was made with its threads, the goals and the time now. Output: for each of the two days that has captures, one Stretch for every ten minutes of the local clock with a capture; no app or title is in it.
+func seenDays(moments []db.EpisodeMoment, goals []Goal, now time.Time) []Day {
 	type tally struct {
 		seen  int
 		goals map[string]int
 	}
 	at := map[time.Time]*tally{}
 	for _, m := range moments {
-		if m.At.Before(from) || m.At.After(now) {
+		l := m.At.In(now.Location())
+		if l.After(now) || now.Sub(l) > dayBack*24*time.Hour {
 			continue
 		}
-		k := m.At.In(now.Location()).Truncate(stretch)
+		// The local clock is cut, since a zone may sit 45 minutes off the hour.
+		k := time.Date(l.Year(), l.Month(), l.Day(), l.Hour(), l.Minute()-l.Minute()%int(stretch/time.Minute), 0, 0, l.Location())
 		if at[k] == nil {
 			at[k] = &tally{goals: map[string]int{}}
 		}
@@ -197,23 +224,29 @@ func day(moments []Moment, goals []Goal, now time.Time) []Stretch {
 			}
 		}
 	}
-	out := []Stretch{}
+	byDate := map[string][]Stretch{}
 	for k, t := range at {
-		st := Stretch{At: k, Mins: int(stretch / time.Minute), Seen: t.seen}
+		st := Stretch{At: k, Seen: t.seen}
 		// The goal with the most captures names the stretch, and the first of the page's goals on a tie.
 		for _, g := range goals {
 			if t.goals[g.ID] > t.goals[st.Goal] {
 				st.Goal = g.ID
 			}
 		}
-		out = append(out, st)
+		byDate[k.Format(time.DateOnly)] = append(byDate[k.Format(time.DateOnly)], st)
 	}
-	slices.SortFunc(out, func(a, b Stretch) int { return a.At.Compare(b.At) })
+	dates := slices.Sorted(maps.Keys(byDate))
+	today := now.Format(time.DateOnly)
+	// Today and the one day before it that has captures.
+	if i := slices.Index(dates, today); i >= 0 {
+		dates = dates[max(0, i-1):]
+	} else if len(dates) > 0 {
+		dates = dates[len(dates)-1:]
+	}
+	out := []Day{}
+	for _, d := range dates {
+		slices.SortFunc(byDate[d], func(a, b Stretch) int { return a.At.Compare(b.At) })
+		out = append(out, Day{d, byDate[d]})
+	}
 	return out
-}
-
-// Moment is when one capture was made and the store's threads it belongs to.
-type Moment struct {
-	At      time.Time
-	Threads []int64
 }

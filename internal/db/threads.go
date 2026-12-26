@@ -273,11 +273,12 @@ type EpisodeMoment struct {
 	Threads []int64
 }
 
+// episodeMomentsQuery walks the captures by the index on their time and looks up each one's threads by the link table's key.
+const episodeMomentsQuery = `SELECT e.created_at, IFNULL((SELECT GROUP_CONCAT(thread_id) FROM episode_threads WHERE episode_id = e.id), '') FROM episodes e WHERE e.created_at >= ? AND e.created_at <= ? ORDER BY e.created_at`
+
 // EpisodeMoments returns when each capture in [from, to] was made and the threads the compiler filed it under, oldest first. It reads no app, title or text.
 func (s *Store) EpisodeMoments(ctx context.Context, from, to time.Time) ([]EpisodeMoment, error) {
-	rows, err := s.db.QueryContext(ctx,
-		`SELECT e.created_at, IFNULL(GROUP_CONCAT(et.thread_id), '') FROM episodes e LEFT JOIN episode_threads et ON et.episode_id = e.id WHERE e.created_at >= ? AND e.created_at <= ? GROUP BY e.id ORDER BY e.created_at`,
-		sqliteUTC(from), sqliteUTC(to))
+	rows, err := s.db.QueryContext(ctx, episodeMomentsQuery, sqliteUTC(from), sqliteUTC(to))
 	if err != nil {
 		return nil, fmt.Errorf("episode moments: %w", err)
 	}
