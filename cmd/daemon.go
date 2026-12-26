@@ -896,7 +896,7 @@ func startDaemonServices(ctx context.Context, listener net.Listener) (stop func(
 
 	// A routine asks through the same tool-calling path the window's /ask uses, so "when Vexil replies about the venue" can look at the screen and the store rather than answer from a bare prompt.
 	scheduler.SetRoutineAsk(func(ctx context.Context, q string) (string, error) {
-		tr, err := askAgent.AskText(ctx, q)
+		tr, err := askAgent.AskUnattended(ctx, q)
 		ipcServer.RecordTokenUse(tr, "", "routine")
 		return tr.Answer, err
 	})

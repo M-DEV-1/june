@@ -124,6 +124,8 @@ func (a *Agent) ActReferenceFor(ctx context.Context, question string, now time.T
 // actReference is what this machine did the last few times it was asked something like this question, and what it learned doing it: the past-run block, then the lessons block beneath it. Every ask path (Gemini, Claude, Codex, Antigravity) and every job reads it through here, so a lesson is offered whichever brain answers. Input: ctx, the question about to be asked, and the clock the ages are measured against. Output: the block, "" when there is nothing to show, and the id of every lesson it named, for the caller to carry on the trace so the end-of-ask hook can score them.
 // A lookup failure is logged and swallowed: the reference is a help, never a requirement, and an ask must not fail because a past run could not be read.
 func (a *Agent) actReference(ctx context.Context, question string, now time.Time) (string, []int64) {
+	h := hidingFrom(ctx)
+	question = h.show(question)
 	block := a.pastRunsBlock(ctx, question, now)
 	lessonBlock, ids := RenderLessonBlock(a.LessonsFor(ctx, question))
 	switch {
@@ -132,7 +134,7 @@ func (a *Agent) actReference(ctx context.Context, question string, now time.Time
 	case lessonBlock != "":
 		block = block + "\n" + lessonBlock
 	}
-	return block, ids
+	return h.hide(block), ids
 }
 
 // pastRunsBlock looks up the past screen runs closest to a question and renders them as the reference block. Output: the block, or "" when the store cannot answer, holds nothing close enough, or is not a store that keeps act runs at all.

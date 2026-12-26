@@ -564,13 +564,7 @@ func (a *Agent) askClaude(ctx context.Context, run claudeRunner, model string, h
 		instruction = screenTaskInstruction()
 	}
 
-	recallCtx, cancelRecall := context.WithTimeout(ctx, recallTimeout)
-	injected, err := a.brain.RetrieveRelevant(recallCtx, question, 2)
-	cancelRecall()
-	if err != nil {
-		slog.Warn("AskClaude retrieve relevant failed, continuing without inject", "error", err)
-		injected = nil
-	}
+	injected := a.recalled(ctx, question)
 
 	tr := TurnTrace{
 		Channel:   ChannelText,
