@@ -251,7 +251,7 @@ let drawsAtPress = 0;
 const TALL_MS = 1200;
 
 /** What keeps its place in the box while the words above it change. */
-const GLIDES = ["form", ".more"];
+const GLIDES = ["form", "[data-back]"];
 
 /** Writes the box when what it says changed. News waits while the owner is at the box, and `answer` marks what follows from their own press, which does not. */
 function drawBox(answer = false): void {
@@ -1085,6 +1085,10 @@ export function wireWindow(shell: Shell): void {
   boxEl?.addEventListener("pointerdown", (e) => {
     if ((e.target as HTMLElement).closest("input, textarea")) void takeKeys();
   });
+  // The mouse never gives a button the keyboard, so a space typed after a press cannot press what has come up in its place.
+  boxEl?.addEventListener("mousedown", (e) => {
+    if ((e.target as HTMLElement).closest("button, summary")) e.preventDefault();
+  });
   boxEl?.addEventListener("input", () => {
     held = true;
     fitDraft(boxEl);
@@ -1193,6 +1197,12 @@ export function wireWindow(shell: Shell): void {
     talking = true;
     seen = false;
     refused = "";
+    // A card that is up makes way for the answer and comes back when they are done.
+    if (view.notice) {
+      waiting.unshift(view.notice);
+      dispatch({ kind: "noticeRelease" });
+      dispatch({ kind: "noticeGone" });
+    }
     dispatch({ kind: "type", value: text });
     dispatch({ kind: "enter", fresh });
   };

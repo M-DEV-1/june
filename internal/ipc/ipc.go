@@ -530,6 +530,9 @@ func (s *Server) run(asker Asker, id string, convID int64, question, screenConte
 		ctx = agent.WithGo(ctx)
 	}
 	ctx = agent.WithShownItem(ctx, box.item, box.question)
+	if box.material != "" {
+		ctx = agent.WithUnderItem(ctx)
+	}
 	ctx = agent.WithOwnWords(ctx, question)
 	// An asker that can read the thread is given it, so a follow-up like "do it again" knows what it refers to.
 	var trace agent.TurnTrace
