@@ -141,12 +141,18 @@ type cache struct {
 	Page    *Page              `json:"page"`
 	Written map[string]fact    `json:"written"`
 	Dues    map[string]due     `json:"dues"`
+	// Ready holds what June made for an item when its step was pressed, until the item is done or gone.
+	Ready map[string]Ready `json:"ready"`
 	// GoalSeq is the highest number a goal's id has had, so an id is never given twice.
 	GoalSeq int `json:"goal_seq"`
 }
 
 // Service holds the session cache and builds the list.
 type Service struct {
+	// Asker asks June a question the owner did not type, with private values hidden, and returns her answer; nil when steps cannot be run.
+	Asker func(ctx context.Context, question string) (string, error)
+	// stepping holds the items whose step is being taken now.
+	stepping map[string]bool
 	// Changed is called with the new headline when it differs from the last one, with ping true when a job has a new question or has ended.
 	Changed func(h Headline, ping bool)
 	// Listening reports whether a window is reading events.

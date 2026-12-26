@@ -84,6 +84,8 @@ type Part struct {
 	When    *time.Time `json:"when"`
 	Replies []string   `json:"replies"`
 	Offer   *Offer     `json:"offer"`
+	// Ready is what June made when this item's step was pressed, nil when there is nothing.
+	Ready *Ready `json:"ready"`
 	// Unclear means June could not say what a yes to it would do, so it comes after the clear ones.
 	Unclear bool `json:"unclear"`
 }
@@ -211,7 +213,7 @@ func (s *Service) served(items []Item, usual bool) (*Page, bool) {
 			go s.write()
 		}
 	}
-	return arrange(s.cache.Page, s.cache.Written, items, time.Now()), s.drafting
+	return s.dress(arrange(s.cache.Page, s.cache.Written, items, time.Now()), items), s.drafting
 }
 
 // write asks the brain for a new page, and announces that it began and that it ended. It waits until pageEvery has passed since the last try, and a call made meanwhile does nothing because the waiting one reads the newest facts.
@@ -263,6 +265,15 @@ func (s *Service) write() {
 	s.drafting = false
 	if err == nil {
 		s.cache.GoalSeq = page.goalSeq
+		// A step keeps its label and goal from the last page while its item is as it was, so a press means what it meant a minute ago.
+		if old := s.cache.Page; old != nil {
+			for i, p := range page.Parts {
+				n := slices.IndexFunc(old.Parts, func(o Part) bool { return o.Item == p.Item })
+				if n >= 0 && p.Offer != nil && old.Parts[n].Offer != nil && old.Parts[n].Offer.Kind == p.Offer.Kind && s.cache.Written[p.Item] == facts[p.Item] {
+					page.Parts[i].Offer = old.Parts[n].Offer
+				}
+			}
+		}
 		s.cache.Page, s.cache.Written, s.cache.Dues, s.failed = page, facts, page.dues, nil
 	} else {
 		slog.Warn("work page: no new page", "error", err)
