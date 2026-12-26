@@ -1,6 +1,7 @@
 package cmd
 
 import (
+	"cmp"
 	"context"
 	"errors"
 	"fmt"
@@ -892,6 +893,9 @@ func startDaemonServices(ctx context.Context, listener net.Listener) (stop func(
 	kept := pulls.Open(filepath.Join(config.DataDir(), "reviews.json"))
 	workList.Reviews = kept.Records
 	ahead := &pulls.Watcher{Store: kept, Changed: func() { go workList.Refresh(ctx) }, PerDay: func() int { return liveConfig.Get().Review.PerDay },
+		Blocked: func(err error) {
+			go proactive.Notify("dialog-warning", "June cannot review pull requests now", cmp.Or(ipc.StepSentence(err), "The disk is too full for it."))
+		},
 		Busy: func() bool { return daemon.IsPaused() || meetingRecorder.Active() }}
 	emitCode := ipc.CodeEmitter(ipcServer)
 	codeJobs, err := codejob.New(store, filepath.Join(config.DataDir(), "jobs"), func(j codejob.CodeJob, moved bool) {

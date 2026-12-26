@@ -42,8 +42,10 @@ type Watcher struct {
 	PerDay func() int
 	// Changed is called when a record was added or removed.
 	Changed func()
+	// Blocked is called with the reason when no review can start any more, once until one can again.
+	Blocked func(error)
 
-	// looked is when each pull request had last been touched at the look that dealt with it, and blocked that no review could start was logged. Both are Look's alone.
+	// looked is when each pull request had last been touched at the look that dealt with it, and blocked that no review could start was told. Both are Look's alone.
 	looked  map[string]time.Time
 	blocked bool
 	// approving lets one press be acted on at a time.
@@ -197,7 +199,10 @@ func (w *Watcher) Look(ctx context.Context) {
 		if kept {
 			before = &record.Verdict
 		}
-		w.review(ctx, p, me.Login, before)
+		// What keeps one from starting keeps the others too.
+		if w.review(ctx, p, me.Login, before); w.blocked {
+			return
+		}
 	}
 }
 
@@ -231,6 +236,7 @@ func (w *Watcher) review(ctx context.Context, p found, me string, before *Verdic
 	if errors.Is(err, ErrCannotStart) {
 		if !w.blocked {
 			slog.Warn("reviews: waiting until one can start", "error", err)
+			w.Blocked(err)
 		}
 		w.blocked = true
 		delete(w.looked, p.URL)

@@ -54,14 +54,14 @@ func checkLimits(ctx context.Context, cli string) error {
 // ErrNoSandbox means this computer does not let the claude command start the sandbox that keeps a job inside its own copy, so no job can run on it.
 var ErrNoSandbox = errors.New("this computer blocks the sandbox a job is kept in")
 
-// claudeCheck starts the sandbox the claude command uses on Linux once with nothing in it, since that command only finds out after a job has begun. Ubuntu blocks it until an AppArmor profile allows it: https://code.claude.com/docs/en/sandbox-troubleshooting
+// claudeCheck starts the sandbox the claude command uses on Linux once with nothing in it, since that command only finds out after a job has begun. Without bwrap on June's path nothing is known, and that command decides for itself. Ubuntu blocks it until an AppArmor profile allows it: https://code.claude.com/docs/en/sandbox-troubleshooting
 func claudeCheck() error {
 	if runtime.GOOS != "linux" {
 		return nil
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 	defer cancel()
-	if out, err := exec.CommandContext(ctx, "bwrap", "--ro-bind", "/", "/", "--unshare-net", "true").CombinedOutput(); err != nil {
+	if out, err := exec.CommandContext(ctx, "bwrap", "--ro-bind", "/", "/", "--unshare-net", "true").CombinedOutput(); err != nil && !errors.Is(err, exec.ErrNotFound) {
 		return fmt.Errorf("%w: %w: %s", ErrNoSandbox, err, util.OneLine(string(out)))
 	}
 	return nil

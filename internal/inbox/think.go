@@ -107,7 +107,7 @@ func (s *Service) reviews(ctx context.Context, links []string) (accounts map[str
 		account, hidden, err := s.Review(ctx, l)
 		if err != nil {
 			slog.Warn("inbox: could not review a pull request", "error", err)
-			account = "The code could not be read, so there is no review."
+			account = "The code could not be looked at, so there is no review."
 		}
 		accounts[l], private = account, private || hidden
 	}

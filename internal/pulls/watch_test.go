@@ -33,6 +33,7 @@ type harness struct {
 	dir      string
 	reviewed []string
 	changed  int
+	blocked  int
 	verdict  string
 }
 
@@ -44,7 +45,7 @@ func start(t *testing.T) *harness {
 	t.Setenv("PATH", h.dir+string(os.PathListSeparator)+os.Getenv("PATH"))
 	h.write("mine", "[]")
 	h.write("asked", "[]")
-	h.Watcher = &Watcher{Busy: func() bool { return false }, PerDay: func() int { return 2 }, Changed: func() { h.changed++ }}
+	h.Watcher = &Watcher{Busy: func() bool { return false }, PerDay: func() int { return 2 }, Changed: func() { h.changed++ }, Blocked: func(error) { h.blocked++ }}
 	h.restart()
 	h.Review = func(_ context.Context, url string, before *Verdict) (Verdict, bool, error) {
 		n := url[strings.LastIndex(url, "/")+1:]
@@ -118,9 +119,17 @@ func TestABlockedStartIsNotCounted(t *testing.T) {
 	h.shows(1, "OPEN", "a", "")
 	h.shows(2, "OPEN", "a", "")
 	works := h.Review
-	h.Review = func(context.Context, string, *Verdict) (Verdict, bool, error) { return Verdict{}, false, ErrNoRoom }
+	begun := 0
+	h.Review = func(context.Context, string, *Verdict) (Verdict, bool, error) {
+		begun++
+		return Verdict{}, false, ErrNoRoom
+	}
 	for range 3 {
 		h.Look(t.Context())
+	}
+	// One of them is tried at each look, and the owner is told once.
+	if begun != 3 || h.blocked != 1 {
+		t.Errorf("begun %d times, told %d times", begun, h.blocked)
 	}
 	h.restart()
 	h.Review = works
