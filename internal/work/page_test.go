@@ -356,3 +356,29 @@ func TestAReadyDraftGivesItsWholeReply(t *testing.T) {
 		t.Errorf("list %+v, error %v", list, err)
 	}
 }
+
+// A suggested reply that asks something is dropped, and an item marked unclear leaves "now" and comes after the clear ones of its tier, ahead of every later tier.
+func TestCheckDropsQuestionRepliesAndKeepsUnclearWithinItsTier(t *testing.T) {
+	list := List{Items: []Item{{ID: "session:a", Title: "One", State: NeedsYou}, {ID: "job:b", Title: "Two", State: NeedsYou, Asks: true, Question: "Drop it?"}, {ID: "session:c", Title: "Three", State: NeedsYou}, {ID: "task:4", Title: "Four", State: NotStarted}}}
+	page, err := check(`{"lead":"Two waits.","parts":[{"item":1,"tier":"now","text":"One waits for an answer.","unclear":true},{"item":4,"tier":"soon","text":"Four can wait."},{"item":3,"tier":"next","text":"Three asks to go on."},{"item":2,"tier":"now","text":"Two asks about dropping.","replies":["Drop it","Why drop it?"]}]}`, list, time.Now())
+	if err != nil {
+		t.Fatal(err)
+	}
+	var order []string
+	for _, p := range page.Parts {
+		order = append(order, p.Item)
+	}
+	if !slices.Equal(order, []string{"job:b", "session:c", "session:a", "task:4"}) || page.Parts[2].Tier != Next || !slices.Equal(page.Parts[0].Replies, []string{"Drop it"}) {
+		t.Fatalf("order = %v, parts = %+v", order, page.Parts)
+	}
+}
+
+// A waiting session's last reply reaches the writer, and one that does not wait sends none.
+func TestPromptGivesTheEndOfAWaitingSessionOnly(t *testing.T) {
+	now := time.Now()
+	list := List{Items: []Item{{ID: "session:a", Title: "One", State: NeedsYou, Question: "Go?", said: "the end of one", LastAt: now}, {ID: "session:b", Title: "Two", State: InProgress, said: "the end of two", LastAt: now}}}
+	p := prompt(list, nil, "", now)
+	if !strings.Contains(p, "the end of one") || strings.Contains(p, "the end of two") {
+		t.Fatal(p)
+	}
+}

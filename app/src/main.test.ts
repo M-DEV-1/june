@@ -215,10 +215,12 @@ describe("the window the hotkey shows", () => {
     expect(calls.filter((c) => c !== "raise")).toEqual(once);
   });
 
-  it("shows a job's question, answers it from the keyboard and keeps it closed", async () => {
+  it("shows a job's question, sends typed words to June with it, and keeps a closed one closed", async () => {
     document.body.innerHTML = `<div id="bar"><canvas></canvas><div class="say"></div></div><div id="box"></div>`;
     localStorage.clear();
-    const { jobAnswer } = await import("./daemon");
+    const { jobAnswer, ask: daemonAsk, context } = await import("./daemon");
+    vi.mocked(context).mockResolvedValue(null);
+    for (let i = 0; i < 3; i++) vi.mocked(daemonAsk).mockRejectedValueOnce(new Error("down"));
     vi.mocked(jobAnswer).mockResolvedValue(true);
     const { wireWindow } = await import("./main");
     const { shell } = fakeShell();
@@ -238,14 +240,44 @@ describe("the window the hotkey shows", () => {
     expect(box.querySelector(".need p")?.textContent).toBe("Ship <it>?");
     (box.querySelector("input") as HTMLInputElement).value = "yes";
     box.querySelector("form")?.dispatchEvent(new Event("submit", { bubbles: true, cancelable: true }));
-    await vi.waitFor(() => expect(bar.dataset.state).toBe("rest"));
+    // Typed words go to June with what the box said and its item, and never straight to the job.
+    await vi.waitFor(() => expect(box.querySelector("h2")?.textContent).toBe("yes"));
+    expect(jobAnswer).not.toHaveBeenCalled();
+    // June could not be asked, so the words are back in the field and one press sends them to the job.
+    await vi.waitFor(() => expect(box.querySelector("[data-direct]")).not.toBeNull());
+    expect(box.querySelector("input")!.value).toBe("yes");
+    const direct = box.querySelector<HTMLButtonElement>("[data-direct]")!;
+    direct.click();
+    // A second press on the same button sends nothing more, and the field is empty for what comes next.
+    direct.click();
+    expect(box.querySelector("input")!.value).toBe("");
+    await vi.waitFor(() => expect(box.querySelector(".need")).toBeNull());
+    expect(jobAnswer).toHaveBeenCalledTimes(1);
     expect(jobAnswer).toHaveBeenCalledWith("a", "yes", "Ship <it>?");
-    work();
-    expect(box.querySelector(".need")).toBeNull();
+    expect(box.querySelector("[data-direct]")).toBeNull();
 
     ask.question = "Push it?";
-    work();
-    expect(box.querySelector(".need p")?.textContent).toBe("Push it?");
+    await vi.waitFor(() => {
+      work();
+      expect(box.querySelector(".need p")?.textContent).toBe("Push it?");
+    });
+    expect(box.querySelector("input")!.value).toBe("");
+    // Words typed under the new question may go to it, but a follow-up typed after that is June's alone.
+    const type = async (text: string) => {
+      box.querySelector("input")!.value = text;
+      box.querySelector("form")!.dispatchEvent(new Event("submit", { bubbles: true, cancelable: true }));
+      await vi.waitFor(() => expect(box.querySelector("h2")?.textContent).toBe(text));
+      await vi.waitFor(() => expect(box.querySelector("[data-retry]")).not.toBeNull());
+    };
+    await type("later");
+    expect(box.querySelector("[data-direct]")).not.toBeNull();
+    vi.mocked(daemonAsk).mockRejectedValueOnce(new Error("down"));
+    box.querySelector<HTMLButtonElement>("[data-retry]")!.click();
+    await vi.waitFor(() => expect(box.querySelector("[data-direct]")).not.toBeNull());
+    await type("which project is that?");
+    expect(box.querySelector("[data-direct]")).toBeNull();
+    expect(jobAnswer).toHaveBeenCalledTimes(1);
+    box.querySelector<HTMLButtonElement>("[data-back]")!.click();
     box.querySelector<HTMLButtonElement>('button[data-act=""]')!.click();
     expect(box.querySelector(".need")).toBeNull();
 
@@ -433,6 +465,24 @@ describe("the window the hotkey shows", () => {
     await vi.waitFor(() => expect(isOpen()).toBe(true));
     return { box, isOpen, send, ask, pressHotkey, dispatch: main.dispatch };
   }
+
+  it("sends what the box said with the first message, and nothing of it with a follow-up", async () => {
+    const daemon = await import("./daemon");
+    vi.mocked(daemon.context).mockResolvedValue(null);
+    vi.mocked(daemon.ask).mockClear();
+    vi.mocked(daemon.ask).mockResolvedValue({ id: "s1", conversationId: "" });
+    const { box, send, ask } = await boxPage();
+    const lead = box.querySelector("h1")!.textContent!;
+    await ask("what do you mean?");
+    await vi.waitFor(() => expect(daemon.ask).toHaveBeenCalled());
+    expect(vi.mocked(daemon.ask).mock.calls[0][3]).toContain(lead);
+    send({ id: "s1", type: "answer", text: "This." });
+    send({ id: "s1", type: "done" });
+    await ask("ok");
+    await vi.waitFor(() => expect(daemon.ask).toHaveBeenCalledTimes(2));
+    expect(vi.mocked(daemon.ask).mock.calls[1][3]).toBe("");
+    vi.unstubAllGlobals();
+  });
 
   it("ends a conversation whose answer was on screen when the box closes", async () => {
     const { box, isOpen, send, ask, pressHotkey } = await boxPage();

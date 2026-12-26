@@ -20,6 +20,7 @@ import (
 	"june/internal/db"
 	"june/internal/obs"
 	"june/internal/tracker"
+	"june/internal/util"
 )
 
 // Asker is the one method /ask needs from an *agent.Agent, narrowed so this package's tests run against a fake instead of the real model and store.
@@ -367,7 +368,10 @@ func evidenceFor(trace agent.TurnTrace) []EvidenceItem {
 	return items
 }
 
-// Ask handles POST /ask. Input: JSON body {"question": string, "context": string, "conversation_id": string, "brain": string, "go": bool}, everything but the question optional. go carries the user's explicit go-ahead for the one guarded step (a send, a delete, a purchase — see agent.WithGo) this exact question is asking for; it applies to this turn only. Output: 202 with JSON {"id": string, "conversation_id": string} written immediately; the question then runs in the background and its progress and answer arrive on /events tagged with that id. A conversation_id appends this question and its answer to that conversation; without one a conversation is opened, titled from the question's first eight words, and its id comes back in the body. A body that fails to decode as JSON gets 400, and so does a blank question, and so does one naming a brain this daemon has no asker for — the message names the brains it does have — because a question meant for one model answered by another, under the other's name, is not something the window or an eval can see. An empty brain field is not a name and always means the default asker.
+// shownBytes caps what the box said, which is a lead, one question and its choices.
+const shownBytes = 1200
+
+// Ask handles POST /ask. Input: JSON body {"question": string, "context": string, "conversation_id": string, "brain": string, "go": bool, "shown": string, "item": string, "item_question": string}, everything but the question optional. shown is what the box said when the owner wrote, in plain text, and item and item_question are the work item the owner is talking about and its question as shown, which is the only question an answer of theirs may be passed on to. go carries the user's explicit go-ahead for the one guarded step (a send, a delete, a purchase — see agent.WithGo) this exact question is asking for; it applies to this turn only. Output: 202 with JSON {"id": string, "conversation_id": string} written immediately; the question then runs in the background and its progress and answer arrive on /events tagged with that id. A conversation_id appends this question and its answer to that conversation; without one a conversation is opened, titled from the question's first eight words, and its id comes back in the body. A body that fails to decode as JSON gets 400, and so does a blank question, and so does one naming a brain this daemon has no asker for — the message names the brains it does have — because a question meant for one model answered by another, under the other's name, is not something the window or an eval can see. An empty brain field is not a name and always means the default asker.
 func (s *Server) Ask(w http.ResponseWriter, r *http.Request) {
 	var req struct {
 		Question       string `json:"question"`
@@ -375,6 +379,9 @@ func (s *Server) Ask(w http.ResponseWriter, r *http.Request) {
 		ConversationID string `json:"conversation_id"`
 		Brain          string `json:"brain"`
 		Go             bool   `json:"go"`
+		Shown          string `json:"shown"`
+		Item           string `json:"item"`
+		ItemQuestion   string `json:"item_question"`
 	}
 	if !DecodeJSON(w, r, &req) {
 		return
@@ -402,6 +409,14 @@ func (s *Server) Ask(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, "no conversation with id "+req.ConversationID, http.StatusNotFound)
 		return
 	}
+	// What the box said is stored once for as long as it stays the same, ahead of the question it was said before, so follow-ups read it as part of the thread.
+	shown := util.UTF8Bytes(strings.TrimSpace(req.Shown), shownBytes)
+	if shown != "" && convID != 0 && shown != s.lastShown(r.Context(), convID) {
+		if _, err := s.store.AddTurn(r.Context(), convID, "june", shown, db.ShownKind, nil, nil); err != nil {
+			slog.Error("ask: could not store what the box showed", "conversation_id", convID, "error", err)
+		}
+	}
+	box := boxAsk{material: shown, item: req.Item, question: req.ItemQuestion}
 	// The thread so far is read before this question is stored, so the model is given what was said before rather than a copy of what is being asked right now.
 	history := s.historyFor(r.Context(), convID)
 	if convID != 0 {
@@ -415,7 +430,7 @@ func (s *Server) Ask(w http.ResponseWriter, r *http.Request) {
 	w.WriteHeader(http.StatusAccepted)
 	json.NewEncoder(w).Encode(map[string]string{"id": id, "conversation_id": conversationIDString(convID)})
 
-	go s.run(asker, id, convID, req.Question, req.Context, req.Go, history)
+	go s.run(asker, id, convID, req.Question, req.Context, req.Go, history, box)
 }
 
 // conversationFor decides which conversation this ask belongs to. Input: the request context, the conversation id the caller named (empty when it named none), the question, and the brain the caller asked for. Output: the conversation's row id and true, or 0 and false when the caller named a conversation this daemon does not have — an id that is not a number, or one whose row has since been deleted. A named id is read back from the store before it is used, because AddTurn refuses a turn on a conversation that is not there: without this check the handler would answer 202 with an id the window then draws an answer under and loses on its next reload.
@@ -468,7 +483,21 @@ func (s *Server) historyFor(ctx context.Context, convID int64) agent.History {
 	return agent.HistoryFromTurns(turns)
 }
 
-func (s *Server) run(asker Asker, id string, convID int64, question, screenContext string, allowGo bool, history agent.History) {
+// boxAsk is what the box held when the owner wrote: its text as material for the model, and the work item and question an answer may be passed on to.
+type boxAsk struct{ material, item, question string }
+
+// lastShown returns the newest stored text of what the box showed in a conversation, "" for none.
+func (s *Server) lastShown(ctx context.Context, convID int64) string {
+	turns, _ := s.store.ConversationTurns(ctx, convID)
+	for i := len(turns) - 1; i >= 0; i-- {
+		if turns[i].Kind == db.ShownKind {
+			return turns[i].Text
+		}
+	}
+	return ""
+}
+
+func (s *Server) run(asker Asker, id string, convID int64, question, screenContext string, allowGo bool, history agent.History, box boxAsk) {
 	// Registered for as long as the turn lasts, so a ring or a set of marks drawn by its point_at or show_marks is stamped with this question's id (see DrawingAsk).
 	s.startAsk(id)
 	defer s.endAsk(id)
@@ -478,8 +507,11 @@ func (s *Server) run(asker Asker, id string, convID int64, question, screenConte
 	freshPath()
 
 	q := question
+	if box.material != "" {
+		q = agent.Shown(box.material) + q
+	}
 	if screenContext != "" {
-		q = db.ScreenAsk(screenContext, question)
+		q = db.ScreenAsk(screenContext, q)
 	}
 
 	ctx, cancel := context.WithTimeout(context.Background(), askTimeout)
@@ -496,6 +528,7 @@ func (s *Server) run(asker Asker, id string, convID int64, question, screenConte
 	if allowGo {
 		ctx = agent.WithGo(ctx)
 	}
+	ctx = agent.WithShownItem(ctx, box.item, box.question)
 	// An asker that can read the thread is given it, so a follow-up like "do it again" knows what it refers to.
 	var trace agent.TurnTrace
 	var err error
