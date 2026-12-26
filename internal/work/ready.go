@@ -75,7 +75,7 @@ func fitSentences(text string, most int) string {
 func retry(it Item) *Offer {
 	goal := it.Title
 	if it.Branch != "" && it.left {
-		goal += "\nAn earlier attempt at this stopped and left its commits on the branch " + it.Branch + " of this repository. If your copy does not have that branch, fetch it from origin, then go on from there."
+		goal += "\nAn earlier attempt at this stopped and left its commits on the branch " + it.Branch + ", which your copy has. Go on from there."
 	}
 	return &Offer{Kind: StepJob, Label: "Try again", Goal: goal, Dir: it.Dir}
 }

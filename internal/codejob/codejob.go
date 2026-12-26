@@ -259,7 +259,7 @@ func (r *Runner) start(ctx context.Context, goal, dir, cli string, ask Ask, refs
 	r.next++
 	id := db.CodeJobPrefix + strconv.FormatUint(r.next, 10)
 	r.mu.Unlock()
-	j := &CodeJob{ID: id, Goal: goal, CLI: cli, Repo: repo, Copy: filepath.Join(r.jobDir(id), "copy"), Branch: "june/" + id, Base: base, State: Queued, Next: goal, StartedAt: time.Now(), Review: len(refs) > 0, Ask: ask}
+	j := &CodeJob{ID: id, Goal: goal, CLI: cli, Repo: repo, Copy: filepath.Join(r.jobDir(id), "copy"), Branch: branches + id, Base: base, State: Queued, Next: goal, StartedAt: time.Now(), Review: len(refs) > 0, Ask: ask}
 	if changes != "" {
 		j.Last = dirtyNote
 	}
@@ -276,7 +276,12 @@ func (r *Runner) start(ctx context.Context, goal, dir, cli string, ask Ask, refs
 		steps = [][]string{{"-c", "filter.lfs.smudge=", "-c", "filter.lfs.process=", "-c", "filter.lfs.required=false", "clone", "--dissociate", "--quiet", repo, j.Copy},
 			{"-C", j.Copy, "fetch", "--quiet", "--no-tags", "--update-shallow", "origin", ref + ":refs/heads/pr"}}
 	}
-	for _, args := range append(steps, []string{"-C", j.Copy, "remote", "remove", "origin"}, []string{"-C", j.Copy, "switch", "--quiet", "-c", j.Branch}) {
+	steps = append(steps, []string{"-C", j.Copy, "switch", "--quiet", "-c", j.Branch})
+	if !j.Review {
+		// The branches of earlier jobs come along, so a job that tries again can go on from one after origin is gone.
+		steps = append(steps, []string{"-C", j.Copy, "fetch", "--quiet", "--no-tags", "origin", "refs/heads/" + branches + "*:refs/heads/" + branches + "*", "^refs/heads/" + j.Branch})
+	}
+	for _, args := range append(steps, []string{"-C", j.Copy, "remote", "remove", "origin"}) {
 		if _, err := git(ctx, repo, args...); err != nil {
 			return CodeJob{}, err
 		}
@@ -619,6 +624,9 @@ func (r *Runner) bringBack(j *CodeJob) {
 		j.Err = strings.TrimSpace(j.Err + " " + notBack)
 	}
 }
+
+// branches begins the name of every branch a job leaves in the owner's repository.
+const branches = "june/"
 
 // uploadPack is the only git program that opens a job's copy. The job can write that repository's config, so nothing there may make git fetch, which could run a command of the job's choosing.
 const uploadPack = "GIT_ALLOW_PROTOCOL=none GIT_NO_LAZY_FETCH=1 git-upload-pack"

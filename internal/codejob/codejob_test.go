@@ -242,6 +242,32 @@ func TestCommitsComeBack(t *testing.T) {
 	}
 }
 
+// A job that tries again finds the branch the failed one left, also when the owner has that branch checked out.
+func TestEarlierBranchIsInTheCopy(t *testing.T) {
+	r, _, repo := setup(t)
+	j, err := r.Start(t.Context(), "break", repo, "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	failed := waitState(t, r, j.ID, Failed)
+	for _, at := range []string{"-", failed.Branch} {
+		if at != "-" {
+			if _, err := git(t.Context(), repo, "switch", "--quiet", at); err != nil {
+				t.Fatal(err)
+			}
+		}
+		again, err := r.Start(t.Context(), "ask", repo, "")
+		if err != nil {
+			t.Fatal(err)
+		}
+		waitState(t, r, again.ID, Stuck)
+		want, _ := git(t.Context(), repo, "rev-parse", failed.Branch)
+		if got, err := git(t.Context(), again.Copy, "rev-parse", "--verify", failed.Branch); err != nil || got != want {
+			t.Errorf("owner on %s: the copy has %q, %v, want %q", at, got, err, want)
+		}
+	}
+}
+
 // Nothing a job writes into its copy makes git run a command or bring in another project, when it finishes, is stopped or resumes, or when the daemon starts.
 func TestCopyCannotTrapGit(t *testing.T) {
 	r, store, repo := setup(t)
