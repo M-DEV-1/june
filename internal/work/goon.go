@@ -111,23 +111,18 @@ func (s *Service) turnFile(uuid string) string {
 	return filepath.Join(filepath.Dir(s.path), "turns", uuid+".json")
 }
 
-// lastTurn returns the last turn June continued in the session, and false when there is none. Without a result, Result is whatever else the tool printed.
+// lastTurn returns the last turn June continued in the session, and false when there is none.
 func (s *Service) lastTurn(uuid string) (t turn, ok bool) {
 	info, err := os.Stat(s.turnFile(uuid))
 	if err != nil {
 		return t, false
 	}
 	b, _ := os.ReadFile(s.turnFile(uuid))
-	var rest []string
 	for line := range strings.Lines(string(b)) {
-		if !json.Valid([]byte(line)) {
-			rest = append(rest, line)
-			continue
-		}
-		// A field of an unexpected shape is skipped and the rest is still used.
+		// A line that is no JSON or a field of an unexpected shape is skipped and the rest is still used.
 		_ = json.Unmarshal([]byte(line), &t)
 	}
-	t.Result, t.wrote = cmp.Or(t.Result, strings.TrimSpace(strings.Join(rest, ""))), info.ModTime()
+	t.wrote = info.ModTime()
 	return t, true
 }
 
@@ -137,14 +132,20 @@ func note(file io.Writer, what map[string]any) {
 	_, _ = fmt.Fprintf(file, "\n%s\n", b)
 }
 
-// tend stops each continued turn whose session has not moved for quietFor, also one that an earlier June started. The session's item then says so.
+// tend stops each continued turn whose session has not moved for quietFor, also one that an earlier June started. The session's item then says so. It removes the file of a turn that has ended once its session went on without June or the list no longer looks back that far.
 func (s *Service) tend(now time.Time) {
 	files, _ := filepath.Glob(s.turnFile("*"))
 	for _, file := range files {
 		uuid := strings.TrimSuffix(filepath.Base(file), ".json")
-		t, _ := s.lastTurn(uuid)
-		moved := t.wrote
 		path, _, _ := s.find("session:" + uuid)
+		// The lock is held from the look to the removal, so a turn that starts now keeps its file.
+		s.mu.Lock()
+		t, _ := s.lastTurn(uuid)
+		if !s.going[uuid] && !t.running() && (t.passed(s.cache.Files[path]) || t.wrote.Before(cutoff(now, DefaultDays))) {
+			os.Remove(file)
+		}
+		s.mu.Unlock()
+		moved := t.wrote
 		if info, err := os.Stat(path); err == nil && info.ModTime().After(moved) {
 			moved = info.ModTime()
 		}
@@ -161,6 +162,11 @@ func (s *Service) tend(now time.Time) {
 		}
 		_ = util.KillProcessGroup(&exec.Cmd{Process: &os.Process{Pid: t.Pid}})
 	}
+}
+
+// passed reports whether the session went on without June after the turn.
+func (t turn) passed(f session) bool {
+	return (t.Type == "result" || !f.Open) && f.Last.After(t.wrote.Add(time.Second))
 }
 
 // running reports whether the turn's process is still there.
@@ -203,7 +209,7 @@ func (s *Service) continued(it Item, f session, r reader, uuid string, now time.
 		return it
 	}
 	finished := t.Type == "result"
-	if (finished || !f.Open) && f.Last.After(t.wrote.Add(time.Second)) || running(r.live)[uuid] > 0 {
+	if t.passed(f) || running(r.live)[uuid] > 0 {
 		return it
 	}
 	var says []string

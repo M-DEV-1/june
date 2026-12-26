@@ -50,7 +50,7 @@ func TestSayGoesOnWithAnEndedSession(t *testing.T) {
 	for name, c := range map[string]struct{ body, want string }{
 		"takes them":          {`turn "$words"`, ""},
 		"fails later":         {`turn "$words"; exit 1`, ""},
-		"fails first":         {`echo "no login"; exit 1`, refusal},
+		"fails first":         {`echo '{"type":"result","is_error":true,"result":"no login"}'; exit 1`, refusal},
 		"ends without a turn": {`echo '{"type":"mode"}' >> "$file"`, refusal},
 		"another turn":        {`turn "something else"`, refusal},
 		"never takes them":    {`exec sleep 20`, unsure},
@@ -278,5 +278,38 @@ func TestAHungTurnIsStopped(t *testing.T) {
 	}
 	if !strings.Contains(p.calls(), "systemctl --user kill --signal=KILL june-turn-"+paneSession) {
 		t.Errorf("its scope was left: %q", p.calls())
+	}
+}
+
+// The file of a turn is kept while the turn runs and while its session shows how it ended, and removed once the session went on without June or the list no longer looks back that far.
+func TestATurnsFileIsRemovedWhenUsedUp(t *testing.T) {
+	p, now := ended(t, ""), time.Now()
+	path, uuid, _ := p.find("session:" + paneSession)
+	_, start, _ := stat(os.Getpid())
+	alive, stopped, result := fmt.Sprintf(`{"pid":%d,"start":%q}`, os.Getpid(), start), `{"pid":1,"start":"no"}`, `{"type":"result"}`
+	old := now.AddDate(0, 0, -DefaultDays-1)
+	for name, c := range map[string]struct {
+		file  string
+		last  time.Time
+		open  bool
+		going bool
+		at    time.Time
+		kept  bool
+	}{
+		"just stopped":             {stopped, now.Add(-time.Minute), true, false, now, true},
+		"just finished":            {result, now.Add(-time.Minute), false, false, now, true},
+		"went on":                  {result, now.Add(time.Minute), true, false, now, false},
+		"went on after it stopped": {stopped, now.Add(time.Minute), false, false, now, false},
+		"old":                      {stopped, old, true, false, now.AddDate(0, 0, DefaultDays+1), false},
+		"runs":                     {alive, now.Add(time.Minute), false, false, now, true},
+		"starts":                   {"", now.Add(time.Minute), false, true, now, true},
+	} {
+		p.put(t, p.turnFile(uuid), c.file)
+		p.cache.Files[path] = session{Dir: filepath.Dir(path), Last: c.last, Open: c.open}
+		p.going = map[string]bool{uuid: c.going}
+		p.tend(c.at)
+		if _, err := os.Stat(p.turnFile(uuid)); (err == nil) != c.kept {
+			t.Errorf("%s: kept %v, want %v", name, err == nil, c.kept)
+		}
 	}
 }
