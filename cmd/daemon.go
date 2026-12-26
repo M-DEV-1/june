@@ -227,11 +227,6 @@ func startDaemonServices(ctx context.Context, listener net.Listener) (stop func(
 
 	meetingRecorder = recorder.New(ctx, config.DataDir(), store, apiKey)
 
-	// June watches the microphone rather than the meeting apps: a call is the one thing that always takes it, and watching it needs no list of which applications count as a meeting.
-	if appConfig.Meetings.OfferEnabled() || appConfig.Meetings.AutoRecord {
-		go recorder.WatchForMeetings(ctx, meetingRecorder, appConfig.Meetings.AutoRecord)
-	}
-
 	// The embedding server below answers only /v1/embeddings, so it cannot write the working state; this is a second llama-server on its own port running the instruction-tuned GGUF, spawned on the first derive and reaped when it goes idle. Built ahead of the summarizer because, with no Gemini key, it is what the memory duties run on.
 	var textEngine *embed.TextEngine
 	usesLocalText := appConfig.UsesLocalText(apiKey)
@@ -332,6 +327,11 @@ func startDaemonServices(ctx context.Context, listener net.Listener) (stop func(
 		slog.Info("first-run setup is not finished, so screen observation stays paused until it is")
 	case userPaused:
 		slog.Info("screen observation stays paused, as the user left it", "until", pauses.pausedUntil())
+	}
+
+	// June watches the microphone rather than the meeting apps: a call is the one thing that always takes it, and watching it needs no list of which applications count as a meeting.
+	if appConfig.Meetings.OfferEnabled() || appConfig.Meetings.AutoRecord {
+		go recorder.WatchForMeetings(ctx, meetingRecorder, appConfig.Meetings.AutoRecord, daemon.IsPaused)
 	}
 
 	// vision tier: when accessibility text is too thin (browsers, video, games), the tracker grabs a screenshot and asks the model to describe it.
