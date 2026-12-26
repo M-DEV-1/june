@@ -59,7 +59,7 @@ body.away #surface { visibility: hidden; }
 #box .need p { margin: 0; max-height: 200px; overflow: auto; font-size: 14.5px; line-height: 1.45; }
 #box .need details p { margin-top: 6px; white-space: pre-line; }
 #box .need ul { margin: 6px 0 0; padding-left: 18px; font-size: 14.5px; line-height: 1.45; }
-#box .need blockquote { margin: 8px 0 0; padding-left: 10px; border-left: 2px solid var(--line); font-size: 14.5px; line-height: 1.45; white-space: pre-line; }
+#box .need blockquote { margin: 8px 0 0; padding-left: 10px; border-left: 2px solid var(--line); font-size: 14.5px; line-height: 1.45; white-space: pre-wrap; }
 /* The buttons on the left, the project and pull request on the right. */
 #box .need .row { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 6px 12px; margin-top: 12px; }
 #box .need .row .acts { margin-top: 0; }

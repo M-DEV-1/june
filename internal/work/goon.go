@@ -14,7 +14,6 @@ import (
 	"slices"
 	"strings"
 	"time"
-	"unicode"
 
 	"june/internal/util"
 )
@@ -117,8 +116,9 @@ const (
 // claudeRule returns the Claude Code rule that allows what was refused and nothing else, or "" when there is none. In a rule a * stands for any text, an address can only be allowed with its whole site and a file for any change to it, and what a card cannot show whole and as it is cannot be allowed.
 func claudeRule(d denial) string {
 	what := d.Input.Command
-	unseen := func(r rune) bool { return r != '\n' && !unicode.IsPrint(r) }
-	if d.Tool != "Bash" || d.Input.Unboxed || what == "" || what != strings.TrimSpace(what) || len([]rune(what)) > allowRunes || strings.Count(what, "\n") >= allowLines || strings.Contains(what, "  ") || strings.Contains(what, "*") || strings.ContainsFunc(what, unseen) {
+	// Letters of other scripts can look like these or turn the line around.
+	unseen := func(r rune) bool { return r != '\n' && (r < ' ' || r > '~') }
+	if d.Tool != "Bash" || d.Input.Unboxed || what == "" || what != strings.TrimSpace(what) || len([]rune(what)) > allowRunes || strings.Count(what, "\n") >= allowLines || strings.Contains(what, "  ") || strings.Contains(what, " \n") || strings.Contains(what, "*") || strings.ContainsFunc(what, unseen) {
 		return ""
 	}
 	return "Bash(" + strings.NewReplacer(`\`, `\\`, "(", `\(`, ")", `\)`).Replace(what) + ")"
@@ -336,9 +336,18 @@ func (s *Service) goOn(r reader, path, uuid, dir, words string, allow []string) 
 		return refused{why: "June could not keep track of that session, so she sent nothing."}
 	}
 	defer out.Close()
+	// What the tool complains of goes to a file of its own without a name, so it can outlive June and is never read as the turn's result.
+	complaints, err := os.CreateTemp("", "june-turn-")
+	if err != nil {
+		os.Remove(file)
+		over()
+		slog.Warn("a session could not be continued", "error", err)
+		return refused{why: "June could not keep track of that session, so she sent nothing."}
+	}
+	os.Remove(complaints.Name())
 	command := func() *exec.Cmd {
 		cmd := exec.Command(r.tool, append(r.goOn(allow), uuid)...)
-		cmd.Dir, cmd.Env, cmd.Stdin, cmd.Stdout, cmd.Stderr = dir, ownersEnv(), strings.NewReader(words), out, nil
+		cmd.Dir, cmd.Env, cmd.Stdin, cmd.Stdout, cmd.Stderr = dir, ownersEnv(), strings.NewReader(words), out, complaints
 		return cmd
 	}
 	scope := fmt.Sprintf("june-turn-%s-%d", uuid, time.Now().UnixNano())
@@ -349,6 +358,7 @@ func (s *Service) goOn(r reader, path, uuid, dir, words string, allow []string) 
 		util.Detach(cmd)
 		if err := cmd.Start(); err != nil {
 			os.Remove(file)
+			complaints.Close()
 			over()
 			slog.Warn("a session could not be continued", "error", err)
 			return refused{why: "June could not start that session's tool, so she sent nothing."}
@@ -359,8 +369,11 @@ func (s *Service) goOn(r reader, path, uuid, dir, words string, allow []string) 
 	ended := make(chan struct{})
 	go func() {
 		if err := cmd.Wait(); err != nil {
-			slog.Warn("a session June continued ended with an error", "error", err)
+			said := make([]byte, 2000)
+			n, _ := complaints.ReadAt(said, 0)
+			slog.Warn("a session June continued ended with an error", "error", err, "said", string(said[:n]))
 		}
+		complaints.Close()
 		over()
 		close(ended)
 	}()

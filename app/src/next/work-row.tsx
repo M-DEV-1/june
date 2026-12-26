@@ -261,7 +261,7 @@ export function Row({ item, hands }: { item: WorkItem; hands: Hands }) {
   return (
     <div>
       <Press open={open} onPress={() => setOpen(!open)} running={item.running} className="text-base">
-        <span className={`min-w-0 flex-1 ${open ? "break-words" : "truncate"}`}>{said}</span>
+        <span className={`min-w-0 flex-1 ${open ? "break-words whitespace-pre-wrap" : "truncate"}`}>{said}</span>
       </Press>
       {open ? (
         <div className="pb-3">

@@ -124,7 +124,8 @@ func TestAContinuedTurnIsNeverStartedTwice(t *testing.T) {
 func TestAContinuedTurnTellsHowItEnded(t *testing.T) {
 	const denied = `{"type":"result","is_error":false,"result":"x","permission_denials":[{"tool_name":"Odd","tool_input":{"command":["x"]}},{"tool_name":"Bash","tool_input":{"command":"git push","description":"Push the branch"}}]}`
 	for name, c := range map[string]struct{ body, question string }{
-		"cut off": {"", "It stopped before it was finished. It did get your answer."},
+		// What the tool writes among its complaints is no result.
+		"cut off": {`echo '` + denied + `' >&2; exit 1`, "It stopped before it was finished. It did get your answer."},
 		"failed":  {`echo '{"type":"result","is_error":true,"result":"no room"}'`, "It stopped before it was finished. It is full. It did get your answer."},
 		"refused": {`echo '` + denied + `'`, "It wants to do this, which has to be allowed in the session itself:\nOdd"},
 		"fine":    {`echo '{"type":"result","is_error":false,"result":"Done."}'`, ""},
@@ -418,6 +419,9 @@ func TestARuleIsExact(t *testing.T) {
 		{"Bash", `{"command":"` + strings.Repeat("x", allowRunes+1) + `"}`, ""},
 		{"Bash", `{"command":"ls` + strings.Repeat(`\n`, allowLines) + `rm x"}`, ""},
 		{"Bash", `{"command":"ls  x"}`, ""},
+		{"Bash", `{"command":"ls \nrm x"}`, ""},
+		{"Bash", `{"command":"curl g\u0456thub.com"}`, ""},
+		{"Bash", `{"command":"\u05d0 ls"}`, ""},
 		{"Write", `{"file_path":"/a/b.txt"}`, ""},
 		{"WebFetch", `{"url":"https://example.com/a"}`, ""},
 		{"mcp__mail__send", `{"to":"x"}`, ""},
