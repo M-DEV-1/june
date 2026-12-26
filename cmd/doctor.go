@@ -351,8 +351,8 @@ type brainRow struct {
 // claudeUsageOffNote is the limits_note internal/ipc's brainList puts on the Claude row when reading its usage from the login is turned off in Settings, before a refusal's own note can replace it.
 const claudeUsageOffNote = "turned off in Settings"
 
-// askBrainIDs are the GET /brains rows a question can be routed to (internal/agent's router cards that take asks). Grok answers unattended duties only and Ollama has no backend at all, so a machine with only those cannot answer a single question.
-var askBrainIDs = map[string]bool{"antigravity": true, "gemini": true, "codex": true, "claude": true}
+// askBrainIDs are the GET /brains rows a question can be routed to (internal/agent's router cards that take asks). Grok answers unattended duties only, so a machine with only that cannot answer a single question.
+var askBrainIDs = map[string]bool{"antigravity": true, "gemini": true, "codex": true, "claude": true, agent.ProviderServer: true}
 
 // brainCheck reports whether June has anything to think with. Everything else doctor checks is about the desk — the buses, the screen, the pointer — and a machine can pass all of it and still not answer a single question, which is exactly what a clean install does before a key or a login is in place. Input: the home directory the CLI login files live under, the Gemini API key as the environment gives it, whether the daemon answered, and the config. Output: the check, naming every brain that can answer and every one whose login is refused, or saying how to give it one.
 // A login file on disk is not a working login: an expired Codex login leaves auth.json where it was, and doctor called it a brain while every ask to it was refused — and it never looked for agy at all, the brain this machine was actually answering with. So with the daemon up the answer is the daemon's own GET /brains, whose signed_in already turns off a login the provider refused, and the names are the ones the brain picker shows. Only with no daemon does doctor fall back to the files and PATH, and it says that is all it read.
@@ -369,7 +369,7 @@ func brainCheck(home, apiKey string, daemonUp bool, cfg config.JuneConfig) docto
 	}
 	fromDaemon := rows != nil
 	if !fromDaemon {
-		rows = localBrains(home, apiKey)
+		rows = localBrains(home, apiKey, cfg)
 	}
 	setUp := brainsSetUp(home, apiKey)
 	var usable, refused []string
@@ -401,7 +401,7 @@ func brainCheck(home, apiKey string, daemonUp bool, cfg config.JuneConfig) docto
 		return doctorCheck{
 			Name:   "brain",
 			Detail: "no brain can answer a question" + notes + source,
-			Fix:    "install Antigravity's agy and sign in to it, or run claude auth login, or codex login, or put GEMINI_API_KEY in " + filepath.Join(config.DataDir(), "env"),
+			Fix:    "set your own model server in Settings, or install Antigravity's agy and sign in to it, or run claude auth login, or codex login, or put GEMINI_API_KEY in " + filepath.Join(config.DataDir(), "env"),
 		}
 	}
 	return doctorCheck{Name: "brain", Detail: strings.Join(usable, ", ") + " can answer" + notes + source, OK: true}
@@ -454,14 +454,16 @@ func brainsSetUp(home, apiKey string) map[string]bool {
 }
 
 // localBrains is what the login files and PATH say about each brain a question can go to, the same signals GET /brains starts from before any provider has had the chance to refuse a login. Input: the home directory and the Gemini API key. Output: one row each, named as GET /brains names them.
-func localBrains(home, apiKey string) []brainRow {
+func localBrains(home, apiKey string, cfg config.JuneConfig) []brainRow {
 	set := brainsSetUp(home, apiKey)
+	set[agent.ProviderServer] = cfg.ModelServer != ""
 	claude := brainRow{ID: "claude", Name: "Claude", SignedIn: agent.ClaudeSignedIn(home)}
 	if set["claude"] && !claude.SignedIn {
 		// A dead Claude OAuth session keeps its file with both tokens emptied, which is the one refused login the files alone can show; these are the words the daemon's own row uses for it.
 		claude.LimitsNote = "the Claude login has expired: run claude in a terminal to sign in again"
 	}
 	return []brainRow{
+		{ID: agent.ProviderServer, Name: "Your own model server", SignedIn: set[agent.ProviderServer]},
 		{ID: "antigravity", Name: "Antigravity", SignedIn: set["antigravity"]},
 		{ID: "gemini", Name: "Gemini", SignedIn: set["gemini"]},
 		{ID: "codex", Name: "Codex", SignedIn: set["codex"]},

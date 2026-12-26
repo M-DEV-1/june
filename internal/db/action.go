@@ -77,15 +77,25 @@ func (s *Store) DeleteMeetingActionItems(ctx context.Context, minutes string, st
 	return removed, nil
 }
 
-// MeetingActionItems returns the action items named in the minutes of the meeting filed under noteID, or of any filed meeting when noteID is zero. Items are matched on owner and work, the same key AddActionItems files them under.
+// MeetingActionItems returns the action items named in the minutes of the meeting filed under noteID.
 func (s *Store) MeetingActionItems(ctx context.Context, noteID int64) ([]memory.ActionItem, error) {
+	return s.actionItemsInMinutes(ctx, func(n Note) bool { return n.ID == noteID })
+}
+
+// AllMeetingActionItems returns the action items named in the minutes of any filed meeting.
+func (s *Store) AllMeetingActionItems(ctx context.Context) ([]memory.ActionItem, error) {
+	return s.actionItemsInMinutes(ctx, func(Note) bool { return true })
+}
+
+// actionItemsInMinutes returns the action items named in the minutes that wanted picks. Items are matched on owner and work, the same key AddActionItems files them under.
+func (s *Store) actionItemsInMinutes(ctx context.Context, wanted func(Note) bool) ([]memory.ActionItem, error) {
 	notes, err := s.NotesOfKindSince(ctx, "meeting", time.Time{})
 	if err != nil {
 		return nil, err
 	}
 	keys := map[string]bool{}
 	for _, n := range notes {
-		if noteID != 0 && n.ID != noteID {
+		if !wanted(n) {
 			continue
 		}
 		for _, a := range memory.ParseMinutesActions(n.Content, "", time.Time{}) {

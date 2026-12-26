@@ -320,9 +320,9 @@ export type ActJob = {
 };
 
 /** Where a piece of work stands on the Work page. Mirrors work.State. */
-export type WorkState = "needs_you" | "in_progress" | "done" | "not_started";
+export type WorkState = "needs_you" | "in_progress" | "done" | "not_started" | "set_aside";
 
-/** One row of GET /work. Mirrors work.Item; id is "session:<uuid>", "job:<id>", "task:<n>" or "owed:<n>", question is set only while it needs the owner, and link is the pull request where there is one. */
+/** One row of GET /work. Mirrors work.Item; id is "session:<uuid>", "job:<id>", "task:<n>" or "owed:<n>", question is what it last asked the owner, if anything, and link is the pull request where there is one. */
 export type WorkItem = {
   id: string;
   state: WorkState;
@@ -338,6 +338,15 @@ export type WorkItem = {
   pr?: string;
   last_at: string;
 };
+
+/** One sentence June writes on the Work page: the ids of the items it is about, whether they show at once, up to three short answers for a waiting question, and something she offers to start. */
+export type PagePart = { text: string; items: string[]; open?: boolean; replies?: string[]; offer?: { label: string; goal: string; dir: string } | null };
+
+/** The Work page as June wrote it at one moment: what she says first, and up to three parts in the order that matters. */
+export type WorkPage = { at: string; lead: string; parts: PagePart[] };
+
+/** What GET /work answers. page is null when nothing can write one, and writing is true while June is writing the next. */
+export type Work = { items: WorkItem[]; page: WorkPage | null; writing: boolean };
 
 /** A code job's record from GET /code/{id}, as far as the window reads it; last is its latest step. Mirrors codejob.CodeJob. */
 export type CodeJob = { id: string; goal: string; state: string; question?: string; say?: string; err?: string; last?: string };
@@ -357,6 +366,9 @@ export type SetupView = {
   window_frames?: boolean;
   /** The daemon's rule for what a Gemini key looks like, as a regular expression; absent from a daemon that predates it. */
   key_pattern?: string;
+  /** The owner's own model server, "" for none, and whether a key is kept for it. */
+  model_server?: string;
+  model_server_key?: boolean;
 };
 
 /** What POST and DELETE /setup/gemini-key answer once the key is written: the daemon restarts itself straight after, because the key is read once at start and threaded into everything built then. Both refuse 409 with "recording", "processing" or "downloading" as the error word while that restart would cut a meeting or a download short, with nothing changed. */
@@ -494,15 +506,15 @@ export const juneApi = createApi({
     }),
     /** Ends a running job now; the daemon answers 204. */
     stopJob: build.mutation<void, string>({
-      query: (id) => ({ url: `/act/${encodeURIComponent(id)}/stop`, method: "POST" }),
+      query: (id) => ({ url: `/jobs/${encodeURIComponent(id)}/stop`, method: "POST" }),
     }),
     /** Pauses or resumes a job with one call, mirroring the single toggle its turn shows. */
     setJobPause: build.mutation<void, { id: string; pause: boolean }>({
       query: ({ id, pause }) => ({ url: `/act/${encodeURIComponent(id)}/${pause ? "pause" : "resume"}`, method: "POST" }),
     }),
     /** Answers the one question a stuck job asked, which is whatever the composer sends next; the daemon answers 204. */
-    answerJob: build.mutation<void, { id: string; text: string }>({
-      query: ({ id, text }) => ({ url: `/act/${encodeURIComponent(id)}/answer`, method: "POST", body: { text } }),
+    answerJob: build.mutation<void, { id: string; text: string; question?: string }>({
+      query: ({ id, text, question }) => ({ url: `/jobs/${encodeURIComponent(id)}/answer`, method: "POST", body: { text, question } }),
     }),
     /** The user's own open work: every task typed in, and every action item a meeting raised for the user themselves (?owner defaults to "me" when left off, which is what this sends). */
     tasks: build.query<Task[], void>({
@@ -695,10 +707,10 @@ export const juneApi = createApi({
     openUrl: build.mutation<void, string>({
       query: (href) => ({ url: "/open", method: "POST", body: { url: href } }),
     }),
-    /** The work list, the last seven days of it. */
-    work: build.query<WorkItem[], void>({
-      query: () => "/work?days=7",
-      transformResponse: (r: { items?: WorkItem[] }) => r.items ?? [],
+    /** The work list and June's page about it, as many days back as asked for. */
+    work: build.query<Work, number>({
+      query: (days) => `/work?days=${days}`,
+      transformResponse: (r: Partial<Work>) => ({ items: r.items ?? [], page: r.page ?? null, writing: r.writing ?? false }),
       providesTags: ["Work"],
     }),
     /** Marks a row done or hidden; an empty mark takes the mark back. */
@@ -706,7 +718,7 @@ export const juneApi = createApi({
       query: ({ id, mark }) => ({ url: `/work/${encodeURIComponent(id)}/mark`, method: "POST", body: { mark }, responseHandler: "content-type" }),
       invalidatesTags: ["Work"],
     }),
-    startCode: build.mutation<{ id: string }, { goal: string; dir: string; cli: string }>({
+    startCode: build.mutation<{ id: string }, { goal: string; dir: string }>({
       query: (body) => ({ url: "/code", method: "POST", body }),
       invalidatesTags: ["Work"],
     }),
@@ -714,12 +726,13 @@ export const juneApi = createApi({
       query: (id) => `/code/${encodeURIComponent(id)}`,
       providesTags: ["Work"],
     }),
-    answerCode: build.mutation<unknown, { id: string; text: string }>({
-      query: ({ id, text }) => ({ url: `/${id.startsWith("act-") ? "act" : "code"}/${encodeURIComponent(id)}/answer`, method: "POST", body: { text }, responseHandler: "content-type" }),
+    /** Answers a job's question. The question the owner saw goes along, so the daemon can refuse an answer to one that has changed. */
+    answerCode: build.mutation<unknown, { id: string; text: string; question: string }>({
+      query: ({ id, ...body }) => ({ url: `/jobs/${encodeURIComponent(id)}/answer`, method: "POST", body, responseHandler: "content-type" }),
       invalidatesTags: ["Work"],
     }),
     stopCode: build.mutation<unknown, string>({
-      query: (id) => ({ url: `/code/${encodeURIComponent(id)}/stop`, method: "POST", responseHandler: "content-type" }),
+      query: (id) => ({ url: `/jobs/${encodeURIComponent(id)}/stop`, method: "POST", responseHandler: "content-type" }),
       invalidatesTags: ["Work"],
     }),
     /** Whether first-run setup is finished, which is what decides whether the window opens on its setup screens or on Chats. */
@@ -744,6 +757,11 @@ export const juneApi = createApi({
     /** Checks a Gemini key with Google, writes it into June's env file and restarts the daemon. Refused 422 {"error":"invalid_key"} for a key Google turned down, 502 {"error":"unreachable"} when Google could not be asked (force true saves it unchecked), and 409 {"error":"env_var_set"} when the key comes from the computer's own environment, which a file cannot override. Every setup and component route below reads its body by content type, since a route the daemon has not grown yet answers 404 in plain text. */
     saveGeminiKey: build.mutation<KeySaved, { key: string; force?: boolean }>({
       query: (body) => ({ url: "/setup/gemini-key", method: "POST", body, responseHandler: "content-type" }),
+    }),
+    /** Tries a model server, or with save keeps it. An empty key means the one already kept for that address. */
+    modelServer: build.mutation<{ models?: string[] }, { address: string; model: string; key: string; save: boolean }>({
+      query: (body) => ({ url: "/setup/model-server", method: "POST", body, responseHandler: "content-type" }),
+      invalidatesTags: (_r, _e, { save }) => (save ? ["Setup", "Brain", "Settings"] : []),
     }),
     /** Takes the Gemini key back out of June's env file, which restarts the daemon the same way saving one does. */
     removeGeminiKey: build.mutation<KeySaved, void>({
@@ -880,6 +898,7 @@ export const {
   useFreshBrainsQuery,
   useSaveGeminiKeyMutation,
   useRemoveGeminiKeyMutation,
+  useModelServerMutation,
   useMicTestMutation,
   useOpenMicSettingsMutation,
   useComponentsQuery,

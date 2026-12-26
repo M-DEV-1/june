@@ -29,7 +29,12 @@ type GeminiSummarizer struct {
 	backgroundFallback TextBackend
 	// gate, when set, is checked before every direct Gemini request this summarizer makes. See SetRequestGate.
 	gate RequestGate
+	// own, when set, returns the owner's own model server while that is their choice, and nil otherwise. See SetOwnServer.
+	own func() TextBackend
 }
+
+// SetOwnServer tells the summarizer how to find the owner's own server. While it returns a backend every text duty is written there and no picture is sent anywhere. It is asked at each call, so a new choice holds from the next one. The daemon sets it before any duty runs.
+func (g *GeminiSummarizer) SetOwnServer(own func() TextBackend) { g.own = own }
 
 // SetIdentity gives the summarizer a way to look up who the user is at prompt time. It is a lookup rather than a string because the entry can be corrected mid-session.
 func (g *GeminiSummarizer) SetIdentity(lookup func(context.Context) string) {
@@ -87,6 +92,11 @@ func (g *GeminiSummarizer) jobBackend(job string) TextBackend {
 // A duty with a backend installed goes to it and the metered request gate is never consulted, because a backend is by definition not the metered API and reserving a slot for it would spend the allowance the move was meant to protect. A duty with no backend takes the same direct Gemini call every duty took before this existed.
 // A backend cannot be told to answer in JSON the way the SDK can with ResponseMIMEType, so a JSON duty routed to one gets whatever that provider wraps its JSON in; the daemon strips a markdown fence when it installs the backend, which is where the knowledge of that lives.
 func (g *GeminiSummarizer) text(ctx context.Context, job, prompt string, wantJSON bool) (string, error) {
+	if g.own != nil {
+		if own := g.own(); own != nil {
+			return own(ctx, prompt)
+		}
+	}
 	if backend := g.jobBackend(job); backend != nil {
 		return backend(ctx, prompt)
 	}
@@ -240,7 +250,7 @@ Be factual and concise. Present tense. Do not invent.
 // AnalyzeScreen sends a screenshot to the multimodal model and returns a structured moment (activity + visible chunks). Zero value on any failure so the caller can fall back to accessibility text.
 func (g *GeminiSummarizer) AnalyzeScreen(ctx context.Context, png []byte) ScreenSight {
 	// A picture goes only to the Gemini API, so without a key there is nothing to ask.
-	if len(png) == 0 || g.client == nil {
+	if len(png) == 0 || g.client == nil || g.own != nil && g.own() != nil {
 		return ScreenSight{}
 	}
 

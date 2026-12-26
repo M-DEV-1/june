@@ -4,12 +4,14 @@ import (
 	"context"
 	"fmt"
 	"log/slog"
+	"regexp"
 	"strings"
 	"time"
 
 	"june/internal/brain"
 	"june/internal/config"
 	"june/internal/db"
+	"june/internal/memory"
 	"june/internal/tracker"
 	"june/internal/util"
 )
@@ -17,13 +19,16 @@ import (
 // CoveredHeading is the minutes heading for the section that says what the meeting was about. app/src/next/task-about.tsx reads this same heading (as its own COVERED constant) to pull that section back out of the minutes for a task's detail pane, so the two must always read the same six words; TestCoveredHeadingMatchesFrontend checks that.
 const CoveredHeading = "What the meeting covered"
 
-// minutesInstruction tells the model what to make of the transcript. The microphone side is [me]; the system-audio side is [call], a single pooled label covering every remote voice, and the model's job is to put names to it from the screen context and from what was said.
+// minutesInstruction tells the model what to make of the transcript: whose words each label holds, and that the user is only ever answerable for the [me] lines.
 var minutesInstruction = `You are writing the minutes of a meeting from an automatic transcript, for the person who recorded it. They will read this instead of remembering the meeting, so it is written for them first and about the meeting second.
 
 The transcript labels every line with who spoke it:
   [me]      — the person whose computer recorded this, captured from their microphone. Always the same one person.
   [call:S1], [call:S2], ... — the other people on the call, captured from the computer's speakers and separated by voice. Each number is one voice for the whole meeting: everything labelled [call:S3] is the same voice from start to finish. One person may appear under more than one number, because the separation sometimes splits a single voice in two. The numbers are arbitrary and carry no meaning beyond that.
   [call]    — a line the voice separation could not place. Treat it as an unknown speaker, not as a person in its own right and not as the same person as any other bare [call] line.
+  [room:S1], [room:S2], ... — people near the recording computer's microphone when there was more than one of them. One of them may be the person recording, and nothing in the transcript says which. Bare [room] is a line whose voice could not be placed.
+  [unheard] — a stretch in which somebody spoke and June could not write it down. Never conclude that nothing was said then. June lists these under the minutes itself, so do not write about them.
+The person recording is answerable only for [me] lines. Never write that they said, promised, agreed to or were asked for something on the strength of a [room] or [call] line, not even one that says "I" or matches what you know about them: report it in "What the meeting covered" as said by an unknown speaker in the room, and give it no action item unless another person is named as its owner.
 
 Because a numbered speaker is one consistent voice, a name established anywhere applies everywhere that number appears. If [call:S4] is addressed as "Velmuth" once, then every [call:S4] line in the meeting is Velmuth, including the ones before the name was used. Count the people in the meeting from what was said and shown, not from how many numbers there are: a number with only a few lines that continues another number's sentence, topic or role is most likely the same person, and should be written about as one person.
 
@@ -99,9 +104,20 @@ Be concise. Do not pad. Do not repeat the transcript back.`
 // micCapturedNothing is added to the prompt when the microphone side of a recording produced no transcript line at all. A transcript of nothing but [call] lines is the same on the page whether the user sat silent or the microphone failed, and the model read it the first way: the minutes of the 16 September 2026 standup said "did not speak in this meeting", while mic.wav for that meeting holds the user's whole update — whisper decoded the twenty-two minutes of near-silence around it as non-speech and never came out of that state. The model cannot tell the two apart from the transcript, so it is told which one this is.
 const micCapturedNothing = "The microphone captured nothing in this recording: not one line below is [me]. This is a fault in the recording, not a silent person, and what the user said is simply not here. Under \"Your part\", write one line saying the microphone captured nothing of what they said and that this meeting's minutes are missing their side. Never write that they did not speak, said nothing, or barely spoke, and never conclude from their absence that they had nothing to say. Write every other section from the [call] side as usual."
 
-// hasMicLine reports whether a rendered transcript has any line from the microphone side. Input: the transcript renderTranscript produced. Output: true when at least one turn is labelled [me].
-func hasMicLine(transcript string) bool {
-	return strings.Contains(transcript, "] ["+speakerMe+"] ")
+// ownerUnknown is added to the prompt when the microphone heard several people and none of its lines could be put down to the user.
+const ownerUnknown = "Several people spoke near the microphone in this recording and which of them is the person recording is not known: not one line below is [me]. Under \"Your part\", write one line saying June could not tell their voice from the others in the room, and nothing else. Put no item under the owner \"Me\"."
+
+// hasLine reports whether a rendered transcript has a line from one side, with or without a voice number.
+func hasLine(transcript, side string) bool {
+	return strings.Contains(transcript, "] ["+side+"] ") || strings.Contains(transcript, "] ["+side+":")
+}
+
+// ownAction matches the start of an action item the minutes put down to the user.
+var ownAction = regexp.MustCompile(`(?im)^(\s*[-*]\s+)\**(?:me|you|i|i'll|myself)\**\s*(?::|—|–| - )\**`)
+
+// disownActions takes the user's name off every action item, for a meeting where June cannot tell which voice was theirs. Input: the minutes. Output: the minutes with those items owned by nobody.
+func disownActions(minutes string) string {
+	return ownAction.ReplaceAllString(minutes, "${1}**"+memory.UnknownOwner+"** —")
 }
 
 // buildPrompt assembles the model input: the interleaved transcript plus the app-and-window timeline the tracker recorded while the meeting ran, which is what tells the model which app the call was in and what else was on screen.
@@ -125,10 +141,12 @@ func (r *Recorder) buildPrompt(ctx context.Context, call, transcript string, sta
 		b.WriteString(util.Quote(timeline))
 	}
 
-	if !hasMicLine(transcript) {
-		b.WriteString("\n")
-		b.WriteString(micCapturedNothing)
-		b.WriteString("\n")
+	if !hasLine(transcript, speakerMe) {
+		missing := micCapturedNothing
+		if hasLine(transcript, speakerRoom) {
+			missing = ownerUnknown
+		}
+		b.WriteString("\n" + missing + "\n")
 	}
 
 	b.WriteString("\nTranscript:\n")
@@ -256,18 +274,4 @@ func (r *Recorder) installedBrain() brain.Brain {
 	r.mainBrainMu.RLock()
 	defer r.mainBrainMu.RUnlock()
 	return r.mainBrain
-}
-
-// primingPrompt reads the desktop episodes recorded during the meeting and turns them into the initial prompt for whisper. It is best-effort: a store that cannot answer costs the transcript its spelling hints, not the transcript.
-func (r *Recorder) primingPrompt(ctx context.Context, since, until time.Time) string {
-	episodes, err := r.store.EpisodesInWindow(ctx, since.Add(-contextMargin), until.Add(contextMargin), episodeLimit)
-	if err != nil {
-		slog.Warn("could not read desktop context to prime whisper", "error", err)
-		return ""
-	}
-	var people []string
-	if entries, err := r.store.PersonalContext(ctx); err == nil {
-		people = personNamesFromContext(entries)
-	}
-	return primingPromptFor(episodes, people)
 }

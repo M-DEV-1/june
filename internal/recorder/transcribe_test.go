@@ -55,7 +55,7 @@ func TestTranscribeWAV_SilentClipIsNotAnError(t *testing.T) {
 	for _, c := range cases {
 		t.Run(c.name, func(t *testing.T) {
 			bin := fakeWhisper(t, c.stdout, c.stderr)
-			segs, err := transcribeWAV(context.Background(), bin, testWAV(t), speakerMe, "", 0)
+			segs, err := transcribeWAV(context.Background(), bin, testWAV(t), speakerMe, 0)
 			if err != nil {
 				t.Fatalf("transcribeWAV: %v", err)
 			}
@@ -184,32 +184,6 @@ func runArgs(t *testing.T, argLog string) []string {
 	return out
 }
 
-// A run that loops on a silence marker is redone without the prompt, and the redo has to keep everything else the first run had — above all the model flags, without which whisper-cli looks for a model that is not there and the whole meeting fails.
-func TestTranscribeWAV_TheUnprimedRetryKeepsTheModelFlags(t *testing.T) {
-	looped := "[00:00:00.000 --> 00:00:01.000]   [ Silence ]\n[00:00:01.000 --> 00:00:02.000]   [ Silence ]\n[00:00:02.000 --> 00:00:03.000]   hello"
-	bin, argLog := fakeWhisperLogging(t, looped)
-
-	if _, err := transcribeWAV(context.Background(), bin, testWAV(t), speakerMe, "Participants: Vexil Quorin.", 0); err != nil {
-		t.Fatalf("transcribeWAV: %v", err)
-	}
-
-	runs := runArgs(t, argLog)
-	if len(runs) != 2 {
-		t.Fatalf("whisper ran %d times, want 2: the primed run and the unprimed redo\n%v", len(runs), runs)
-	}
-	if !strings.Contains(runs[0], "--prompt") {
-		t.Errorf("the first run carried no prompt: %s", runs[0])
-	}
-	if strings.Contains(runs[1], "--prompt") {
-		t.Errorf("the redo still carried the prompt it was redone to drop: %s", runs[1])
-	}
-	for i, args := range runs {
-		if !strings.Contains(args, "-m ") {
-			t.Errorf("run %d lost the model flags, so whisper has no model to load: %s", i, args)
-		}
-	}
-}
-
 // fakeWhisperDyingOnTheGPUFirst returns a stand-in for whisper-cli, with a model beside it so the run takes the GPU path, that dies the way the real one died on 2026-09-06 (the Vulkan allocation failure on stderr) on its first run and prints stdout on every run after that. Output: its path and the path of the log each run appends its arguments to.
 func fakeWhisperDyingOnTheGPUFirst(t *testing.T, stdout string) (bin, argLog string) {
 	t.Helper()
@@ -223,7 +197,7 @@ func fakeWhisperDyingOnTheGPUFirst(t *testing.T, stdout string) (bin, argLog str
 func TestTranscribeWAV_RetriesOnTheCPUWhenTheGPURunDies(t *testing.T) {
 	bin, argLog := fakeWhisperDyingOnTheGPUFirst(t, "[00:00:00.000 --> 00:00:01.000]   shall we ship on friday")
 
-	segs, err := transcribeWAV(context.Background(), bin, testWAV(t), speakerMe, "", 0)
+	segs, err := transcribeWAV(context.Background(), bin, testWAV(t), speakerMe, 0)
 	if err != nil {
 		t.Fatalf("transcribeWAV: %v", err)
 	}
@@ -242,5 +216,24 @@ func TestTranscribeWAV_RetriesOnTheCPUWhenTheGPURunDies(t *testing.T) {
 	}
 	if !strings.Contains(runs[1], "-m ") {
 		t.Errorf("the retry lost the model flags, so whisper has no model to load: %s", runs[1])
+	}
+}
+
+// A file found to be Hindi is read a second time and the fuller reading is kept; any other language is read once.
+func TestTranscribeWAV_ReadsHindiAgain(t *testing.T) {
+	line := "[00:00:00.000 --> 00:00:01.000]   "
+	for _, c := range []struct{ language, second, want string }{
+		{"hi", "kal ship karna hai", "kal ship karna hai"},
+		{"hi", "kal", "ship it"},
+		{"en", "kal ship karna hai", "ship it"},
+		{"hi", hindiStyle + " " + hindiStyle, "ship it"},
+	} {
+		bin, _ := fakeWhisperLogging(t, line+"ship it")
+		t.Setenv("FAKE_WHISPER_STDOUT_PROMPTED", line+c.second)
+		t.Setenv("FAKE_WHISPER_STDERR", "auto-detected language: "+c.language+" (p = 0.9)")
+		segs, err := transcribeWAV(context.Background(), bin, testWAV(t), speakerCall, 0)
+		if err != nil || len(segs) != 1 || segs[0].Text != c.want {
+			t.Errorf("%s, second reading %q: got %+v, %v, want %q", c.language, c.second, segs, err, c.want)
+		}
 	}
 }

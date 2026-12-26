@@ -21,7 +21,7 @@ import (
 	"june/internal/util"
 )
 
-// State is which of the four columns an item is in.
+// State is which list an item is in.
 type State string
 
 const (
@@ -29,9 +29,10 @@ const (
 	InProgress State = "in_progress"
 	Done       State = "done"
 	NotStarted State = "not_started"
+	SetAside   State = "set_aside"
 )
 
-// The marks a user can put on an item, besides "" which clears it.
+// The marks a user can put on an item, besides "" which clears it. MarkHidden sets it aside.
 const (
 	MarkDone   = "done"
 	MarkHidden = "hidden"
@@ -78,6 +79,7 @@ type Headline struct {
 	InProgress int   `json:"in_progress"`
 	Done       int   `json:"done"`
 	NotStarted int   `json:"not_started"`
+	SetAside   int   `json:"set_aside"`
 	Ask        *Item `json:"ask"`
 }
 
@@ -91,6 +93,8 @@ type List struct {
 	Headline Headline `json:"headline"`
 	Items    []Item   `json:"items"`
 	Page     *Page    `json:"page"`
+	// Writing means June is writing the next page now.
+	Writing bool `json:"writing"`
 }
 
 type pull struct {
@@ -131,12 +135,14 @@ type Service struct {
 	mu    sync.Mutex
 	cache cache
 
-	// page is the last one written, written the facts behind it, and seen the facts behind the last one the owner was given. All three are held under mu.
-	page          *Page
-	written, seen map[string]fact
+	// page is the last one written, written the facts behind it, seen the facts behind the last one the owner was given, and failed the facts that gave none when tried. drafting is set while the brain writes. All are written under mu, and tried only by the holder of writing.
+	page                  *Page
+	written, seen, failed map[string]fact
+	tried                 time.Time
+	drafting              bool
 
-	// tried is when a page was last asked for, held under writing.
-	tried time.Time
+	// running is the context of Run, set before ready.
+	running context.Context
 
 	last      string
 	lastAsks  int
@@ -165,9 +171,10 @@ func (s *Service) Run(ctx context.Context) {
 	}()
 	<-done
 	s.publish(ctx)
+	s.running = ctx
 	s.ready.Store(true)
 	if s.Listening != nil && s.Listening() {
-		go s.write(ctx)
+		go s.write()
 	}
 	tick := time.NewTicker(watchEvery)
 	defer tick.Stop()
@@ -176,7 +183,8 @@ func (s *Service) Run(ctx context.Context) {
 		case <-ctx.Done():
 			return
 		case <-tick.C:
-			if s.Listening != nil && s.Listening() && s.Scan(ctx) {
+			if s.Listening != nil && s.Listening() {
+				s.Scan(ctx)
 				s.publish(ctx)
 			}
 		}
@@ -290,7 +298,7 @@ func (s *Service) publish(ctx context.Context) {
 		return
 	}
 	if s.Listening != nil && s.Listening() && s.newNeed(list.Items) {
-		go s.write(context.WithoutCancel(ctx))
+		go s.write()
 	}
 	b, _ := json.Marshal(list.Headline)
 	jobs, err := s.store.JobsByBrain(ctx, codeCLIs...)
@@ -318,7 +326,7 @@ func (s *Service) publish(ctx context.Context) {
 func (s *Service) List(ctx context.Context, days int) (List, error) {
 	list, err := s.build(ctx, days)
 	if err == nil {
-		list.Page = s.served(ctx, list.Items)
+		list.Page, list.Writing = s.served(list.Items, days == DefaultDays)
 		go s.checkPRs(context.WithoutCancel(ctx), days)
 	}
 	return list, err
@@ -374,12 +382,18 @@ func sessionItem(f session, pr pull, now time.Time) (Item, bool) {
 		it.State, it.Question = NeedsYou, f.Question
 	case f.Open && now.Sub(f.Last) < runningFor:
 		it.State, it.Running = InProgress, true
-	case now.Sub(f.Last) < activeFor || pr.State == "OPEN":
-		it.State = InProgress
 	default:
-		return it, false
+		it.State = InProgress
 	}
-	return it, true
+	return settle(it, now), true
+}
+
+// settle sets aside a question or unfinished work that has had no activity for activeFor. A June job waiting for an answer keeps its place, because it cannot go on without one.
+func settle(it Item, now time.Time) Item {
+	if (it.State == NeedsYou || it.State == InProgress) && !it.Asks && !it.Running && now.Sub(it.LastAt) >= activeFor {
+		it.State = SetAside
+	}
+	return it
 }
 
 func (s *Service) build(ctx context.Context, days int) (List, error) {
@@ -412,6 +426,7 @@ func (s *Service) build(ctx context.Context, days int) (List, error) {
 				continue
 			}
 			it.State, it.Question = NeedsYou, "This job failed: "+util.OneLine(util.Runes(c.Err, askTailRunes))
+			it = settle(it, now)
 		case "running":
 			it.State, it.Running = InProgress, true
 		case "queued":
@@ -465,7 +480,7 @@ func (s *Service) build(ctx context.Context, days int) (List, error) {
 	list := List{Items: []Item{}}
 	slices.SortFunc(items, func(a, b Item) int { return b.LastAt.Compare(a.LastAt) })
 	h := &list.Headline
-	count := map[State]*int{NeedsYou: &h.NeedsYou, InProgress: &h.InProgress, Done: &h.Done, NotStarted: &h.NotStarted}
+	count := map[State]*int{NeedsYou: &h.NeedsYou, InProgress: &h.InProgress, Done: &h.Done, NotStarted: &h.NotStarted, SetAside: &h.SetAside}
 	for _, it := range items {
 		mark := marks[it.ID]
 		// Work that went on after it was marked belongs in the list again.
@@ -474,12 +489,14 @@ func (s *Service) build(ctx context.Context, days int) (List, error) {
 		}
 		switch mark.Mark {
 		case MarkHidden:
-			continue
+			if it.State != Done && !it.Running {
+				it.State = SetAside
+			}
 		case MarkDone:
 			it.State, it.Question, it.Asks, it.Running = Done, "", false, false
 		}
 		*count[it.State]++
-		if it.Asks && h.Ask == nil {
+		if it.State == NeedsYou && it.Asks && h.Ask == nil {
 			h.Ask = &it
 		}
 		list.Items = append(list.Items, it)

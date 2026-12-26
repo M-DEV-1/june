@@ -13,7 +13,6 @@ import (
 	"net/http"
 	"os"
 	"path/filepath"
-	"regexp"
 	"runtime"
 	"strconv"
 	"strings"
@@ -70,7 +69,7 @@ var (
 // defaultCodexClient returns the process-wide client for the real backend, using JUNE_CODEX_MODEL when set, then the model Codex itself is set to, then codexDefaultModel.
 func defaultCodexClient() *codexClient {
 	defaultCodexOnce.Do(func() {
-		model, version := codexSettings(filepath.Dir(codexAuthPath()))
+		model, version := codexSettings(util.CodexHome())
 		model = cmp.Or(os.Getenv("JUNE_CODEX_MODEL"), model, codexDefaultModel)
 		// The client carries no overall timeout, which would cut a streaming answer off mid-sentence; the dial, handshake and header stages are bounded instead, and the ask's own deadline bounds the whole turn.
 		transport := &http.Transport{
@@ -86,23 +85,14 @@ func defaultCodexClient() *codexClient {
 	return defaultCodex
 }
 
-// codexModelLine matches the model setting of a Codex config file.
-var codexModelLine = regexp.MustCompile(`(?m)^\s*model\s*=\s*["']([^"']+)["']`)
-
 // codexSettings reads the model the user's own Codex is set to and the version it last ran as, because an account is not offered every model and not every version may use one. Input: Codex's folder. Output: each, or "" when it is not recorded.
 func codexSettings(dir string) (model, version string) {
-	raw, _ := os.ReadFile(filepath.Join(dir, "config.toml"))
-	// Settings below the first table belong to that table, such as a profile the user is not on.
-	top, _, _ := strings.Cut("\n"+string(raw), "\n[")
-	if m := codexModelLine.FindStringSubmatch(top); m != nil {
-		model = m[1]
-	}
 	var models struct {
 		ClientVersion string `json:"client_version"`
 	}
-	raw, _ = os.ReadFile(filepath.Join(dir, "models_cache.json"))
+	raw, _ := os.ReadFile(filepath.Join(dir, "models_cache.json"))
 	_ = json.Unmarshal(raw, &models)
-	return model, models.ClientVersion
+	return util.CodexSetting(dir, "model"), models.ClientVersion
 }
 
 // codexLoggedIn reports whether the Codex CLI auth file exists and holds an access token, so a caller can decide whether Codex is worth trying.
@@ -298,10 +288,21 @@ func codexHistoryItems(history History) []any {
 
 // askCodex is AskCodexWith against the given client, so tests can point it at a fake backend.
 func (a *Agent) askCodex(ctx context.Context, c *codexClient, history History, question string) (TurnTrace, error) {
+	return a.askWithTools(ctx, toolModel{ProviderCodex, c.Model, c.round}, history, question)
+}
+
+// toolModel is a model that answers one round of the tool loop, under the names the token ledger files it by.
+type toolModel struct {
+	provider, model string
+	round           func(ctx context.Context, instructions string, input []any, tools []codexTool, session string, onShape func(itemID string, shape map[string]any)) (codexRound, error)
+}
+
+// askWithTools answers a question on the given model, running June's tools until it answers in words.
+func (a *Agent) askWithTools(ctx context.Context, c toolModel, history History, question string) (TurnTrace, error) {
 	start := time.Now()
 	ctx, cancel := context.WithTimeout(ctx, codexAskTimeout)
 	defer cancel()
-	ctx, span := obs.StartSpan(ctx, "Ask.Codex", attribute.String("ask.model", c.Model))
+	ctx, span := obs.StartSpan(ctx, "Ask."+c.provider, attribute.String("ask.model", c.model))
 	defer span.End()
 	// The question, the look allowance, the picture draw maps coordinates against, and what the pictures cost all belong to one ask, carried on ctx from here on so every tool call runs under them and a concurrent ask never shares this one's screenshot.
 	ctx = withAsk(ctx, question)
@@ -345,11 +346,11 @@ func (a *Agent) askCodex(ctx context.Context, c *codexClient, history History, q
 	var listings []map[string]any
 	tr := TurnTrace{
 		Channel:   ChannelText,
-		Model:     "codex/" + c.Model,
+		Model:     c.provider + "/" + c.model,
 		Question:  question,
 		Handshake: handshake,
 		Injected:  injected,
-		Usage:     TokenUsage{Provider: ProviderCodex},
+		Usage:     TokenUsage{Provider: c.provider},
 		// Carried so the end-of-ask hook scores the lessons this run was shown.
 		LessonsShown: shownLessons,
 	}
@@ -410,7 +411,7 @@ func (a *Agent) askCodex(ctx context.Context, c *codexClient, history History, q
 			case <-ctx.Done():
 				timer.Stop()
 				tr.Duration = time.Since(start)
-				return tr, fmt.Errorf("ask codex: round %d: %w", i, err)
+				return tr, fmt.Errorf("ask %s: round %d: %w", c.provider, i, err)
 			case <-timer.C:
 			}
 			// The failed attempt may have drawn some of a call before it died, and the retry sends the whole call again, so what it drew is forgotten rather than subtracted from the call that is about to arrive.
@@ -420,7 +421,7 @@ func (a *Agent) askCodex(ctx context.Context, c *codexClient, history History, q
 		if err != nil {
 			tr.Evidence = evidenceFromToolHops(tr.ToolHops)
 			tr.Duration = time.Since(start)
-			return tr, fmt.Errorf("ask codex: round %d: %w", i, err)
+			return tr, fmt.Errorf("ask %s: round %d: %w", c.provider, i, err)
 		}
 		slog.Debug("ask codex: round", "iteration", i, "model", round.Model, "calls", len(round.Calls), "input_tokens", round.Usage.InputTokens, "output_tokens", round.Usage.OutputTokens, "cached_input_tokens", round.Usage.Details.CachedTokens, "instruction_bytes", len(prompt), "input_items", len(input))
 		// Every round is counted, not only the last: a question answered after two tool calls cost what all three of its calls cost together.

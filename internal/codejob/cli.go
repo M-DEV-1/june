@@ -2,9 +2,7 @@ package codejob
 
 import (
 	"bufio"
-	"crypto/rand"
 	"encoding/json"
-	"fmt"
 	"io"
 	"os"
 	"os/exec"
@@ -28,7 +26,7 @@ type result struct {
 
 // command writes the job's side files and builds the CLI command for its next run, not yet started.
 func command(dir string, j *CodeJob) (*exec.Cmd, error) {
-	if err := checkLimits(j.CLI); err != nil {
+	if err := restoreGit(j.Copy); err != nil {
 		return nil, err
 	}
 	home, err := os.UserHomeDir()
@@ -67,11 +65,10 @@ func command(dir string, j *CodeJob) (*exec.Cmd, error) {
 			args = append(args, "--", prompt)
 		}
 	} else {
-		session := []string{"--resume", j.SessionID}
-		if j.SessionID == "" {
-			session = []string{"--session-id", newUUID()}
+		args = []string{"-p"}
+		if j.SessionID != "" {
+			args = append(args, "--resume", j.SessionID)
 		}
-		args = append([]string{"-p"}, session...)
 		args = append(args, "--output-format", "stream-json", "--verbose", "--permission-mode", "acceptEdits", "--permission-prompts", "none", "--strict-mcp-config", "--setting-sources=",
 			"--disallowedTools", "WebFetch", "WebSearch", "--settings", filepath.Join(dir, "settings.json"), "--json-schema", schema,
 			"--append-system-prompt-file", filepath.Join(dir, "brief.txt"), "--", j.Next)
@@ -82,13 +79,6 @@ func command(dir string, j *CodeJob) (*exec.Cmd, error) {
 	cmd.Env = append(os.Environ(), jobEnv+"="+dir, "GIT_CONFIG_GLOBAL="+os.DevNull, "GOCACHE="+cache)
 	util.OwnProcessGroup(cmd)
 	return cmd, util.CheckCommandLine(cmd)
-}
-
-func newUUID() string {
-	var b [16]byte
-	rand.Read(b[:])
-	b[6], b[8] = b[6]&0x0f|0x40, b[8]&0x3f|0x80
-	return fmt.Sprintf("%x-%x-%x-%x-%x", b[:4], b[4:6], b[6:8], b[8:10], b[10:])
 }
 
 // follow reads a CLI's JSON lines to the end, reporting the session id and a progress line as they appear. Output: claude's final result; codex's is read from its file.

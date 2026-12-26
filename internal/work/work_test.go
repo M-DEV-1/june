@@ -71,11 +71,13 @@ func TestStates(t *testing.T) {
 					running := false
 					switch {
 					case strings.HasPrefix(entry, "sdk"):
+					case age >= activeFor:
+						want = SetAside
 					case final == "finished" && asks:
 						want = NeedsYou
 					case final != "finished" && age < runningFor:
 						want, running = InProgress, true
-					case age < activeFor:
+					default:
 						want = InProgress
 					}
 					if ok != (want != "") || ok && (it.State != want || it.Running != running) {
@@ -122,7 +124,7 @@ func TestMarkOverridesAndClears(t *testing.T) {
 	for _, c := range []struct {
 		mark string
 		want Headline
-	}{{"", Headline{NeedsYou: 1}}, {MarkDone, Headline{Done: 1}}, {MarkHidden, Headline{}}, {"", Headline{NeedsYou: 1}}} {
+	}{{"", Headline{NeedsYou: 1}}, {MarkDone, Headline{Done: 1}}, {MarkHidden, Headline{SetAside: 1}}, {"", Headline{NeedsYou: 1}}} {
 		if err := s.Mark(ctx, "session:a", c.mark); err != nil {
 			t.Fatal(err)
 		}
@@ -228,5 +230,28 @@ func TestWaitingJobsNeedYou(t *testing.T) {
 	ask := list.Headline.Ask
 	if ask == nil || ask.ID != "job:act-4" || ask.Question != "Which day?" || ask.State != NeedsYou {
 		t.Fatalf("%+v", ask)
+	}
+}
+
+// Only work that nobody can be waiting on is set aside, and only once it has been quiet for activeFor.
+func TestSettle(t *testing.T) {
+	now := time.Now()
+	for _, c := range []struct {
+		it    Item
+		quiet State
+	}{
+		{Item{State: NeedsYou}, SetAside},
+		{Item{State: InProgress}, SetAside},
+		{Item{State: NeedsYou, Asks: true}, NeedsYou},
+		{Item{State: InProgress, Running: true}, InProgress},
+		{Item{State: Done}, Done},
+		{Item{State: NotStarted}, NotStarted},
+	} {
+		for age, want := range map[time.Duration]State{time.Hour: c.it.State, activeFor + time.Hour: c.quiet} {
+			c.it.LastAt = now.Add(-age)
+			if got := settle(c.it, now).State; got != want {
+				t.Errorf("%+v after %v is %s, want %s", c.it, age, got, want)
+			}
+		}
 	}
 }

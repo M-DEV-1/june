@@ -37,22 +37,24 @@ const (
 
 // CodeJob is one job as it is stored in act_runs.job_json and returned by GET /code/{id}.
 type CodeJob struct {
-	ID        string    `json:"id"`
-	Goal      string    `json:"goal"`
-	CLI       string    `json:"cli"`
-	Repo      string    `json:"repo"`
-	Copy      string    `json:"copy"`
-	Branch    string    `json:"branch"`
-	Base      string    `json:"base"`
-	SessionID string    `json:"session_id"`
-	State     State     `json:"state"`
-	Question  string    `json:"question"`
-	Say       string    `json:"say"`
-	Err       string    `json:"err"`
-	Last      string    `json:"last"`
-	Next      string    `json:"next"`
-	PID       int       `json:"pid"`
-	Commits   int       `json:"commits"`
+	ID        string `json:"id"`
+	Goal      string `json:"goal"`
+	CLI       string `json:"cli"`
+	Repo      string `json:"repo"`
+	Copy      string `json:"copy"`
+	Branch    string `json:"branch"`
+	Base      string `json:"base"`
+	SessionID string `json:"session_id"`
+	State     State  `json:"state"`
+	Question  string `json:"question"`
+	Say       string `json:"say"`
+	Err       string `json:"err"`
+	Last      string `json:"last"`
+	Next      string `json:"next"`
+	PID       int    `json:"pid"`
+	Commits   int    `json:"commits"`
+	// Arrived says that the commits of an ended job are in the owner's repository.
+	Arrived   bool      `json:"arrived"`
 	StartedAt time.Time `json:"started_at"`
 
 	// shown is when progress was last announced.
@@ -73,17 +75,14 @@ const (
 	dirtyNote = "Uncommitted changes in your repository are not in this job's copy."
 )
 
-// ErrBadRequest and ErrState mark a caller's mistake, as opposed to a failure of the daemon's own.
-var (
-	ErrBadRequest = errors.New("bad code job request")
-	ErrState      = errors.New("the job is not in a state for that")
-)
+// ErrBadRequest marks a job that cannot start as it was asked for, as opposed to a failure of the daemon's own.
+var ErrBadRequest = errors.New("bad code job request")
 
 // Runner owns every code job of this daemon.
 type Runner struct {
 	store *db.Store
 	dir   string
-	emit  func(CodeJob)
+	emit  func(j CodeJob, moved bool)
 	free  func() uint64
 
 	mu     sync.Mutex
@@ -92,14 +91,17 @@ type Runner struct {
 	next   uint64
 	closed bool
 	wg     sync.WaitGroup
+	// fetching lets one branch come back at a time. It is taken before mu.
+	fetching sync.Mutex
 }
 
-// New loads the unfinished jobs, queues those a dead daemon left running, and starts launching. Input: the store, the folder job copies go under, and a sink for state changes, which may be nil. Output: the runner; call Close when the daemon ends.
-func New(store *db.Store, dir string, emit func(CodeJob)) (*Runner, error) {
+// New loads the unfinished jobs, queues those a dead daemon left running, and starts launching. Input: the store, the folder job copies go under, and a sink for changes, which may be nil; moved tells a new state or question from mere progress. Output: the runner; call Close when the daemon ends.
+func New(store *db.Store, dir string, emit func(j CodeJob, moved bool)) (*Runner, error) {
 	r := newRunner(store, dir, emit)
 	if err := r.load(); err != nil {
 		return nil, err
 	}
+	r.wg.Go(r.removeOld)
 	go func() {
 		for !r.pump() {
 			time.Sleep(pumpEvery)
@@ -108,9 +110,9 @@ func New(store *db.Store, dir string, emit func(CodeJob)) (*Runner, error) {
 	return r, nil
 }
 
-func newRunner(store *db.Store, dir string, emit func(CodeJob)) *Runner {
+func newRunner(store *db.Store, dir string, emit func(j CodeJob, moved bool)) *Runner {
 	if emit == nil {
-		emit = func(CodeJob) {}
+		emit = func(CodeJob, bool) {}
 	}
 	if abs, err := filepath.Abs(dir); err == nil {
 		dir = abs
@@ -144,20 +146,39 @@ func (r *Runner) load() error {
 			r.save(&j)
 		}
 	}
-	r.removeOld()
 	return nil
 }
 
-// removeOld deletes the folders of jobs that ended longer ago than keepCopies. A finished job's commits are already in the owner's repository.
+// removeOld brings back the branches a daemon that died left in the copies of ended jobs, and deletes the copies older than keepCopies whose commits have arrived.
 func (r *Runner) removeOld() {
 	entries, _ := os.ReadDir(r.dir)
 	for _, e := range entries {
 		info, err := e.Info()
-		if err != nil || !strings.HasPrefix(e.Name(), db.CodeJobPrefix) || r.jobs[e.Name()] != nil || time.Since(info.ModTime()) < keepCopies {
+		if err != nil || !strings.HasPrefix(e.Name(), db.CodeJobPrefix) {
 			continue
 		}
-		if err := os.RemoveAll(r.jobDir(e.Name())); err != nil {
-			slog.Warn("code job: could not remove an old copy", "job", e.Name(), "error", err)
+		// The row is read before the live jobs, so a job that starts meanwhile is seen as live.
+		row, err := r.store.ActJob(context.Background(), e.Name())
+		r.mu.Lock()
+		skip := r.closed || r.jobs[e.Name()] != nil
+		r.mu.Unlock()
+		var j CodeJob
+		if skip || err != nil || json.Unmarshal(row.Checkpoint, &j) != nil {
+			continue
+		}
+		before := j
+		r.bringBack(&j)
+		if j != before {
+			row.Checkpoint, _ = json.Marshal(&j)
+			row.Error = j.Err
+			if err := r.store.SaveActJob(context.Background(), row); err != nil {
+				slog.Error("code job: could not save", "job", j.ID, "error", err)
+			}
+		}
+		if j.Arrived && time.Since(info.ModTime()) > keepCopies {
+			if err := os.RemoveAll(r.jobDir(j.ID)); err != nil {
+				slog.Warn("code job: could not remove an old copy", "job", j.ID, "error", err)
+			}
 		}
 	}
 }
@@ -165,13 +186,16 @@ func (r *Runner) removeOld() {
 func (r *Runner) jobDir(id string) string { return filepath.Join(r.dir, id) }
 
 // Start clones the repository and queues a job for it. Input: the goal, a directory inside a git repository, and "claude" (the default) or "codex". Output: the new job.
-func (r *Runner) Start(ctx context.Context, goal, dir, cli string) (CodeJob, error) {
+func (r *Runner) Start(ctx context.Context, goal, dir, cli string) (_ CodeJob, failed error) {
 	if cli == "" {
 		cli = "claude"
 	}
 	goal = strings.TrimSpace(goal)
 	if goal == "" || dir == "" || (cli != "claude" && cli != "codex") {
 		return CodeJob{}, fmt.Errorf("%w: it needs a goal, a dir, and a cli that is claude or codex", ErrBadRequest)
+	}
+	if err := checkLimits(ctx, cli); err != nil {
+		return CodeJob{}, fmt.Errorf("%w: %w", ErrBadRequest, err)
 	}
 	repo, err := git(ctx, dir, "rev-parse", "--show-toplevel")
 	if err != nil {
@@ -197,7 +221,12 @@ func (r *Runner) Start(ctx context.Context, goal, dir, cli string) (CodeJob, err
 	if err := os.MkdirAll(r.jobDir(id), 0o700); err != nil {
 		return CodeJob{}, err
 	}
-	for _, args := range [][]string{{"clone", "--local", "--quiet", repo, j.Copy}, {"-C", j.Copy, "remote", "remove", "origin"}, {"-C", j.Copy, "switch", "--quiet", "-c", j.Branch}} {
+	defer func() {
+		if failed != nil {
+			os.RemoveAll(r.jobDir(id))
+		}
+	}()
+	for _, args := range [][]string{{"clone", "--local", "--dissociate", "--quiet", repo, j.Copy}, {"-C", j.Copy, "remote", "remove", "origin"}, {"-C", j.Copy, "switch", "--quiet", "-c", j.Branch}} {
 		if _, err := git(ctx, repo, args...); err != nil {
 			return CodeJob{}, err
 		}
@@ -210,15 +239,23 @@ func (r *Runner) Start(ctx context.Context, goal, dir, cli string) (CodeJob, err
 			}
 		}
 	}
+	config, err := os.ReadFile(filepath.Join(j.Copy, ".git", "config"))
+	if err != nil {
+		return CodeJob{}, err
+	}
+	if err := os.WriteFile(filepath.Join(r.jobDir(id), gitConfig), config, 0o600); err != nil {
+		return CodeJob{}, err
+	}
 	r.mu.Lock()
-	r.jobs[id] = j
-	err = r.save(j)
+	if err = r.save(j); err == nil {
+		r.jobs[id] = j
+	}
 	out := *j
 	r.mu.Unlock()
 	if err != nil {
 		return CodeJob{}, err
 	}
-	r.emit(out)
+	r.emit(out, true)
 	r.pump()
 	return r.Get(ctx, id)
 }
@@ -236,19 +273,22 @@ func (r *Runner) Get(ctx context.Context, id string) (CodeJob, error) {
 		return j, err
 	}
 	if !strings.HasPrefix(id, db.CodeJobPrefix) {
-		return j, fmt.Errorf("%w: %s is not a code job", ErrBadRequest, id)
+		return j, fmt.Errorf("%s is not a code job", id)
 	}
 	return j, json.Unmarshal(row.Checkpoint, &j)
 }
 
-// Answer queues a stuck job again with the owner's answer.
-func (r *Runner) Answer(id, text string) error {
+// Answer queues a stuck job again with the owner's answer. Input: the id, the answer, and the question it was written for, or "" when the caller does not know it.
+func (r *Runner) Answer(id, text, question string) error {
 	if strings.TrimSpace(text) == "" {
-		return fmt.Errorf("%w: the answer is empty", ErrBadRequest)
+		return errors.New("the answer is empty")
 	}
 	err := r.change(id, func(j *CodeJob) error {
 		if j.State != Stuck {
-			return fmt.Errorf("%w: %s is %s, not waiting for an answer", ErrState, id, j.State)
+			return fmt.Errorf("%s is %s, not waiting for an answer", id, j.State)
+		}
+		if question != "" && question != j.Question {
+			return actjob.ErrQuestionChanged
 		}
 		j.State, j.Next, j.Question = Queued, text, ""
 		return nil
@@ -259,16 +299,23 @@ func (r *Runner) Answer(id, text string) error {
 	return err
 }
 
-// Stop ends a job and kills every process it started.
+// Stop ends a job, kills every process it started and brings its commits back.
 func (r *Runner) Stop(id string) error {
-	return r.change(id, func(j *CodeJob) error {
+	var stopped *CodeJob
+	err := r.change(id, func(j *CodeJob) error {
 		if j.State != Queued && j.State != Running && j.State != Stuck {
-			return fmt.Errorf("%w: %s has already ended", ErrState, id)
+			return fmt.Errorf("%s has already ended", id)
 		}
 		j.State, j.Question = Stopped, ""
 		r.kill(id)
+		stopped = j
 		return nil
 	})
+	if err != nil {
+		return err
+	}
+	r.bringBack(stopped)
+	return r.change(id, func(*CodeJob) error { return nil })
 }
 
 // change applies fn to a live job under the lock, then saves and announces it.
@@ -277,7 +324,7 @@ func (r *Runner) change(id string, fn func(*CodeJob) error) error {
 	j := r.jobs[id]
 	if j == nil {
 		r.mu.Unlock()
-		return fmt.Errorf("%w: there is no unfinished job %s", ErrState, id)
+		return fmt.Errorf("there is no unfinished job %s", id)
 	}
 	if err := fn(j); err != nil {
 		r.mu.Unlock()
@@ -286,7 +333,7 @@ func (r *Runner) change(id string, fn func(*CodeJob) error) error {
 	err := r.save(j)
 	out := *j
 	r.mu.Unlock()
-	r.emit(out)
+	r.emit(out, true)
 	return err
 }
 
@@ -346,20 +393,19 @@ func (r *Runner) pump() bool {
 	closed := r.closed
 	r.mu.Unlock()
 	for _, j := range started {
-		r.emit(j)
+		r.emit(j, true)
 	}
 	return closed
 }
 
 // launch starts one run of a job's CLI; the caller holds the lock.
 func (r *Runner) launch(j *CodeJob) {
+	j.State = Running
 	cmd, err := command(r.jobDir(j.ID), j)
 	if err != nil {
-		j.State, j.Err = Failed, err.Error()
-		r.save(j)
+		r.wg.Go(func() { r.finish(j, result{}, err, "") })
 		return
 	}
-	j.State = Running
 	r.procs[j.ID] = cmd
 	started := make(chan struct{})
 	r.wg.Add(1)
@@ -424,7 +470,7 @@ func (r *Runner) progress(j *CodeJob, session, line string) {
 	out := *j
 	r.mu.Unlock()
 	if show {
-		r.emit(out)
+		r.emit(out, false)
 	}
 }
 
@@ -433,10 +479,8 @@ func (r *Runner) finish(j *CodeJob, res result, runErr error, stderr string) {
 	r.mu.Lock()
 	live := !r.closed && j.State == Running
 	r.mu.Unlock()
-	var commits int
-	var fetchErr error
-	if live && res.Status == "done" {
-		commits, fetchErr = fetch(j)
+	if live && res.Status != "question" {
+		r.bringBack(j)
 	}
 	r.mu.Lock()
 	delete(r.procs, j.ID)
@@ -448,32 +492,113 @@ func (r *Runner) finish(j *CodeJob, res result, runErr error, stderr string) {
 	switch {
 	case res.Status == "question":
 		j.State, j.Question = Stuck, res.Text
-	case res.Status == "done" && fetchErr == nil:
-		j.State, j.Say, j.Commits = Done, res.Text, commits
+	case res.Status == "done" && j.Arrived:
+		j.State, j.Say = Done, res.Text
 	case res.Status == "done":
-		j.State, j.Say, j.Err = Failed, res.Text, "bringing the branch back: "+fetchErr.Error()
+		j.State, j.Say = Failed, res.Text
 	default:
-		j.State, j.Err = Failed, strings.TrimSpace(fmt.Sprintf("the run ended without a result: %v %s %s", runErr, res.Text, stderr))
+		j.State, j.Err = Failed, strings.TrimSpace(fmt.Sprintf("the run ended without a result: %v %s %s %s", runErr, res.Text, stderr, j.Err))
 	}
 	r.save(j)
 	out := *j
 	r.mu.Unlock()
-	r.emit(out)
+	r.emit(out, true)
 }
 
-// fetch adds the job's branch to the owner's repository without touching their files. Output: the number of commits the job made.
+// bringBack fetches an ended job's branch unless it has arrived, and records the outcome in the job.
+func (r *Runner) bringBack(j *CodeJob) {
+	r.fetching.Lock()
+	defer r.fetching.Unlock()
+	r.mu.Lock()
+	arrived := j.Arrived
+	r.mu.Unlock()
+	if arrived {
+		return
+	}
+	commits, err := fetch(j)
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	if err == nil {
+		j.Commits, j.Arrived = commits, true
+	} else if !strings.Contains(j.Err, err.Error()) {
+		j.Err = strings.TrimSpace(j.Err + " bringing the branch back: " + err.Error())
+	}
+}
+
+// uploadPack is the only git program that opens a job's copy. The job can write that repository's config, so nothing there may make git fetch, which could run a command of the job's choosing.
+const uploadPack = "GIT_ALLOW_PROTOCOL=none GIT_NO_LAZY_FETCH=1 git-upload-pack"
+
+// fetch adds what a job's copy has checked out to the owner's repository as the job's branch, without touching their files. Output: the number of commits the job made; without any there is no branch.
 func fetch(j *CodeJob) (int, error) {
+	if err := restoreGit(j.Copy); err != nil {
+		return 0, err
+	}
 	ctx, cancel := context.WithTimeout(context.Background(), gitTimeout)
 	defer cancel()
 	ref := "refs/heads/" + j.Branch
-	if _, err := git(ctx, j.Repo, "fetch", "--quiet", "--no-tags", j.Copy, ref+":"+ref); err != nil {
+	if _, err := git(ctx, j.Repo, "fetch", "--quiet", "--no-tags", "--no-recurse-submodules", "--no-write-fetch-head", "--upload-pack", uploadPack, j.Copy, "HEAD:"+ref); err != nil {
 		return 0, err
 	}
-	n, err := git(ctx, j.Repo, "rev-list", "--count", j.Base+".."+ref)
+	out, err := git(ctx, j.Repo, "rev-list", "--count", j.Base+".."+ref)
 	if err != nil {
 		return 0, err
 	}
-	return strconv.Atoi(n)
+	if out == "0" {
+		_, err = git(ctx, j.Repo, "update-ref", "-d", ref)
+	}
+	n, _ := strconv.Atoi(out)
+	return n, err
+}
+
+// gitConfig is the copy's .git/config as Start left it, kept in the job's folder, where the job cannot write.
+const gitConfig = "gitconfig"
+
+// restoreGit takes back what git obeys or runs in a job's copy, since the CLI and June run git there outside the sandbox. Input: the copy. Output: an error when its .git leads elsewhere, which would bring another project's files into the owner's repository.
+func restoreGit(clone string) error {
+	config, err := os.ReadFile(filepath.Join(filepath.Dir(clone), gitConfig))
+	if err != nil {
+		return err
+	}
+	gitDir := filepath.Join(clone, ".git")
+	if info, err := os.Lstat(gitDir); err != nil || !info.IsDir() {
+		return fmt.Errorf("%s is no longer a folder", gitDir)
+	}
+	for _, name := range []string{"config", "config.worktree", "hooks", "info", "modules", "commondir"} {
+		if err := os.RemoveAll(filepath.Join(gitDir, name)); err != nil {
+			return err
+		}
+	}
+	err = filepath.WalkDir(gitDir, func(path string, d os.DirEntry, err error) error {
+		if err == nil && d.Type()&os.ModeSymlink != 0 {
+			return fmt.Errorf("%s leads outside the job's copy", path)
+		}
+		return err
+	})
+	if err != nil {
+		return err
+	}
+	for _, name := range []string{"alternates", "http-alternates"} {
+		if err := os.RemoveAll(filepath.Join(gitDir, "objects", "info", name)); err != nil {
+			return err
+		}
+	}
+	// git status also runs inside a repository nested in the copy, by that one's own config.
+	err = filepath.WalkDir(clone, func(path string, d os.DirEntry, err error) error {
+		if err != nil || !strings.EqualFold(d.Name(), ".git") {
+			return err
+		}
+		if path != gitDir {
+			err = os.RemoveAll(path)
+		}
+		if err == nil && d.IsDir() {
+			return filepath.SkipDir
+		}
+		return err
+	})
+	if err != nil {
+		return err
+	}
+	return os.WriteFile(filepath.Join(gitDir, "config"), config, 0o600)
 }
 
 func (r *Runner) kill(id string) {

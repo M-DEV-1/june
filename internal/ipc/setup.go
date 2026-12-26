@@ -9,6 +9,7 @@ import (
 	"fmt"
 	"io"
 	"log/slog"
+	"maps"
 	"math"
 	"net/http"
 	"os"
@@ -21,6 +22,7 @@ import (
 	"sync/atomic"
 	"time"
 
+	"june/internal/agent"
 	"june/internal/audio"
 	"june/internal/config"
 	"june/internal/lifecycle"
@@ -57,6 +59,9 @@ type SetupView struct {
 	WindowFrames *bool `json:"window_frames,omitempty"`
 	// KeyPattern is plausibleKey as a regular expression, for the window to recognise a Gemini key on the clipboard by the rule the save route applies.
 	KeyPattern string `json:"key_pattern"`
+	// ModelServer is the owner's own model server, "" for none, and ModelServerKey whether a key is kept for it.
+	ModelServer    string `json:"model_server"`
+	ModelServerKey bool   `json:"model_server_key"`
 }
 
 // MicTestResult is POST /setup/mic-test. Peak is on the same 0-1 scale as the level events the meter draws; Heard is whether the loudest moment reached what dictation counts as speech; Consent is "allowed", "blocked" or "unknown"; Error says why the microphone could not be opened, "" when it was.
@@ -122,6 +127,7 @@ func SetupRoutes(d SetupDeps) map[string]http.HandlerFunc {
 		"GET /setup":               s.get,
 		"POST /setup/gemini-key":   s.saveKey,
 		"DELETE /setup/gemini-key": s.deleteKey,
+		"POST /setup/model-server": s.modelServer,
 		"POST /setup/mic-test":     s.micTest,
 		"POST /setup/mic-settings": s.micSettings,
 		"POST /setup/complete":     s.complete,
@@ -142,6 +148,8 @@ func (s *setupRoutes) get(w http.ResponseWriter, r *http.Request) {
 		RestartPending: lifecycle.RestartPending(),
 		DataDir:        s.d.DataDir,
 		KeyPattern:     plausibleKey.String(),
+		ModelServer:    cfg.ModelServer,
+		ModelServerKey: os.Getenv(config.ModelServerKeyVar) != "",
 	}
 	if s.d.WindowFrames != nil && !cfg.SetupDone {
 		view.WindowFrames = s.d.WindowFrames(r.Context())
@@ -247,6 +255,73 @@ func (s *setupRoutes) deleteKey(w http.ResponseWriter, r *http.Request) {
 	}
 	slog.Info("setup: removed the Gemini key, restarting without it", "file", path)
 	answerRestarting(w)
+}
+
+// modelServer handles POST /setup/model-server {"address", "key", "model", "save"}. With save it keeps all three; without, it asks the server for its models and answers {"models"}. A key left out means the kept one, which is only ever used with the address it was kept for. An empty address removes the server.
+func (s *setupRoutes) modelServer(w http.ResponseWriter, r *http.Request) {
+	var req struct {
+		Address string `json:"address"`
+		Key     string `json:"key"`
+		Model   string `json:"model"`
+		Save    bool   `json:"save"`
+	}
+	if !DecodeJSON(w, r, &req) {
+		return
+	}
+	s.keyMu.Lock()
+	defer s.keyMu.Unlock()
+	key := strings.TrimSpace(req.Key)
+	address, err := agent.ServerAddress(req.Address, key)
+	if err != nil {
+		setupError(w, http.StatusUnprocessableEntity, "bad_address", err.Error())
+		return
+	}
+	kept := agent.ConfiguredServer()
+	if key == "" && kept.Address == address {
+		key = kept.Key
+	}
+	server := agent.ModelServer{Address: address, Model: strings.TrimSpace(req.Model), Key: key}
+	if !req.Save {
+		models, err := server.Models(r.Context())
+		if err != nil {
+			slog.Info("setup: the model server failed its test", "error", err)
+			setupError(w, http.StatusBadGateway, "server_failed", AskSentence(err))
+			return
+		}
+		util.WriteJSON(w, map[string]any{"models": models})
+		return
+	}
+	// The key goes first: if the address were saved and the key were not, the old key would be sent to the new address.
+	if err := util.UpsertEnvFile(s.envPath(), config.ModelServerKeyVar, server.Key); err != nil {
+		slog.Error("setup: could not save the model server's key", "error", err)
+		setupError(w, http.StatusInternalServerError, "save_failed", keyNotSaved)
+		return
+	}
+	os.Setenv(config.ModelServerKeyVar, server.Key)
+	err = s.d.Config.Update(func(c *config.JuneConfig) {
+		c.ModelServer = address
+		models := maps.Clone(c.BrainModels)
+		if models == nil {
+			models = map[string]string{}
+		}
+		models[agent.ProviderServer] = server.Model
+		c.BrainModels = models
+		if c.Brain.Provider == config.BrainServer {
+			c.Brain.Model = server.Model
+			if address == "" {
+				c.Brain.Provider = ""
+			}
+		}
+	})
+	if err != nil {
+		// The address did not change, so the key goes back to the one that belongs to it.
+		_ = util.UpsertEnvFile(s.envPath(), config.ModelServerKeyVar, kept.Key)
+		os.Setenv(config.ModelServerKeyVar, kept.Key)
+		setupError(w, http.StatusInternalServerError, "save_failed", err.Error())
+		return
+	}
+	go serverCache.refresh(serverModelList)
+	util.WriteJSON(w, map[string]bool{"ok": true})
 }
 
 // keyNotSaved is the 500 a key save answers when the file could not be written. Why is in the log; the person can only try again.

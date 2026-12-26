@@ -17,7 +17,7 @@ import (
 	"june/internal/obs"
 )
 
-// The diarizer is a sherpa-onnx build installed the same way the whisper.cpp one is: the binary, its shared libraries and its two models together under <data dir>/sherpa. It splits the call side of a recording into voices; it never sees the microphone side, which is one known person by construction.
+// The diarizer is a sherpa-onnx build installed the same way the whisper.cpp one is: the binary, its shared libraries and its two models together under <data dir>/sherpa. It splits each side of a recording into voices.
 const (
 	sherpaBinaryName   = "sherpa-onnx-offline-speaker-diarization"
 	sherpaSegmentation = "segmentation-3.0.onnx"
@@ -171,9 +171,45 @@ func timeGap(a, b diarTurn) time.Duration {
 	return max(a.Start-b.End, b.Start-a.End, 0)
 }
 
-// callSpeaker is the label for one clustered voice on the call side, replacing the pooled speakerCall. Numbering starts at one because these are read by a human and by a model, neither of which expects a zeroth speaker.
-func callSpeaker(cluster int) string {
-	return fmt.Sprintf("%s:S%d", speakerCall, cluster+1)
+// voiceLabel is the label for one clustered voice of a side, numbered from one.
+func voiceLabel(side string, cluster int) string {
+	return fmt.Sprintf("%s:S%d", side, cluster+1)
+}
+
+// mainVoiceShare is how much of the talking near the microphone one voice must hold during a call to be taken for the user.
+const mainVoiceShare = 0.8
+
+// markRoom relabels as the room's the microphone's segments that are not the user's: those of another voice when one voice holds nearly all the talking in a call, and all of them otherwise, since in a room the one who talks most may be anyone. Input: the microphone's segments, the diarizer's turns for the same file, and whether anyone spoke on the call side. Output: the segments.
+func markRoom(segs []Segment, turns []diarTurn, inCall bool) []Segment {
+	talk := map[int]time.Duration{}
+	var all time.Duration
+	for _, t := range turns {
+		talk[t.Speaker] += t.End - t.Start
+		all += t.End - t.Start
+	}
+	if len(talk) < 2 {
+		return segs
+	}
+	main, found := 0, false
+	for voice, d := range talk {
+		if inCall && float64(d) > mainVoiceShare*float64(all) {
+			main, found = voice, true
+		}
+	}
+	for i := range segs {
+		heard := map[int]time.Duration{}
+		for _, s := range voiceSpans(segs[i], turns) {
+			heard[s.speaker] += s.length()
+		}
+		others := false
+		for voice, d := range heard {
+			others = others || voice != main && d > heard[main]
+		}
+		if segs[i].Speaker == speakerMe && (!found || others) {
+			segs[i].Speaker = speakerRoom
+		}
+	}
+	return segs
 }
 
 // voiceSpan is one stretch of a call segment spoken by one voice.
@@ -196,8 +232,8 @@ func (s sentence) finished() bool {
 	return len(s.words) == 0 || endsSentence(s.words[len(s.words)-1])
 }
 
-// speaker is the label of the voice that spoke most of the sentence, the lower cluster number on a tie, or the pooled label when no turn touches it.
-func (s sentence) speaker() string {
+// speaker is the label of the voice that spoke most of the sentence, the lower cluster number on a tie, or side alone when no turn touches it.
+func (s sentence) speaker(side string) string {
 	best, bestTime := -1, time.Duration(0)
 	for voice, d := range s.heard {
 		if d > bestTime || (d == bestTime && voice < best) {
@@ -205,30 +241,32 @@ func (s sentence) speaker() string {
 		}
 	}
 	if best < 0 {
-		return speakerCall
+		return side
 	}
-	return callSpeaker(best)
+	return voiceLabel(side, best)
 }
 
-// assignSpeakers relabels the call side with the voice clusters that spoke it, leaving the microphone side alone — that stream is one known person by construction and there is nothing to work out.
+// assignSpeakers adds to one side's label the voice that spoke each sentence, and leaves the user's own lines and the unheard stretches alone.
 // The label is chosen per sentence, not per whisper segment. Whisper cuts on its own timing, into segments of up to half a minute that can hold several people and can end halfway through a sentence, and giving such a segment one label put one person's words under another's name. A sentence cut by a segment boundary is put back together first, so a person never changes in the middle of one.
-// A sentence that overlaps no turn at all keeps the pooled speakerCall label: the diarizer discards speech shorter than its own floor, and a stretch it never covered is one it has no opinion about, which is different from one it placed.
-// Input: the transcript's segments and the diarizer's turns, both on the recording's clock. Output: the segments in time order, the call side as one segment per sentence and named per cluster.
+// A sentence that overlaps no turn at all keeps the side's own label: the diarizer discards speech shorter than its own floor, and a stretch it never covered is one it has no opinion about, which is different from one it placed.
+// Input: the transcript's segments and the diarizer's turns, both on the recording's clock. Output: the segments in time order, one segment per sentence and named per cluster.
 func assignSpeakers(segs []Segment, turns []diarTurn) []Segment {
 	var out []Segment
 	var pending []sentence
+	side := speakerCall
 	flush := func() {
 		for _, s := range pending {
-			out = append(out, Segment{Start: s.start, End: s.end, Speaker: s.speaker(), Text: strings.Join(s.words, " ")})
+			out = append(out, Segment{Start: s.start, End: s.end, Speaker: s.speaker(side), Text: strings.Join(s.words, " ")})
 		}
 		pending = nil
 	}
 	for _, seg := range segs {
-		if seg.Speaker != speakerCall {
+		if seg.Speaker == speakerMe || seg.Speaker == speakerUnheard {
 			flush()
 			out = append(out, seg)
 			continue
 		}
+		side = seg.Speaker
 		for i, s := range sentencesIn(seg, turns) {
 			if n := len(pending); i == 0 && n > 0 && !pending[n-1].finished() {
 				pending[n-1].end = s.end

@@ -84,7 +84,6 @@ func whisperCPPArgs(bin string) []string {
 		args = append(args, "-dev", strconv.Itoa(d))
 	}
 	// Voice activity detection, when its model is installed. Whisper decodes in 30-second windows and carries what it decoded into the next one, so a stream that is mostly quiet teaches it that this stream is not speech: on the 16 September 2026 standup it printed "[waves crashing]" for 23 minutes and never transcribed the 51 seconds of the user's own update sitting in the middle, and the minutes said he did not speak. Cutting the stream to the spans Silero calls speech recovered the whole update, and made the run 29 seconds instead of 83.
-	// The decoder thresholds and the priming prompt do not help here: the same file transcribes to nothing at 40x gain, with -sns, and unprimed, while the 60 seconds around the speech transcribe perfectly untouched. The silence around the speech is the problem, so the fix is to stop handing it over.
 	if vad := filepath.Join(filepath.Dir(bin), whisperVADModelName); util.Exists(vad) {
 		args = append(args, "--vad", "-vm", vad)
 	}
@@ -95,6 +94,12 @@ func whisperCPPArgs(bin string) []string {
 // Both attempts happen inside the caller's GPU turn: transcribeWAV and internal/ipc's Dictation.finish each hold GPURun across their whole decode, so the retry cannot race the local text server or the other stream any more than the first attempt could. The audio file is the caller's too, and it deletes it only once this returns.
 // whisper-cli runs without -np whoever asked for it. -np silences whisper's own log, and that log is the only place whisper says it found no GPU at the configured number, or that CUDA had no memory left for a buffer, so with it on the warning below could never fire (checked against the installed CUDA build on 2026-10-03: with -np its stderr is the backend's device list and nothing more). stdout is the same either way.
 func RunWhisper(ctx context.Context, bin string, args []string) (stdout, stderr string, err error) {
+	stdout, stderr, err = runWhisper(ctx, bin, args)
+	return stdout, quietLog(stderr), err
+}
+
+// runWhisper is RunWhisper with whisper's whole log as the stderr, which is where it says when it heard speech.
+func runWhisper(ctx context.Context, bin string, args []string) (stdout, stderr string, err error) {
 	ctx, span := obs.StartSpan(ctx, "Recorder.Whisper")
 	defer span.End()
 	dir, args := whisperArgv(withoutNoPrints(args))
@@ -113,12 +118,12 @@ func RunWhisper(ctx context.Context, bin string, args []string) (stdout, stderr 
 	// Read whatever the run's outcome: a run that found no GPU and then failed for some other reason was still on the wrong device.
 	warnIfNoGPU(log)
 	if !gpuOutOfMemory(ctx, err, out+log) {
-		return out, quietLog(log), err
+		return out, log, err
 	}
 	slog.Warn("whisper died on the GPU, transcribing the same audio again on the CPU", "device", whisperGPUDevice(), "error", err, "stderr", quietLog(log))
 	// -ng is whisper-cli's own switch for decoding without a GPU, and it goes on the end so it wins whatever the first attempt was given.
 	out, log, err = runWhisperIn(ctx, dir, bin, append(append([]string{}, args...), "-ng"))
-	return out, quietLog(log), err
+	return out, log, err
 }
 
 // withoutNoPrints returns args with whisper-cli's -np (--no-prints) taken out, and a --prompt's text left alone whatever it says. args itself is not changed.

@@ -180,9 +180,9 @@ export async function workList(): Promise<{ headline: { needs_you: number; ask: 
   return readJson("/work");
 }
 
-/** Answers a coding job's question. Returns whether the daemon took it. */
-export async function codeAnswer(id: string, text: string): Promise<boolean> {
-  return (await post(`/code/${encodeURIComponent(id)}/answer`, { text }))?.ok === true;
+/** Answers the question a job is waiting on, computer-use or coding (POST /jobs/{id}/answer). question is the one shown, so the daemon can refuse an answer to an older one. Returns whether the daemon took it. */
+export async function jobAnswer(id: string, text: string, question?: string): Promise<boolean> {
+  return (await post(`/jobs/${encodeURIComponent(id)}/answer`, { text, question }))?.ok === true;
 }
 
 /** The meeting recording running now, or null when none is. */
@@ -202,9 +202,9 @@ export async function actStart(goal: string): Promise<string | null> {
   return ((await res.json()) as { id: string }).id;
 }
 
-/** Ends a running job now (POST /act/{id}/stop). Input: the job id. Output: nothing; a daemon that cannot be reached, or a job that has already ended, leaves nothing more for the window to do. */
-export async function actStop(id: string): Promise<void> {
-  await post(`/act/${id}/stop`);
+/** Ends a running job now (POST /jobs/{id}/stop). Input: the job id. Output: nothing; a daemon that cannot be reached, or a job that has already ended, leaves nothing more for the window to do. */
+export async function jobStop(id: string): Promise<void> {
+  await post(`/jobs/${encodeURIComponent(id)}/stop`);
 }
 
 /** Pauses or resumes a running job — one call for the single toggle the card shows (POST /act/{id}/pause or /act/{id}/resume). Input: the job id, and true to pause or false to resume. Output: nothing. */
@@ -213,11 +213,6 @@ export async function actPauseResume(
   pause: boolean,
 ): Promise<void> {
   await post(`/act/${id}/${pause ? "pause" : "resume"}`);
-}
-
-/** Answers the one question a stuck job asked (POST /act/{id}/answer). Input: the job id and the answer text. Output: nothing. */
-export async function actAnswer(id: string, text: string): Promise<void> {
-  await post(`/act/${id}/answer`, { text });
 }
 
 /** Checks whether the daemon is up. Input: none. Output: true if /status answers 200 with the token within 500ms, false otherwise. */

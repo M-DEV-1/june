@@ -57,6 +57,10 @@ func AskSentence(err error) string {
 
 // askSentence picks the sentence for one failed call. Input: the error and its text. Output: the sentence. The context cases are read first, because a cancelled or timed-out call can carry a provider's half-written message that would otherwise be read as the reason.
 func askSentence(err error, text string) string {
+	var server *agent.OwnerError
+	if errors.As(err, &server) {
+		return server.Say
+	}
 	switch {
 	case errors.Is(err, context.DeadlineExceeded):
 		return askTooLong

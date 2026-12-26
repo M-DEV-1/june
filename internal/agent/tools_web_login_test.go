@@ -116,7 +116,7 @@ func TestBraveLoginIsTakenOnlyForTheAgreedSite(t *testing.T) {
 				if !strings.Contains(job.Question, "Use your Brave login for 127.0.0.1?") {
 					t.Fatal(job.Question)
 				}
-				_ = runner.Answer(id, task.answer)
+				_ = runner.Answer(id, task.answer, "")
 			}
 		}
 		record, _ := json.Marshal(job)

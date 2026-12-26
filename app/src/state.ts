@@ -150,9 +150,9 @@ type Effect =
   | { kind: "ask"; question: string; conversation?: string }
   /** Starts a computer-use job for a goal (POST /act), opened by a "do:" question. */
   | { kind: "startJob"; goal: string }
-  /** Ends a live job now (POST /act/{id}/stop), from the second Escape's confirmation. */
+  /** Ends a live job now (POST /jobs/{id}/stop), from the second Escape's confirmation. */
   | { kind: "stopJob"; id: string }
-  /** Answers the one question a stuck job asked (POST /act/{id}/answer). */
+  /** Answers the one question a stuck job asked (POST /jobs/{id}/answer). */
   | { kind: "answerJob"; id: string; text: string };
 
 export type StepResult = { view: View; effect?: Effect };

@@ -9,10 +9,12 @@ import (
 
 // fakeGate stands in for the daemon's shared daily-quota gate. err, when set, is what every Allow call returns.
 type fakeGate struct {
-	err error
+	err   error
+	asked int
 }
 
 func (g *fakeGate) Allow(model string) error {
+	g.asked++
 	return g.err
 }
 
@@ -84,5 +86,31 @@ func TestGeminiSummarizer_GateRefusesWithoutCallingBackend(t *testing.T) {
 			summarizer.SetRequestGate(&fakeGate{err: gateErr})
 			c.call(t, summarizer)
 		})
+	}
+}
+
+// From the moment the owner's own server is their choice, text goes to it and no text or picture is offered to Gemini.
+func TestSetOwnServer_KeepsEverythingOffGemini(t *testing.T) {
+	gate, chosen := &fakeGate{err: errors.New("not in a test")}, false
+	g, err := memory.NewGeminiSummarizer("placeholder")
+	if err != nil {
+		t.Fatal(err)
+	}
+	g.SetRequestGate(gate)
+	g.SetOwnServer(func() memory.TextBackend {
+		if !chosen {
+			return nil
+		}
+		return func(context.Context, string) (string, error) { return "from the server", nil }
+	})
+	g.AnalyzeScreen(t.Context(), []byte("png"))
+	if gate.asked != 1 {
+		t.Fatalf("Gemini was offered %d requests before the choice, want 1", gate.asked)
+	}
+	chosen = true
+	g.AnalyzeScreen(t.Context(), []byte("png"))
+	text, err := g.DeriveState(t.Context(), []string{"wrote a letter"}, nil)
+	if gate.asked != 1 || text != "from the server" || err != nil {
+		t.Errorf("after the choice: %d requests offered to Gemini, %q, %v", gate.asked, text, err)
 	}
 }

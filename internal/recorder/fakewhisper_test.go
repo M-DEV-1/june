@@ -6,6 +6,7 @@ import (
 	"os"
 	"path/filepath"
 	"runtime"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -23,7 +24,7 @@ func TestMain(m *testing.M) {
 // FAKE_WHISPER_ARGLOG appends this run's arguments as one line to that file.
 // FAKE_WHISPER_BUSY marks that directory busy for 300 ms, and when another run had already marked it, prints OVERLAP to stderr and exits 4.
 // FAKE_WHISPER_RAN is a file touched on every run; with FAKE_WHISPER_DIE=once the run dies when the file was not there yet, and with FAKE_WHISPER_DIE=always every run dies.
-// A run that dies prints the Vulkan out-of-memory lines whisper.cpp printed on 2026-09-06 and exits 3. Any other run prints FAKE_WHISPER_STDOUT and FAKE_WHISPER_STDERR and exits 0.
+// A run that dies prints the Vulkan out-of-memory lines whisper.cpp printed on 2026-09-06 and exits 3. Any other run prints FAKE_WHISPER_STDOUT (FAKE_WHISPER_STDOUT_PROMPTED when it has a prompt) and FAKE_WHISPER_STDERR, and exits 0.
 // Input: the arguments whisper-cli was given. Output: the exit code.
 func fakeWhisperMain(args []string) int {
 	if log := os.Getenv("FAKE_WHISPER_ARGLOG"); log != "" {
@@ -57,7 +58,11 @@ func fakeWhisperMain(args []string) int {
 		fmt.Fprintln(os.Stderr, "ggml_vulkan: vk::Device::allocateMemory: ErrorOutOfDeviceMemory")
 		return 3
 	}
-	fmt.Fprintln(os.Stdout, os.Getenv("FAKE_WHISPER_STDOUT"))
+	out := os.Getenv("FAKE_WHISPER_STDOUT")
+	if slices.Contains(args, "--prompt") {
+		out = os.Getenv("FAKE_WHISPER_STDOUT_PROMPTED")
+	}
+	fmt.Fprintln(os.Stdout, out)
 	fmt.Fprintln(os.Stderr, os.Getenv("FAKE_WHISPER_STDERR"))
 	return 0
 }

@@ -125,7 +125,7 @@ func newTestRecorder(t *testing.T, store *fakeStore) (*Recorder, *fakeCapture, *
 		now := time.Now()
 		return cap, now, now.Add(500 * time.Millisecond), nil
 	}
-	r.whisper = func(ctx context.Context, bin, path, speaker, prompt string, offset time.Duration) ([]Segment, error) {
+	r.whisper = func(ctx context.Context, bin, path, speaker string, offset time.Duration) ([]Segment, error) {
 		if speaker == speakerMe {
 			return []Segment{{Start: 0, End: time.Second, Speaker: speakerMe, Text: "shall we ship friday"}}, nil
 		}
@@ -239,12 +239,12 @@ func TestRecorder_Pipeline(t *testing.T) {
 func TestRecorder_KeepsAudioWhenTranscriptionFailsOrYieldsNothing(t *testing.T) {
 	cases := []struct {
 		name       string
-		whisper    func(ctx context.Context, bin, path, speaker, prompt string, offset time.Duration) ([]Segment, error)
+		whisper    func(ctx context.Context, bin, path, speaker string, offset time.Duration) ([]Segment, error)
 		wantMarker bool
 	}{
 		{
 			name: "yields nothing usable",
-			whisper: func(ctx context.Context, bin, path, speaker, prompt string, offset time.Duration) ([]Segment, error) {
+			whisper: func(ctx context.Context, bin, path, speaker string, offset time.Duration) ([]Segment, error) {
 				return nil, nil
 			},
 			wantMarker: true,
@@ -252,7 +252,7 @@ func TestRecorder_KeepsAudioWhenTranscriptionFailsOrYieldsNothing(t *testing.T) 
 		{
 			// The shape of a call that went to voicemail: the microphone side is whisper's stock credit lines invented over silence, and the call side is the carrier's recorded greeting. Nobody spoke.
 			name: "hears only a voicemail greeting and whisper's invented credits",
-			whisper: func(ctx context.Context, bin, path, speaker, prompt string, offset time.Duration) ([]Segment, error) {
+			whisper: func(ctx context.Context, bin, path, speaker string, offset time.Duration) ([]Segment, error) {
 				if speaker == speakerMe {
 					return []Segment{
 						{Start: 0, End: 3 * time.Second, Speaker: speakerMe, Text: "Copyright © 2019 Example Media Ltd. All Rights Reserved."},
@@ -269,7 +269,7 @@ func TestRecorder_KeepsAudioWhenTranscriptionFailsOrYieldsNothing(t *testing.T) 
 		},
 		{
 			name: "fails outright",
-			whisper: func(ctx context.Context, bin, path, speaker, prompt string, offset time.Duration) ([]Segment, error) {
+			whisper: func(ctx context.Context, bin, path, speaker string, offset time.Duration) ([]Segment, error) {
 				return nil, errors.New("whisper exploded")
 			},
 		},
@@ -661,7 +661,7 @@ func TestRecorder_RegeneratesMinutesFromAnExistingTranscript(t *testing.T) {
 	store := &fakeStore{}
 	r, _, _ := newTestRecorder(t, store)
 	<-r.swept
-	r.whisper = func(context.Context, string, string, string, string, time.Duration) ([]Segment, error) {
+	r.whisper = func(context.Context, string, string, string, time.Duration) ([]Segment, error) {
 		t.Error("whisper ran for a recording that already had its transcript")
 		return nil, errors.New("whisper must not run")
 	}
@@ -762,13 +762,13 @@ func TestOnACPower(t *testing.T) {
 // whisper -l auto writes a Hindi or Malayalam call in its own script, and the transcript on disk has to be in Latin letters whatever the language.
 func TestTranscriptFor_WritesIndicSpeechInLatinLetters(t *testing.T) {
 	r, _, _ := newTestRecorder(t, &fakeStore{})
-	r.whisper = func(ctx context.Context, bin, path, speaker, prompt string, offset time.Duration) ([]Segment, error) {
+	r.whisper = func(ctx context.Context, bin, path, speaker string, offset time.Duration) ([]Segment, error) {
 		if speaker == speakerMe {
 			return []Segment{{Start: 0, End: time.Second, Speaker: speakerMe, Text: "मैं कल रिपोर्ट भेज दूंगा, टेस्ट करके देखना है"}}, nil
 		}
 		return []Segment{{Start: 3 * time.Second, End: 4 * time.Second, Speaker: speakerCall, Text: "ok, ഞാൻ നാളെ അത് ചെയ്യാം"}}, nil
 	}
-	s := &session{dir: t.TempDir(), startedAt: time.Now(), stoppedAt: time.Now()}
+	s := &session{dir: writeRecording(t, t.TempDir(), map[string]string{"mic.wav": "", "system.wav": ""}), startedAt: time.Now(), stoppedAt: time.Now()}
 	if _, err := r.transcriptFor(context.Background(), s); err != nil {
 		t.Fatalf("transcriptFor: %v", err)
 	}

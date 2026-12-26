@@ -188,6 +188,8 @@ func startDaemonServices(ctx context.Context, listener net.Listener) (stop func(
 	}
 
 	apiKey := os.Getenv("GEMINI_API_KEY")
+	// The brain the owner chose is known before anything can call one.
+	agent.UseConfig(appConfig)
 
 	// geminiQuota is the free-tier daily request ceiling shared by every Gemini-routed brain in this function — the summarizer's own direct calls below, plus evening close/morning brief and dream further down — persisted under the data dir so it survives a daemon restart; see internal/brain/quota.go. None of these are the interactive ask (that path lives in internal/agent and calls Gemini directly, bypassing this package), so everything here is metered as background, not asks.
 	geminiQuota := brain.NewQuotaState(config.DataDir())
@@ -232,8 +234,8 @@ func startDaemonServices(ctx context.Context, listener net.Listener) (stop func(
 	}
 	// localMemory is a machine with no Gemini key and a local text model: every memory duty that is text in and text out runs on the local model. Before, the whole summarizer was built only with a key, so a configured local model was never launched, the working state was never derived and the memory compiled to raw activity logs only (2026-10-03). memoryOn is whether the memory duties have anything to run on at all.
 	localMemory := apiKey == "" && textEngine != nil
-	memoryOn := apiKey != "" || localMemory
-	if apiKey == "" && !localMemory {
+	memoryOn := apiKey != "" || localMemory || agent.ServerChosen()
+	if !memoryOn {
 		slog.Warn("no GEMINI_API_KEY and no local text model: memory is kept as raw activity logs, with no working state, threads or notes")
 	}
 
@@ -243,8 +245,17 @@ func startDaemonServices(ctx context.Context, listener net.Listener) (stop func(
 		slog.Warn("failed to init summarizer, semantic memory disabled", "error", err)
 	}
 	if summarizer != nil {
-		// A background summary whose Gemini call comes back 429 or 503 is handed to Codex rather than lost, the same rule the user's own asks already follow.
-		summarizer.SetBackgroundFallback(memory.TextBackend(backgroundFallbackBrain()))
+		// Set before anything is watched, so no text or picture reaches Gemini while the owner's own server is their choice.
+		own := tally.Wrap(config.BrainServer, brain.FromConfig(config.BrainConfig{Provider: config.BrainServer}, ""), store)
+		summarizer.SetOwnServer(func() memory.TextBackend {
+			if !agent.ServerChosen() {
+				return nil
+			}
+			return func(ctx context.Context, prompt string) (string, error) {
+				text, err := own(ctx, prompt)
+				return brain.StripFence(text), err
+			}
+		})
 		// The summarizer's own direct Gemini calls (ReconcileNotes, AttributeThreads, DeriveState, ConsolidateNotes, AnalyzeScreen) count against the same shared daily cap as every other background brain here, rather than running unmetered.
 		summarizer.SetRequestGate(&geminiRequestGate{state: geminiQuota, opts: geminiQuotaOpts})
 		// The compiler otherwise reads the user's name off a calendar entry and files them as somebody they met.
@@ -282,15 +293,12 @@ func startDaemonServices(ctx context.Context, listener net.Listener) (stop func(
 	textEngine.SetGPUGate(recorder.GPUBusy)
 
 	if embedEngine != nil {
-		index, err := db.NewVectorIndex(ctx, store, config.LocalEmbedDim)
-		if err != nil {
+		if err := store.SetVectorIndex(ctx, config.LocalEmbedDim, appConfig.Embed.Floor()); err != nil {
 			slog.Warn("failed to init vector index, hybrid search degrades to lexical-only", "error", err)
 		} else {
 			store.SetEmbedder(&embedderAdapter{inner: embedEngine})
-			store.SetVectorSimilarityFloor(float32(appConfig.Embed.Floor()))
-			// The floor the act run reference block scores past screen questions against, on the same embedder's scale as the one above.
+			// The floor the act run reference block scores past screen questions against, on the same embedder's scale as the vector index's.
 			store.SetActRunSimilarityFloor(appConfig.Embed.ActRunFloor())
-			store.SetVectorIndex(index)
 
 			go everyAfter(ctx, 0, vectorSweepEvery, "vector-sweep", func() { sweepVectors(ctx, store, embedEngine) })
 		}
@@ -486,6 +494,8 @@ func startDaemonServices(ctx context.Context, listener net.Listener) (stop func(
 	// Every memory duty the config names a provider for is pointed at it here; a duty named nowhere stays on the Gemini API. StripFence is applied because three of these duties parse the answer as JSON and a CLI login wraps JSON in a markdown fence where the SDK could simply be told to answer in JSON, and this is the one place that knows a CLI is involved.
 	// JobScreenSight is not offered: it sends a screenshot rather than a prompt, and a text seam cannot carry an image.
 	if summarizer != nil {
+		// A background summary whose Gemini call comes back 429 or 503 goes through the router rather than being lost.
+		summarizer.SetBackgroundFallback(memory.TextBackend(liveJobBrain("memory_fallback")))
 		if textEngine != nil {
 			// This is what takes the five-minute working-state job off the user's free-tier daily request allowance. A derive the local model cannot answer — the card is held by a whisper decode, or the server would not start — goes through the router instead of being lost. A background_brains entry for the same job overrides both, because naming a provider in the config is the more deliberate act.
 			summarizer.SetJobBackend(config.JobWorkingState, memory.TextBackend(fallThrough(textEngine.Generate, liveJobBrain(config.JobWorkingState))))
@@ -647,8 +657,6 @@ func startDaemonServices(ctx context.Context, listener net.Listener) (stop func(
 	}
 
 	// The window's read routes draw on the same store the daemon writes, on the compiler's live activity buffer for what is on screen this second, and on the tracker's own active-window read for what has focus right now: the buffer only updates on the tracker's sampling interval, so a hotkey pressed between samples would otherwise name a window the user has already left.
-	// The brain picked in Settings answers first; the router otherwise ranks by cost and left the pick last.
-	agent.SetPreferredProvider(appConfig.Brain.Provider)
 	// What the user is in the middle of, which restartBlocker reads (see busyState): every asker is counted, so an answer being written holds off a restart nobody asked for.
 	busy := &busyState{}
 	ipcServer := ipc.New(countedAsker{inner: askAgent, busy: busy}, store, func() []tracker.Activity {
@@ -771,20 +779,17 @@ func startDaemonServices(ctx context.Context, listener net.Listener) (stop func(
 	ipcServer.AddBrain("antigravity", countedAsker{inner: agent.AgyBrain{Agent: askAgent}, busy: busy})
 	// Without this line GET /brains offers Gemini while POST /ask refuses the name with a 400, which is what the window's picker hit on 2026-09-05. It is Gemini alone, not the routed default: a conversation pinned to Gemini on a machine with no key was answered by Antigravity under Gemini's name (2026-10-03), where it now says this brain has no key.
 	ipcServer.AddBrain("gemini", countedAsker{inner: agent.GeminiBrain{Agent: askAgent}, busy: busy})
+	ipcServer.AddBrain(agent.ProviderServer, countedAsker{inner: agent.ServerBrain{Agent: askAgent}, busy: busy})
 
 	// A long computer-use goal runs as a job in the daemon rather than inside one HTTP request (see internal/actjob): it plans, takes one checked step at a time, and can be stopped, paused, answered and resumed. Its rounds go to a plain prompt-in, text-out brain, never through an ask — an ask would run a second tool loop inside the job's own — and its steps go through the ask's own gated tool path, so the tool gate and the stop line have one copy.
 	// The default is the daemon's own configured brain, metered and tallied like every other call it makes; the CLI logins are offered by name so the same goal can be run on each and the cost compared. No API-key path is ever picked by default.
-	// The default job brain is the configured chain with the Claude CLI behind it, so a spent Codex allowance moves a job to Claude the way an ask already moves.
-	// mainBrain is routed, so a spent or signed-out brain is handed on from inside it. The Claude tail stays on top of that, because a job the user is watching hands over on any failure at all and not only on the two the router acts on — see fallThrough, and the three jobs that died in a row on 2026-09-08.
-	// The tail is skipped while the router knows Claude is signed out or spent, and a round it answers is filed under its own name.
-	claudeJobBrain := whenUsable(agent.ProviderClaude, reportAnswerer(config.BrainClaudeCLI, brain.FromConfig(config.BrainConfig{Provider: config.BrainClaudeCLI}, apiKey)))
 	// A round is filed under whichever provider answered it; one that nobody answered is filed under the configured brain, or "routed" when none is picked and the router chose.
 	unanswered := brainProviderName(appConfig.Brain)
 	if appConfig.Brain.Provider == "" {
 		unanswered = "routed"
 	}
-	actModels := map[string]actjob.Model{"default": routedJobModel(unanswered, fallThrough(mainBrain, claudeJobBrain))}
-	for _, provider := range []string{config.BrainClaudeCLI, config.BrainAgyCLI, config.BrainGrokCLI} {
+	actModels := map[string]actjob.Model{"default": routedJobModel(unanswered, mainBrain)}
+	for _, provider := range []string{config.BrainClaudeCLI, config.BrainAgyCLI, config.BrainGrokCLI, config.BrainServer} {
 		actModels[provider] = actjob.FromPromptFunc(provider, brain.FromConfig(config.BrainConfig{Provider: provider}, apiKey))
 	}
 	// askAgent is the job runner's executor, and it also carries the past-run reference block a job plans against: the runner picks that up by asserting actjob.Referencer off the executor it was given, so nothing here passes it explicitly. Asserted at compile time because a silent failure of that assertion looks exactly like a job with no history to plan against, which is what it did before 2026-09-12.
@@ -816,9 +821,11 @@ func startDaemonServices(ctx context.Context, listener net.Listener) (stop func(
 	workList.Listening = func() bool { return ipcServer.Subscribed(0) }
 	go workList.Run(ctx)
 	emitCode := ipc.CodeEmitter(ipcServer)
-	codeJobs, err := codejob.New(store, filepath.Join(config.DataDir(), "jobs"), func(j codejob.CodeJob) {
+	codeJobs, err := codejob.New(store, filepath.Join(config.DataDir(), "jobs"), func(j codejob.CodeJob, moved bool) {
 		emitCode(j)
-		go workList.Refresh(ctx)
+		if moved {
+			go workList.Refresh(ctx)
+		}
 	})
 	if err != nil {
 		slog.Error("code jobs are off: could not load them", "error", err)
@@ -834,9 +841,6 @@ func startDaemonServices(ctx context.Context, listener net.Listener) (stop func(
 			slog.Info("act job left unfinished; POST /act/{id}/resume picks it up", "job", job.ID, "goal", job.Goal, "state", job.State)
 		}
 	}
-
-	// The summarizer's own direct Gemini calls were wired with a late-bound hand-over brain before this point; publishing it here is what makes their 429 and 503 fallback live. It hands on again from Codex to Claude when Codex's own allowance is spent.
-	publishCodexFallback(brain.FromAsker(agent.CodexThenClaude{Agent: askAgent}))
 
 	// A routine asks through the same tool-calling path the window's /ask uses, so "when Vexil replies about the venue" can look at the screen and the store rather than answer from a bare prompt.
 	scheduler.SetRoutineAsk(func(ctx context.Context, q string) (string, error) {

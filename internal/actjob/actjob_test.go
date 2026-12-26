@@ -267,7 +267,7 @@ func TestRunner_StuckThenAnswered(t *testing.T) {
 		t.Error("the stuck question never went out as an event")
 	}
 
-	if err := r.Answer(id, "it is under season 16, scroll further"); err != nil {
+	if err := r.Answer(id, "it is under season 16, scroll further", ""); err != nil {
 		t.Fatalf("Answer: %v", err)
 	}
 	job = waitState(t, r, id, Done, Failed)
@@ -565,7 +565,7 @@ func TestRunner_TimeWaitingOnTheUserDoesNotSpendTheWallBudget(t *testing.T) {
 	if job, err := r.Job(context.Background(), id); err != nil || job.State != Stuck {
 		t.Fatalf("after waiting past the wall budget the job is %q (%v), want it still stuck on its question", job.State, err)
 	}
-	if err := r.Answer(id, "season 16"); err != nil {
+	if err := r.Answer(id, "season 16", ""); err != nil {
 		t.Fatalf("Answer: %v", err)
 	}
 	if job := waitState(t, r, id, Done, Failed, Stopped); job.State != Done {
@@ -800,7 +800,7 @@ func TestRunner_OutOfRoomAsksRatherThanFailing(t *testing.T) {
 		t.Errorf("the question %q does not mention the steps it has taken", job.Question)
 	}
 	before := job.Budget.Steps
-	if err := r.Answer(id, "yes, keep going"); err != nil {
+	if err := r.Answer(id, "yes, keep going", ""); err != nil {
 		t.Fatalf("Answer: %v", err)
 	}
 	job = waitState(t, r, id, Done, Failed)
@@ -952,7 +952,7 @@ func TestRunner_SlowStuckCheckpointDoesNotSpendTheWallBudget(t *testing.T) {
 	if job, err := r.Job(context.Background(), id); err != nil || job.State != Stuck {
 		t.Fatalf("after a slow stuck checkpoint the job is %q (%v), want it still stuck on its question", job.State, err)
 	}
-	if err := r.Answer(id, "season 16"); err != nil {
+	if err := r.Answer(id, "season 16", ""); err != nil {
 		t.Fatalf("Answer: %v", err)
 	}
 	if job := waitState(t, r, id, Done, Failed, Stopped); job.State != Done {

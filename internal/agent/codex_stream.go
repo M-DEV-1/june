@@ -2,6 +2,7 @@ package agent
 
 import (
 	"bufio"
+	"cmp"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -41,6 +42,8 @@ type codexRound struct {
 
 // codexHTTPError is a non-2xx answer from the backend, with the status and the start of the body.
 type codexHTTPError struct {
+	// From names the server that answered, "" for the Codex backend.
+	From string
 	Code int
 	Body string
 	// RetryAfter is the delay the backend named in its Retry-After header, and zero when it named none.
@@ -48,7 +51,7 @@ type codexHTTPError struct {
 }
 
 func (e codexHTTPError) Error() string {
-	return fmt.Sprintf("codex: HTTP %d: %s", e.Code, e.Body)
+	return fmt.Sprintf("%s: HTTP %d: %s", cmp.Or(e.From, "codex"), e.Code, e.Body)
 }
 
 // codexErrorBody is the error object the backend nests in failed responses and error events.

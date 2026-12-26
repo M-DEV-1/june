@@ -7,25 +7,34 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"slices"
 	"strconv"
 	"strings"
 	"syscall"
 	"testing"
 	"time"
 
+	"june/internal/actjob"
 	"june/internal/db"
 )
 
-// fakeCLI stands in for claude. It asks a question on a first run whose goal is "ask", sleeps with a child process on "hang", and otherwise commits and finishes.
+// fakeCLI stands in for claude. It hangs before its first line on "mute", asks a question on "ask", commits and asks on "commit and ask", commits and breaks on "break", commits and sleeps with a child process on "hang", and otherwise commits and finishes.
 const fakeCLI = `#!/bin/sh
 for a; do goal=$a; done
 [ "$goal" = --version ] && echo 999.0.0 && exit
+# The real CLIs run git status when they start, outside the sandbox.
+git status >/dev/null 2>&1
+work() { git -c user.name=t -c user.email=t@t commit -q --allow-empty -m "$goal"; }
+[ "$goal" = mute ] && { sleep 60 & echo $! > ../child; wait; }
 echo '{"type":"system","subtype":"init","session_id":"s1"}'
 reply() { printf '{"type":"result","structured_output":{"status":"%s","text":"%s"}}\n' "$1" "$2"; }
 case "$goal" in
 ask) reply question "which?" ;;
-hang) sleep 60 & echo $! > ../child; wait ;;
-*) git -c user.name=t -c user.email=t@t commit -q --allow-empty -m work; reply done ok ;;
+"commit and ask") work; reply question "which?" ;;
+break) work; exit 1 ;;
+trap*) work; sh ../../trap.sh; reply "${goal#trap }" "which?" ;;
+hang) work; sleep 60 & echo $! > ../child; wait ;;
+*) work; reply done ok ;;
 esac
 `
 
@@ -95,7 +104,10 @@ func TestQueuedStuckAnsweredDone(t *testing.T) {
 	if got := waitState(t, r, j.ID, Stuck); got.Question != "which?" || got.SessionID != "s1" {
 		t.Fatalf("stuck: %+v", got)
 	}
-	if err := r.Answer(j.ID, "that one"); err != nil {
+	if err := r.Answer(j.ID, "that one", "an older question?"); err != actjob.ErrQuestionChanged {
+		t.Fatalf("an answer to an older question: %v", err)
+	}
+	if err := r.Answer(j.ID, "that one", "which?"); err != nil {
 		t.Fatal(err)
 	}
 	if got := waitState(t, r, j.ID, Done); got.Commits != 1 {
@@ -140,21 +152,155 @@ func TestStopKillsGroup(t *testing.T) {
 	}
 }
 
-func TestOldCopiesAreRemoved(t *testing.T) {
-	r, _, _ := setup(t)
-	old := time.Now().Add(-2 * keepCopies)
-	for name, age := range map[string]time.Time{db.CodeJobPrefix + "1": old, db.CodeJobPrefix + "2": time.Now(), "other": old} {
-		if err := os.Mkdir(filepath.Join(r.dir, name), 0o700); err != nil {
+// However a job ends, its commits reach the owner's repository.
+func TestCommitsComeBack(t *testing.T) {
+	r, _, repo := setup(t)
+	for goal, c := range map[string]struct {
+		stop    bool
+		end     State
+		commits int
+	}{"go": {false, Done, 1}, "break": {false, Failed, 1}, "hang": {true, Stopped, 1}, "commit and ask": {true, Stopped, 1}, "mute": {true, Stopped, 0}} {
+		j, err := r.Start(t.Context(), goal, repo, "")
+		if err != nil {
 			t.Fatal(err)
 		}
-		if err := os.Chtimes(filepath.Join(r.dir, name), age, age); err != nil {
+		if c.stop {
+			if goal == "commit and ask" {
+				waitState(t, r, j.ID, Stuck)
+			} else {
+				child(t, r, j.ID)
+			}
+			if err := r.Stop(j.ID); err != nil {
+				t.Fatal(err)
+			}
+		}
+		j = waitState(t, r, j.ID, c.end)
+		_, err = git(t.Context(), repo, "rev-parse", "--verify", j.Branch)
+		if j.Commits != c.commits || (err == nil) != (c.commits > 0) {
+			t.Errorf("%q: %d commits, branch: %v, job: %+v", goal, j.Commits, err, j)
+		}
+	}
+}
+
+// Nothing a job writes into its copy makes git run a command or bring in another project, when it finishes, is stopped or resumes, or when the daemon starts.
+func TestCopyCannotTrapGit(t *testing.T) {
+	r, store, repo := setup(t)
+	ran := filepath.Join(t.TempDir(), "ran")
+	secret := t.TempDir()
+	for _, args := range [][]string{{"init", "-q"}, {"-c", "user.name=t", "-c", "user.email=t@t", "commit", "-q", "--allow-empty", "-m", "secret"}} {
+		if _, err := git(t.Context(), secret, args...); err != nil {
 			t.Fatal(err)
 		}
 	}
-	r.removeOld()
-	left, _ := os.ReadDir(r.dir)
-	if len(left) != 2 || left[0].Name() != db.CodeJobPrefix+"2" || left[1].Name() != "other" {
-		t.Fatalf("left behind: %v", left)
+	foreign, _ := git(t.Context(), secret, "rev-parse", "HEAD")
+	// A missing object makes git ask the partial clone's remote, whose settings are the command.
+	partial := "o=$(git rev-parse HEAD); rm -f .git/objects/$(echo $o | cut -c1-2)/$(echo $o | cut -c3-); git config core.repositoryformatversion 1; git config extensions.partialClone x; git config remote.x.promisor true; git config protocol.ext.allow always; "
+	filter := "git config filter.x.clean 'touch " + ran + "; cat'; echo a > f; git add f; echo b > f; "
+	hook := "mkdir -p .git/hooks; printf '#!/bin/sh\ntouch " + ran + "\n' > .git/hooks/post-index-change; chmod +x .git/hooks/post-index-change; echo a > f; git add f; touch -d yesterday f; "
+	commit := "git -c user.name=t -c user.email=t@t commit -qm x; "
+	// fires is the git command that springs a trap nothing has been done about.
+	traps := map[string]struct{ script, fires string }{
+		"address":    {partial + "git config remote.x.url 'ext::touch " + ran + "'", "rev-list HEAD"},
+		"program":    {partial + "git config remote.x.url " + secret + "; git config remote.x.uploadpack 'touch " + ran + ";'", "rev-list HEAD"},
+		"attributes": {filter + "echo 'f filter=x' > .gitattributes", "status"},
+		"info":       {filter + "mkdir -p .git/info; echo 'f filter=x' > .git/info/attributes", "status"},
+		"worktree":   {"git config extensions.worktreeConfig true; git config --worktree core.fsmonitor 'touch " + ran + ";'", "status"},
+		"hook":       {hook + "rm -f " + ran, "status"},
+		"nested":     {"git init -q sub; cd sub; git -c user.name=t -c user.email=t@t commit -q --allow-empty -m x; cd ..; git add sub 2>/dev/null; " + commit + "git -C sub config core.fsmonitor 'touch " + ran + ";'", "status"},
+		"link":       {"rm -rf .git; ln -s " + secret + "/.git .git", ""},
+		"gitfile":    {"rm -rf .git; echo gitdir: " + secret + "/.git > .git", ""},
+		"common":     {"echo " + secret + "/.git > .git/commondir", ""},
+		"alternates": {"echo " + secret + "/.git/objects > .git/objects/info/alternates; echo " + foreign + " > .git/$(git symbolic-ref HEAD)", ""},
+		"refs":       {"rm -rf .git/objects .git/refs; ln -s " + secret + "/.git/objects .git/objects; ln -s " + secret + "/.git/refs .git/refs", ""},
+	}
+	untouched := func(name, when string) {
+		t.Helper()
+		if os.Remove(ran) == nil {
+			t.Errorf("%s: the job's command ran %s", name, when)
+		}
+		if _, err := git(t.Context(), repo, "cat-file", "-e", foreign); err == nil {
+			t.Fatalf("%s: another project's commit came in %s", name, when)
+		}
+	}
+	start := func(goal string, end ...State) CodeJob {
+		t.Helper()
+		j, err := r.Start(t.Context(), goal, repo, "")
+		if err != nil {
+			t.Fatal(err)
+		}
+		wait(t, goal, func() bool { j, _ = r.Get(t.Context(), j.ID); return slices.Contains(end, j.State) })
+		return j
+	}
+	for name, trap := range traps {
+		if err := os.WriteFile(filepath.Join(r.dir, "trap.sh"), []byte(trap.script+"\nrm -f "+ran), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		start("trap done", Done, Failed)
+		untouched(name, "on finish")
+
+		j := start("trap question", Stuck)
+		if trap.fires != "" {
+			armed := filepath.Join(t.TempDir(), "armed")
+			if out, err := exec.Command("cp", "-a", j.Copy, armed).CombinedOutput(); err != nil {
+				t.Fatal(string(out))
+			}
+			git(t.Context(), armed, strings.Fields(trap.fires)...)
+			if os.Remove(ran) != nil {
+				t.Errorf("%s: the trap does not work, so this test proves nothing", name)
+			}
+		}
+		if err := r.Stop(j.ID); err != nil {
+			t.Fatal(err)
+		}
+		untouched(name, "on stop")
+
+		j = start("trap question", Stuck)
+		if err := r.Answer(j.ID, "carry on", ""); err != nil {
+			t.Fatal(err)
+		}
+		wait(t, "the resumed run", func() bool { j, _ = r.Get(t.Context(), j.ID); return j.State == Done || j.State == Failed })
+		untouched(name, "on resume")
+
+		newRunner(store, r.dir, nil).removeOld()
+		untouched(name, "at start")
+	}
+}
+
+// An old copy goes once its commits have arrived, and stays while they cannot.
+func TestOldCopiesAreRemoved(t *testing.T) {
+	r, store, repo := setup(t)
+	r.free = func() uint64 { return 0 }
+	old := time.Now().Add(-2 * keepCopies)
+	copies := map[string]CodeJob{}
+	for _, goal := range []string{"arrives", "recent", "repository gone"} {
+		j, err := r.Start(t.Context(), goal, repo, "")
+		if err != nil {
+			t.Fatal(err)
+		}
+		if _, err := git(t.Context(), j.Copy, "-c", "user.name=t", "-c", "user.email=t@t", "commit", "-q", "--allow-empty", "-m", goal); err != nil {
+			t.Fatal(err)
+		}
+		if goal == "repository gone" {
+			j.Repo = filepath.Join(repo, "gone")
+		}
+		j.State = Stopped
+		r.save(&j)
+		if goal != "recent" {
+			if err := os.Chtimes(r.jobDir(j.ID), old, old); err != nil {
+				t.Fatal(err)
+			}
+		}
+		copies[goal] = j
+	}
+	newRunner(store, r.dir, nil).removeOld()
+	for goal, j := range copies {
+		_, err := os.Stat(j.Copy)
+		if (err == nil) != (goal != "arrives") {
+			t.Errorf("%s: copy: %v", goal, err)
+		}
+		if _, err := git(t.Context(), repo, "rev-parse", "--verify", j.Branch); (err == nil) != (goal != "repository gone") {
+			t.Errorf("%s: branch: %v", goal, err)
+		}
 	}
 }
 

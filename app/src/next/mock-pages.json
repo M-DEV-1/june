@@ -1,0 +1,48 @@
+[
+  {
+    "page": {"at": "2026-12-15T09:12:00+05:30", "lead": "The orders database has had no working nightly backup since Sunday, because the disk is full.", "parts": [{"text": "Old backups take up 41 GB, and I need your yes or no on deleting those older than 30 days.", "items": ["job:2"], "open": true, "replies": ["Yes, delete those older than 30 days", "No, don't delete any", "Show me the list first"], "offer": null}, {"text": "Marit is due the revised quote by Tuesday noon.", "items": ["owed:21"], "open": false, "replies": [], "offer": null}, {"text": "Coding questions, with quote parsing and CSV export needing only a yes.", "items": ["session:1", "session:9", "session:6", "session:13", "job:7", "session:11", "session:4", "session:5", "session:3", "session:10", "session:8", "session:12"], "open": false, "replies": [], "offer": null}], "bar": ""},
+    "items": [
+      {"id": "session:1", "state": "needs_you", "title": "Fix nested quote parsing", "question": "All 214 tests pass now. Shall I open the pull request?", "source": "claude", "dir": "/home/sam/code/lantern", "last_at": "2026-12-15T09:06:00+05:30"},
+      {"id": "job:2", "state": "needs_you", "title": "Restore the nightly backup of the orders database, which has been failing since Sunday because the disk is full", "question": "The disk has 0 bytes free and old backups take 41 GB. May I delete the ones older than 30 days?", "asks": true, "source": "job", "dir": "/home/sam/code/harbour", "last_at": "2026-12-15T08:34:00+05:30"},
+      {"id": "session:3", "state": "needs_you", "title": "Dark mode for settings", "question": "Want me to do the sidebar as well?", "source": "claude", "dir": "/home/sam/code/lantern", "last_at": "2026-12-15T07:12:00+05:30"},
+      {"id": "session:4", "state": "needs_you", "title": "Rename Account to Profile", "question": "Should I go ahead with the remaining files?", "source": "claude", "dir": "/home/sam/code/ledgerly", "last_at": "2026-12-14T19:12:00+05:30"},
+      {"id": "session:5", "state": "needs_you", "title": "Upgrade to Node 24", "question": "Shall I continue?", "source": "claude", "dir": "/home/sam/code/ledgerly", "last_at": "2026-12-14T18:12:00+05:30"},
+      {"id": "session:6", "state": "needs_you", "title": "Investigate slow invoice page", "question": "The query scans every row. Do you want an index on customer_id, or should I cache the page?", "source": "claude", "dir": "/home/sam/code/ledgerly", "last_at": "2026-12-14T17:12:00+05:30"},
+      {"id": "job:7", "state": "needs_you", "title": "Write tests for the date picker", "question": "Should the picker accept dates before 1970?", "asks": true, "source": "job", "dir": "/home/sam/code/lantern", "last_at": "2026-12-14T16:12:00+05:30"},
+      {"id": "session:8", "state": "needs_you", "title": "README rewrite", "question": "Does this read better?", "source": "claude", "dir": "/home/sam/code/tidepool", "last_at": "2026-12-14T13:12:00+05:30"},
+      {"id": "session:9", "state": "needs_you", "title": "CSV export drops last row", "question": "Would you like me to commit this?", "source": "claude", "dir": "/home/sam/code/ledgerly", "last_at": "2026-12-14T12:12:00+05:30"},
+      {"id": "session:10", "state": "needs_you", "title": "Try the new map tiles", "question": "Shall I keep the old tiles as a fallback?", "source": "claude", "dir": "/home/sam/code/tidepool", "last_at": "2026-12-14T07:12:00+05:30"},
+      {"id": "session:11", "state": "needs_you", "title": "Clean up feature flags", "question": "Can I remove the 6 flags that are always on?", "source": "claude", "dir": "/home/sam/code/ledgerly", "last_at": "2026-12-14T05:12:00+05:30"},
+      {"id": "session:12", "state": "needs_you", "title": "Explain the auth middleware", "question": "Do you want a diagram too?", "source": "claude", "dir": "/home/sam/code/harbour", "last_at": "2026-12-14T03:12:00+05:30"},
+      {"id": "session:13", "state": "needs_you", "title": "Flaky login test", "question": "Shall I raise the timeout or mock the clock?", "source": "claude", "dir": "/home/sam/code/harbour", "last_at": "2026-12-13T13:12:00+05:30"},
+      {"id": "session:14", "state": "set_aside", "title": "Compress hero images", "question": "Is 80% quality fine?", "source": "claude", "dir": "/home/sam/code/tidepool", "last_at": "2026-12-13T07:12:00+05:30"},
+      {"id": "session:15", "state": "set_aside", "title": "Search box shortcuts", "question": "Should slash focus the search?", "source": "claude", "dir": "/home/sam/code/lantern", "last_at": "2026-12-13T04:12:00+05:30"},
+      {"id": "session:16", "state": "set_aside", "title": "Move cron to systemd", "question": "Want me to write the timer units?", "source": "claude", "dir": "/home/sam/code/harbour", "last_at": "2026-12-12T11:12:00+05:30"},
+      {"id": "session:17", "state": "set_aside", "title": "Port scripts to Python", "question": "Shall I start with deploy.sh?", "source": "claude", "dir": "/home/sam/code/harbour", "last_at": "2026-12-12T01:12:00+05:30"},
+      {"id": "session:18", "state": "set_aside", "title": "Tide chart colours", "question": "Which palette do you prefer?", "source": "claude", "dir": "/home/sam/code/tidepool", "last_at": "2026-12-11T10:12:00+05:30"},
+      {"id": "session:19", "state": "set_aside", "title": "Font licence check", "question": "Do you want me to look for a free alternative?", "source": "claude", "dir": "/home/sam/code/tidepool", "last_at": "2026-12-10T09:12:00+05:30"},
+      {"id": "job:20", "state": "in_progress", "title": "Update the changelog for 2.4", "running": true, "source": "job", "dir": "/home/sam/code/lantern", "last_at": "2026-12-15T09:08:00+05:30"},
+      {"id": "owed:21", "state": "not_started", "title": "Send Marit the revised quote by Tuesday noon", "source": "meeting", "last_at": "2026-12-14T14:12:00+05:30"},
+      {"id": "task:22", "state": "not_started", "title": "Book the dentist", "source": "task", "last_at": "2026-12-11T15:12:00+05:30"}
+    ]
+  },
+  {
+    "page": {"at": "2026-12-16T21:40:00+05:30", "lead": "Nothing needs you: in lantern, the nested quote fix and the date picker tests are done. The Node upgrade in ledgerly is started but not finished.", "parts": [], "bar": ""},
+    "items": [
+      {"id": "session:1", "state": "done", "title": "Fix nested quote parsing", "source": "claude", "dir": "/home/sam/code/lantern", "last_at": "2026-12-16T18:40:00+05:30"},
+      {"id": "job:2", "state": "done", "title": "Write tests for the date picker", "source": "job", "dir": "/home/sam/code/lantern", "last_at": "2026-12-16T17:40:00+05:30"},
+      {"id": "session:3", "state": "in_progress", "title": "Upgrade to Node 24", "source": "claude", "dir": "/home/sam/code/ledgerly", "last_at": "2026-12-16T14:40:00+05:30"},
+      {"id": "task:4", "state": "not_started", "title": "Book the dentist", "source": "task", "last_at": "2026-12-11T21:40:00+05:30"}
+    ]
+  },
+  {
+    "page": {"at": "2026-12-17T14:25:00+05:30", "lead": "3 harbour signup tests fail, and you owe Ravi a word on it before the 16:00 launch call.", "parts": [{"text": "The new address lookup returns the postcode with a space, and the signup form expects none.", "items": ["job:1"], "open": true, "replies": [], "offer": {"label": "Fix the postcode mismatch", "goal": "Make the harbour signup form strip the space from postcodes the address lookup returns. Start from the 3 failing tests in signup_test.go. Finished when that file's tests pass unchanged; then commit.", "dir": "/home/sam/code/harbour"}}, {"text": "Slow invoice page in ledgerly: index customer_id, or cache the page.", "items": ["session:3"], "open": false, "replies": [], "offer": null}], "bar": ""},
+    "items": [
+      {"id": "job:1", "state": "needs_you", "title": "Move the harbour signup form to the new address lookup and make its tests pass", "question": "This job failed: 3 tests in signup_test.go fail: the lookup returns the postcode with a space and the form expects none", "source": "job", "dir": "/home/sam/code/harbour", "last_at": "2026-12-17T14:00:00+05:30"},
+      {"id": "session:2", "state": "in_progress", "title": "Harbour launch checklist page", "running": true, "source": "claude", "dir": "/home/sam/code/harbour", "last_at": "2026-12-17T14:20:00+05:30"},
+      {"id": "session:3", "state": "needs_you", "title": "Slow invoice page", "question": "Do you want an index on customer_id, or should I cache the page?", "source": "claude", "dir": "/home/sam/code/ledgerly", "last_at": "2026-12-17T09:25:00+05:30"},
+      {"id": "session:4", "state": "done", "title": "CSV export drops last row", "source": "claude", "dir": "/home/sam/code/ledgerly", "last_at": "2026-12-17T08:25:00+05:30"},
+      {"id": "owed:5", "state": "not_started", "title": "Tell Ravi whether signup is ready before the 16:00 launch call", "source": "meeting", "last_at": "2026-12-17T11:25:00+05:30"}
+    ]
+  }
+]

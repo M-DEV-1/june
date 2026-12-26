@@ -228,9 +228,12 @@ func sqliteUTC(t time.Time) string {
 	return t.UTC().Format("2006-01-02 15:04:05")
 }
 
-// ftsRowTime is the SQL expression for a memory_fts row's timestamp — the fts table itself carries none, so it is looked up in the row's source table: notes.created_at, threads.last_seen_at (a thread's meaningful time is when it was last touched — same choice hitCreatedAt makes), or nodes.created_at for summary/digest. NULL for a dangling ref, which any comparison then excludes.
+// noteDateColumn is the SQL expression for a note's date: a fact's is when it was last confirmed, and every other note's is when it was filed.
+const noteDateColumn = `(CASE kind WHEN 'fact' THEN updated_at ELSE created_at END)`
+
+// ftsRowTime is the SQL expression for a memory_fts row's timestamp — the fts table itself carries none, so it is looked up in the row's source table: noteDateColumn, threads.last_seen_at (a thread's meaningful time is when it was last touched — same choice hitCreatedAt makes), or nodes.created_at for summary/digest. NULL for a dangling ref, which any comparison then excludes.
 const ftsRowTime = `(CASE source
-	WHEN 'note' THEN (SELECT created_at FROM notes WHERE id = ref_id)
+	WHEN 'note' THEN (SELECT ` + noteDateColumn + ` FROM notes WHERE id = ref_id)
 	WHEN 'thread' THEN (SELECT last_seen_at FROM threads WHERE id = ref_id)
 	WHEN 'diary' THEN (SELECT updated_at FROM diary WHERE id = ref_id)
 	ELSE (SELECT created_at FROM nodes WHERE id = ref_id)
@@ -316,8 +319,7 @@ func (s *Store) hitCreatedAt(ctx context.Context, source string, refID int64) ti
 	case "summary", "digest":
 		_ = s.db.QueryRowContext(ctx, `SELECT created_at FROM nodes WHERE id = ?`, refID).Scan(&created)
 	case "note":
-		// A fact's age is when it was last confirmed; every other note's is when it was filed.
-		_ = s.db.QueryRowContext(ctx, `SELECT CASE kind WHEN 'fact' THEN updated_at ELSE created_at END FROM notes WHERE id = ?`, refID).Scan(&created)
+		_ = s.db.QueryRowContext(ctx, `SELECT `+noteDateColumn+` FROM notes WHERE id = ?`, refID).Scan(&created)
 	case "thread":
 		// last_seen_at, not created_at: a thread's age that matters is when it was last touched, which is also what MemoryAsOf reports for one.
 		_ = s.db.QueryRowContext(ctx, `SELECT last_seen_at FROM threads WHERE id = ?`, refID).Scan(&created)

@@ -148,7 +148,6 @@ func TestFromConfig(t *testing.T) {
 		{name: "an asker's empty answer is an error, not an empty success", cfg: config.BrainConfig{Provider: config.BrainCodex}, asker: fakeAsker{}, errText: "no text"},
 		{name: "an asker's failure passes through", cfg: config.BrainConfig{Provider: config.BrainCodex}, asker: fakeAsker{err: errors.New("codex login: run codex login again")}, errText: "codex login"},
 		{name: "codex with no asker is an error, not a quiet Gemini call", cfg: config.BrainConfig{Provider: config.BrainCodex, Model: "gpt-5.5"}, wantErr: ErrNoBackend},
-		{name: "ollama has no backend yet and says so", cfg: config.BrainConfig{Provider: config.BrainOllama, Model: "llama3.1:8b"}, wantErr: ErrNoBackend},
 	}
 
 	for _, tt := range tests {

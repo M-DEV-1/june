@@ -35,7 +35,7 @@ func TestReadableOpensToolsButNoLogins(t *testing.T) {
 	}
 	// PATH also names places that must be refused outright.
 	path := ""
-	for _, p := range []string{".local/bin", ".cargo/bin", ".local", ".claude", "", "code/other"} {
+	for _, p := range []string{".local/bin", ".cargo/bin", ".local", ".local/share", ".claude", "", "code/other"} {
 		path += at(p) + string(os.PathListSeparator)
 	}
 	got := readable(home, path)
@@ -60,7 +60,7 @@ func TestOldCLIIsRefused(t *testing.T) {
 		if err := os.WriteFile(filepath.Join(bin, "claude"), []byte("#!/bin/sh\necho '"+version+" (Claude Code)'\n"), 0o755); err != nil {
 			t.Fatal(err)
 		}
-		if err := checkLimits("claude"); (err == nil) != ok {
+		if err := checkLimits(t.Context(), "claude"); (err == nil) != ok {
 			t.Errorf("version %q: %v", version, err)
 		}
 	}

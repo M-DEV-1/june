@@ -478,26 +478,28 @@ func (r *Runner) Pause(id string) error {
 	return nil
 }
 
-// Answer gives a stuck job the user's reply to the one question it asked, which is added to the goal context and lets the loop carry on. Input: the id and the answer. Output: an error when there is no such job running, or when it is not waiting on a question.
-// A job that asked nothing refuses the answer rather than holding it: a buffered answer would be drained by whatever question the job asks next, steps later and about something else, as though the user had answered that one.
-func (r *Runner) Answer(id, text string) error {
+// ErrQuestionChanged is what both kinds of job refuse an answer with when it was written for a question they no longer ask.
+var ErrQuestionChanged = errors.New("the job is asking something else now")
+
+// Answer gives a stuck job the user's reply to the one question it asked, which is added to the goal context and lets the loop carry on. Input: the id, the answer, and the question it was written for, or "" when the caller does not know it. Output: an error when there is no such job running, when it is not waiting on a question, or when it asks a different one.
+// Taking the answer clears the question under the same lock, so a second answer is refused rather than kept for whatever the job asks next.
+func (r *Runner) Answer(id, text, question string) error {
 	l := r.find(id)
-	if l == nil {
+	// The live slot outlives the end of a job by as long as its last checkpoint takes to write, and an answer dropped into it then is never read by anyone.
+	if l == nil || l.ctx.Err() != nil {
 		return fmt.Errorf("job %s is not running", id)
 	}
-	// The live slot outlives the end of a job by as long as its last checkpoint takes to write, and an answer dropped into it then is never read by anyone, so a job whose context is done refuses it rather than reporting that it landed.
-	if l.ctx.Err() != nil {
-		return fmt.Errorf("job %s is not running", id)
-	}
+	l.mu.Lock()
+	defer l.mu.Unlock()
 	// The gate is the question itself rather than the state word: a job that is stuck and then paused is still sitting in the same select waiting for this answer, and gating on the state would leave it unanswerable and unresumable both.
-	if l.snapshot().Question == "" {
+	if l.job.Question == "" {
 		return fmt.Errorf("job %s is not waiting on a question", id)
 	}
-	select {
-	case l.answers <- text:
-	default:
-		return fmt.Errorf("job %s already has an answer waiting", id)
+	if question != "" && question != l.job.Question {
+		return ErrQuestionChanged
 	}
+	l.job.Question = ""
+	l.answers <- text
 	return nil
 }
 
