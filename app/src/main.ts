@@ -116,7 +116,7 @@ let shown: string | undefined;
 /** When June leaves the screen for the call under way, and whether the hotkey has brought it back for one use. */
 let quietFrom = 0;
 let summoned = false;
-const away = () => call !== undefined && !summoned && Date.now() >= quietFrom;
+const away = () => call !== undefined && !view.voice && !view.dictating && !summoned && Date.now() >= quietFrom;
 /** Closes whatever is open. Set by the shell wiring. */
 let leaveScreen: () => void = () => {};
 
@@ -244,6 +244,9 @@ function boxNow(): Box {
   return boxModel({ notice: view.notice, pressed, needs: barwork.needs(items, page), page, running, recording: call !== undefined, talk: talkNow(), voice: voiceNow(), refused, held: waiting.length, down: down(), hint: view.dictating || view.hint ? placeholder(view) : "", canTalk: daemonUp });
 }
 
+/** The fields last drawn in the box. */
+let lastFields: (HTMLInputElement | HTMLTextAreaElement)[] = [];
+
 /** The need drawn now, and until when clicks are ignored because another has just taken its place. */
 let shownNeed: string | undefined;
 let deafUntil = 0;
@@ -264,7 +267,9 @@ function drawBox(answer = false): void {
   const now = boxNow();
   const html = boxEl ? boxHtml(now) : "";
   if (boxEl && html !== drawn && (answer || !busy())) {
-    const old = fields();
+    // Voice has no fields, so the last ones are kept for their words until there are fields again.
+    const old = fields().length ? fields() : lastFields;
+    lastFields = old;
     const inside = boxEl.contains(document.activeElement);
     const focused = old.find((f) => f === document.activeElement);
     const active = focused?.tagName;
@@ -294,7 +299,7 @@ function drawBox(answer = false): void {
         if (field.tagName === "INPUT") field.setSelectionRange(caret[0] ?? null, caret[1] ?? null);
       }
     }
-    shownNeed = need;
+    if (!now.voice) shownNeed = need;
     // A pressed button goes with the old markup, so the line for June takes the keyboard it had, and typed words and Escape still reach the box.
     if (inside && !boxEl.contains(document.activeElement)) boxEl.querySelector("input")?.focus();
     draws++;
@@ -484,6 +489,9 @@ function onDaemonEvent(ev: DaemonEvent): void {
   dispatch({ kind: "daemonEvent", ev });
 }
 
+/** The last read of the token and the daemon's state, which a question waits for. */
+let connecting: Promise<void> | undefined;
+
 /** Re-reads the daemon's token (it changes on every daemon restart), probes it and opens the event stream once. Input: none. Output: nothing; leaves daemonUp set and the view rendered either way. This is everything the hotkey waits on before the window is shown, and the probe is the only call in it with a network round trip — what fills the card in (the matters, a live session) runs after the window is up, see hydrate. */
 async function connect(): Promise<void> {
   try {
@@ -534,7 +542,8 @@ async function syncVoice(): Promise<void> {
 
 /** What the hotkey runs before the window is shown: the probe and the event stream, then the slower reads fired off behind them. Input: none. Output: a promise that settles as soon as the window can be put on screen. */
 async function beforeShow(): Promise<void> {
-  await connect();
+  connecting = connect();
+  await connecting;
   hydrate();
 }
 
@@ -659,7 +668,11 @@ export function dispatch(event: Parameters<typeof step>[1]): void {
   if (event.kind.startsWith("notice")) armNotice(view);
   if (result.effect?.kind === "close") hide();
   // Voice and dictation stay on the pill, so an open box folds into it; the box opens when there are dictated words to see.
-  if (view.voice && !before.voice) hide();
+  if (view.voice && !before.voice) {
+    // A conversation on screen goes on after it.
+    seen = false;
+    hide();
+  }
   if (event.kind === "dictated" && view.input) showBox();
   const field = boxEl?.querySelector("input");
   if (event.kind === "dictated" && field) field.value = view.input;
@@ -696,8 +709,8 @@ function startAsk(q: string, conversation: string | undefined): void {
     // Only the newest ask may name itself, so a late reply to an older one changes nothing.
     const sent = ++asksSent;
     // Read again for each question, since the box can stay open while the window behind it changes.
-    void onScreen()
-      .then((screen) => ask(q, screen, conversation, said.text, said.item, said.question))
+    void Promise.all([onScreen(), connecting])
+      .then(([screen]) => ask(q, screen, conversation, said.text, said.item, said.question))
       .then((res) => {
         if (sent !== asksSent) return;
         askId = res.id;
@@ -845,7 +858,8 @@ async function toggleVoice(): Promise<void> {
 
 /** Ends the live voice session and returns the window to its resting look. Input: none. Output: a promise for when the daemon has released the microphone. */
 async function stopVoice(): Promise<void> {
-  await voiceStop();
+  // A June that cannot be reached is not listening either.
+  await voiceStop().catch((e) => console.error("june: could not stop voice", e));
   dispatch({ kind: "voiceOff" });
 }
 
@@ -1135,6 +1149,7 @@ export function wireWindow(shell: Shell): void {
     if (button?.matches("[data-window]")) {
       // The whole conversation goes on in the main window, in the same thread.
       const thread = view.conversationId ?? "";
+      talking = false;
       closeBox();
       return openNotice("chats", thread);
     }
