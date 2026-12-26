@@ -222,7 +222,8 @@ func TestAPauseHoldsHerOwnWork(t *testing.T) {
 			t.Fatalf("prepared %+v while paused", d)
 		}
 		paused.Store(false)
-		time.Sleep(settle)
+		// Past the next look at the pause, which would otherwise fall on the same instant as the end of this sleep.
+		time.Sleep(settle + time.Second)
 		synctest.Wait()
 		if d := h.drafts(db.DraftReady); len(d) != 2 || h.count() != 1 {
 			t.Errorf("after the pause: %d judgements, ready %+v", h.count(), d)
