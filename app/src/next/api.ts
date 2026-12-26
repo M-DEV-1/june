@@ -748,7 +748,7 @@ export const juneApi = createApi({
       providesTags: ["Work"],
     }),
     /** Starts the step June offers on an item, by its path, naming the label the owner saw. The daemon answers 202 when it runs, 409 when it runs already, is done or has changed since, and 404 when the item has none. The list is read again either way. */
-    stepWork: build.mutation<unknown, { path: string; body: { label: string } }>({
+    stepWork: build.mutation<unknown, { path: string; body: { label: string; told?: string } }>({
       query: ({ path, body }) => ({ url: path, method: "POST", body, responseHandler: "content-type" }),
       invalidatesTags: ["Work"],
     }),

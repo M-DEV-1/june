@@ -30,7 +30,16 @@ export interface BarInput {
   back?: boolean;
   /** The newest question the owner has not closed. */
   ask?: Ask;
+  /** Something new is there to read: a text June made, a reply she prepared or a review she finished, since the owner last had the page in front of them. */
+  ready?: boolean;
 }
+
+/** How long the resting line's one light takes to cross it, and the shortest and longest still pause before the next one, in milliseconds. The pause is drawn afresh each time, so the rhythm is never quite even. */
+export const PASS_MS = 3000;
+export const PAUSE_MS = [8000, 12000];
+
+/** Whether the hover has to leave the screen before June takes a picture of it. Input: whether the box is open, and all the text on the pill, its buttons and clock included. Output: true only when there is something a picture could read, which is the open box or a pill with words; a pill of dots alone stays. */
+export const leavesPicture = (boxed: boolean, words: string): boolean => boxed || words.trim() !== "";
 
 /** How much of June's reply fits on the two lines beside the wave. */
 const WORDS_SHOWN = 80;
@@ -68,8 +77,8 @@ export const STATES: BarState[] = [
   { id: "answer", when: (i) => i.answer === true, px: "wait", fps: 20, moves: 8000, words: said },
   { id: "act", when: (i) => i.acting === true, px: "act", fps: 20, words: said },
   { id: "jobs", when: (i) => (i.jobs?.length ?? 0) > 0, px: "run", fps: 7, words: said },
-  { id: "back", when: (i) => i.back === true, px: "wait", fps: 20, moves: 0 },
-  { id: "rest", when: () => true, px: "rest", fps: 20, moves: 1200 },
+  { id: "back", when: (i) => i.back === true, px: "still", fps: 20, moves: 0 },
+  { id: "rest", when: () => true, px: "rest", fps: 12, moves: PASS_MS },
 ];
 
 export const barState = (input: BarInput): BarState => STATES.find((s) => s.when(input)) as BarState;
@@ -134,6 +143,18 @@ export function createBar(el: HTMLElement, levels: () => LevelDetail | undefined
   let input: BarInput = { notice: false, voice: "", done: false };
   let since = performance.now();
   let timer: ReturnType<typeof setTimeout> | undefined;
+  /** When the resting line's next pass is due, 0 when none is. Kept so that being shown again in the middle of a pause does not start the pause over. */
+  let due = 0;
+
+  /** Books the resting line's next pass, as the one timer there is: only while the pill rests on a screen that shows it, and never for a reader who asked for less motion. */
+  function pause(now: number): void {
+    if (state.id !== "rest" || reduce || document.hidden || document.body.classList.contains("away")) return void (due = 0);
+    if (due <= now) due = now + PAUSE_MS[0] + Math.random() * (PAUSE_MS[1] - PAUSE_MS[0]);
+    timer = setTimeout(() => {
+      [due, since] = [0, performance.now()];
+      tick();
+    }, due - now);
+  }
 
   /** Paints one frame and books the next at the state's own rate. */
   function tick(): void {
@@ -146,19 +167,23 @@ export function createBar(el: HTMLElement, levels: () => LevelDetail | undefined
     if (clock && input.call) clock.textContent = elapsed(Date.now() - input.call.startedAt);
     // Blocks with nothing running stand still.
     const settled = now - since >= (state.moves ?? Infinity) || (state.id === "jobs" && !blocks(input.jobs).includes("r"));
-    if (!document.hidden) dots((document.body.classList.contains("boxed") && document.querySelector<HTMLCanvasElement>("#box .head canvas")) || canvas, state.px, settled || reduce ? STILL_S : (now - since) / 1000, blocks(input.jobs), mic, speaker);
+    if (!document.hidden) dots((document.body.classList.contains("boxed") && document.querySelector<HTMLCanvasElement>("#box .head canvas")) || canvas, state.px, settled || reduce ? STILL_S : (now - since) / 1000, state.id === "rest" ? (input.ready ? "p" : "") : blocks(input.jobs), mic, speaker);
     // With reduced motion only real sound and the call's clock still change.
-    // A settled or hidden bar draws once and books nothing.
-    if (settled || document.body.classList.contains("away")) return;
+    // A settled or hidden bar draws once and books no frame; the resting line books its next pass.
+    if (settled || document.body.classList.contains("away")) return pause(now);
     if (!reduce || state.id === "record" || input.voice) timer = setTimeout(tick, 1000 / state.fps);
   }
 
+  // A pill that comes back on the screen takes up its rhythm again; one that leaves it lets the timer go.
+  document.addEventListener("visibilitychange", tick);
   return {
     show(next) {
       const to = barState(next);
       if (to !== state) {
         state = to;
         since = performance.now();
+        // A pause begun before the pill left its rest is not taken up again, so a pass never follows close on the one that opens the rest.
+        due = 0;
       }
       el.dataset.state = to.id;
       input = next;

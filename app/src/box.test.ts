@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { askedParts, boxModel, boxSaid, boxText, shownQuestion, whereOf } from "./box";
+import { askedParts, boxModel, boxSaid, boxShowsToRead, boxText, shownQuestion, whereOf } from "./box";
 import { boxHtml } from "./box-view";
 import { esc } from "./markdown";
 
@@ -46,6 +46,16 @@ describe("a conversation in the box", () => {
   });
 });
 
+describe("a step that came back with a note and nothing to read", () => {
+  it("makes the field the place to say what is missing", async () => {
+    const { boxHtml } = await import("./box-view");
+    const ready = { label: "Draft the reply", text: "", note: "I need the date.", at: "" };
+    const parts = [{ item: "task:3", tier: "later", text: "Reply to Tomas", replies: null, ready }];
+    expect(boxHtml(boxModel({ needs: [], page: { lead: "", parts }, running: 0 }))).toContain(`placeholder="Tell June what is missing"`);
+    expect(boxHtml(boxModel({ needs: [], page: { lead: "", parts: [{ ...parts[0], ready: { ...ready, text: "Thursday." } }] }, running: 0 }))).toContain(`placeholder="Ask or tell June"`);
+  });
+});
+
 describe("a press that did not take", () => {
   it("is said by the box itself: in the head row when that is free, under a question when it holds the subject", async () => {
     const { boxHtml } = await import("./box-view");
@@ -53,7 +63,9 @@ describe("a press that did not take", () => {
     const alone = boxModel({ needs: [], page, running: 0, refused: line });
     const under = boxModel({ needs: [need], page, running: 2, refused: line });
     expect([alone.lead, alone.quiet, under.lead, under.quiet]).toEqual([line, "", "", line]);
-    expect(boxHtml(under)).toContain(`<p class="quiet">${line}</p>`);
+    expect(boxHtml(under)).toContain(`<p class="quiet" role="status">${line}</p>`);
+    // A typed answer that went out is said the same way, for the eye and for a screen reader.
+    expect(boxHtml(boxModel({ needs: [], page, running: 0, sent: "Sent: yes" }))).toContain(`<p class="quiet" role="status">Sent: yes</p>`);
   });
 });
 
@@ -100,5 +112,19 @@ describe("a step June offers, in the box", () => {
     const missing = { item: "owed:1", tier: "next", text: "Price", replies: [], offer: null, ready: { label: "Write to Olu", text: "", note: "Give me the price.", at: "" } };
     expect(boxSaid(boxModel({ needs: [], running: 0, page: { lead: "", parts: [missing] } }))).toMatchObject({ item: "owed:1", text: expect.stringContaining("June said: Give me the price.") });
     expect(boxOf({ offer: null })).not.toContain("data-step");
+  });
+});
+
+describe("what the pill's lit dot is for, in the box", () => {
+  it("counts as shown only when the box holds a step's result, a prepared reply or a review", () => {
+    const parts = (over: object) => ({ lead: "", parts: [{ item: "task:9", tier: "later", text: "", ...over }] });
+    const made = { label: "", text: "Hello", note: "", at: "" };
+    expect(boxShowsToRead(boxModel({ needs: [], running: 0, page: parts({ ready: made }) }))).toBe(true);
+    expect(boxShowsToRead(boxModel({ needs: [{ ...need, source: "draft", draft: "Dear Olu" }], page, running: 0 }))).toBe(true);
+    expect(boxShowsToRead(boxModel({ needs: [{ ...need, source: "review" }], page, running: 0 }))).toBe(true);
+    // Opened for a question, an offer not yet pressed or nothing at all, it has shown none of them.
+    expect(boxShowsToRead(boxModel({ needs: [need], page, running: 0 }))).toBe(false);
+    expect(boxShowsToRead(boxModel({ needs: [], running: 0, page: parts({ offer: { kind: "ask", label: "Draft it", goal: "g", dir: "" } }) }))).toBe(false);
+    expect(boxShowsToRead(boxModel({ needs: [], running: 0 }))).toBe(false);
   });
 });

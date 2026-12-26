@@ -34,6 +34,7 @@ function useSend({
   context,
   said,
   start,
+  instead,
   fresh,
   draft,
   job,
@@ -44,6 +45,7 @@ function useSend({
   context?: string;
   said?: Said;
   start?: () => Promise<string | undefined>;
+  instead?: (words: string) => Promise<boolean>;
   fresh: boolean;
   draft: string;
   job?: JobRun;
@@ -57,6 +59,16 @@ function useSend({
     const question = draft.trim();
     if (!question || !key || !ready) return;
 
+    // Words that were not taken go back in the field, in front of anything typed since, so neither is lost.
+    const giveBack = () => dispatch((put, get) => void put(ui.asked({ conversationId: key, text: [question, (get() as RootState).ui.ask[key]].filter(Boolean).join(" ") })));
+
+    // Where the field is the answer to something, the words go there and not to June, and come back when they were not taken.
+    if (instead) {
+      dispatch(ui.asked({ conversationId: key, text: "" }));
+      if (!(await instead(question))) giveBack();
+      return;
+    }
+
     // A stuck job's one question is answered by whatever the composer sends next, not asked as a fresh question of the daemon's own model.
     if (job?.id && isJobLive(job.state) && job.question) {
       dispatch(ui.asked({ conversationId: key, text: "" }));
@@ -64,7 +76,7 @@ function useSend({
         await answerJob({ id: job.id, text: question }).unwrap();
       } catch {
         // What was typed exists nowhere else once the box has been cleared, so a write that did not go through gives it back rather than making the user write it again.
-        dispatch(ui.asked({ conversationId: key, text: question }));
+        giveBack();
         dispatch(ui.noticed({ text: "Could not send that answer", kind: "error" }));
       }
       return;
@@ -292,6 +304,7 @@ export function Composer({
   context,
   said,
   start,
+  instead,
   wide = false,
   railed = false,
   fresh = false,
@@ -306,6 +319,8 @@ export function Composer({
   /** What stands above the box that the words may be an answer to. */
   said?: Said;
   start?: () => Promise<string | undefined>;
+  /** What the words do in place of an ask, for a field that answers something directly. It says whether they were taken. */
+  instead?: (words: string) => Promise<boolean>;
   wide?: boolean;
   /** Whether the thread above this composer has a rail beside it. When it has, the composer reserves the same width so it sits under the words rather than under the middle of the pane; when it has not, it is the same single centred column the thread is. */
   railed?: boolean;
@@ -319,7 +334,7 @@ export function Composer({
   const mineJob = useAppSelector((s) => (key ? s.progress.jobs[key] : undefined));
   const running =
     useAppSelector((s) => Boolean(s.progress.run)) || Boolean(mineJob && isJobLive(mineJob.state) && !mineJob.question);
-  const { send, ready } = useSend({ key, conversationId, brain, context, said, start, fresh, draft, job: mineJob });
+  const { send, ready } = useSend({ key, conversationId, brain, context, said, start, instead, fresh, draft, job: mineJob });
   const box = useRef<HTMLTextAreaElement>(null);
   const { dictating, notice: dictateNotice, toggle: toggleDictate, stopWaiting } = useDictation(key);
 

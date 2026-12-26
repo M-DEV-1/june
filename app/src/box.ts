@@ -27,6 +27,8 @@ export interface Facts {
   hint?: string;
   /** Why June could not do what was just asked of her, when no question is waiting for it. */
   refused?: string;
+  /** That the owner's typed answer was sent, in the words to say. */
+  sent?: string;
   /** How many notices wait behind the conversation. */
   held?: number;
   /** June is not running. */
@@ -125,14 +127,14 @@ export function needsYou(waiting: number, held = 0): string {
   return COUNTED[waiting + held] ?? `${waiting + held} need you`;
 }
 
-export function boxModel({ notice, pressed, needs, page, running, recording, talk, voice, hint = "", canTalk = false, down = false, refused = "", held = 0 }: Facts): Box {
+export function boxModel({ notice, pressed, needs, page, running, recording, talk, voice, hint = "", canTalk = false, down = false, refused = "", sent = "", held = 0 }: Facts): Box {
   const need = needs[0];
   const about = need && page?.parts?.find((p) => p.item === need.id);
   // One thing that needs the owner is named by its own subject, so only a count of more than one stands over it.
   const counted = needs.length === 1 ? "" : `${needsYou(needs.length)}.`;
   // What could not be done stands in the head row when that is free, and otherwise under what is shown.
   const under = notice || pressed || need;
-  const box: Box = { lead: notice || pressed ? "" : refused && !under ? refused : down ? "June is not running. Start June, then ask again." : counted, quiet: refused && under ? refused : running ? `${running} ${running === 1 ? "job is" : "jobs are"} running.` : "", answers: false, recording, waiting: "", hint, canTalk };
+  const box: Box = { lead: notice || pressed ? "" : refused && !under ? refused : down ? "June is not running. Start June, then ask again." : counted, quiet: refused && under ? refused : sent ? sent : running ? `${running} ${running === 1 ? "job is" : "jobs are"} running.` : "", answers: false, recording, waiting: "", hint, canTalk };
   if (voice) return { ...box, lead: "", quiet: "", voice };
   // A notice still to be answered comes first; anything else waits behind the conversation.
   // A refusal is said under the answer, and the Done line counts the notices that wait with what needs the owner.
@@ -165,6 +167,9 @@ export interface Said {
   item: string;
   question: string;
 }
+
+/** Whether the box shows one of the things the pill's lit dot is for: a step's result, a prepared reply or a finished review. Opening it for anything else leaves the dot lit. */
+export const boxShowsToRead = (box: Box): boolean => box.step?.stage.at === "ready" || !!box.question?.draft || box.question?.need?.source === "review";
 
 export const boxSaid = (box: Box): Said => ({ text: boxText(box), item: box.question?.need?.id ?? box.step?.item ?? "", question: box.question?.need?.question ?? "" });
 

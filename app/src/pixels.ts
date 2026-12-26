@@ -17,7 +17,8 @@ const loud = (level: number) => Math.min(1, Math.max(0, level)) ** 0.42;
 const scatter = (c: number, r: number) => (((Math.sin(c * 127.1 + r * 311.7) * 43758.5) % 1) + 1) % 1;
 
 export const D = {
-  rest: [11, 1, (c, _r, t) => [0.28 + 0.55 * Math.max(0, 1 - Math.abs(((t * 2.1) % 26) - c) / 3), "v"]],
+  /* One soft light crosses the line once, in under three seconds, and leaves it level. While something June prepared is ready (jobs is "p") the last dot stays lit. */
+  rest: [11, 1, (c, _r, t, jobs) => [Math.max(0.28 + 0.5 * Math.max(0, 1 - Math.abs(t * 6 - 3 - c) / 3.5) ** 2, jobs === "p" && c === 10 ? 0.72 : 0), "v"]],
   think: [7, 7, (c, r, t) => {
     const x = c - 3, y = r - 3, d = Math.hypot(x, y), a = (Math.atan2(y, x) / 6.2832 + d * 0.13 + t * 0.75) % 1, p = 2.6 + Math.sin(t * 2.2) * 0.9;
     return [Math.max(0.08, (1 - ((a + 1) % 1) * 1.5) * (d < p + 0.6 ? 1 : 0.25)), "v"];
@@ -38,6 +39,8 @@ export const D = {
     const b = (((Math.floor(t * (7 - j * 1.7)) - (r * 4 + x)) % 20) + 20) % 20;
     return [b < 7 ? 1 - b * 0.12 : 0.14, k === "w" ? "a" : "v"];
   }],
+  /* The resting dots on the middle row of a field tall enough for a button beside them. */
+  still: [11, 5, (c, r, t) => (r === 2 ? restDot(c, t) : [0, "v"])],
   /* Three dots that go out one a second: the time left to take something back. */
   count: [5, 5, (c, r, t) => [r !== 2 || c % 2 ? 0 : c / 2 < 3 - t ? 1 : 0.18, "v"]],
   wait: [7, 7, (c, r, t) => [Math.max(0.1, 1 - Math.abs(Math.hypot(c - 3, r - 3) - ((t * 2.1) % 5)) * 0.85), "a"]],
@@ -54,6 +57,11 @@ export const D = {
     return [r === 2 + Math.min(2, Math.max(0, Math.floor((t - 0.3) * 4))) ? 1 : 0.1, "r"];
   }],
 } satisfies Record<string, [number, number, Px]>;
+
+/** How bright the resting pill's dot in column c is at t seconds, and its colour. */
+function restDot(c: number, t: number): [number, Ink] {
+  return D.rest[2](c, 0, t, "");
+}
 
 export type PixelId = keyof typeof D;
 

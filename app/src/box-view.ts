@@ -1,5 +1,6 @@
 /** How the box looks. Given what to say, it returns the markup that styles.css draws. */
 
+import { stageLacks, TELL } from "./step";
 import { AT_WORK, type Stage } from "./step";
 import type { Box, Talk, Voice } from "./box";
 import { esc, markdown } from "./markdown";
@@ -49,13 +50,13 @@ export function boxHtml({ lead, question, step, quiet, answers, recording, talk,
   const need = question ? `<div class="need" data-need="${esc(question.need?.id ?? question.text)}">${question.about ? `<p class="about" dir="auto">${esc(question.about)}</p>` : ""}${question.asked ? `<blockquote dir="auto">${esc(question.asked)}</blockquote>` : ""}${question.rest ? fold("The rest of what it asked", `<p dir="auto">${esc(question.rest)}</p>`) : ""}${question.need ? "" : where}${question.draft ? `<textarea dir="auto" rows="1" aria-label="The reply">${esc(question.draft)}</textarea>` : ""}<div class="row"><div class="acts">${replies}</div>${question.need ? where : ""}</div></div>` : "";
   const make = step ? `<div class="need">${stepHtml(step.stage, button)}</div>` : "";
   const stop = recording ? `<div class="acts">${button("data-stop", "Stop recording")}</div>` : "";
-  const hint = says || (talk?.job?.question || answers ? "Your answer" : talk ? "Ask a follow-up" : "Ask or tell June");
+  const hint = says || (talk?.job?.question || answers ? "Your answer" : talk ? "Ask a follow-up" : stageLacks(step?.stage) ? TELL : "Ask or tell June");
   // The whole list is one press away, at the end of the field; a conversation has its way back under it.
   const field = `<form><input dir="auto" aria-label="${hint}" placeholder="${hint}" autocomplete="off" />${canTalk ? `<button type="button" class="talk" data-voice aria-label="Talk to June" title="Talk to June (Shift+Space)"><i></i><i></i><i></i></button>` : ""}${talk ? "" : `<button type="button" class="more" aria-label="See everything" title="See everything">→</button>`}</form>`;
   if (talk) return `${talkHtml(talk)}${quiet ? `<p class="quiet" dir="auto">${esc(quiet)}</p>` : ""}${field}<div class="ends"><button type="button" class="more" data-back>${esc(waiting ? `Done · ${waiting}` : "Done")}</button>${talk.long ? `<button type="button" class="more" data-window>Continue in June</button>` : ""}</div>`;
   // The subject sits beside the dots, and a count of several is a quiet word at the end of that row.
   const title = question ? question.text : lead;
-  return `<div class="head"><canvas aria-hidden="true"></canvas>${title ? `<h1 dir="auto">${esc(title)}</h1>` : ""}${question && lead ? `<small class="count">${esc(lead)}</small>` : ""}</div>${need}${quiet ? `<p class="quiet">${esc(quiet)}</p>` : ""}${make}${stop}${field}`;
+  return `<div class="head"><canvas aria-hidden="true"></canvas>${title ? `<h1 dir="auto">${esc(title)}</h1>` : ""}${question && lead ? `<small class="count">${esc(lead)}</small>` : ""}</div>${need}${quiet ? `<p class="quiet" role="status">${esc(quiet)}</p>` : ""}${make}${stop}${field}`;
 }
 
 /** Makes the button at the end of the field say what a press does: send the typed words, or open the whole list when there are none. */

@@ -1,4 +1,5 @@
 import { primaryMonitor, getCurrentWindow } from "@tauri-apps/api/window";
+import { stageLacks, stepTell } from "./step";
 import { invoke } from "@tauri-apps/api/core";
 import { applyTheme, readTheme, themeChoice } from "./shared/theme";
 import { listen } from "@tauri-apps/api/event";
@@ -49,9 +50,10 @@ import {
 } from "./daemon";
 import { dictationKey } from "./dictate";
 import { renderLevelEvent, type LevelDetail } from "./waveform";
-import { animateDots, createBar, type Bar, type BarInput } from "./bar";
+import { animateDots, createBar, leavesPicture, type Bar, type BarInput } from "./bar";
+import { markPageSeen, pageSeen, SEEN_KEY } from "./shared/seen";
 import { boxStep } from "./box-step";
-import { type Box, boxModel, boxSaid, DEAF_MS, type Page, type Said, type Talk, type Voice } from "./box";
+import { type Box, boxModel, boxSaid, boxShowsToRead, DEAF_MS, type Page, type Said, type Talk, type Voice } from "./box";
 import { boxHtml, endOfField, fitDraft } from "./box-view";
 import { createSurface, type Surface } from "./surface";
 import * as barwork from "./barwork";
@@ -119,6 +121,10 @@ let summoned = false;
 const away = () => call !== undefined && !sending && !view.voice && !view.dictating && !summoned && Date.now() >= quietFrom;
 /** Closes whatever is open. Set by the shell wiring. */
 let leaveScreen: () => void = () => {};
+/** How long after being told to leave a picture the hover comes back by itself, in milliseconds, when it is never told the picture is done. */
+export const REVEAL_MS = 3000;
+/** Takes the hover out of a picture June is taking right now, if it has come to show something to read. Set once the window is wired. */
+let leaveIfRead: () => void = () => {};
 
 /** Tells the bar what is true now. */
 function showBar(): void {
@@ -138,7 +144,10 @@ function showBar(): void {
   const answer = talking && !seen && !boxed && !thinking && !!turn?.a;
   // A live voice session's own words stay on the pill, ahead of a notice.
   const words = (voice ? said : view.notice?.title) ?? (sending ? sending.need.line : thinking || voice === "thinking" ? turn?.q : ask ? needsNow()[0]?.line : answer || acting ? turn?.q : jobs.find((j) => j.state === "running")?.title);
-  const size = bar.show({ notice: view.notice !== undefined, voice, call, done, failed, words, jobs, ask, thinking, acting, answer, sending: sending !== undefined, back: backTimer !== undefined });
+  const size = bar.show({ notice: view.notice !== undefined, voice, call, done, failed, words, jobs, ask, thinking, acting, answer, sending: sending !== undefined, back: backTimer !== undefined, ready: barwork.toRead(items, page, pageSeen()) })
+  // The open box showing what the lit dot is for means it has been seen. Words or a box that appear while June takes her picture leave at once.
+  if (boxed && boxShowsToRead(boxNow())) markPageSeen();
+  leaveIfRead();;
   if (boxed && boxEl) return boxSized();
   if (barEl && barEl.dataset.state !== shown) {
     shown = barEl.dataset.state;
@@ -195,6 +204,8 @@ let talking = false;
 let seen = false;
 /** Why June could not do what was asked, said in the box until the next question or the box closing. */
 let refused = "";
+/** That a typed answer went to its job, said in the box until the next press, question or closing. */
+let sent = "";
 
 /** The conversation's last turn as the box shows it: one line for the step under way, and no sign of a step that failed on the way to an answer. */
 function talkNow(): Talk | undefined {
@@ -241,7 +252,7 @@ function catchUp(now = false): void {
 function boxNow(): Box {
   const pressed = view.notice && noticeActionLine(view.notice, new Date());
   const running = jobs.filter((j) => j.state === "running").length;
-  return boxModel({ notice: view.notice, pressed, needs: needsNow(), page, running, recording: call !== undefined, talk: talkNow(), voice: voiceNow(), refused, held: waiting.length, down: down(), hint: view.dictating || view.hint ? placeholder(view) : "", canTalk: daemonUp });
+  return boxModel({ notice: view.notice, pressed, needs: needsNow(), page, running, recording: call !== undefined, talk: talkNow(), voice: voiceNow(), refused, sent, held: waiting.length, down: down(), hint: view.dictating || view.hint ? placeholder(view) : "", canTalk: daemonUp });
 }
 
 /** The fields last drawn in the box. */
@@ -252,7 +263,7 @@ const SEND_WAIT_MS = 3000;
 /** A prepared reply whose Send was pressed and can still be taken back. The wait lives in this window and nothing has gone to the daemon yet, so closing the window, a crash or a restart sends nothing and the reply is still there to send. */
 let sending: { need: barwork.Need; text: string; timer: ReturnType<typeof setTimeout> } | undefined;
 /** How long the pill offers the way back after "Open it", in milliseconds. */
-const BACK_MS = 30000;
+const BACK_MS = 10 * 60_000;
 let backTimer: ReturnType<typeof setTimeout> | undefined;
 
 /** Offers the way back on the pill for a while, or takes it off. */
@@ -1075,16 +1086,30 @@ export function wireWindow(shell: Shell): void {
 
   // The daemon takes the hover off the screen for the moment it photographs the screen, and puts it back only if it was up in the first place. Nothing else about the window changes: no re-placing, no re-sizing, so it comes back where it was rather than where it would be opened.
   let concealed = false;
-  shell.onConceal?.((hiding) => {
-    // Where clicks pass the window stays mapped. It goes transparent only when it shows something to read, so a resting bar never blinks.
+  let picturing = false;
+  let overdue: ReturnType<typeof setTimeout> | undefined;
+  const pictured = (hiding: boolean) => {
+    clearTimeout(overdue);
+    picturing = hiding;
+    stepOut(hiding);
+    // A picture whose end is never told must not keep the hover away.
+    if (hiding) overdue = setTimeout(() => pictured(false), REVEAL_MS);
+  };
+  shell.onConceal?.(pictured);
+  leaveIfRead = () => picturing && stepOut(true);
+  const stepOut = (hiding: boolean) => {
+    // A pill of dots has nothing a picture could read, so it stays; only the open box or a pill with any text leaves.
+    const reading = leavesPicture(boxed, barEl?.querySelector(".say")?.textContent ?? "");
+    // Where clicks pass the window stays mapped and only goes transparent.
     if (passes) {
-      const reading = boxed || view.notice !== undefined || barEl?.dataset.state === "ask";
+      // It is gone at once and comes back softly.
+      document.body.style.transition = hiding ? "" : "opacity 150ms";
       document.body.style.opacity = hiding && reading ? "0" : "";
       return;
     }
     void (async () => {
       if (hiding) {
-        if (concealed || !(await win.isVisible())) return;
+        if (!reading || concealed || !(await win.isVisible())) return;
         concealed = true;
         await win.hide();
         return;
@@ -1093,7 +1118,7 @@ export function wireWindow(shell: Shell): void {
       concealed = false;
       await win.show();
     })().catch((e) => console.error("june: could not step out of the picture", e));
-  });
+  };
 
   // The desktop hotkey signals the Rust side, which emits an event the shell passes on here; showing and hiding from here keeps every window call on the main loop.
   let ready: Promise<void> = Promise.resolve();
@@ -1135,10 +1160,10 @@ export function wireWindow(shell: Shell): void {
   const closeBox = (handing = false): void => {
     if (!boxed) return;
     // A window that is hidden or shrinks away from the pointer hears of no leaving.
-    boxed = held = summoned = over = false;
+    boxed = held = summoned = over = pressing = leftPressing = false;
     // A conversation that was read is over; one June still owes an answer to stays.
     if (seen) talking = seen = false;
-    refused = "";
+    refused = sent = "";
     clearTimeout(closing);
     if (boxEl) boxEl.style.minHeight = "";
     (document.activeElement as HTMLElement | null)?.blur?.();
@@ -1157,7 +1182,28 @@ export function wireWindow(shell: Shell): void {
     // A pointer that stays opens the pill only when something on it waits for the owner; otherwise it takes a press or the hotkey.
     if (!boxed && WAITS.includes(barEl?.dataset.state ?? "")) opening = setTimeout(() => openBox(false), HOVER_OPEN_MS);
   });
+  // The main mouse button held, as when text is selected by dragging out of the box, keeps the box; the leaving counts at the release if the pointer is outside then.
+  let pressing = false;
+  let leftPressing = false;
+  window.addEventListener("pointerdown", (e) => void (e.button === 0 && (pressing = true)), true);
+  /** Ends the press. Input: where the pointer is, when that is known. A leaving that came during the press counts now unless the pointer is over the box. */
+  const released = (at?: { clientX: number; clientY: number }) => {
+    if (!pressing) return;
+    pressing = false;
+    if (!leftPressing) return;
+    leftPressing = false;
+    const r = surfaceEl?.getBoundingClientRect();
+    if (!at || !r || at.clientX < r.left || at.clientX > r.right || at.clientY < r.top || at.clientY > r.bottom) left();
+  };
+  // A press can end without its release being told here, so everything that shows it is over ends it, and the box never stays stuck open.
+  window.addEventListener("pointerup", (e) => void (e.button === 0 && released(e)), true);
+  window.addEventListener("pointermove", (e) => void (e.buttons === 0 && released(e)), true);
+  window.addEventListener("pointercancel", () => released(), true);
+  window.addEventListener("contextmenu", () => released(), true);
+  window.addEventListener("dragend", () => released(), true);
+  window.addEventListener("blur", () => released());
   const left = () => {
+    if (pressing) return void (leftPressing = true);
     dispatch({ kind: "noticeRelease" });
     // The page and the shell may both tell of the same leaving.
     if (!over) return;
@@ -1215,7 +1261,7 @@ export function wireWindow(shell: Shell): void {
     if ((t.closest(".need") && Date.now() < deafUntil) || (e.detail > 1 && draws !== drawsAtPress)) return;
     drawsAtPress = draws;
     // What could not be done was said about the last press.
-    if (button) refused = "";
+    if (button) refused = sent = "";
     // The box keeps its height under the pointer while an answer changes what is in it, until the pointer leaves or, with no button under it, for a moment.
     boxEl.style.minHeight = over ? `${pointerY + 22}px` : "";
     clearTimeout(lettingGo);
@@ -1255,8 +1301,7 @@ export function wireWindow(shell: Shell): void {
         typedUnder = need;
         talking = true;
         await tryAgain("Could not send. Try again.");
-        const again = boxEl.querySelector("input");
-        if (again) again.value = words;
+        giveBack(words);
       });
     }
     const job = currentJobView();
@@ -1319,7 +1364,7 @@ export function wireWindow(shell: Shell): void {
     typedUnder = !box.talk && box.question?.need?.asks ? box.question.need : undefined;
     talking = true;
     seen = false;
-    refused = "";
+    refused = sent = "";
     // A card that is up makes way for the answer and comes back when they are done.
     if (view.notice) {
       waiting.unshift(view.notice);
@@ -1329,6 +1374,11 @@ export function wireWindow(shell: Shell): void {
     dispatch({ kind: "type", value: text });
     dispatch({ kind: "enter", fresh });
   };
+  /** Puts words that were not taken back in the field, in front of anything typed since, so neither is lost. */
+  const giveBack = (words: string): void => {
+    const field = boxEl?.querySelector("input");
+    if (field) field.value = field.value.trim() ? `${words} ${field.value}` : words;
+  };
   boxEl?.addEventListener("submit", (e) => {
     e.preventDefault();
     const input = boxEl.querySelector("input") as HTMLInputElement;
@@ -1337,7 +1387,26 @@ export function wireWindow(shell: Shell): void {
     input.value = "";
     // The keyboard is in use, so there is no pointer to keep the box under.
     boxEl.style.minHeight = "";
-    // What is typed goes to June, who passes on only a real answer to a waiting question; the buttons answer it directly.
+    // Under a job's question with no replies to press the field is the answer, so the words go straight to the job with the question that was shown, and come back when it does not take them.
+    const { talk, answers, question, step } = shownBox ?? boxNow();
+    // Under a step that lacks something the words are what was missing: the step runs again with them, in the same place.
+    if (!talk && step && stageLacks(step.stage)) {
+      return void stepTell(step.item, step.stage.ready.label, text, (path, body) => post(path, body).then(async (r) => ({ status: r?.status ?? 0, text: (await r?.text().catch(() => "")) ?? "" }))).then(async (says) => {
+        await tryAgain(says);
+        if (says) giveBack(text);
+      });
+    }
+    if (!talk && answers && question?.need) {
+      return void answerAsk(question.need, text).then(async (took) => {
+        if (took) {
+          sent = `Sent: ${text}`;
+          return drawBox(true);
+        }
+        await tryAgain("Could not send. Try again.");
+        giveBack(text);
+      });
+    }
+    // Anything else typed goes to June, who passes on only a real answer to a waiting question; the buttons answer it directly.
     ask(text, false);
   });
   leaveScreen = hide = closeBox;
@@ -1425,6 +1494,8 @@ try {
 void applyTheme(devTheme ? themeChoice(devTheme) : readTheme());
 
 // The hover is shown and hidden rather than reloaded, so the choice read above would otherwise be the only one this page ever saw, and a theme picked in the app window afterwards would never reach it. The storage event fires here whenever the app window writes the key, which is what makes that change land while the hover is still up. A page opened with ?theme= is being held at one theme on purpose, so it does not follow.
+// The main window showing the page puts the pill's lit dot out here too.
+window.addEventListener("storage", (e) => e.key === SEEN_KEY && showBar());
 if (!devTheme) {
   window.addEventListener("storage", (e) => {
     const choice = themeFromStorage(e);

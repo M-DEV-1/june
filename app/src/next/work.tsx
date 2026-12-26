@@ -4,19 +4,20 @@ import { useEffect, useRef, useState } from "react";
 
 import { Button } from "@/components/ui/button";
 import { useSidebar } from "@/components/ui/sidebar";
-import { useMarkWorkMutation, useNameGoalMutation, useWorkQuery, type PageGoal, type PagePart, type Work, type WorkItem } from "./api";
+import { errorStatus, useMarkWorkMutation, useNameGoalMutation, useStepWorkMutation, useWorkQuery, type PageGoal, type PagePart, type Work, type WorkItem } from "./api";
 import { Composer } from "./chat-composer";
 import { Blank, Scroller, MEASURE, useOpenLink } from "./parts";
 import { needs as needing } from "../barwork";
 import { askedParts, boxModel, boxSaid, DEAF_MS, needsYou, pullNumber, type Said } from "../box";
 import { DayField } from "./day-field";
+import { markPageSeen } from "../shared/seen";
 import { Step } from "./step";
-import { stepStage } from "../step";
+import { stageLacks, stepStage, stepTell, TELL } from "../step";
 import { Face, useJuneState } from "./face";
 import { isJobLive } from "../shared/job";
 import { SidebarNotice } from "./sidebar";
 import { DRAFT_CHAT, ui, useAppDispatch, useAppSelector } from "./store";
-import { Act, folder, QUIET, Row, type Hands } from "./work-row";
+import { Act, folder, QUIET, Row, useAnswer, type Hands } from "./work-row";
 import { WorkingDots } from "./working-dots";
 
 /** How far back the page looks at first and when asked for more, in days. */
@@ -83,9 +84,12 @@ function Said({ text, goals, open, onOpen }: { text: string; goals: PageGoal[]; 
   );
 }
 
-/** The page at rest: one sentence from June on what the owner is getting done, one quiet line on what she has ready, and under them the items of the goal that was opened from the sentence or from its hill. */
-function Rest({ work, items, open, onOpen, hands }: { work: Work; items: Map<string, WorkItem>; open?: string; onOpen: (goal?: string) => void; hands: Hands }) {
+/** The page at rest: one sentence from June on what the owner is getting done, one quiet line on the jobs of hers that run, one on what she has ready, and under them the items of the goal that was opened from the sentence or from its hill. */
+function Rest({ work, items, open, onOpen, onAll, hands }: { work: Work; items: Map<string, WorkItem>; open?: string; onOpen: (goal?: string) => void; onAll: () => void; hands: Hands }) {
   const { lead, ahead, goals = [] } = work.page;
+  // June's own jobs that run now, never the owner's sessions: two by name, the rest as a count.
+  const running = [...items.values()].filter((i) => i.source === "job" && i.running);
+  const names = [...running.slice(0, 2).map((i) => i.title), ...(running.length > 2 ? [`${running.length - 2} more`] : [])].join(" · ");
   const goal = goals.find((g) => g.id === open);
   const step = work.page.parts.find((p) => stepStage(p));
   const [nameGoal] = useNameGoalMutation();
@@ -93,6 +97,12 @@ function Rest({ work, items, open, onOpen, hands }: { work: Work; items: Map<str
     <div className="w-full animate-in duration-500 fade-in">
       <h1 className="max-w-[30ch] text-[clamp(26px,2.7vw,40px)] leading-[1.18] font-medium tracking-[-0.02em] text-pretty">{lead ? <Said text={lead} goals={goals} open={open} onOpen={onOpen} /> : work.page.at ? "Nothing needs you." : ""}</h1>
       {ahead ? <p className="mt-3 max-w-[60ch] text-lead text-pretty text-muted-foreground">{ahead}</p> : null}
+      {running.length > 0 ? (
+        <button type="button" onClick={onAll} aria-label={`June is running ${names}. Opens Everything.`} className="mt-3 flex max-w-full items-center gap-2 rounded-sm text-left text-base text-muted-foreground outline-none hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring">
+          <WorkingDots />
+          <span className="truncate">{names}</span>
+        </button>
+      ) : null}
       {/* Her first step stands under her words as the one thing to press: the hills are for looking and this is for doing. */}
       {step ? (
         <div className="mt-5">
@@ -192,6 +202,13 @@ export function WorkScreen() {
   const [markWork] = useMarkWorkMutation();
   const [cleared, setCleared] = useState<Cleared[]>([]);
   const [drafts, setDrafts] = useState<Hands["drafts"]>({});
+  // The page in front of the owner has been seen, which puts out the pill's lit dot for what was new on it: when it is drawn in a window in use, and when its window is come back to.
+  useEffect(() => {
+    const seen = () => shown && !document.hidden && document.hasFocus() && markPageSeen();
+    seen();
+    window.addEventListener("focus", seen);
+    return () => window.removeEventListener("focus", seen);
+  }, [shown]);
   const [goal, setGoal] = useState<string>();
   const [all, setAll] = useState(false);
   const june = useJuneState(!down);
@@ -235,18 +252,60 @@ export function WorkScreen() {
   // What was picked in the bar is in front, and otherwise the first that needs the owner.
   // Words being typed stay with the thing they were begun under, unless another is picked.
   const typed = useAppSelector((s) => Boolean(s.ui.ask[DRAFT_CHAT]));
-  const begun = useRef<{ picked?: string; id?: string; said?: Said }>({});
+  const begun = useRef<{ picked?: string; id?: string; said?: Said; answers?: WorkItem; lacks?: { item: string; label: string } }>({});
   const under = typed && begun.current.picked === picked ? begun.current : undefined;
   const need = waiting.find((n) => n.id === (under?.id ?? picked)) ?? waiting[0];
   const part = shown?.page.parts.find((p) => p.item === need?.id);
   const front = part && items.get(part.item);
   // What is in front, as the box would say it, goes with what is typed.
   const box = shown && boxModel({ needs: front && need ? [need] : [], page: shown.page, running: 0 });
-  if (!under) begun.current = { picked, id: front?.id, said: box && boxSaid(box) };
+  // At rest, a step that came back lacking something takes the words as what was missing and runs again in its place.
+  const resting = !front && shown ? shown.page.parts.find((p) => stepStage(p)) : undefined;
+  const stage = resting && stepStage(resting);
+  // A job's question with no replies to press is answered by the words themselves. What the words are for is settled when they are begun.
+  if (!under) begun.current = { picked, id: front?.id, said: box && boxSaid(box), answers: box?.answers ? front : undefined, lacks: resting && stageLacks(stage) ? { item: resting.item, label: stage.ready.label } : undefined };
+  const [answer] = useAnswer(hands);
+  const { answers: asked, lacks } = begun.current;
+  // The words are an answer only to the question they were begun under, and only while that one is still in front.
+  const toJob = async (words: string) => {
+    if (asked && front?.id === asked.id) return answer(asked, words);
+    dispatch(ui.noticed({ text: "The question those words were for is no longer in front, so nothing was sent", kind: "error" }));
+    return false;
+  };
+  const [postStep] = useStepWorkMutation();
+  const tell = (words: string) =>
+    stepTell(lacks!.item, lacks!.label, words, (path, body) => postStep({ path, body }).unwrap().then(() => ({ status: 202, text: "" }), (e) => ({ status: errorStatus(e) ?? 0, text: typeof e?.data === "string" ? e.data : "" }))).then((says) => {
+      if (says) dispatch(ui.noticed({ text: says, kind: "error" }));
+      return !says;
+    });
   // Another thing that takes the front's place is not pressed by a click meant for the one before.
   const place = useRef<{ id?: string; at: number }>({ at: 0 });
   if (front?.id !== place.current.id) place.current = { id: front?.id, at: place.current.id ? Date.now() : 0 };
   const last = cleared[cleared.length - 1];
+  // The waiting things in the order of their lamps, which the button under the card and the arrow keys step through too.
+  const waits = waiting.slice(0, LAMPS).flatMap((n) => (items.get(n.id) ? [{ id: n.id, at: items.get(n.id)!.last_at, subject: shown?.page.parts.find((p) => p.item === n.id)?.text ?? items.get(n.id)!.title }] : [])).sort((a, b) => a.at.localeCompare(b.at));
+  // Every waiting thing in one order: those with a lamp as the lamps stand, then the rest.
+  const order = [...waits.map((w) => w.id), ...waiting.slice(LAMPS).map((n) => n.id)];
+  // How many more the button and the keys reach from the one in front.
+  const reach = front && order.includes(front.id) ? order.length - 1 : 0;
+  const step = useRef((_by: number) => {});
+  step.current = (by) => void (reach > 0 && dispatch(ui.workPicked(order[(order.indexOf(front!.id) + by + order.length) % order.length])));
+  // The keys step only on the page of one thing, and never under words that are being typed.
+  const keyed = useRef(false);
+  keyed.current = !typed && !all;
+  // Left and Right step between waiting things from anywhere on the page, unless something else uses the key: a dialog on the page, a field with words, or a control that moves by arrows.
+  useEffect(() => {
+    const key = (e: KeyboardEvent) => {
+      if ((e.key !== "ArrowLeft" && e.key !== "ArrowRight") || e.altKey || e.ctrlKey || e.metaKey || e.shiftKey || e.defaultPrevented || e.repeat || !keyed.current) return;
+      if (document.querySelector('[role="dialog"], [role="alertdialog"]')) return;
+      const on = document.activeElement as HTMLInputElement | null;
+      const words = on?.matches('textarea, input:not([type]), input[type="text"], input[type="search"]');
+      if (words ? on!.value !== "" : on?.closest('input, select, [contenteditable="true"], [role="menu"], [role="menubar"], [role="listbox"], [role="combobox"], [role="tablist"], [role="radiogroup"], [role="slider"], [role="tree"], [role="grid"]')) return;
+      step.current(e.key === "ArrowRight" ? 1 : -1);
+    };
+    window.addEventListener("keydown", key);
+    return () => window.removeEventListener("keydown", key);
+  }, []);
 
   return (
     <div data-pane className="group relative flex h-full min-h-0 flex-col" {...hand}>
@@ -254,7 +313,7 @@ export function WorkScreen() {
         <DayField
           day={shown.day ?? []}
           goals={shown.page.goals ?? []}
-          waits={waiting.slice(0, LAMPS).flatMap((n) => (items.get(n.id) ? [{ id: n.id, at: items.get(n.id)!.last_at, subject: shown.page.parts.find((p) => p.item === n.id)?.text ?? items.get(n.id)!.title }] : [])).sort((a, b) => a.at.localeCompare(b.at))}
+          waits={waits}
           more={Math.max(0, waiting.length - LAMPS)}
           onMore={() => setAll(true)}
           front={front?.id}
@@ -290,8 +349,10 @@ export function WorkScreen() {
         ) : (
           <>
             <div className={`${COLUMN} flex flex-col items-start gap-4 pt-[5vh]`}>
+              {/* A screen reader hears the count, and which thing is in front each time that changes. */}
               <p role="status" className="sr-only">
                 {needsYou(waiting.length)}
+                {part && front ? `. ${part.text}` : ""}
               </p>
               {/* With something waiting the place turns to that one thing, and otherwise June says where the day stands. */}
               {/* June's face goes with her own words: noticing when something waits, and otherwise what she is doing. */}
@@ -309,9 +370,15 @@ export function WorkScreen() {
               ) : part && front ? (
                 <div className="contents" onClickCapture={(e) => Date.now() - place.current.at < DEAF_MS && e.stopPropagation()}>
                   <Front key={front.id} part={part} item={front} hands={hands} />
+                  {/* More that waits is one press away without looking at the lamps. */}
+                  {reach > 0 ? (
+                    <Button variant="ghost" className={`-ml-2 ${QUIET}`} onClick={() => step.current(1)}>
+                      {reach} more {reach === 1 ? "waits" : "wait"}
+                    </Button>
+                  ) : null}
                 </div>
               ) : (
-                <Rest work={shown} items={items} open={goal} onOpen={setGoal} hands={hands} />
+                <Rest work={shown} items={items} open={goal} onOpen={setGoal} onAll={() => setAll(true)} hands={hands} />
               )}
               <p role="status" className="flex min-h-8 items-center gap-1 text-base text-muted-foreground">
                 {last ? <span className="truncate">{last.words}</span> : null}
@@ -331,8 +398,8 @@ export function WorkScreen() {
           <SidebarNotice live={liveNotice} notice={notice} now={new Date()} />
         </div>
       ) : null}
-      {/* The same box as a new chat, always there: what is typed in it goes to June with the question in front, so she can pass an answer on, and the buttons on the thing in front answer it directly. */}
-      <Composer draftKey={DRAFT_CHAT} fresh wide={false} railed={false} placeholder={box?.answers ? "Your answer" : undefined} said={begun.current.said} />
+      {/* The same box as a new chat, always there. Under a job's question with no replies to press it is the answer, sent to the job the words were begun under; anything else typed goes to June with the question in front. */}
+      <Composer draftKey={DRAFT_CHAT} fresh wide={false} railed={false} placeholder={box?.answers ? "Your answer" : lacks ? TELL : undefined} said={begun.current.said} instead={asked ? toJob : lacks ? tell : undefined} />
     </div>
   );
 }

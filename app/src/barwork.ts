@@ -18,6 +18,12 @@ export interface Ask {
 }
 
 /** The part of one GET /work row the bar reads. */
+/** Whether something new is there to read: a text June made on a part of the page, or a reply she prepared or a review she finished that still waits, newer than the last time the owner had the page in front of them. Input: the rows, the page and that time in milliseconds. The pill's last dot is lit for it, and goes out once the box or the main window has shown the page. Something without a time never lights it. */
+export function toRead(items: WorkRow[], page: { parts?: { ready?: { at?: string } | null }[] | null } | null | undefined, seen: number): boolean {
+  const news = (at?: string) => Date.parse(at ?? "") > seen;
+  return (page?.parts ?? []).some((p) => p.ready && news(p.ready.at)) || items.some((i) => i.state === "needs_you" && (!!i.draft || i.source === "review") && news(i.last_at));
+}
+
 export interface WorkRow {
   id: string;
   state: string;
@@ -30,6 +36,8 @@ export interface WorkRow {
   draft?: string;
   /** The link of its pull request. */
   pr?: string;
+  /** When it last moved. */
+  last_at?: string;
 }
 
 /** Something that needs the owner. `line` is its subject in a few words and `about` what was found or done and why the owner is asked, both June's when she has written them; `asks` means a typed answer can be sent from here. */
