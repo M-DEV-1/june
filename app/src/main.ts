@@ -60,6 +60,8 @@ import { barPlacement, usableArea, threadMaxHeight, type MonitorLike, type WinLi
 const reduce = matchMedia("(prefers-reduced-motion: reduce)").matches;
 /** How long the pointer rests on the pill before the box opens, and is away before it closes. */
 const HOVER_OPEN_MS = 300;
+/** The states of the pill that wait for the owner. */
+const WAITS = ["notice", "ask", "answer"];
 const HOVER_CLOSE_MS = 320;
 /** How long June says it is recording before it leaves the screen for the rest of the call. */
 const ANNOUNCE_MS = 4000;
@@ -656,7 +658,8 @@ export function dispatch(event: Parameters<typeof step>[1]): void {
   // Only the notice's own events restart its time.
   if (event.kind.startsWith("notice")) armNotice(view);
   if (result.effect?.kind === "close") hide();
-  // Voice and dictation stay on the pill; the box opens when there are dictated words to see.
+  // Voice and dictation stay on the pill, so an open box folds into it; the box opens when there are dictated words to see.
+  if (view.voice && !before.voice) hide();
   if (event.kind === "dictated" && view.input) showBox();
   const field = boxEl?.querySelector("input");
   if (event.kind === "dictated" && field) field.value = view.input;
@@ -1066,8 +1069,8 @@ export function wireWindow(shell: Shell): void {
     over = true;
     clearTimeout(closing);
     dispatch({ kind: "noticeHold" });
-    // The pill at rest opens only by a press or the hotkey; with something on it, a pointer that stays opens it.
-    if (!boxed && barEl?.dataset.state !== "rest") opening = setTimeout(() => openBox(false), HOVER_OPEN_MS);
+    // A pointer that stays opens the pill only when something on it waits for the owner; otherwise it takes a press or the hotkey.
+    if (!boxed && WAITS.includes(barEl?.dataset.state ?? "")) opening = setTimeout(() => openBox(false), HOVER_OPEN_MS);
   });
   surfaceEl?.addEventListener("pointerleave", () => {
     over = false;
