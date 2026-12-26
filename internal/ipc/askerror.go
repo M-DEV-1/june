@@ -26,7 +26,7 @@ const (
 	askMalformed            = "The model turned the question down as malformed. Try asking it another way."
 	askTooLong              = "That took too long and was given up on. Ask again, or ask for less at once."
 	askStopped              = "That question was stopped before it was answered."
-	askNoNetwork            = "No network. The model cannot be reached from here."
+	askNoNetwork            = "June cannot reach the model: this computer has no internet, or the model's service is not answering. Check the connection, then ask again."
 	askLoggedOut            = "This brain's login has expired. Open its app and sign in again, or pick another brain."
 	askLoggedOutChatGPT     = "Your ChatGPT login has expired. Open the Codex app and sign in again, or pick another brain."
 	askLoggedOutClaude      = "Your Claude login has expired. Open Claude Code and sign in again, or pick another brain."
@@ -159,5 +159,5 @@ func noNetwork(err error, text string) bool {
 	if errors.As(err, &dns) || errors.As(err, &op) {
 		return true
 	}
-	return util.ContainsAny(text, "no such host", "connection refused", "network is unreachable", "no route to host", "dial tcp", "server misbehaving")
+	return util.ContainsAny(text, "no such host", "connection refused", "network is unreachable", "no route to host", "dial tcp", "server misbehaving", "connection error", "fetch failed", "enotfound", "eai_again", "econnrefused", "enetunreach", "getaddrinfo", "could not resolve host", "network error")
 }

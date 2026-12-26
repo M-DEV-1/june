@@ -3,6 +3,7 @@ package agent
 import (
 	"context"
 	"fmt"
+	"path/filepath"
 	"strings"
 
 	"june/internal/util"
@@ -16,7 +17,7 @@ var codeJobTool = &genai.FunctionDeclaration{
 	Behavior: genai.BehaviorNonBlocking,
 	Name:     "code_job",
 	Description: "Run coding work in the background with a coding tool in a private clone of a git repository; several can run at once and this returns immediately. " +
-		"action start needs goal and dir, status needs id, about needs item (a work item's id, such as the one the box showed) and returns how that session ended, for when they ask what it is about, answer needs id and text (the user's answer), and question (the job's question as its status gave it) when no box showed it, later needs nothing and puts off the item the box showed, as its Not now button does, stop needs id. " +
+		"action start needs goal and dir, status needs id, about needs item (a work item's id, such as the one the box showed) and returns how that session ended, for when they ask what it is about, answer needs id, text (the user's answer) and question (as the box or the waiting list gave it) and is only for words that clearly answer that question, otherwise ask them, later needs nothing and puts off the item the box showed, as its Not now button does, stop needs id. " +
 		"A job cannot see this conversation, so the goal must say everything. It cannot read other projects, push, send, delete outside its clone or pay. A finished job leaves branch june/<id> in the repository. Do not wait for it or poll it.",
 	Parameters: &genai.Schema{
 		Type: genai.TypeObject,
@@ -28,10 +29,39 @@ var codeJobTool = &genai.FunctionDeclaration{
 			"id":       {Type: genai.TypeString},
 			"text":     {Type: genai.TypeString},
 			"item":     {Type: genai.TypeString},
+			"new":      {Type: genai.TypeBoolean, Description: "With start: start although a job of this project waits for an answer."},
 			"question": {Type: genai.TypeString},
 		},
 		Required: []string{"action"},
 	},
+}
+
+// Waiting is one job that waits for the owner's answer: its work-list id, the directory of its project and the question as it stands.
+type Waiting struct{ ID, Dir, Question string }
+
+// waitingMost is how many waiting jobs an ask is told about, about 40 tokens each.
+const waitingMost = 3
+
+// WaitingHead starts the quoted block that tells the model what waits for the owner's answer.
+const WaitingHead = "What waits for their answer, the first in front:"
+
+// WaitingBlock renders what waits for the owner as quoted material to put ahead of a typed question, one job a line with its id, project and question, or "" when nothing waits. Lines that name a secret are dropped.
+func (a *Agent) WaitingBlock(ctx context.Context) string {
+	if a.Waits == nil {
+		return ""
+	}
+	var b strings.Builder
+	for i, w := range a.Waits(ctx) {
+		if i == waitingMost {
+			break
+		}
+		fmt.Fprintf(&b, "%s · %s · %s\n", w.ID, filepath.Base(w.Dir), util.OneLine(w.Question))
+	}
+	lines := strings.TrimSpace(RedactBlock(b.String()))
+	if lines == "" {
+		return ""
+	}
+	return WaitingHead + "\n" + util.Quote(lines) + "\n"
 }
 
 // codeJob runs the code_job tool.
@@ -70,6 +100,7 @@ func (a *Agent) codeJob(ctx context.Context, args map[string]any) string {
 		if !owner {
 			return toolError("a job is answered only when they have just asked for it")
 		}
+		// With nothing in the box the question is the one the model names from the waiting list. Words typed under another item are never sent to this job unasked.
 		if shown[0] == "" {
 			shown = [2]string{id, arg("question")}
 		}
@@ -87,6 +118,14 @@ func (a *Agent) codeJob(ctx context.Context, args map[string]any) string {
 			return toolError(err.Error())
 		}
 		return fmt.Sprintf("Sent %q as the answer to %q (job %s).", arg("text"), shown[1], id)
+	}
+	// A job of the same project that waits for an answer is named first, so a new one is started on purpose and not in place of an answer.
+	if fresh, _ := args["new"].(bool); arg("action") == "start" && !fresh && a.Waits != nil {
+		for _, w := range a.Waits(ctx) {
+			if in, err := filepath.Rel(w.Dir, arg("dir")); err == nil && w.Dir != "" && filepath.IsLocal(in) {
+				return fmt.Sprintf("Nothing was started. Job %s in this project waits for an answer to %q. If their words answer that, use action answer with that id and question; to start another job all the same, call start again with new set to true.", strings.TrimPrefix(w.ID, "job:"), w.Question)
+			}
+		}
 	}
 	if a.CodeJobs == nil {
 		return toolError("this session cannot run code jobs")
