@@ -96,7 +96,7 @@ type Recorder struct {
 
 	// Seams, all set by New and replaced in tests: opening the sound streams, running whisper, finding the whisper binary, calling Gemini, posting a desktop notification, and asking whether the machine is plugged in.
 	capture     func(mic, system io.Writer) (capturer, time.Time, time.Time, error)
-	whisper     func(ctx context.Context, bin, path, speaker, prompt string, offset time.Duration) ([]Segment, error)
+	whisper     func(ctx context.Context, bin, path, speaker string, offset time.Duration) ([]Segment, error)
 	findWhisper func(dataDir string) (string, error)
 	diarize     func(ctx context.Context, bin, path string, speakers int, offset time.Duration) ([]diarTurn, error)
 	findSherpa  func(dataDir string) (string, error)
@@ -135,6 +135,13 @@ func New(ctx context.Context, dataDir string, store Store, apiKey string) *Recor
 	r.swept = make(chan struct{})
 	go func() {
 		defer close(r.swept)
+		// A daemon killed while transcribing leaves its separated copies behind, at about 230 MB an hour of meeting.
+		left, _ := filepath.Glob(filepath.Join(r.dataDir, "recordings", "*", "separated-*"))
+		for _, dir := range left {
+			if err := os.RemoveAll(dir); err != nil {
+				slog.Warn("could not remove a leftover copy of a recording", "dir", dir, "error", err)
+			}
+		}
 		r.pickup(ctx)
 		// The duration backfill corrects notes filed before the duration marker existed, so it has nothing to find once it has been through them: it runs here, at startup, rather than on every sweep.
 		r.backfillOnce(ctx)
@@ -652,10 +659,14 @@ func (r *Recorder) process(ctx context.Context, s *session) (err error) {
 		return fmt.Errorf("%w: %w", errSummarise, err)
 	}
 	text = trimPreamble(text)
+	if hasLine(transcript, speakerRoom) && !hasLine(transcript, speakerMe) {
+		text = disownActions(text)
+	}
 	// A blank reply is not a summary of anything: writing it as minutes.md would mark the meeting done and lose it silently. Treating it as an error instead sends it through the same failure marker and hour-long backoff as a summariser that returned an error outright.
 	if strings.TrimSpace(text) == "" {
 		return fmt.Errorf("%w: the brain returned empty minutes", errSummarise)
 	}
+	text += unheardNote(transcript)
 	if err := os.WriteFile(filepath.Join(s.dir, "minutes.md"), []byte(text), 0o644); err != nil {
 		return fmt.Errorf("write minutes: %w", err)
 	}
@@ -788,38 +799,43 @@ func (r *Recorder) transcriptFor(ctx context.Context, s *session) (string, error
 		return "", fmt.Errorf("%w: %w", ErrTranscriptionMissing, err)
 	}
 
-	// Whisper is primed with the words June already watched go past on screen during the meeting, which is what gets the domain's own acronyms and the participants' names spelled right instead of guessed at phonetically.
-	prompt := r.primingPrompt(ctx, s.startedAt, s.stoppedAt)
-	if prompt != "" {
-		slog.Info("priming whisper with the meeting's screen context", "dir", s.dir, "prompt", prompt)
+	// Whisper reads the recordings as they are, so no words are cut; copies in which each voice is heard in one file only serve to split the voices and to tell which lines are echoes.
+	sides, err := os.MkdirTemp(s.dir, "separated-")
+	if err != nil {
+		return "", fmt.Errorf("separate the two sides: %w", err)
+	}
+	defer os.RemoveAll(sides)
+	micPath, callPath := filepath.Join(sides, "mic.wav"), filepath.Join(sides, "system.wav")
+	levels, err := separateSides(filepath.Join(s.dir, "mic.wav"), filepath.Join(s.dir, "system.wav"), micPath, callPath)
+	if err != nil {
+		return "", fmt.Errorf("separate the two sides: %w", err)
 	}
 
-	// The two streams are separate files that share nothing, so they are transcribed at the same time rather than one after the other — which halves the wall time of every meeting. transcribeThreads gives each run half the machine so the two are not simply fighting over the same cores.
 	var wg sync.WaitGroup
 	var mine, theirs []Segment
-	var turns []diarTurn
+	var micTurns, callTurns []diarTurn
 	var micErr, sysErr error
 
-	// Diarization runs alongside the two transcriptions rather than after them: it is CPU work while whisper decodes on the GPU, so it costs no wall time at all. It only ever reads the system audio — the microphone is one known person and there is nothing there to cluster.
-	// Its context is cancelled the moment either transcription fails, because there is no transcript left to label. Without that it runs to completion on a recording already known to be lost, which measured at about ten minutes of CPU for a thirty-nine minute meeting, repeated on every retry.
+	// The voices are split while whisper runs, one file after the other to hold one diarizer in memory, and stopped as soon as a transcription fails because nothing is left to label.
 	diarCtx, stopDiar := context.WithCancel(ctx)
 	defer stopDiar()
 
 	wg.Add(3)
 	go func() {
 		defer wg.Done()
-		turns = r.diarizeCall(diarCtx, filepath.Join(s.dir, "system.wav"), s.sysOffset, s.startedAt, s.stoppedAt)
+		callTurns = r.splitVoices(diarCtx, callPath, r.remoteVoices(ctx, s.startedAt, s.stoppedAt), s.sysOffset)
+		micTurns = r.splitVoices(diarCtx, micPath, 0, s.micOffset)
 	}()
 	go func() {
 		defer wg.Done()
-		mine, micErr = r.whisper(ctx, bin, filepath.Join(s.dir, "mic.wav"), speakerMe, prompt, s.micOffset)
+		mine, micErr = r.whisper(ctx, bin, filepath.Join(s.dir, "mic.wav"), speakerMe, s.micOffset)
 		if micErr != nil {
 			stopDiar()
 		}
 	}()
 	go func() {
 		defer wg.Done()
-		theirs, sysErr = r.whisper(ctx, bin, filepath.Join(s.dir, "system.wav"), speakerCall, prompt, s.sysOffset)
+		theirs, sysErr = r.whisper(ctx, bin, filepath.Join(s.dir, "system.wav"), speakerCall, s.sysOffset)
 		if sysErr != nil {
 			stopDiar()
 		}
@@ -832,10 +848,10 @@ func (r *Recorder) transcriptFor(ctx context.Context, s *session) (string, error
 		return "", fmt.Errorf("transcribe system audio: %w", sysErr)
 	}
 
-	mine = dropLeakedCall(mine, theirs)
-
-	// Every remote voice arrived under one pooled label; the diarizer's clusters split it back into people, which is what lets the minutes attribute a line rather than hedge about it.
-	theirs = assignSpeakers(theirs, turns)
+	// Each side is checked against the other as whisper wrote it, before either loses a line.
+	mine, theirs = dropDoubles(markRoom(mine, micTurns, len(theirs) > 0), theirs, levels[0], levels[1], s.micOffset, speakerRoom), dropDoubles(theirs, mine, levels[2], levels[3], s.sysOffset, speakerCall)
+	mine = assignSpeakers(mine, micTurns)
+	theirs = assignSpeakers(theirs, callTurns)
 
 	// Every line is written in Latin letters whatever language it was spoken in, and the lines nobody in the meeting said are dropped before anything counts them as speech.
 	var segs []Segment
@@ -848,7 +864,7 @@ func (r *Recorder) transcriptFor(ctx context.Context, s *session) (string, error
 	}
 
 	// Whisper exiting 0 with nothing to show for it is not a success: the meeting may have been silent, or this whisper build may print segments in a shape parseSegments does not recognise. Either way the WAVs are still the only copy of the meeting, so they stay put and the marker records why.
-	if len(segs) == 0 {
+	if !slices.ContainsFunc(segs, func(s Segment) bool { return s.Speaker != speakerUnheard }) {
 		note := fmt.Sprintf("Transcription ran without error but found no speech in this recording, so the audio has been kept instead of deleted. Written %s.\n", time.Now().Format(time.RFC3339))
 		if err := os.WriteFile(filepath.Join(s.dir, noSpeechMarker), []byte(note), 0o644); err != nil {
 			slog.Warn("could not write the no-speech marker", "dir", s.dir, "error", err)
@@ -873,30 +889,29 @@ func (r *Recorder) transcriptFor(ctx context.Context, s *session) (string, error
 	return transcript, nil
 }
 
-// diarizeCall splits the call side into voices, best-effort. Every failure — no diarizer installed, a model missing, the run erroring — returns no turns and leaves the transcript exactly as it was, with every remote voice pooled under one label. A meeting is worth having with unattributed speech and worthless without a transcript, so nothing here is allowed to fail a recording.
-func (r *Recorder) diarizeCall(ctx context.Context, path string, offset time.Duration, since, until time.Time) []diarTurn {
+// splitVoices finds who speaks when in one side of a recording, best-effort. Input: the WAV, how many voices it is known to hold (0 when unknown) and how far its clock is from the recording's. Output: the turns, none when the diarizer is missing or fails, which must not cost the meeting its transcript.
+func (r *Recorder) splitVoices(ctx context.Context, path string, speakers int, offset time.Duration) []diarTurn {
 	bin, err := r.findSherpa(r.dataDir)
 	if err != nil {
-		slog.Debug("not splitting the call into voices", "reason", err)
+		slog.Debug("not splitting the recording into voices", "reason", err)
 		return nil
 	}
-	speakers := r.remoteVoices(ctx, since, until)
 	started := time.Now()
 	turns, err := r.diarize(ctx, bin, path, speakers, offset)
 	if err != nil {
 		// A cancelled context here is the transcription having failed and this run being stopped on purpose, not the diarizer going wrong. Reporting that as a warning would put an alarming line in the log for something the code just did deliberately.
 		if ctx.Err() != nil {
-			slog.Debug("stopped splitting the call into voices, the transcription it belongs to failed", "error", err)
+			slog.Debug("stopped splitting the recording into voices, the transcription it belongs to failed", "error", err)
 			return nil
 		}
-		slog.Warn("could not split the call into voices, so every remote speaker stays pooled", "error", err)
+		slog.Warn("could not split the recording into voices", "file", filepath.Base(path), "error", err)
 		return nil
 	}
 	found := map[int]bool{}
 	for _, t := range turns {
 		found[t.Speaker] = true
 	}
-	slog.Info("split the call into voices", "turns", len(turns), "expected", speakers, "found", len(found), "took", time.Since(started))
+	slog.Info("split the recording into voices", "file", filepath.Base(path), "turns", len(turns), "expected", speakers, "found", len(found), "took", time.Since(started))
 	return turns
 }
 

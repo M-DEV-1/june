@@ -14,52 +14,50 @@ import (
 	"strconv"
 	"strings"
 	"time"
-	"unicode"
 
-	"june/internal/db"
-	"june/internal/tracker"
 	"june/internal/util"
 )
 
 // Segment is one span of speech from one side of the call, with its start and end measured from the beginning of the recording (not from the beginning of its own stream).
 type Segment struct {
 	Start, End time.Duration
-	Speaker    string // speakerMe for the microphone, speakerCall for the system audio
+	Speaker    string // speakerMe, speakerCall, speakerRoom or speakerUnheard
 	Text       string
 }
 
-// The two labels a transcript line can carry. speakerCall is deliberately neutral rather than "them": every remote voice is pooled into it here, and a later diarization pass is meant to split it into named speakers in place.
+// The labels a transcript line starts with. The call and the room get a voice number added when the diarizer can tell their voices apart.
 const (
 	speakerMe   = "me"
 	speakerCall = "call"
+	// speakerRoom is the microphone's side when several people were near it, so which of them is the user is not known.
+	speakerRoom = "room"
+	// speakerUnheard marks a stretch in which somebody spoke and whisper wrote down nothing.
+	speakerUnheard = "unheard"
 )
 
 // Decoder thresholds passed to whisper on every run. Whisper decodes each window at a rising temperature and keeps the first result that passes these two tests, so tightening them makes it retry a bad window instead of printing what it invented on the first pass.
 // entropyThreshold is the token-distribution entropy above which a decode counts as failed; whisper.cpp's own default is 2.40 and lowering it catches more of the flat, low-confidence decoding that produces looped sentences on near-silence.
 // logProbThreshold is the mean per-token log probability below which a decode counts as failed; whisper.cpp defaults to -1.00, and raising it rejects text the model was never confident about.
-// whisperMaxContext caps how much already-transcribed text whisper carries into the next window as its prompt. Conditioning on the previous window is what lets one invented sentence prime the next window to invent it again, and whisper.cpp's default of 224 tokens carries a whole loop forward. It cannot go to zero: the same setting bounds the priming prompt, and zero would throw that away too, so it is set a little above primingPromptBudget instead.
+// whisperMaxContext caps how much already-transcribed text whisper carries into the next window, because whisper.cpp's default of 224 tokens carries a whole repeated loop forward.
 const (
 	entropyThreshold  = "2.20"
 	logProbThreshold  = "-0.70"
 	whisperMaxContext = "160"
 )
 
-// transcribeWAV runs whisper over one WAV and returns its segments, labelled with speaker and shifted by offset — how much later this stream started than the recording as a whole.
-// prompt is the initial text whisper conditions on, which biases spelling towards the words in it; pass "" for none.
+// hindiStyle is an ordinary Hinglish sentence naming nobody and nothing, which makes whisper write mixed Hindi and English speech in Latin letters and skip less of it.
+const hindiStyle = "Haan toh basically humein yeh update kal tak ship karna hai, so please ek baar check kar lo."
+
+// transcribeWAV runs whisper over one WAV and returns its segments, labelled with speaker and shifted by offset, which is how much later this stream started than the recording as a whole.
 // It repairs the WAV header first, so a file left behind by a crashed daemon still transcribes.
-func transcribeWAV(ctx context.Context, bin, path, speaker, prompt string, offset time.Duration) ([]Segment, error) {
+func transcribeWAV(ctx context.Context, bin, path, speaker string, offset time.Duration) ([]Segment, error) {
 	if err := repairWAV(path); err != nil {
 		return nil, fmt.Errorf("repair %s: %w", path, err)
 	}
 	// The model flags mean a real whisper.cpp run, which decodes on the GPU, where only one run fits at a time.
 	gpu := whisperCPPArgs(bin)
-	unprimed := []string{"-f", path, "-et", entropyThreshold, "-lpt", logProbThreshold, "-mc", whisperMaxContext, "-t", strconv.Itoa(whisperThreads(gpu != nil))}
-	unprimed = append(unprimed, gpu...)
-	// The prompt goes on the end and nowhere else, because dropping it again for the unprimed redo below is done by running the arguments without it. Appending anything after it took the model flags away from that redo instead.
-	args := unprimed
-	if prompt != "" {
-		args = append(append([]string{}, unprimed...), "--prompt", prompt)
-	}
+	args := []string{"-f", path, "-et", entropyThreshold, "-lpt", logProbThreshold, "-mc", whisperMaxContext, "-t", strconv.Itoa(whisperThreads(gpu != nil))}
+	args = append(args, gpu...)
 	if gpu != nil {
 		GPURun.Lock()
 		defer GPURun.Unlock()
@@ -69,11 +67,16 @@ func transcribeWAV(ctx context.Context, bin, path, speaker, prompt string, offse
 		}
 	}
 	started := time.Now()
-	out, errOut, err := RunWhisper(ctx, bin, args)
-	// A primed run can lock onto a non-speech marker and print it for the whole file: on 2026-09-02 17:32 the call side came back as 308 lines of "[ Silence ]" and one invented sentence, while the same file unprimed gave 42 real lines. The prompt is only a spelling aid, so when the run is that loop it is redone without one.
-	if err == nil && prompt != "" && markerLooped(out) {
-		slog.Warn("whisper looped on a silence marker under the priming prompt, transcribing again without it", "file", filepath.Base(path))
-		out, errOut, err = RunWhisper(ctx, bin, unprimed)
+	out, log, err := runWhisper(ctx, bin, args)
+	segs := parseSegments(out, speaker, 0)
+	// A file found to be Hindi is read again in that style, and the reading with more words is kept.
+	if err == nil && strings.Contains(log, "auto-detected language: hi ") {
+		styled, styledLog, styledErr := runWhisper(ctx, bin, append(args, "--prompt", hindiStyle))
+		if styledErr != nil {
+			slog.Warn("could not read the Hindi audio a second time, keeping the first transcript", "file", filepath.Base(path), "error", styledErr)
+		} else if again := dropStyleEcho(parseSegments(styled, speaker, 0)); wordCount(again) > wordCount(segs) {
+			segs, log = again, styledLog
+		}
 	}
 	took := time.Since(started)
 	// audio and rate say how long the meeting itself runs and how many times faster than real time this machine transcribes it, so a run's log line is enough to predict how long N hours of meetings will take to catch up on.
@@ -83,66 +86,34 @@ func transcribeWAV(ctx context.Context, bin, path, speaker, prompt string, offse
 		rate = audio.Seconds() / took.Seconds()
 	}
 	// Whisper's own account of the run used to be thrown away, which is why two meetings that failed outright looked like meetings nobody spoke in. Keep it wherever the run ends up.
-	slog.Debug("whisper finished", "file", filepath.Base(path), "took", took, "audio", audio, "rate", rate, "stderr", strings.TrimSpace(errOut))
+	slog.Debug("whisper finished", "file", filepath.Base(path), "took", took, "audio", audio, "rate", rate, "stderr", strings.TrimSpace(quietLog(log)))
 	if err != nil {
-		return nil, fmt.Errorf("whisper %s: %w (%s)", filepath.Base(path), err, strings.TrimSpace(errOut))
+		return nil, fmt.Errorf("whisper %s: %w (%s)", filepath.Base(path), err, strings.TrimSpace(quietLog(log)))
 	}
-	return stripPromptEcho(parseSegments(out, speaker, offset), prompt), nil
+	segs = markUnheard(segs, speechIn(log))
+	for i := range segs {
+		segs[i].Start += offset
+		segs[i].End += offset
+	}
+	return segs, nil
 }
 
-// stripPromptEcho removes the priming prompt from the front of the transcript when whisper reads it back as speech instead of only conditioning on it. In the 2026-08-31 recording the first transcript line was "Participants: Yalven Pravik, Claude Artifact." — the tail of the prompt, printed at 00:00:00 as though someone had said it, and then read by the minutes model as evidence about who was in the call.
-// Whisper keeps only the last whisperMaxContext tokens of the prompt, so the echo can be any suffix of it. Sentences are stripped one at a time off the front of the first segment, and a segment left empty is dropped.
-func stripPromptEcho(segs []Segment, prompt string) []Segment {
-	if len(segs) == 0 || prompt == "" {
-		return segs
-	}
-	// Whisper prints the echo as the opening of the stream, before anybody has said anything. Restricting the strip to that moment means a sentence the prompt happens to share with real speech is only ever at risk in the first seconds, rather than anywhere a segment starts.
-	if segs[0].Start > promptEchoWindow {
-		return segs
-	}
-	text := segs[0].Text
-	for _, sentence := range sentenceSplit.FindAllString(prompt, -1) {
-		sentence = strings.TrimSpace(sentence)
-		if sentence == "" {
-			continue
-		}
-		if trimmed := strings.TrimSpace(strings.TrimPrefix(text, sentence)); trimmed != text {
-			text = trimmed
-		}
-	}
-	if text == segs[0].Text {
-		return segs
-	}
-	if text == "" {
-		return segs[1:]
-	}
-	segs[0].Text = text
-	return segs
+// dropStyleEcho removes the segments of four words or more that are a run of hindiStyle, once or repeated, which is whisper writing the prompt back.
+func dropStyleEcho(segs []Segment) []Segment {
+	style := strings.Join(wordsOf(hindiStyle), " ") + " "
+	return slices.DeleteFunc(segs, func(s Segment) bool {
+		words := wordsOf(s.Text)
+		return len(words) >= 4 && strings.Contains(" "+strings.Repeat(style, len(words)/len(wordsOf(hindiStyle))+2), " "+strings.Join(words, " ")+" ")
+	})
 }
 
-// markerLooped reports whether whisper's output is mostly one non-speech marker repeated — more marker lines than lines with words — which is the decoder conditioning on its own "[ Silence ]" and never leaving it. Input: whisper's stdout. Output: true for the loop, false for normal output (a quiet stream still has words between its markers) and for empty output.
-func markerLooped(out string) bool {
-	markers, words := 0, 0
-	for _, line := range strings.Split(out, "\n") {
-		i := strings.Index(line, "]")
-		if !strings.HasPrefix(line, "[") || i < 0 {
-			continue
-		}
-		text := strings.TrimSpace(line[i+1:])
-		if text == "" {
-			continue
-		}
-		if util.NonSpeechLine.MatchString(text) {
-			markers++
-		} else {
-			words++
-		}
+// wordCount is how many words the segments hold between them.
+func wordCount(segs []Segment) (n int) {
+	for _, s := range segs {
+		n += len(strings.Fields(s.Text))
 	}
-	return markers > 0 && markers > words
+	return n
 }
-
-// promptEchoWindow is how far into a stream the priming prompt may still be echoed. Whisper conditions on the prompt for its first decoding window and prints it, if at all, as the first thing it emits; past this the stream is speech.
-const promptEchoWindow = 5 * time.Second
 
 // whisperThreads is how many threads one whisper run may use. Input: whether this run decodes on the GPU. Output: the thread count, never less than one.
 //
@@ -205,42 +176,6 @@ func runWithLibPath(ctx context.Context, dir, name string, args []string, libDir
 	cmd.Dir = dir
 	cmd.Env = append(os.Environ(), pathVar+"="+path)
 	return runChild(cmd)
-}
-
-// The leak rule's limits: how far apart the two streams' timestamps for the same speech may be, the fewest different words a line needs before it can be judged, and the share of them the call must have said.
-const (
-	leakSlack    = 3 * time.Second
-	leakMinWords = 5
-	leakShare    = 0.8
-)
-
-// dropLeakedCall removes the microphone lines that are the call coming out of the speakers, so other people's words are not written down as the user's. Input: the microphone's and the call's segments on one clock. Output: the microphone segments whose words the call did not say at the same moment.
-func dropLeakedCall(mine, theirs []Segment) []Segment {
-	return slices.DeleteFunc(mine, func(m Segment) bool {
-		said := map[string]bool{}
-		for _, t := range theirs {
-			if t.Start <= m.End+leakSlack && t.End >= m.Start-leakSlack {
-				for _, w := range wordsOf(t.Text) {
-					said[w] = true
-				}
-			}
-		}
-		words, shared := map[string]bool{}, 0
-		for _, w := range wordsOf(m.Text) {
-			if !words[w] && said[w] {
-				shared++
-			}
-			words[w] = true
-		}
-		return len(words) >= leakMinWords && float64(shared) >= leakShare*float64(len(words))
-	})
-}
-
-// wordsOf splits text into lower-case words without punctuation, in any script.
-func wordsOf(text string) []string {
-	return strings.FieldsFunc(strings.ToLower(text), func(r rune) bool {
-		return !unicode.IsLetter(r) && !unicode.IsNumber(r) && !unicode.IsMark(r)
-	})
 }
 
 // segmentLine matches whisper's per-segment stdout line, e.g. "[00:00:07.640 --> 00:00:17.840]   text here".
@@ -437,8 +372,7 @@ func renderTranscript(segs []Segment) string {
 			turn = append(turn, segs[j].Text)
 			j++
 		}
-		total := int(segs[i].Start.Seconds())
-		fmt.Fprintf(&b, "[%02d:%02d:%02d] [%s] %s\n", total/3600, total/60%60, total%60, segs[i].Speaker, strings.Join(turn, " "))
+		fmt.Fprintf(&b, "[%s] [%s] %s\n", clock(segs[i].Start), segs[i].Speaker, strings.Join(turn, " "))
 		if j < len(segs) {
 			b.WriteString("\n")
 		}
@@ -468,209 +402,4 @@ func breaksTurn(turn []Segment, next Segment) bool {
 	}
 	// The backstop, and the one that actually matters on a busy call: six people talking over each other leave no silences and no markers, so without a ceiling the whole meeting stays one paragraph.
 	return next.Start-turn[0].Start >= maxTurn
-}
-
-// primingPromptBudget caps the priming prompt, in characters. Whisper keeps only the last whisperMaxContext tokens of the text it is primed with, and English averages a little over three characters per token, so a prompt longer than this has its front silently cut off — which is exactly where the participant names sit.
-const primingPromptBudget = 500
-
-// acronymPattern matches an all-capitals token — ORVEC, KDNI, VRDS, OPX. These are exactly the words speech recognition mangles ("or vec" for ORVEC) and exactly the words a meeting's own screens are full of.
-var acronymPattern = regexp.MustCompile(`\b[A-Z][A-Z0-9]{1,5}\b`)
-
-// properNounPattern matches a run of two or more capitalised words — "Brightpath Studio", "Acme Basics", "Vexil Quorin". One capitalised word on its own is almost always a sentence start, so the run has to be at least two.
-var properNounPattern = regexp.MustCompile(`\b[A-Z][a-z]+(?: [A-Z][a-z0-9]+)+\b`)
-
-// chatSenderPattern matches a name written the way a chat window writes it: at the start of its own line, immediately before a colon, as in "Vexil Quorin: ok sure ping me". The line anchor is what keeps it off the labels an app puts mid-sentence ("Industry Division: Health Care"), which look identical without it.
-var chatSenderPattern = regexp.MustCompile(`(?m)^\s*([A-Z][a-z]+(?: [A-Z][a-z]+| [A-Z]{2,4})+):`)
-
-// chromeWords is the capitalised furniture every browser, app window and meeting-call toolbar carries regardless of what the meeting is about. A candidate term or roster name is thrown away if any of its words is in here, which is what keeps "Insights Settings Private Branches" and "Datepicker All" out of a prompt about route planning scoring, and "Mute", "Share Screen" or "Raise Hand" out of a participant list.
-// ponytail: a hand-written word list, extended when a new app's furniture shows up in a prompt or a roster. The principled version would rank a word by how unusual it is for this user's screens rather than by a fixed list, which needs a corpus of episodes from outside the meeting window to compare against.
-var chromeWords = map[string]bool{
-	"about": true, "actions": true, "activity": true, "add": true, "admit": true, "all": true,
-	"apps": true, "audio": true, "background": true, "branches": true, "breakout": true,
-	"browser": true, "call": true, "camera": true, "captions": true, "chat": true, "chrome": true,
-	"close": true, "code": true, "cohost": true, "commit": true, "commits": true, "contribute": true,
-	"created": true, "custom": true, "datepicker": true, "edit": true, "effects": true, "end": true,
-	"file": true, "filter": true, "folders": true, "gallery": true, "grid": true, "guest": true,
-	"guided": true, "hand": true, "home": true, "host": true, "insights": true, "into": true,
-	"invite": true, "issues": true, "latest": true, "layout": true, "leave": true, "lobby": true,
-	"menu": true, "meeting": true, "microphone": true, "more": true, "mute": true, "no": true, "now": true,
-	"off": true, "on": true, "open": true, "options": true, "organiser": true, "organizer": true,
-	"packages": true, "participants": true, "pin": true, "polls": true, "present": true,
-	"presenting": true, "private": true, "projects": true, "pull": true, "raise": true,
-	"readme": true, "reactions": true, "record": true, "recording": true, "requests": true,
-	"resources": true, "room": true, "rooms": true, "screen": true, "search": true, "security": true,
-	"selected": true, "settings": true, "share": true, "sort": true, "speaker": true, "spotlight": true,
-	"start": true, "stop": true, "tab": true, "tags": true, "tour": true, "turn": true, "unmute": true,
-	"video": true, "view": true, "waiting": true, "whiteboard": true, "wiki": true, "you": true,
-}
-
-// personNamesFromContext turns the store's person subjects into names whisper can be primed with. Input: the personal-context entries. Output: one display name per person subject, hyphens to spaces and each word capitalised, in store order; the identity entry and preference entries are skipped.
-func personNamesFromContext(entries []db.PersonalEntry) []string {
-	var names []string
-	for _, e := range entries {
-		if !db.IsPersonSubject(e.Subject) {
-			continue
-		}
-		names = append(names, db.PersonSubjectName(e.Subject))
-	}
-	return names
-}
-
-// primingPromptFor is primingPrompt with the people the store already knows added after the screen's own terms, within the same budget. Whisper spells a name the way it is primed to: on 2026-09-03 a call primed only with "Terms: API." wrote "Oshveln" for Sorrek, and that guess became a person in memory. People go last because the prompt is cut from the front when it is too long.
-func primingPromptFor(eps []db.Episode, people []string) string {
-	base := primingPromptBody(eps)
-	if len(people) == 0 {
-		return base
-	}
-	var b strings.Builder
-	b.WriteString(strings.TrimSuffix(base, "."))
-	written := 0
-	for _, name := range people {
-		if b.Len()+len(name)+len(" People: ")+2 > primingPromptBudget {
-			break
-		}
-		if written == 0 {
-			b.WriteString(". People: ")
-		} else {
-			b.WriteString(", ")
-		}
-		b.WriteString(name)
-		written++
-	}
-	b.WriteString(".")
-	return b.String()
-}
-
-func primingPromptBody(eps []db.Episode) string {
-	counts := map[string]int{}
-	first := map[string]string{} // lower-cased term to the spelling it was first seen with
-	var senders []string
-	seenSender := map[string]bool{}
-	add := func(term string) {
-		key := strings.ToLower(term)
-		if hasRepeatedWord(term) || hasChromeWord(term) {
-			return
-		}
-		if _, ok := first[key]; !ok {
-			first[key] = term
-		}
-		counts[key]++
-	}
-
-	// A name written immediately before a colon is how a chat window labels who typed something. Only the meeting's own window counts: on 2026-08-31 a WhatsApp tab open during a standup put "Yalven Pravik" and "Claude Artifact" into the prompt as the meeting's participants, and whisper printed them back as the first line of the transcript.
-	for _, e := range eps {
-		inMeeting := tracker.IsMeetingWindow(e.App, e.Title)
-		for _, text := range []string{e.Title, e.UserActivity, e.ScreenText, e.VisibleText} {
-			if !inMeeting {
-				continue
-			}
-			for _, m := range chatSenderPattern.FindAllStringSubmatch(text, -1) {
-				name := m[1]
-				if !seenSender[name] {
-					seenSender[name] = true
-					senders = append(senders, name)
-				}
-			}
-		}
-	}
-
-	for _, e := range eps {
-		for _, text := range []string{e.Title, e.UserActivity, e.ScreenText, e.VisibleText} {
-			for _, m := range acronymPattern.FindAllString(text, -1) {
-				add(m)
-			}
-			for _, m := range properNounPattern.FindAllString(text, -1) {
-				add(m)
-			}
-		}
-	}
-
-	terms := make([]string, 0, len(counts))
-	for key := range counts {
-		terms = append(terms, key)
-	}
-	// Most-mentioned first, and alphabetically within a count, so the same meeting always produces the same prompt.
-	sort.Slice(terms, func(i, j int) bool {
-		if counts[terms[i]] != counts[terms[j]] {
-			return counts[terms[i]] > counts[terms[j]]
-		}
-		return terms[i] < terms[j]
-	})
-
-	// Terms come before participants and participants come last: whisper keeps only the last whisperMaxContext tokens of this prompt, so whatever sits at the front is what gets cut when the prompt runs long. Names matter more than terms for getting the transcript right, so they go where the truncation can't reach them.
-	var b strings.Builder
-	b.WriteString("Meeting notes.")
-
-	written := 0
-	if len(terms) > 0 {
-		b.WriteString(" Terms:")
-		for _, key := range terms {
-			term := first[key]
-			if seenSender[term] {
-				continue
-			}
-			// Three characters are left over for the separator and the closing full stop, which is what keeps whisper writing in sentences rather than copying a bare word list.
-			if b.Len()+len(term)+3 > primingPromptBudget {
-				break
-			}
-			if written > 0 {
-				b.WriteString(",")
-			}
-			b.WriteString(" " + term)
-			written++
-		}
-		if written == 0 {
-			s := strings.TrimSuffix(b.String(), " Terms:")
-			b.Reset()
-			b.WriteString(s)
-		} else {
-			b.WriteString(".")
-		}
-	}
-
-	if len(senders) == 0 {
-		if written == 0 {
-			return ""
-		}
-		return b.String()
-	}
-	b.WriteString(" Participants:")
-	named := 0
-	for _, name := range senders {
-		// Same three characters of slack as the terms loop, for the separator and the closing full stop.
-		if b.Len()+len(name)+3 > primingPromptBudget {
-			break
-		}
-		if named > 0 {
-			b.WriteString(",")
-		}
-		b.WriteString(" " + name)
-		named++
-	}
-	if named == 0 {
-		return strings.TrimSuffix(b.String(), " Participants:")
-	}
-	b.WriteString(".")
-	return b.String()
-}
-
-// hasChromeWord reports whether any word of a candidate term is app furniture rather than something the meeting is about.
-func hasChromeWord(term string) bool {
-	for _, w := range strings.Fields(term) {
-		if chromeWords[strings.ToLower(w)] {
-			return true
-		}
-	}
-	return false
-}
-
-// hasRepeatedWord reports whether a phrase says the same word twice in a row, which is what a screen reader produces out of a repeated label ("Search Search", "More More Home") and never out of a real name or term.
-func hasRepeatedWord(term string) bool {
-	words := strings.Fields(term)
-	for i := 1; i < len(words); i++ {
-		if words[i] == words[i-1] {
-			return true
-		}
-	}
-	return false
 }
