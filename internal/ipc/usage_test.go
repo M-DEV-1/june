@@ -29,6 +29,10 @@ func (f *fakeLedger) TokenTotalsSince(_ context.Context, since time.Time) ([]Tok
 	return f.totals, nil
 }
 
+func (f *fakeLedger) TokenPurposesSince(context.Context, time.Time) ([]TokenTotal, error) {
+	return f.totals, f.err
+}
+
 func (f *fakeLedger) TokenUseRecent(_ context.Context, limit int) ([]TokenUse, error) {
 	if f.err != nil {
 		return nil, f.err

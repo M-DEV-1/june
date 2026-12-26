@@ -12,6 +12,7 @@ import (
 	"june/internal/db"
 	"june/internal/memory"
 	"june/internal/obs"
+	"june/internal/spend"
 )
 
 // maybeBrief delivers the morning brief once the brief hour has passed and the user's first activity of the day shows up — the newest episode inside activityWindow is that signal. Today's kind='brief' diary row is the once-per-day marker.
@@ -91,7 +92,7 @@ func (s *Scheduler) deliverBrief(ctx context.Context, now time.Time, day string)
 	b.WriteString("\n--- Meeting minutes from the last few days ---\n")
 	writeNotes(&b, minutes)
 
-	brief, err := s.brain(ctx, b.String())
+	brief, err := s.brain(spend.For(ctx, "morning brief"), b.String())
 	if err != nil {
 		return fmt.Errorf("brief brain call: %w", err)
 	}

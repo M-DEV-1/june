@@ -283,6 +283,8 @@ export type Usage = {
   week: UsageWindow;
   days: UsageDay[];
   recent: UsageCall[];
+  /** What most of today's tokens went to, in plain words. */
+  most_for?: string;
   budget_used_fraction?: number;
   limits?: Record<string, ProviderLimits>;
 };

@@ -184,3 +184,21 @@ func TestNoteCompactor_LLMErrorDoesNotReplace(t *testing.T) {
 		t.Errorf("must not rewrite notes when the model call failed, got %d notes", len(notes))
 	}
 }
+
+// The model sees the same notes once, and sees them again when one changes.
+func TestNoteCompactor_SkipsNotesItHasSeen(t *testing.T) {
+	store := newFileStore(t)
+	seedFacts(t, store, minNotesToConsolidate+1)
+	llm := &fakeConsolidator{out: slices.Repeat([]string{"kept"}, minNotesToConsolidate+2)}
+	for i, want := range []bool{true, false, true} {
+		if i == 2 {
+			if _, err := store.LogNote(t.Context(), "a new fact", "fact"); err != nil {
+				t.Fatal(err)
+			}
+		}
+		llm.called = false
+		if err := NewNoteCompactor(llm, store).Compact(t.Context()); err != nil || llm.called != want {
+			t.Errorf("run %d: called = %v, %v, want %v", i, llm.called, err, want)
+		}
+	}
+}

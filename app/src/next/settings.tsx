@@ -394,8 +394,9 @@ export function UsageLedger({ usage, up }: { usage?: Usage; up: boolean }) {
           <Figure value={compact(today.tokens)} label="today" />
           <Figure value={tokens(today.calls)} label={today.calls === 1 ? "call today" : "calls today"} />
           <Figure value={compact(week.tokens)} label="this week" />
-          <Figure value={compact(perQuestion(week.tokens, week.calls))} label="a question, this week" />
+          <Figure value={compact(perQuestion(week.tokens, week.calls))} label="a call, this week" />
         </div>
+        {usage.most_for && today.tokens > 0 ? <p className="mt-3 text-ui">{`June used ${tokens(today.tokens)} tokens today, most of them for ${usage.most_for}.`}</p> : null}
         {cache.has && cache.input > 0 ? (
           <p className="mt-3 text-meta text-muted-foreground">
             Of {tokens(cache.input)} tokens sent in the calls below, {tokens(cache.cached)} came back out of the provider's cache and {tokens(Math.max(0, cache.input - cache.cached))} were read

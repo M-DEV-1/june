@@ -14,6 +14,7 @@ import (
 	"june/internal/config"
 	"june/internal/hide"
 	"june/internal/obs"
+	"june/internal/spend"
 	"june/internal/tracker"
 )
 
@@ -93,6 +94,7 @@ func (g *GeminiSummarizer) jobBackend(job string) TextBackend {
 // A duty with a backend installed goes to it and the metered request gate is never consulted, because a backend is by definition not the metered API and reserving a slot for it would spend the allowance the move was meant to protect. A duty with no backend takes the same direct Gemini call every duty took before this existed.
 // A backend cannot be told to answer in JSON the way the SDK can with ResponseMIMEType, so a JSON duty routed to one gets whatever that provider wraps its JSON in; the daemon strips a markdown fence when it installs the backend, which is where the knowledge of that lives.
 func (g *GeminiSummarizer) text(ctx context.Context, job, prompt string, wantJSON bool) (string, error) {
+	ctx = spend.For(ctx, strings.ReplaceAll(job, "_", " "))
 	if g.own != nil {
 		if own := g.own(); own != nil {
 			return own(ctx, prompt)
@@ -112,16 +114,22 @@ func (g *GeminiSummarizer) text(ctx context.Context, job, prompt string, wantJSO
 	if wantJSON {
 		cfg = &genai.GenerateContentConfig{ResponseMIMEType: "application/json"}
 	}
-	return hide.Call(ctx, prompt, func(hidden string) (string, error) {
-		resp, err := g.client.Models.GenerateContent(ctx, model, genai.Text(hidden), cfg)
+	return hide.Call(ctx, prompt, func(hidden string) (string, error) { return g.generate(ctx, model, hidden, genai.Text(hidden), cfg) })
+}
+
+// generate makes one direct Gemini request and files its cost. words is the text of contents.
+func (g *GeminiSummarizer) generate(ctx context.Context, model, words string, contents []*genai.Content, cfg *genai.GenerateContentConfig) (string, error) {
+	return spend.Wrap("gemini", model, func(ctx context.Context, _ string) (string, error) {
+		resp, err := g.client.Models.GenerateContent(ctx, model, contents, cfg)
 		if err != nil {
 			return "", err
 		}
+		spend.ReportGemini(ctx, resp.UsageMetadata)
 		if len(resp.Candidates) == 0 || len(resp.Candidates[0].Content.Parts) == 0 {
 			return "", errNoModelText
 		}
 		return resp.Candidates[0].Content.Parts[0].Text, nil
-	})
+	})(ctx, words)
 }
 
 // ErrNoGeminiKey is what a duty with no backend of its own fails with on a summarizer built without a key.
@@ -271,10 +279,10 @@ func (g *GeminiSummarizer) AnalyzeScreen(ctx context.Context, png []byte) Screen
 	contents := []*genai.Content{genai.NewContentFromParts(parts, genai.RoleUser)}
 
 	model := config.BackgroundModel(config.JobScreenSight)
-	var resp *genai.GenerateContentResponse
+	answer := ""
 	err := g.allow(model)
 	if err == nil {
-		resp, err = g.client.Models.GenerateContent(ctx, model, contents, &genai.GenerateContentConfig{
+		answer, err = g.generate(spend.For(ctx, "screen sight"), model, screenSightPrompt, contents, &genai.GenerateContentConfig{
 			ResponseMIMEType: "application/json",
 		})
 	}
@@ -282,10 +290,7 @@ func (g *GeminiSummarizer) AnalyzeScreen(ctx context.Context, png []byte) Screen
 		span.RecordError(err)
 		return ScreenSight{}
 	}
-	if len(resp.Candidates) == 0 || len(resp.Candidates[0].Content.Parts) == 0 {
-		return ScreenSight{}
-	}
-	return ParseScreenSight(resp.Candidates[0].Content.Parts[0].Text)
+	return ParseScreenSight(answer)
 }
 
 // DescribeScreen is AnalyzeScreen flattened to one string. Kept for callers that only need text.

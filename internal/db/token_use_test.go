@@ -3,6 +3,7 @@ package db
 
 import (
 	"context"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -229,5 +230,29 @@ func TestTokenDaysBackGroupsByLocalDay(t *testing.T) {
 		if len(none) != 0 {
 			t.Errorf("TokenDaysBack(%d) returned %d rows, want none", days, len(none))
 		}
+	}
+}
+
+// The totals by purpose rename the two old channels, count the estimated calls and leave out what is older than the window.
+func TestTokenPurposesSince(t *testing.T) {
+	store := newFileStore(t)
+	now := time.Now()
+	for _, use := range []TokenUse{
+		{Channel: "text", InputTokens: 100, CachedTokens: 80, OutputTokens: 5, At: now},
+		{Channel: "diary", InputTokens: 30, OutputTokens: 2, Estimated: true, At: now},
+		{Channel: "diary", InputTokens: 10, OutputTokens: 1, At: now},
+		{Channel: "diary", InputTokens: 999, At: now.Add(-2 * time.Hour)},
+	} {
+		if _, err := store.AddTokenUse(t.Context(), use); err != nil {
+			t.Fatal(err)
+		}
+	}
+	got, err := store.TokenPurposesSince(t.Context(), now.Add(-time.Hour))
+	want := []TokenTotal{
+		{Purpose: "asks", Calls: 1, InputTokens: 100, CachedInputTokens: 80, OutputTokens: 5, TotalTokens: 105},
+		{Purpose: "diary", Calls: 2, Estimated: 1, InputTokens: 40, OutputTokens: 3, TotalTokens: 43},
+	}
+	if err != nil || !slices.Equal(got, want) {
+		t.Errorf("got %+v, %v, want %+v", got, err, want)
 	}
 }
