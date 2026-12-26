@@ -457,8 +457,6 @@ func (r *Recorder) Start() error {
 		return err
 	}
 	r.stateChanged()
-	// Notifying happens outside the lock, as it does on the stop path: notify shells out to notify-send, and holding the recorder's lock across a process spawn stalls anything asking whether a recording is running.
-	r.notify("Recording meeting", "June is recording. Stop it from the tray when the call ends.")
 	// Naming the call and preparing for it run in the background, so Start returns as soon as capture is open.
 	go func() { r.prepMeeting(r.liveCall()) }()
 	return nil
