@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"slices"
 	"strings"
+	"sync/atomic"
 	"testing"
 	"testing/synctest"
 	"time"
@@ -173,10 +174,7 @@ func TestRequestsRepeatGrowAndSettle(t *testing.T) {
 		if h.count() != 1 {
 			t.Errorf("a line of an open request was judged again")
 		}
-		id := h.drafts(db.DraftReady)[0].ID
-		if err := h.Act(t.Context(), id, "dismiss", ""); err != nil {
-			t.Fatal(err)
-		}
+		h.says("Arjun", "never mind")
 		h.says("Arjun", "review it please")
 		if len(h.drafts(db.DraftReady)) != 1 {
 			t.Error("the same request, asked again after the first was closed, was ignored")
@@ -195,6 +193,39 @@ func TestRequestsRepeatGrowAndSettle(t *testing.T) {
 		h.says("Arjun", "never mind")
 		if open := h.drafts(db.DraftReady); len(open) != 0 {
 			t.Errorf("a settled request is still open: %+v", open)
+		}
+	})
+}
+
+// While June is paused she judges and prepares nothing, and does both once the pause is over.
+func TestAPauseHoldsHerOwnWork(t *testing.T) {
+	store := dbtest.Open(t)
+	synctest.Test(t, func(t *testing.T) {
+		h := start(t, t.Context(), store, false)
+		h.allow("Arjun")
+		var paused atomic.Bool
+		h.Paused = paused.Load
+		h.Add(t.Context(), tabs.News{Site: "chat.example", Path: []string{"Arjun"}, New: []string{"review it please"}})
+		paused.Store(true)
+		time.Sleep(time.Hour)
+		synctest.Wait()
+		if h.count() != 0 {
+			t.Fatalf("judged %q while paused", h.judged)
+		}
+		if err := store.AddDraft(t.Context(), db.Draft{Place: "chat.example", Chat: "Nora", Message: "review", State: db.DraftQueued}); err != nil {
+			t.Fatal(err)
+		}
+		h.prepareQueued(t.Context())
+		time.Sleep(time.Hour)
+		synctest.Wait()
+		if d := h.drafts(db.DraftReady); len(d) != 0 {
+			t.Fatalf("prepared %+v while paused", d)
+		}
+		paused.Store(false)
+		time.Sleep(settle)
+		synctest.Wait()
+		if d := h.drafts(db.DraftReady); len(d) != 2 || h.count() != 1 {
+			t.Errorf("after the pause: %d judgements, ready %+v", h.count(), d)
 		}
 	})
 }

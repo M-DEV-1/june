@@ -21,6 +21,31 @@ type Use struct {
 // Record files one call. The daemon sets it before any duty starts.
 var Record = func(Use) {}
 
+// The names of duties whose calls are filed from more than one place.
+const (
+	Requests  = "requests"
+	CodingJob = "coding job"
+)
+
+// ClaudeModels is what each model used in one run of Claude Code, as its result names it.
+type ClaudeModels map[string]struct {
+	In    int `json:"inputTokens"`
+	Read  int `json:"cacheReadInputTokens"`
+	Wrote int `json:"cacheCreationInputTokens"`
+	Out   int `json:"outputTokens"`
+}
+
+// Sum adds the models up under the name of the one that wrote most.
+func (m ClaudeModels) Sum() (model string, in, cached, out int) {
+	for name, u := range m {
+		if most := m[model].Out; model == "" || u.Out > most || u.Out == most && name < model {
+			model = name
+		}
+		in, cached, out = in+u.In+u.Read+u.Wrote, cached+u.Read, out+u.Out
+	}
+	return model, in, cached, out
+}
+
 type purposeKey struct{}
 type useKey struct{}
 

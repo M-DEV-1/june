@@ -117,9 +117,13 @@ type pull struct {
 
 func (p pull) final() bool { return p.State == "MERGED" || p.State == "CLOSED" }
 
+// cache is what the service keeps in its file. Page is the last page written, Written the facts behind it, and Dues what June read about when each item is due.
 type cache struct {
-	Files map[string]session `json:"files"`
-	PRs   map[string]pull    `json:"prs"`
+	Files   map[string]session `json:"files"`
+	PRs     map[string]pull    `json:"prs"`
+	Page    *Page              `json:"page"`
+	Written map[string]fact    `json:"written"`
+	Dues    map[string]due     `json:"dues"`
 }
 
 // Service holds the session cache and builds the list.
@@ -128,6 +132,9 @@ type Service struct {
 	Changed func(h Headline, ping bool)
 	// Listening reports whether a window is reading events.
 	Listening func() bool
+
+	// Paused reports whether June may start nothing of her own, and so writes no page.
+	Paused func() bool
 
 	// Waiting returns the computer-use jobs that have a question for the user.
 	Waiting func() []actjob.Job
@@ -148,13 +155,10 @@ type Service struct {
 	mu    sync.Mutex
 	cache cache
 
-	// page is the last one written, written the facts behind it, seen the facts behind the last one the owner was given, and failed the facts that gave none when tried. drafting is set while the brain writes. All are written under mu, and tried only by the holder of writing.
-	page                  *Page
-	written, seen, failed map[string]fact
-	tried                 time.Time
-	drafting              bool
-	// dues holds what June read about each item, and is written under mu.
-	dues map[string]due
+	// seen holds the facts behind the last page the owner was given, and failed those that gave none when tried. drafting is set while the brain writes. All are written under mu, and tried only by the holder of writing.
+	seen, failed map[string]fact
+	tried        time.Time
+	drafting     bool
 
 	// running is the context of Run, set before ready.
 	running context.Context
@@ -594,10 +598,10 @@ func (s *Service) build(ctx context.Context, days int) (List, error) {
 	h := &list.Headline
 	count := map[State]*int{NeedsYou: &h.NeedsYou, InProgress: &h.InProgress, Done: &h.Done, NotStarted: &h.NotStarted, SetAside: &h.SetAside}
 	s.mu.Lock()
-	dues := s.dues
+	dues := s.cache.Dues
 	s.mu.Unlock()
 	for _, it := range items {
-		if d := dues[it.ID]; d.title == it.Title {
+		if d := dues[it.ID]; d.Title == it.Title {
 			it.due = d
 		}
 		mark := marks[it.ID]

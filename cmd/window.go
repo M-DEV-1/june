@@ -119,10 +119,11 @@ func startWindow(ctx context.Context, path string) (*exec.Cmd, error) {
 	} else {
 		slog.Warn("window log not opened, output dropped", "err", err)
 	}
+	// A window that outlives a daemon that crashed or was killed holds the show-window hotkey and draws a second bar beside the next daemon's.
+	util.DieWithDaemon(cmd)
 	if err := cmd.Start(); err != nil {
 		return nil, err
 	}
-	// Windows has no parent-death signal, so a daemon that crashed or was ended with taskkill /F left the window running, holding the show-window hotkey and drawing a second overlay beside the next daemon's.
 	util.KillWithDaemon(cmd)
 	return cmd, nil
 }
@@ -147,6 +148,9 @@ const maxWindowLogBytes = 10 << 20
 
 // superviseWindow keeps the desktop window running for as long as the daemon does, restarting it when it exits on its own. Input: the context that ends when the daemon stops, the binary to run, and the function that starts it (a parameter so a test can stand in for a real process). Output: none; it returns when the context ends or the restart policy gives up.
 func superviseWindow(ctx context.Context, path string, start func(context.Context, string) (*exec.Cmd, error)) {
+	// The parent-death signal follows the thread that started the window, so this goroutine keeps its thread.
+	runtime.LockOSThread()
+	defer runtime.UnlockOSThread()
 	failures := 0
 	for {
 		began := time.Now()

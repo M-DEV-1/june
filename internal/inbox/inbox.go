@@ -36,6 +36,8 @@ type Service struct {
 	Prepare func(ctx context.Context, question string, links []string) (string, error)
 	// Review gives an account of the pull request behind a link, and reports whether its repository is private.
 	Review func(ctx context.Context, link string) (account string, private bool, err error)
+	// Paused reports whether June may start nothing of her own. Judging and preparing wait for its end, sending does not.
+	Paused func() bool
 	// Changed is called when a draft or a question about a chat was added or moved.
 	Changed func()
 	// Start begins the job that sends a draft, and Stop ends it and reports whether the approval to send was used.
@@ -119,8 +121,22 @@ func (s *Service) Add(ctx context.Context, n tabs.News) {
 	}
 }
 
+// awake waits until June is not paused. Output: false when ctx ended first.
+func (s *Service) awake(ctx context.Context) bool {
+	for s.Paused != nil && s.Paused() && ctx.Err() == nil {
+		select {
+		case <-ctx.Done():
+		case <-time.After(settle):
+		}
+	}
+	return ctx.Err() == nil
+}
+
 // request judges what a chat gathered, and drops, renews or adds its draft. d has only a place and a chat.
 func (s *Service) request(ctx context.Context, d db.Draft) {
+	if !s.awake(ctx) {
+		return
+	}
 	s.judging.Lock()
 	defer s.judging.Unlock()
 	if time.Since(s.hour) >= time.Hour {
@@ -190,7 +206,7 @@ func (s *Service) prepareQueued(ctx context.Context) {
 		go func() {
 			s.turns[i] <- struct{}{}
 			defer func() { <-s.turns[i] }()
-			for {
+			for s.awake(ctx) {
 				queue, err := s.Store.Drafts(ctx, "state = ?", db.DraftQueued)
 				queue = slices.DeleteFunc(queue, func(d db.Draft) bool {
 					return slices.ContainsFunc(linksIn(d.Message), PullLink.MatchString) != (i == 0)
@@ -214,7 +230,7 @@ func (s *Service) prepareQueued(ctx context.Context) {
 	}
 }
 
-// Act does what the owner pressed. On a ready draft, "reply" keeps their wording, "dismiss" drops it, and "send" sends it when reply is the text that is stored. On a question about a chat, "yes" or "no" is the answer.
+// Act does what the owner pressed. On a ready draft, "reply" keeps their wording and "send" sends it when reply is the text that is stored. On a question about a chat, "yes" or "no" is the answer.
 func (s *Service) Act(ctx context.Context, id int64, action, reply string) error {
 	if action == db.ChatYes || action == db.ChatNo {
 		return s.decide(ctx, id, action)
@@ -234,8 +250,6 @@ func (s *Service) Act(ctx context.Context, id int64, action, reply string) error
 	case "reply":
 		// A line break would send a chat message early.
 		d.Reply = util.OneLine(reply)
-	case "dismiss":
-		d.State = db.DraftDismissed
 	case "send":
 		d.State, d.Note = db.DraftSending, ""
 	}
@@ -243,7 +257,8 @@ func (s *Service) Act(ctx context.Context, id int64, action, reply string) error
 		return err
 	}
 	if d.Job, err = s.Start(ctx, d); err != nil {
-		d.State, d.Note = db.DraftReady, "I could not start sending this: "+err.Error()
+		slog.Warn("inbox: could not start sending a draft", "error", err)
+		d.State, d.Note = db.DraftReady, "I could not start sending this. Press send to try again."
 	}
 	return errors.Join(err, s.Store.MoveDraft(ctx, d, db.DraftSending))
 }

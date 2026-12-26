@@ -2,6 +2,7 @@ package codejob
 
 import (
 	"bufio"
+	"cmp"
 	"encoding/json"
 	"fmt"
 	"io"
@@ -12,6 +13,7 @@ import (
 	"slices"
 	"strings"
 
+	"june/internal/spend"
 	"june/internal/util"
 )
 
@@ -25,6 +27,13 @@ const (
 type result struct {
 	Status string `json:"status"`
 	Text   string `json:"text"`
+	used   used
+}
+
+// used is the tokens a tool reported, of which cached are part of in.
+type used struct {
+	model           string
+	in, cached, out int
 }
 
 // run is what a tool's arguments are built from: the job's folder, its copy, its build cache, what it may read under home, June's instructions with the owner's rules for that tool, the session to resume or "", and what to say.
@@ -44,12 +53,14 @@ type tool struct {
 	check  func() error
 	// rules is the owner's personal instructions under home, or "" when the tool reads them by itself.
 	rules string
+	// adds means the tokens it reports are those of the whole session, earlier runs included.
+	adds bool
 }
 
 // tools is every coding tool a job can run on, by its command.
 var tools = map[string]tool{
 	"claude": {min: "2.1.358", args: claudeArgs, rules: ".claude/CLAUDE.md"},
-	"codex":  {min: "0.166.0", args: codexArgs, result: codexResult, check: codexCheck},
+	"codex":  {min: "0.166.0", args: codexArgs, result: codexResult, check: codexCheck, adds: true},
 }
 
 // Names lists the coding tools June knows, in alphabetical order.
@@ -117,7 +128,7 @@ func codexArgs(r run) ([]string, map[string]string) {
 	return append(append(args, "--output-schema", filepath.Join(r.dir, "schema.json"), "-o", last), say...), map[string]string{"schema.json": schema}
 }
 
-// follow reads the JSON lines of claude or codex to the end, reporting the session id and a progress line as they appear. Output: claude's final result; codex's is read from its file.
+// follow reads the JSON lines of claude or codex to the end, reporting the session id and what the tool says it is doing as they appear. Output: claude's final result, for codex only the tokens, since its result is read from its file.
 func follow(out io.Reader, progress func(session, line string)) result {
 	var res result
 	in := bufio.NewReader(out)
@@ -131,34 +142,41 @@ func follow(out io.Reader, progress func(session, line string)) result {
 			Output    result `json:"structured_output"`
 			Message   struct {
 				Content []struct {
-					Type  string `json:"type"`
 					Text  string `json:"text"`
-					Name  string `json:"name"`
 					Input struct {
-						Command string `json:"command"`
-						Path    string `json:"file_path"`
+						Description string `json:"description"`
 					} `json:"input"`
 				} `json:"content"`
 			} `json:"message"`
 			Item struct {
-				Text    string `json:"text"`
-				Command string `json:"command"`
+				Text string `json:"text"`
 			} `json:"item"`
+			Models spend.ClaudeModels `json:"modelUsage"`
+			Usage  struct {
+				In     int `json:"input_tokens"`
+				Cached int `json:"cached_input_tokens"`
+				Out    int `json:"output_tokens"`
+			} `json:"usage"`
 		}
 		if json.Unmarshal(raw, &ev) == nil {
-			line := ev.Item.Command + ev.Item.Text
+			line := ev.Item.Text
 			if ev.Type == "assistant" {
 				for _, c := range ev.Message.Content {
-					line = strings.TrimSpace(c.Text)
-					if c.Type == "tool_use" {
-						line = c.Name + " " + c.Input.Command + c.Input.Path
-					}
+					line = cmp.Or(c.Text, c.Input.Description, line)
 				}
 			}
-			if ev.Type == "result" {
+			// The final reply is JSON for June and nothing to show.
+			if line = util.OneLine(line); strings.HasPrefix(line, "{") {
+				line = ""
+			}
+			switch ev.Type {
+			case "result":
 				if res = ev.Output; res.Status == "" {
 					res.Text = ev.Result
 				}
+				res.used.model, res.used.in, res.used.cached, res.used.out = ev.Models.Sum()
+			case "turn.completed":
+				res.used = used{in: ev.Usage.In, cached: ev.Usage.Cached, out: ev.Usage.Out}
 			}
 			session := ev.ThreadID
 			if ev.Type == "system" {

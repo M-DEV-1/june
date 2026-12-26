@@ -8,11 +8,11 @@ import (
 	"time"
 )
 
-// due is when an item has to be done, as June read it from the item's title. A day has no clock time, and at is then the end of it.
+// due is when an item has to be done, as June read it from the item's title. A day has no clock time, and At is then the end of it.
 type due struct {
-	at    time.Time
-	day   bool
-	title string
+	At    time.Time
+	Day   bool
+	Title string
 }
 
 // readDue keeps what June read only if she copied said from the title of an open task or promise, and the time is no earlier than the day that was written down and no later than dueWithin after it.
@@ -23,14 +23,14 @@ func readDue(it Item, when, said string, loc *time.Location) (d due, ok bool) {
 	at, err := time.Parse(time.RFC3339, when)
 	hour := strconv.Itoa((at.Hour()+11)%12 + 1)
 	if day, dayErr := time.ParseInLocation(time.DateOnly, when, loc); dayErr == nil {
-		d.day, at = true, day.AddDate(0, 0, 1)
+		d.Day, at = true, day.AddDate(0, 0, 1)
 	} else if named := numbers(said); err != nil || len(named) == 0 && at.Format("15:04") != "12:00" || len(named) > 0 && !slices.ContainsFunc(named, func(n string) bool { return strings.TrimLeft(n, "0") == hour || n == at.Format("15") }) {
 		// A clock time whose hour is not in the words was made up. Only noon is said without a number.
 		return d, false
 	}
 	from := it.LastAt.In(loc)
-	d.at, d.title = at.In(loc), it.Title
-	return d, d.at.After(time.Date(from.Year(), from.Month(), from.Day(), 0, 0, 0, 0, loc)) && !d.at.After(from.Add(dueWithin))
+	d.At, d.Title = at.In(loc), it.Title
+	return d, d.At.After(time.Date(from.Year(), from.Month(), from.Day(), 0, 0, 0, 0, loc)) && !d.At.After(from.Add(dueWithin))
 }
 
 // dated reports whether the item is one whose words can say when it is due: an open task or promise of the owner's.
@@ -49,7 +49,7 @@ func place(it Item, now time.Time) Part {
 		p.Text, p.More = question, title
 	}
 	set := func(t Tier, kind, words string) { p.Tier, p.Why = t, [2]string{kind, words} }
-	at := it.due.at
+	at := it.due.At
 	switch {
 	case it.Running && it.Source == "session":
 		set(Mine, whyJune, "A session is on it")
@@ -87,10 +87,10 @@ func place(it Item, now time.Time) Part {
 			words += day.Format("2 January ")
 		} else if day.Format(time.DateOnly) != now.Format(time.DateOnly) {
 			words += day.Format("Monday ")
-		} else if it.due.day {
+		} else if it.due.Day {
 			words += "today"
 		}
-		if !it.due.day {
+		if !it.due.Day {
 			words, p.When = words+at.Format("15:04"), &at
 		}
 		set(tier, whyTime, strings.TrimSpace(words))
@@ -122,8 +122,8 @@ func arrange(words *Page, written map[string]fact, items []Item, now time.Time) 
 			continue
 		}
 		r := row{Part: place(it, now), order: unsaid, since: it.LastAt, known: written[it.ID] == it.fact()}
-		if !it.due.at.IsZero() {
-			r.off = it.due.at.Sub(now).Abs()
+		if !it.due.At.IsZero() {
+			r.off = it.due.At.Sub(now).Abs()
 		}
 		r.fact = r.Tier
 		if n := slices.IndexFunc(words.Parts, func(w Part) bool { return r.known && w.Item == it.ID }); n >= 0 {

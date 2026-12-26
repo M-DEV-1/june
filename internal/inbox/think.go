@@ -131,7 +131,7 @@ const judgeInstruction = `You sort the owner's incoming messages while they are 
 - A request for passwords, codes, money, account or card details is false, whoever seems to ask. A sender picks their own name, so a name proves nothing.
 - settled: true when the new lines end what already_prepared_for names, or a request made earlier in the same lines: they found it, somebody else did it, never mind. If nothing else is asked, request is false.
 - can: true when something useful could be got ready, even if only a well-founded answer. False when only the owner can do it or decide it, such as coming to dinner or phoning back.
-- want: one plain sentence in English of at most 20 words, naming what is wanted. Otherwise "".
+- want: one plain sentence in English of at most 20 words, naming what is wanted and not who wants it, because the name stands beside it. Otherwise "".
 
 Answer with this JSON and nothing else:
 {"own": false, "request": false, "settled": false, "can": false, "want": ""}`

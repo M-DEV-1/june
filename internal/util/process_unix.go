@@ -30,5 +30,5 @@ func Detach(cmd *exec.Cmd) {
 // HideConsole does nothing outside Windows, where a started program never opens a console window of its own.
 func HideConsole(cmd *exec.Cmd) {}
 
-// KillWithDaemon does nothing outside Windows: on Linux ChildProcAttr's parent-death signal already stops the child when the daemon dies.
+// KillWithDaemon does nothing outside Windows: on Linux a child started with ChildProcAttr or DieWithDaemon gets a parent-death signal instead.
 func KillWithDaemon(cmd *exec.Cmd) {}

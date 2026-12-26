@@ -298,7 +298,7 @@ func consentUsers(entries []consentEntry, now time.Time) []micHolder {
 
 // meetingWatch remembers enough between polls to ask about a call once, then leave it alone, and then end the recording it started when the call goes away. The zero value is ready to use.
 type meetingWatch struct {
-	// mu guards ours, which the poll loop and a press on the notice's own button both write.
+	// mu guards the fields below, which the poll loop and a press on the notice's own button both write.
 	mu    sync.Mutex
 	held  int
 	asked bool
@@ -308,11 +308,25 @@ type meetingWatch struct {
 	gone int
 }
 
-// started records that the watcher's own Start succeeded, which is what makes the recording one this watcher may stop again. It takes the lock because a press on the notice's own button starts a recording from the HTTP goroutine while the poll loop is reading the same field.
-func (w *meetingWatch) started() {
+// askAgain has the next poll of the same call ask once more.
+func (w *meetingWatch) askAgain() {
+	w.mu.Lock()
+	defer w.mu.Unlock()
+	w.asked = false
+}
+
+// start starts a recording the watcher may stop again. When it does not start and offer is true, the next poll of the same call offers it again.
+func (w *meetingWatch) start(rec *Recorder, offer bool) error {
+	if err := rec.Start(); err != nil {
+		if offer {
+			w.askAgain()
+		}
+		return err
+	}
 	w.mu.Lock()
 	defer w.mu.Unlock()
 	w.ours = true
+	return nil
 }
 
 // step folds one poll into the watch and reports what to do about it.
@@ -321,6 +335,8 @@ func (w *meetingWatch) started() {
 //
 // Releasing the microphone is what ends a call, so the next one is asked about again — and it is also what ends a recording June started on its own. The evidence is the same in both directions, and so is the number of polls: one poll without a call stream is a browser reopening its capture, and two is the call being over.
 func (w *meetingWatch) step(users []string, recording bool) (ask, stop bool) {
+	w.mu.Lock()
+	defer w.mu.Unlock()
 	if recording || len(users) == 0 {
 		w.held, w.asked = 0, false
 	}
@@ -388,10 +404,9 @@ func WatchForMeetings(ctx context.Context, rec *Recorder, autoRecord bool) {
 		if rec.Active() {
 			return nil
 		}
-		if err := rec.Start(); err != nil {
+		if err := w.start(rec, true); err != nil {
 			return err
 		}
-		w.started()
 		slog.Info("started the meeting recording from the notice's own button")
 		return nil
 	})
@@ -423,7 +438,7 @@ func WatchForMeetings(ctx context.Context, rec *Recorder, autoRecord bool) {
 			calls := rec.callsSeen(ctx, users)
 			if len(calls) == 0 {
 				// The next poll looks again, so a call whose window June has not recorded yet is asked about late and not lost.
-				w.asked = false
+				w.askAgain()
 				continue
 			}
 			rec.setCall(firstCallName(calls))
@@ -444,12 +459,9 @@ func WatchForMeetings(ctx context.Context, rec *Recorder, autoRecord bool) {
 			if !autoRecord && !askToRecord(ctx, names) {
 				continue
 			}
-			if err := rec.Start(); err != nil {
+			if err := w.start(rec, !autoRecord); err != nil {
 				slog.Error("failed to start the meeting recording June offered", "error", err)
-				continue
 			}
-			// Only a recording that actually started is one this watcher will stop again when the call goes away.
-			w.started()
 		}
 	}
 }

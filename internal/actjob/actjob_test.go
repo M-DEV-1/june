@@ -959,3 +959,20 @@ func TestRunner_SlowStuckCheckpointDoesNotSpendTheWallBudget(t *testing.T) {
 		t.Fatalf("state after the answer = %q (%s), want done", job.State, job.Err)
 	}
 }
+
+// What a job says to the owner names no tool and gives no instructions meant for the model.
+func TestWordsForTheOwnerNameNoTool(t *testing.T) {
+	for _, d := range []decision{{Tool: "observe_screen"}, {Tool: "click", Args: map[string]any{"n": 4.0}}, {Tool: "press_key", Args: map[string]any{"keys": "ctrl+l"}}} {
+		result := "error: [4] Send is no longer on the page; call observe_screen again"
+		s := Step{N: 1, Tool: d.Tool, Text: describeAction(d), Outcome: "fail", Result: result, Why: failedWhy([]action{{Tool: d.Tool}}, 0, result)}
+		if isRead(d.Tool) {
+			s.Outcome, s.Why = "read", "a read, nothing to check"
+		}
+		j := Job{Goal: "Send it.\n1. Use open_app.", Steps: []Step{s}}
+		for _, said := range []string{summarise(j, "I ran out of time"), stuckQuestion(j), outOfRoomQuestion(j), stoppedSay(j)} {
+			if strings.ContainsAny(said, "_{") || strings.Contains(said, "nothing to check") {
+				t.Errorf("%s: %q", d.Tool, said)
+			}
+		}
+	}
+}

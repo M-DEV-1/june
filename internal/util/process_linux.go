@@ -10,5 +10,10 @@ func ChildProcAttr() *syscall.SysProcAttr {
 	return &syscall.SysProcAttr{Pdeathsig: syscall.SIGTERM}
 }
 
-// DieWithDaemon has the kernel kill cmd if the daemon dies. Input: a cmd set up with OwnProcessGroup, not yet started.
-func DieWithDaemon(cmd *exec.Cmd) { cmd.SysProcAttr.Pdeathsig = syscall.SIGKILL }
+// DieWithDaemon has the kernel kill cmd if the daemon dies. Input: a cmd not yet started. The signal follows the thread that starts it, so the caller locks its goroutine to the thread until cmd ends.
+func DieWithDaemon(cmd *exec.Cmd) {
+	if cmd.SysProcAttr == nil {
+		cmd.SysProcAttr = &syscall.SysProcAttr{}
+	}
+	cmd.SysProcAttr.Pdeathsig = syscall.SIGKILL
+}

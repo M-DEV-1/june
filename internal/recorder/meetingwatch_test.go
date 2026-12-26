@@ -1,9 +1,13 @@
 package recorder
 
 import (
+	"errors"
+	"io"
 	"os"
 	"slices"
+	"strings"
 	"testing"
+	"time"
 )
 
 // TestMicUsers covers micUsers's shape rules through one table: a stream needs a name and to be running to count at all, June's own streams are dropped by either the "June "-prefixed app name or the "june" process, and a stream that only captures (no matching running output) is quiet rather than a call.
@@ -90,7 +94,7 @@ func TestMicUsers(t *testing.T) {
 func TestMeetingWatch(t *testing.T) {
 	chrome := []string{"Google Chrome"}
 	type step struct {
-		start     bool // call w.started() immediately before this poll
+		start     bool // the watcher's own recording starts immediately before this poll
 		users     []string
 		recording bool
 		wantAsk   bool
@@ -164,7 +168,7 @@ func TestMeetingWatch(t *testing.T) {
 			var w meetingWatch
 			for i, s := range c.steps {
 				if s.start {
-					w.started()
+					w.ours = true
 				}
 				ask, stop := w.step(s.users, s.recording)
 				if ask != s.wantAsk {
@@ -179,3 +183,25 @@ func TestMeetingWatch(t *testing.T) {
 }
 
 // A recording the user started from the tray is theirs to stop: they may be recording something that never opens a call stream at all, and having it end itself under them is worse than a recording left running. This is covered above by "forgets its recording once that recording has ended", which reaches the same !ours guard by way of a recording June did start and then lost.
+
+// A recording that does not start is said in words without the error, and the same call is offered again on the next poll.
+func TestFailedStartIsToldAndOfferedAgain(t *testing.T) {
+	r, _, notes := newTestRecorder(t, &fakeStore{})
+	r.capture = func(io.Writer, io.Writer) (capturer, time.Time, time.Time, error) {
+		return nil, time.Time{}, time.Time{}, errors.New("pa_context_connect: refused")
+	}
+	var w meetingWatch
+	call := []string{"Brave"}
+	w.step(call, false)
+	for range 2 {
+		if ask, _ := w.step(call, false); !ask {
+			t.Fatal("the call was not offered")
+		}
+		if err := w.start(r, true); err == nil {
+			t.Fatal("the recording started without a microphone")
+		}
+	}
+	if len(*notes) != 2 || !strings.Contains((*notes)[0], "could not listen to the microphone") || strings.Contains((*notes)[0], "pa_context") {
+		t.Errorf("told the owner %q", *notes)
+	}
+}

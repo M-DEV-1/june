@@ -180,7 +180,7 @@ func TestEveryMeteredAfter_RecordsEachRun(t *testing.T) {
 	store := dbtest.Open(t)
 
 	ran := make(chan struct{}, 4)
-	go everyMeteredAfter(ctx, store, time.Millisecond, 24*time.Hour, "test-metered-job", func() { ran <- struct{}{} })
+	go everyMeteredAfter(ctx, store, func() bool { return false }, time.Millisecond, 24*time.Hour, "test-metered-job", func() { ran <- struct{}{} })
 
 	select {
 	case <-ran:

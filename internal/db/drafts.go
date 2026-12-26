@@ -8,7 +8,7 @@ import (
 	"time"
 )
 
-// The states of a draft. Only a ready one can be changed, sent or dismissed. The last three are of a row for the question whether June may read a chat, which holds the chat's newest lines until the owner answers.
+// The states of a draft. Only a ready one can be changed or sent, and a dismissed one was replaced by a newer request or settled. The last three are of a row for the question whether June may read a chat, which holds the chat's newest lines until the owner answers.
 const (
 	DraftQueued    = "queued"
 	DraftReady     = "ready"
