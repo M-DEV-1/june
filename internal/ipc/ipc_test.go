@@ -437,3 +437,12 @@ func TestAsk_SendsWhatTheBoxShowedQuotedAndStoresItOnce(t *testing.T) {
 		t.Fatalf("question = %q", q)
 	}
 }
+
+// A call that never reached the provider is told as no connection, however the brain's program words it.
+func TestAskSentence_SaysWhenTheModelCannotBeReached(t *testing.T) {
+	for _, text := range []string{"dial tcp: lookup api.example: no such host", "API Error: Connection error.", "TypeError: fetch failed", "getaddrinfo ENOTFOUND api.example"} {
+		if got := AskSentence(errors.New(text)); got != askNoNetwork {
+			t.Errorf("%q was told as %q", text, got)
+		}
+	}
+}
