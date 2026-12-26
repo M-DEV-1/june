@@ -209,8 +209,12 @@ func (r *Runner) Start(ctx context.Context, goal, dir, cli string, refs ...strin
 		cli = r.usual()
 	}
 	goal = strings.TrimSpace(goal)
-	if goal == "" || dir == "" || !slices.Contains(Names(), cli) {
-		return CodeJob{}, fmt.Errorf("%w: it needs a goal, a dir, and one of these coding tools installed: %s", ErrBadRequest, strings.Join(Names(), ", "))
+	if goal == "" || dir == "" {
+		return CodeJob{}, fmt.Errorf("%w: it needs a goal and a dir", ErrBadRequest)
+	}
+	// A missing tool is told apart from a bad folder by exec.ErrNotFound, so the owner can be told which it is.
+	if !slices.Contains(Names(), cli) {
+		return CodeJob{}, fmt.Errorf("%w: %w: it needs one of these coding tools installed: %s", ErrBadRequest, exec.ErrNotFound, strings.Join(Names(), ", "))
 	}
 	if err := checkLimits(ctx, cli); err != nil {
 		return CodeJob{}, fmt.Errorf("%w: %w", ErrBadRequest, err)

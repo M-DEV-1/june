@@ -3,6 +3,7 @@ package work
 import (
 	"context"
 	"errors"
+	"fmt"
 	"strings"
 	"sync/atomic"
 	"testing"
@@ -246,5 +247,35 @@ func TestTellRunsTheStepAgainWithTheOwnersWords(t *testing.T) {
 	s.mu.Unlock()
 	if err := tell("in the March note"); err != ErrNoStep {
 		t.Fatalf("with no kept goal: %v", err)
+	}
+}
+
+// A failed step says the sentence Why names for the failure, on the part and to the caller, and the plain sentence when Why is not wired or knows none; the error's own text is never shown.
+func TestAFailedStepSaysWhy(t *testing.T) {
+	cause := errors.New("raw-cause-9f3")
+	for _, c := range []struct {
+		why  func(error) string
+		want string
+	}{{nil, stepFailedNote}, {func(error) string { return "" }, stepFailedNote}, {func(err error) string {
+		if errors.Is(err, cause) {
+			return "The model's login has expired."
+		}
+		return ""
+	}, "The model's login has expired."}} {
+		s := stepService(t, t.TempDir())
+		s.Why = c.why
+		s.Asker = func(context.Context, string) (string, error) { return "", fmt.Errorf("ask: %w", cause) }
+		done := make(chan error, 1)
+		if err := s.Take(context.Background(), "owed:7", "", func(_ Ready, err error) { done <- err }); err != nil {
+			t.Fatal(err)
+		}
+		err := <-done
+		var said interface{ Reason() string }
+		if !errors.As(err, &said) || said.Reason() != c.want || err.Error() != c.want || !errors.Is(err, cause) {
+			t.Fatalf("the caller was told %v, want %q", err, c.want)
+		}
+		if state, note := stateOf(s); state != StepFailed || note != c.want {
+			t.Fatalf("the part says %q %q, want %q", state, note, c.want)
+		}
 	}
 }

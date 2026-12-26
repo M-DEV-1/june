@@ -4,13 +4,19 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"errors"
+	"fmt"
+	"net"
 	"net/http"
 	"net/http/httptest"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"strings"
 	"testing"
 
+	"june/internal/agent"
+	"june/internal/codejob"
 	"june/internal/db"
 	"june/internal/work"
 )
@@ -103,5 +109,42 @@ func TestWorkStepTold(t *testing.T) {
 		if code, _ := post(c.id, c.told); code != c.want {
 			t.Fatalf("%s %q: %d, want %d", c.id, c.told, code, c.want)
 		}
+	}
+}
+
+// A failed step is named by the kind of failure and never by the error's own words: a machine with no model is not a used-up allowance, a model server on this computer that is down is not the internet, a missing coding tool is not a bad folder, and an unknown failure gives no sentence at all.
+func TestStepSentenceNamesTheKindOfFailure(t *testing.T) {
+	raw := "raw-cause-9f3"
+	wrap := func(errs ...error) error {
+		err := errors.New(raw)
+		for _, e := range errs {
+			err = fmt.Errorf("%w: %w", e, err)
+		}
+		return err
+	}
+	local := &net.OpError{Op: "dial", Net: "tcp", Addr: &net.TCPAddr{IP: net.IPv4(127, 0, 0, 1), Port: 8080}, Err: errors.New("refused")}
+	far := &net.OpError{Op: "dial", Net: "tcp", Addr: &net.TCPAddr{IP: net.IPv4(203, 0, 113, 9), Port: 443}, Err: errors.New("refused")}
+	cases := []struct {
+		err  error
+		want string
+	}{
+		{wrap(agent.ErrNoProvider), askNoBrain},
+		{wrap(local), askLocalDown},
+		{wrap(far), askNoNetwork},
+		{wrap(agent.ErrLoggedOut), askLoggedOut},
+		{wrap(context.DeadlineExceeded), askTooLong},
+		{wrap(codejob.ErrBadRequest), stepNoRepo},
+		{wrap(exec.ErrNotFound, codejob.ErrBadRequest), stepNoTool},
+		{errors.New(raw), ""},
+		{nil, ""},
+	}
+	for _, c := range cases {
+		if got := StepSentence(c.err); got != c.want || strings.Contains(got, raw) {
+			t.Errorf("%v: %q, want %q", c.err, got, c.want)
+		}
+	}
+	// An ask gains the same: a server on this computer that is down is not told as no internet.
+	if got := AskSentence(wrap(local)); got != askLocalDown {
+		t.Errorf("an ask to a local server that is down: %q", got)
 	}
 }

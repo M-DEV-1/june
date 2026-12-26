@@ -689,7 +689,13 @@ func (s *Scheduler) takeStep(n Notice, label string) error {
 	return s.take(item, label, func(text, note string, err error) {
 		if err != nil {
 			slog.Warn("a step from a notice failed", "item", item, "error", err)
-			s.say(Notice{Title: "Could not do that just now", Body: n.Body, Place: "work", ID: item, Kind: "note", Actions: openOnlyActions})
+			// The step's own sentence says why, when it has one; the error's text is never shown.
+			body := n.Body
+			var told interface{ Reason() string }
+			if errors.As(err, &told) {
+				body = told.Reason() + "\n" + body
+			}
+			s.say(Notice{Title: "Could not do that just now", Body: body, Place: "work", ID: item, Kind: "note", Actions: openOnlyActions})
 			return
 		}
 		if text == "" {

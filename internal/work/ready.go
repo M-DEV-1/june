@@ -124,12 +124,13 @@ func (s *Service) Take(ctx context.Context, item, label string, done func(Ready,
 	s.mark(item, true, "")
 	s.mu.Unlock()
 	fail := func(err error) error {
+		said := s.why(err)
 		s.mu.Lock()
 		slog.Warn("a step failed", "item", item, "error", err)
-		s.mark(item, false, stepFailedNote)
+		s.mark(item, false, said.Say)
 		s.mu.Unlock()
 		s.Refresh(context.WithoutCancel(ctx))
-		return err
+		return said
 	}
 	switch o.Kind {
 	case StepOpen:
@@ -203,7 +204,35 @@ func (s *Service) Tell(ctx context.Context, item, told string, done func(Ready, 
 	return nil
 }
 
-// stepFailedNote is what the owner reads when a step failed. The reason is in the log.
+// StepError is why a step failed, as one plain sentence for the owner, with the cause kept for the log.
+type StepError struct {
+	Say string
+	Err error
+}
+
+func (e *StepError) Error() string { return e.Say }
+func (e *StepError) Unwrap() error { return e.Err }
+
+// Reason is the sentence for the owner; a notice reads it without knowing this package.
+func (e *StepError) Reason() string { return e.Say }
+
+// why wraps a step's failure with the sentence the owner reads: the one Why names for it, and stepFailedNote when Why is not wired or knows no reason. The error's own text is never shown.
+func (s *Service) why(err error) *StepError {
+	var said *StepError
+	if errors.As(err, &said) {
+		return said
+	}
+	say := ""
+	if s.Why != nil {
+		say = s.Why(err)
+	}
+	if say == "" {
+		say = stepFailedNote
+	}
+	return &StepError{Say: say, Err: err}
+}
+
+// stepFailedNote is what the owner reads when a step failed for a reason nothing names. The cause is in the log.
 const stepFailedNote = "June could not do that just now."
 
 // stepTimeout bounds one step, the same twelve minutes an ask gets.
@@ -252,7 +281,9 @@ func (s *Service) finish(ctx context.Context, item string, o *Offer, told string
 	s.mu.Lock()
 	if err != nil {
 		slog.Warn("a step failed", "item", item, "error", err)
-		s.mark(item, false, stepFailedNote)
+		said := s.why(err)
+		s.mark(item, false, said.Say)
+		err = said
 	} else {
 		s.mark(item, false, "")
 	}

@@ -814,6 +814,7 @@ func startDaemonServices(ctx context.Context, listener net.Listener) (stop func(
 	workList := work.New(store, filepath.Join(claudeDir, "projects"), config.DataDir())
 	askAgent.SessionEnd = workList.Said
 	// A step pressed on a notice, the page or the box is asked as a question that carries other people's words: June reads her memory and changes nothing.
+	workList.Why = ipc.StepSentence
 	workList.Asker = func(ctx context.Context, q string) (string, error) {
 		tr, err := askAgent.AskToPrepare(ctx, q, nil)
 		ipcServer.RecordTokenUse(tr, "", "step")

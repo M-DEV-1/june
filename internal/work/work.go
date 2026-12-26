@@ -153,6 +153,8 @@ type cache struct {
 type Service struct {
 	// Asker asks June a question the owner did not type, with private values hidden, and returns her answer; nil when steps cannot be run.
 	Asker func(ctx context.Context, question string) (string, error)
+	// Why names the reason a step failed in one plain sentence for the owner, or "" when it knows none; nil leaves every failure unnamed.
+	Why func(error) string
 	// StartJob starts a coding job with a goal in a project folder, as POST /code does; nil when jobs are off.
 	StartJob func(ctx context.Context, goal, dir string) error
 	// stepping holds the items whose step is being taken now, and stepFailed why an item's step last failed.
