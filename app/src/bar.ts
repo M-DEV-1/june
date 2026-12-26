@@ -2,7 +2,7 @@
 
 import type { Ask, Job } from "./barwork";
 import { esc } from "./markdown";
-import { type Block, D, dots, fieldWidth, type PixelId } from "./pixels";
+import { type Block, D, dots, fieldWidth, type PixelId, REST_STEP_S, REST_STEPS } from "./pixels";
 import type { LevelDetail } from "./waveform";
 
 /** What is true right now that the bar can show. */
@@ -36,9 +36,9 @@ export interface BarInput {
   ready?: boolean;
 }
 
-/** How long the resting line's one light takes to cross it, and the shortest and longest still pause before the next one, in milliseconds. The pause is drawn afresh each time, so the rhythm is never quite even. */
-export const PASS_MS = 3000;
-export const PAUSE_MS = [8000, 12000];
+/** How long the resting line's one light takes to cross it, and the shortest and longest still pause before the next one, in milliseconds. A pass is drawn in REST_STEPS frames, one for each dot the light moves on, and the pause is drawn afresh each time, so the rhythm is never quite even. */
+export const PASS_MS = REST_STEPS * REST_STEP_S * 1000;
+export const PAUSE_MS = [16000, 25000];
 
 /** Whether the hover has to leave the screen before June takes a picture of it. Input: whether the box is open, and all the text on the pill, its buttons and clock included. Output: true only when there is something a picture could read, which is the open box or a pill with words; a pill of dots alone stays. */
 export const leavesPicture = (boxed: boolean, words: string): boolean => boxed || words.trim() !== "";
@@ -81,7 +81,7 @@ export const STATES: BarState[] = [
   { id: "act", when: (i) => i.acting === true, px: "act", fps: 20, words: said },
   { id: "jobs", when: (i) => (i.jobs?.length ?? 0) > 0, px: "run", fps: 7, words: said },
   { id: "back", when: (i) => i.back === true, px: "still", fps: 20, moves: 0 },
-  { id: "rest", when: () => true, px: "rest", fps: 12, moves: PASS_MS },
+  { id: "rest", when: () => true, px: "rest", fps: 1 / REST_STEP_S, moves: PASS_MS },
 ];
 
 export const barState = (input: BarInput): BarState => STATES.find((s) => s.when(input)) as BarState;

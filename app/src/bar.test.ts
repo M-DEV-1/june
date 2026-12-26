@@ -2,7 +2,7 @@
 import { describe, expect, it, vi } from "vitest";
 import { barState, createBar, elapsed, latestWords, leavesPicture, PASS_MS, PAUSE_MS, type BarInput } from "./bar";
 import { boxModel } from "./box";
-import { wave } from "./pixels";
+import { REST_STEPS, wave } from "./pixels";
 import { needs } from "./barwork";
 
 const idle: BarInput = { notice: false, voice: "", done: false };
@@ -126,7 +126,9 @@ describe("the bar", () => {
     // The pass is drawn, and then nothing is for the pause, and being shown again in the middle of it does not start it over.
     vi.advanceTimersByTime(PASS_MS + 200);
     const drawn = frames.mock.calls.length;
-    expect(drawn).toBeGreaterThan(20);
+    // One frame for each step of the light, the level line after it, and no more.
+    expect(drawn).toBeGreaterThanOrEqual(REST_STEPS);
+    expect(drawn).toBeLessThanOrEqual(REST_STEPS + 2);
     vi.advanceTimersByTime(pauseMs / 2);
     expect(frames.mock.calls.length).toBe(drawn);
     bar.show(idle);
