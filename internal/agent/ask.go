@@ -169,16 +169,32 @@ func questionFrom(ctx context.Context) string {
 }
 
 // withAsk is the first thing every ask loop does with its context: it carries the ask's question and a fresh look state, so each tool the ask runs reads this ask's own words and screen state. Input: the ask's context and its question. Output: the context to run the ask's tools under, including through the tool server a command-line brain calls back into.
+// Where the caller named the owner's own words (see WithOwnWords) those are the question, and an ask started from inside this one names its own.
 func withAsk(ctx context.Context, question string) context.Context {
+	if own, _ := ctx.Value(ownWordsKey{}).(string); own != "" {
+		question = own
+		ctx = WithOwnWords(ctx, "")
+	}
 	return WithQuestion(withAskLookState(ctx), hidingFrom(ctx).show(question))
 }
 
-// recalled looks up the memory lines closest to a question, to send along with it. Without a store that answers in time there are none.
-func (a *Agent) recalled(ctx context.Context, question string) []string {
+// ownWordsKey is the context key WithOwnWords stores under.
+type ownWordsKey struct{}
+
+// WithOwnWords names what the owner typed, for an ask whose question also carries text they did not write, such as what is on their screen. Only their own words choose the tools, search the memory and count as a go-ahead. Input: the parent context and the words. Output: a context carrying them.
+func WithOwnWords(ctx context.Context, words string) context.Context {
+	return context.WithValue(ctx, ownWordsKey{}, words)
+}
+
+// ownWords is the question on ctx as a hosted model may read it, for the record of the ask (see TurnTrace).
+func ownWords(ctx context.Context) string { return hidingFrom(ctx).hide(questionFrom(ctx)) }
+
+// recalled looks up the memory lines closest to the question on ctx (see withAsk), to send along with it. Without a store that answers in time there are none.
+func (a *Agent) recalled(ctx context.Context) []string {
 	h := hidingFrom(ctx)
 	recallCtx, cancel := context.WithTimeout(ctx, recallTimeout)
 	defer cancel()
-	lines, err := a.brain.RetrieveRelevant(recallCtx, h.show(question), 2)
+	lines, err := a.brain.RetrieveRelevant(recallCtx, questionFrom(ctx), 2)
 	if err != nil {
 		slog.Warn("ask: retrieve relevant failed, continuing without inject", "error", err)
 		return nil
@@ -660,13 +676,13 @@ func (a *Agent) askText(ctx context.Context, model string, history []*genai.Cont
 	instruction := a.plainAskPrompt(ctx)
 	var handshake []string
 
-	injected := a.recalled(ctx, question)
+	injected := a.recalled(ctx)
 
 	// Built before the client so a call that failed before it sent anything still comes back naming the model and the provider it was going to, which is what the token ledger files it under.
 	tr := TurnTrace{
 		Channel:   ChannelText,
 		Model:     model,
-		Question:  question,
+		Question:  ownWords(ctx),
 		Handshake: handshake,
 		Injected:  injected,
 		Usage:     TokenUsage{Provider: ProviderGemini},
@@ -682,10 +698,10 @@ func (a *Agent) askText(ctx context.Context, model string, history []*genai.Cont
 	}
 
 	// The turn is assembled in three pieces rather than one growing slice, because two of them shrink once the turn turns into a screen task: the thread is cut to its last turns and the instruction is swapped for the screen one. The reference to a close past run goes in here, with the turn, since it is built from this question and the store and so differs on every ask — putting it in the instruction would be a different prompt prefix every time and nothing after it could be cached.
-	turn, shownLessons := a.WithActReference(ctx, now, question, buildTurnContent(now, injected, question))
+	turn, shownLessons := a.WithActReference(ctx, now, questionFrom(ctx), buildTurnContent(now, injected, question))
 	tr.LessonsShown = shownLessons
 	// A bare "it", "that" or "again" names nothing of its own — see the night of 2026-09-05, when "draw a circle around it" resolved against a fresh screen listing instead of the button turn 1 had just ringed. When this ask remembers a screen target and the question is one of those bare references, one sentence naming it goes in ahead of the question, the same way the act-reference block above does.
-	if remembered, ok := a.screenTarget(); ok && isBareReference(question) && hintApplies(remembered, a.frontWindowNow(ctx)) {
+	if remembered, ok := a.screenTarget(); ok && isBareReference(questionFrom(ctx)) && hintApplies(remembered, a.frontWindowNow(ctx)) {
 		remembered.Label, remembered.Window = hidingFrom(ctx).hide(remembered.Label), hidingFrom(ctx).hide(remembered.Window)
 		turn = WithLastTargetHint(remembered, turn)
 	}
@@ -702,7 +718,7 @@ func (a *Agent) askText(ctx context.Context, model string, history []*genai.Cont
 	var listings []*genai.Part
 	// Gemini serves a request out of its implicit cache only where the prefix is the same bytes, and only from 2,048 tokens of prefix upwards, so what a screen round narrows to is decided here, once, rather than each round: a question whose own words already name a screen task (isScreenTask with no hops) opens on the screen instruction, the cut thread and the screen tools at round 0 and keeps all three, and every round then only appends to what the round before it sent.
 	screenThread := util.LastN(history, maxScreenHistoryTurns)
-	screenAsk := isScreenTask(question, nil)
+	screenAsk := isScreenTask(questionFrom(ctx), nil)
 	screen := ""
 	// steps is how many rounds of this loop have actually spent one of the ask's maxAskIterations tool-call steps (sameScreenAgain and onlyAnnotated below decide which rounds do not), so the loop can stop and hand back capError the moment the cap is hit rather than running on to maxAskRounds.
 	steps := 0
@@ -942,7 +958,7 @@ func (a *Agent) askVoice(ctx context.Context, model string, history []*genai.Con
 	tr := TurnTrace{
 		Channel:   ChannelVoice,
 		Model:     model,
-		Question:  question,
+		Question:  ownWords(ctx),
 		Handshake: handshake,
 		Usage:     TokenUsage{Provider: ProviderGemini},
 	}

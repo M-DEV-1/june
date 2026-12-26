@@ -24,11 +24,10 @@ export const venueScript: { a: string; evidence?: Evidence[] }[] = [
 
 function initialMatters(): Matter[] {
   return [
-    { id: "venue", title: "venue", context: "Mail · Vexil Zelbrak", turns: [] },
+    { id: "venue", title: "venue", turns: [] },
     {
       id: "ci",
       title: "CI red",
-      context: "GitHub · 08:12",
       turns: [
         {
           q: "CI red on main",
@@ -37,7 +36,7 @@ function initialMatters(): Matter[] {
         },
       ],
     },
-    { id: "lease", title: "lease", context: "Mail · Vandril", turns: [] },
+    { id: "lease", title: "lease", turns: [] },
   ];
 }
 
@@ -48,8 +47,6 @@ export function initialView(): View {
     current: 0,
     input: "",
     state: "empty",
-    contextChip: "",
-    contextText: "",
   };
 }
 

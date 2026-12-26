@@ -559,17 +559,17 @@ func (a *Agent) askClaude(ctx context.Context, run claudeRunner, model string, h
 	instruction := a.LeanPrompt(ctx)
 	var handshake []string
 	// A screen task (see isScreenTask in ask.go) gets the short screen prompt instead of the full handshake, and later, once the tool server exists, the short screen tool set instead of every tool the ask gate allows.
-	screenTask := !preparing(ctx) && isScreenTask(question, nil)
+	screenTask := !preparing(ctx) && isScreenTask(questionFrom(ctx), nil)
 	if screenTask {
 		instruction = screenTaskInstruction()
 	}
 
-	injected := a.recalled(ctx, question)
+	injected := a.recalled(ctx)
 
 	tr := TurnTrace{
 		Channel:   ChannelText,
 		Model:     "claude/" + model,
-		Question:  question,
+		Question:  ownWords(ctx),
 		Handshake: handshake,
 		Injected:  injected,
 		Usage:     TokenUsage{Provider: ProviderClaude},
@@ -591,7 +591,7 @@ func (a *Agent) askClaude(ctx context.Context, run claudeRunner, model string, h
 		prompt.WriteString(thread + "\n")
 	}
 	prompt.WriteString(turnContext(start, injected) + "\n\n")
-	reference, shownLessons := a.actReference(ctx, question, start)
+	reference, shownLessons := a.actReference(ctx, questionFrom(ctx), start)
 	tr.LessonsShown = shownLessons
 	if reference != "" {
 		prompt.WriteString(reference + "\n\n")

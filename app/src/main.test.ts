@@ -477,6 +477,26 @@ describe("the window the hotkey shows", () => {
     return { box, isOpen, send, ask, pressHotkey, dispatch: main.dispatch };
   }
 
+  it("sends each question with the screen as it is then, not as it was when the box opened", async () => {
+    const daemon = await import("./daemon");
+    const { send, ask } = await boxPage();
+    vi.mocked(daemon.ask).mockClear();
+    vi.mocked(daemon.ask).mockResolvedValue({ id: "q", conversationId: "1" });
+    const sent = async (text: string, now: Awaited<ReturnType<typeof daemon.context>>) => {
+      vi.mocked(daemon.context).mockResolvedValue(now);
+      const before = vi.mocked(daemon.ask).mock.calls.length;
+      await ask(text);
+      await vi.waitFor(() => expect(daemon.ask).toHaveBeenCalledTimes(before + 1));
+      send({ id: "q", type: "answer", text: "Yes." });
+      send({ id: "q", type: "done" });
+      return vi.mocked(daemon.ask).mock.calls[before][1];
+    };
+    expect(await sent("what is this", { app: "Reader", title: "Rye two", text: "Mix the flour" })).toBe("Reader · Rye two\nMix the flour");
+    expect(await sent("and this", { app: "Editor", title: "list.txt", text: "" })).toBe("Editor · list.txt");
+    expect(await sent("yes do that", null)).toBe("");
+    vi.unstubAllGlobals();
+  });
+
   it("sends what the box said with the first message, and nothing of it with a follow-up", async () => {
     const daemon = await import("./daemon");
     vi.mocked(daemon.context).mockResolvedValue(null);

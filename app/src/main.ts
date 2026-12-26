@@ -362,15 +362,13 @@ function closeAsk(need: barwork.Need, later = false): void {
   void Promise.resolve(later && post(`/work/${encodeURIComponent(need.id)}/mark`, { mark: "hidden" })).then(syncPage);
 }
 
-/** The view before anything has been asked: one placeholder matter, no context chip. Input: none. Output: the view. */
+/** The view before anything has been asked: one placeholder matter. Input: none. Output: the view. */
 function emptyView(): View {
   return {
     matters: [placeholderMatter()],
     current: 0,
     input: "",
     state: "empty",
-    contextChip: "",
-    contextText: "",
     dictating: false,
     hint: "",
     voice: "",
@@ -473,7 +471,7 @@ function onDaemonEvent(ev: DaemonEvent): void {
   dispatch({ kind: "daemonEvent", ev });
 }
 
-/** Re-reads the daemon's token (it changes on every daemon restart), probes it and opens the event stream once. Input: none. Output: nothing; leaves daemonUp set and the view rendered either way. This is everything the hotkey waits on before the window is shown, and the probe is the only call in it with a network round trip — what fills the card in (the context chip, the matters, a live session) runs after the window is up, see hydrate. */
+/** Re-reads the daemon's token (it changes on every daemon restart), probes it and opens the event stream once. Input: none. Output: nothing; leaves daemonUp set and the view rendered either way. This is everything the hotkey waits on before the window is shown, and the probe is the only call in it with a network round trip — what fills the card in (the matters, a live session) runs after the window is up, see hydrate. */
 async function connect(): Promise<void> {
   try {
     setToken(await invoke<string>("ipc_token"));
@@ -495,10 +493,10 @@ async function connect(): Promise<void> {
   drawBox(was !== down());
 }
 
-/** Fills the card in from the daemon after the window is already up: the context chip, the matters behind it, and whatever live voice session the daemon is running. Input: none. Output: nothing, and nothing is awaited by the caller — /context reads the focused window through AT-SPI and can take seconds, and the hover must not wait on it (each of the three reads gives up after its own deadline, see readJson in daemon.ts). */
+/** Fills the card in from the daemon after the window is already up: the matters, and whatever live voice session the daemon is running. Input: none. Output: nothing, and nothing is awaited by the caller, since the hover must not wait on a read. */
 function hydrate(): void {
   if (!daemonUp) return;
-  contextRead = loadFromDaemon().catch((e) => console.error("june: context read failed", e));
+  void loadMatters().catch((e) => console.error("june: matters read failed", e));
   void syncCall();
   void syncWork();
   void syncVoice().catch((e) => console.error("june: voice status read failed", e));
@@ -552,15 +550,16 @@ function askNextDevQuestion(): void {
   dispatch({ kind: "enter" });
 }
 
-/** The context read fired off behind the last show, still in flight, or already settled, or undefined before the first one. A question asked in the first seconds after the hotkey waits on it (see startAsk) so it goes with the screen text rather than without it; nothing else does, and it never rejects. */
-let contextRead: Promise<void> | undefined;
-
-/** Refreshes the context chip from the daemon, and the matters list behind it. Nothing on the window draws the matters yet — the user is still deciding what belongs in the empty state — but the reducer keeps them so a later screen can read them without another round trip. Input: none. Output: nothing. */
-async function loadFromDaemon(): Promise<void> {
-  const [ctx, rows] = await Promise.all([context(), matters()]);
-  // A read that failed clears the last one, so a question never goes out with an earlier screen.
-  dispatch({ kind: "contextLoaded", ctx: ctx ?? { app: "", title: "", text: "" } });
+/** Reads the matters list from the daemon. Nothing on the window draws it yet; the reducer keeps it so a later screen can read it without another round trip. */
+async function loadMatters(): Promise<void> {
+  const rows = await matters();
   if (rows) dispatch({ kind: "mattersLoaded", rows });
+}
+
+/** What is on the owner's screen now, to go with a question. The window is named even when there is no text, so the model knows what to look at. Output: "" when June may not say or could not read it. */
+async function onScreen(): Promise<string> {
+  const now = await context();
+  return now ? [[now.app, now.title].filter(Boolean).join(" · "), now.text].filter(Boolean).join("\n") : "";
 }
 
 /** The notice drawn into the bubble right now, so an unrelated render — a tool event landing while the notice is up — leaves it alone instead of rewriting its markup and replaying its entrance. The reducer builds a new view object for every event but only replaces the notice itself when the notice changes, so identity is what says whether anything has to be redrawn. */
@@ -682,9 +681,9 @@ function startAsk(q: string, conversation: string | undefined): void {
     boxSaid = { ...said, text: "" };
     // Only the newest ask may name itself, so a late reply to an older one changes nothing.
     const sent = ++asksSent;
-    // The screen context is read behind the show rather than before it (see hydrate), and a question about what is on screen is worth nothing without it, so the ask waits for that read. The wait is bounded by the read's own deadline: readJson gives up after READ_TIMEOUT_MS (3s, see daemon.ts) and answers null, which empties contextText and sends the question with whatever the matter already carried.
-    void Promise.resolve(contextRead)
-      .then(() => ask(q, view.contextText || m.context, conversation, said.text, said.item, said.question))
+    // Read again for each question, since the box can stay open while the window behind it changes.
+    void onScreen()
+      .then((screen) => ask(q, screen, conversation, said.text, said.item, said.question))
       .then((res) => {
         if (sent !== asksSent) return;
         askId = res.id;

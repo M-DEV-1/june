@@ -12,7 +12,7 @@ import { THEME_KEY } from "./shared/theme";
 import type { DaemonEvent, Notice } from "./shared/wire";
 
 function matter(partial: Partial<Matter> = {}): Matter {
-  return { id: "m1", title: "m1", context: "ctx", turns: [], ...partial };
+  return { id: "m1", title: "m1", turns: [], ...partial };
 }
 
 function view(partial: Partial<View> = {}): View {
@@ -21,8 +21,6 @@ function view(partial: Partial<View> = {}): View {
     current: 0,
     input: "",
     state: "empty",
-    contextChip: "",
-    contextText: "",
     dictating: false,
     hint: "",
     voice: "",
