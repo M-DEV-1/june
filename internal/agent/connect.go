@@ -1069,6 +1069,10 @@ func (a *Agent) receiveLoop(ctx context.Context, session liveSession, model stri
 				}
 			}
 			toolCtx := WithQuestion(WithTurnID(recvCtx, a.currentTurnID()), lastUserSaid)
+			// Only a turn that answers something the user said may answer a job, the same test the goodbye uses.
+			if userSpoke {
+				toolCtx = WithShownItem(toolCtx, "", "")
+			}
 			go func() {
 				for _, fc := range calls {
 					a.runToolCall(toolCtx, otelTracer, session, fc)

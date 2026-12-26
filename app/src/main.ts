@@ -51,7 +51,7 @@ import {
 import { dictationKey } from "./dictate";
 import { renderLevelEvent, type LevelDetail } from "./waveform";
 import { animateDots, createBar, type Bar, type BarInput } from "./bar";
-import { type Box, boxModel, type Page, type Talk, type Voice } from "./box";
+import { type Box, boxModel, boxText, type Page, type Talk, type Voice } from "./box";
 import { boxHtml, fitDraft } from "./box-view";
 import { createSurface, type Surface } from "./surface";
 import * as barwork from "./barwork";
@@ -200,7 +200,7 @@ function talkNow(): Talk | undefined {
   const step = [...(turn.steps ?? [])].reverse().find((s) => !s.error);
   const live = turn.job && isJobLive(turn.job.state) ? { paused: turn.job.state === "paused", question: turn.job.question ?? "" } : undefined;
   const sources = (turn.evidence ?? []).map((e) => ({ title: e.title, meta: e.meta, body: e.body ?? "" }));
-  return { q: turn.q, doing: step ? stepLabel(step.name, step.detail) : "Thinking", a: turn.a, failed: turn.failed === true, detail: turn.detail ?? "", sources, spend: turn.job?.spend ? costLine(turn.job.spend) : "", job: live };
+  return { q: turn.q, doing: step ? stepLabel(step.name, step.detail) : "Thinking", a: turn.a, failed: turn.failed === true, direct: turn.failed === true && typedUnder !== undefined, detail: turn.detail ?? "", sources, spend: turn.job?.spend ? costLine(turn.job.spend) : "", job: live };
 }
 
 /** The live voice session as the box shows it: the wave, the state word, and the last thing heard and said. */
@@ -649,6 +649,10 @@ export function dispatch(event: Parameters<typeof step>[1]): void {
   if (event.kind === "dictated" && field) field.value = view.input;
   // What has just ended leaves the box too, wherever the pointer is.
   if (event.kind !== "type") drawBox(held || mine());
+  // Words typed as an answer go back in the field once, when June fails on them.
+  const last = (v: typeof view) => v.matters[v.current]?.turns.slice(-1)[0];
+  const typed = boxEl?.querySelector("input");
+  if (typedUnder && typed && !last(before)?.failed && last(view)?.failed) typed.value = last(view)?.q ?? "";
   if (boxEl && view.voice) animateDots(boxEl, levels);
   if (result.effect?.kind === "openNotice") openNotice(result.effect.place, result.effect.id);
   if (result.effect?.kind === "noticeAct") actOnNotice(result.effect.notice, result.effect.act);
@@ -658,6 +662,11 @@ export function dispatch(event: Parameters<typeof step>[1]): void {
   if (before.state !== "answered" && view.state === "answered") askNextDevQuestion();
 }
 
+/** What the box said when the owner typed the question about to be sent, and the work item they are talking about with its question, which stay through the follow-ups. */
+let boxSaid = { text: "", item: "", question: "" };
+/** The question without choices the owner typed under, which their words can still be sent to directly when June fails. */
+let typedUnder: barwork.Need | undefined;
+
 /** Sends the question that has just been put on the pending turn: to the daemon when it answered the last probe, to the mock script under ?mock=1, and otherwise straight to the offline sentence in the answer slot. Input: the question, and the conversation to append it to, or undefined to have the daemon open one (see askConversation). Output: nothing; the answer arrives later as daemon events. */
 function startAsk(q: string, conversation: string | undefined): void {
   const m = view.matters[view.current];
@@ -666,11 +675,13 @@ function startAsk(q: string, conversation: string | undefined): void {
     askId = undefined;
     askPending = true;
     early = [];
+    const said = boxSaid;
+    boxSaid = { ...said, text: "" };
     // Only the newest ask may name itself, so a late reply to an older one changes nothing.
     const sent = ++asksSent;
     // The screen context is read behind the show rather than before it (see hydrate), and a question about what is on screen is worth nothing without it, so the ask waits for that read. The wait is bounded by the read's own deadline: readJson gives up after READ_TIMEOUT_MS (3s, see daemon.ts) and answers null, which leaves contextText as it was and sends the question with whatever the matter already carried.
     void Promise.resolve(contextRead)
-      .then(() => ask(q, view.contextText || m.context, conversation))
+      .then(() => ask(q, view.contextText || m.context, conversation, said.text, said.item, said.question))
       .then((res) => {
         if (sent !== asksSent) return;
         askId = res.id;
@@ -1096,6 +1107,24 @@ export function wireWindow(shell: Shell): void {
       return catchUp(true);
     }
     if (button?.matches("[data-retry]")) return ask(shownBox?.talk?.q ?? "", false);
+    if (button?.matches("[data-direct]")) {
+      // One press sends once: the button and the words go at once, and come back only if the job did not take them.
+      const need = typedUnder;
+      if (!need) return;
+      const words = shownBox?.talk?.q ?? "";
+      const field = boxEl.querySelector("input");
+      typedUnder = undefined;
+      talking = false;
+      if (field) field.value = "";
+      return void answerAsk(need, words).then(async (sent) => {
+        if (sent) return;
+        typedUnder = need;
+        talking = true;
+        await tryAgain("Could not send. Try again.");
+        const again = boxEl.querySelector("input");
+        if (again) again.value = words;
+      });
+    }
     const job = currentJobView();
     if (button?.dataset.job === "stop" && job) return void jobStop(job.id);
     if (button?.dataset.job === "pause" && job) return void actPauseResume(job.id, job.state !== "paused");
@@ -1133,6 +1162,10 @@ export function wireWindow(shell: Shell): void {
     if (down()) return void connect();
     const input = boxEl.querySelector("input");
     if (input) input.value = "";
+    const box = shownBox ?? boxNow();
+    if (!box.talk) boxSaid = { text: boxText(box), item: box.question?.need?.id ?? "", question: box.question?.need?.question ?? "" };
+    // Only words typed directly under a question without choices can still go to its job.
+    typedUnder = !box.talk && box.answers ? box.question?.need : undefined;
     talking = true;
     seen = false;
     refused = "";
@@ -1143,17 +1176,11 @@ export function wireWindow(shell: Shell): void {
     e.preventDefault();
     const input = boxEl.querySelector("input") as HTMLInputElement;
     const text = input.value.trim();
-    if (!text || (down() && !(shownBox ?? boxNow()).answers && (void connect(), true))) return;
+    if (!text || (down() && (void connect(), true))) return;
     input.value = "";
     // The keyboard is in use, so there is no pointer to keep the box under.
     boxEl.style.minHeight = "";
-    const { answers, question } = shownBox ?? boxNow();
-    if (answers)
-      return void answerAsk(question?.need, text).then((sent) => {
-        if (sent) return;
-        input.value = text;
-        boxEl.insertAdjacentHTML("beforeend", `<p class="quiet nf">Could not send. Try again.</p>`);
-      });
+    // What is typed goes to June, who passes on only a real answer to a waiting question; the buttons answer it directly.
     ask(text, false);
   });
   leaveScreen = hide = closeBox;
