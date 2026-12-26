@@ -5,6 +5,8 @@ import (
 	"fmt"
 	"sync"
 	"time"
+
+	"june/internal/tracker"
 )
 
 // screenActions are the tools that move, type into or switch what is on screen, so two tasks running them at once fight over the same windows.
@@ -25,10 +27,13 @@ type screenHold struct {
 	last  time.Time
 }
 
-// screenBusy reports whether another task has the screen, for a screen action about to run: one whose context has not ended and which acted within screenIdleRelease. Input: the call's context and the tool's name. Output: "" when the call may go ahead, or the refusal to hand the model, naming the task that has the screen.
-func (a *Agent) screenBusy(ctx context.Context, name string) string {
+// screenRefused says why a screen action about to run may not: June is paused, or another task whose context has not ended acted within screenIdleRelease. Input: the call's context and the tool's name. Output: "" when the call may go ahead, which it always may on a job's own browser page, or the refusal to hand the model.
+func (a *Agent) screenRefused(ctx context.Context, name string) string {
 	if !screenActions[name] || a.webTab(ctx) != nil {
 		return ""
+	}
+	if tracker.Paused() {
+		return tracker.ErrPaused.Error()
 	}
 	h := &a.screen
 	h.mu.Lock()

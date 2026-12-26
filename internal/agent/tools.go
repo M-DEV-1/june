@@ -224,8 +224,8 @@ func (a *Agent) executeTool(ctx context.Context, name string, args map[string]an
 		a.leaveWeb(ctx, tab)
 	}
 	var result string
-	if busy := a.screenBusy(ctx, name); busy != "" {
-		result = toolError(busy)
+	if refusal := a.screenRefused(ctx, name); refusal != "" {
+		result = toolError(refusal)
 	} else {
 		result = a.runTool(ctx, name, args)
 		// The model can answer this itself, so it does not reach the owner as a stop.
