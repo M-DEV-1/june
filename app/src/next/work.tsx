@@ -255,6 +255,12 @@ export function WorkScreen() {
   if (!under) begun.current = { picked, id: front?.id, said: box && boxSaid(box), answers: box?.answers ? front : undefined };
   const [answer] = useAnswer(hands);
   const asked = begun.current.answers;
+  // The words are an answer only to the question they were begun under, and only while that one is still in front.
+  const toJob = async (words: string) => {
+    if (asked && front?.id === asked.id) return answer(asked, words);
+    dispatch(ui.noticed({ text: "The question those words were for is no longer in front, so nothing was sent", kind: "error" }));
+    return false;
+  };
   // At rest, a step that came back lacking something takes the words as what was missing and runs again in its place.
   const [postStep] = useStepWorkMutation();
   const resting = !front && shown ? shown.page.parts.find((p) => stepStage(p)) : undefined;
@@ -386,7 +392,7 @@ export function WorkScreen() {
         </div>
       ) : null}
       {/* The same box as a new chat, always there. Under a job's question with no replies to press it is the answer, sent to the job the words were begun under; anything else typed goes to June with the question in front. */}
-      <Composer draftKey={DRAFT_CHAT} fresh wide={false} railed={false} placeholder={box?.answers ? "Your answer" : lacking ? TELL : undefined} said={begun.current.said} instead={asked ? (words) => answer(asked, words) : lacking ? tell : undefined} />
+      <Composer draftKey={DRAFT_CHAT} fresh wide={false} railed={false} placeholder={box?.answers ? "Your answer" : lacking ? TELL : undefined} said={begun.current.said} instead={asked ? toJob : lacking ? tell : undefined} />
     </div>
   );
 }

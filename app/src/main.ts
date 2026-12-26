@@ -196,6 +196,8 @@ let talking = false;
 let seen = false;
 /** Why June could not do what was asked, said in the box until the next question or the box closing. */
 let refused = "";
+/** That a typed answer went to its job, said in the box until the next press, question or closing. */
+let sent = "";
 
 /** The conversation's last turn as the box shows it: one line for the step under way, and no sign of a step that failed on the way to an answer. */
 function talkNow(): Talk | undefined {
@@ -242,7 +244,7 @@ function catchUp(now = false): void {
 function boxNow(): Box {
   const pressed = view.notice && noticeActionLine(view.notice, new Date());
   const running = jobs.filter((j) => j.state === "running").length;
-  return boxModel({ notice: view.notice, pressed, needs: needsNow(), page, running, recording: call !== undefined, talk: talkNow(), voice: voiceNow(), refused, held: waiting.length, down: down(), hint: view.dictating || view.hint ? placeholder(view) : "", canTalk: daemonUp });
+  return boxModel({ notice: view.notice, pressed, needs: needsNow(), page, running, recording: call !== undefined, talk: talkNow(), voice: voiceNow(), refused, sent, held: waiting.length, down: down(), hint: view.dictating || view.hint ? placeholder(view) : "", canTalk: daemonUp });
 }
 
 /** The fields last drawn in the box. */
@@ -1139,7 +1141,7 @@ export function wireWindow(shell: Shell): void {
     boxed = held = summoned = over = pressing = leftPressing = false;
     // A conversation that was read is over; one June still owes an answer to stays.
     if (seen) talking = seen = false;
-    refused = "";
+    refused = sent = "";
     clearTimeout(closing);
     if (boxEl) boxEl.style.minHeight = "";
     (document.activeElement as HTMLElement | null)?.blur?.();
@@ -1237,7 +1239,7 @@ export function wireWindow(shell: Shell): void {
     if ((t.closest(".need") && Date.now() < deafUntil) || (e.detail > 1 && draws !== drawsAtPress)) return;
     drawsAtPress = draws;
     // What could not be done was said about the last press.
-    if (button) refused = "";
+    if (button) refused = sent = "";
     // The box keeps its height under the pointer while an answer changes what is in it, until the pointer leaves or, with no button under it, for a moment.
     boxEl.style.minHeight = over ? `${pointerY + 22}px` : "";
     clearTimeout(lettingGo);
@@ -1277,8 +1279,7 @@ export function wireWindow(shell: Shell): void {
         typedUnder = need;
         talking = true;
         await tryAgain("Could not send. Try again.");
-        const again = boxEl.querySelector("input");
-        if (again) again.value = words;
+        giveBack(words);
       });
     }
     const job = currentJobView();
@@ -1341,7 +1342,7 @@ export function wireWindow(shell: Shell): void {
     typedUnder = !box.talk && box.question?.need?.asks ? box.question.need : undefined;
     talking = true;
     seen = false;
-    refused = "";
+    refused = sent = "";
     // A card that is up makes way for the answer and comes back when they are done.
     if (view.notice) {
       waiting.unshift(view.notice);
@@ -1350,6 +1351,11 @@ export function wireWindow(shell: Shell): void {
     }
     dispatch({ kind: "type", value: text });
     dispatch({ kind: "enter", fresh });
+  };
+  /** Puts words that were not taken back in the field, in front of anything typed since, so neither is lost. */
+  const giveBack = (words: string): void => {
+    const field = boxEl?.querySelector("input");
+    if (field) field.value = field.value.trim() ? `${words} ${field.value}` : words;
   };
   boxEl?.addEventListener("submit", (e) => {
     e.preventDefault();
@@ -1370,11 +1376,13 @@ export function wireWindow(shell: Shell): void {
       });
     }
     if (!talk && answers && question?.need) {
-      return void answerAsk(question.need, text).then(async (sent) => {
-        if (sent) return;
+      return void answerAsk(question.need, text).then(async (took) => {
+        if (took) {
+          sent = `Sent: ${text}`;
+          return drawBox(true);
+        }
         await tryAgain("Could not send. Try again.");
-        const field = boxEl.querySelector("input");
-        if (field) field.value = text;
+        giveBack(text);
       });
     }
     // Anything else typed goes to June, who passes on only a real answer to a waiting question; the buttons answer it directly.

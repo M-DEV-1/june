@@ -56,7 +56,7 @@ export function boxHtml({ lead, question, step, quiet, answers, recording, talk,
   if (talk) return `${talkHtml(talk)}${quiet ? `<p class="quiet" dir="auto">${esc(quiet)}</p>` : ""}${field}<div class="ends"><button type="button" class="more" data-back>${esc(waiting ? `Done · ${waiting}` : "Done")}</button>${talk.long ? `<button type="button" class="more" data-window>Continue in June</button>` : ""}</div>`;
   // The subject sits beside the dots, and a count of several is a quiet word at the end of that row.
   const title = question ? question.text : lead;
-  return `<div class="head"><canvas aria-hidden="true"></canvas>${title ? `<h1 dir="auto">${esc(title)}</h1>` : ""}${question && lead ? `<small class="count">${esc(lead)}</small>` : ""}</div>${need}${quiet ? `<p class="quiet">${esc(quiet)}</p>` : ""}${make}${stop}${field}`;
+  return `<div class="head"><canvas aria-hidden="true"></canvas>${title ? `<h1 dir="auto">${esc(title)}</h1>` : ""}${question && lead ? `<small class="count">${esc(lead)}</small>` : ""}</div>${need}${quiet ? `<p class="quiet" role="status">${esc(quiet)}</p>` : ""}${make}${stop}${field}`;
 }
 
 /** Makes the button at the end of the field say what a press does: send the typed words, or open the whole list when there are none. */

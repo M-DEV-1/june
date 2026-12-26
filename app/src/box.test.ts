@@ -63,7 +63,9 @@ describe("a press that did not take", () => {
     const alone = boxModel({ needs: [], page, running: 0, refused: line });
     const under = boxModel({ needs: [need], page, running: 2, refused: line });
     expect([alone.lead, alone.quiet, under.lead, under.quiet]).toEqual([line, "", "", line]);
-    expect(boxHtml(under)).toContain(`<p class="quiet">${line}</p>`);
+    expect(boxHtml(under)).toContain(`<p class="quiet" role="status">${line}</p>`);
+    // A typed answer that went out is said the same way, for the eye and for a screen reader.
+    expect(boxHtml(boxModel({ needs: [], page, running: 0, sent: "Sent: yes" }))).toContain(`<p class="quiet" role="status">Sent: yes</p>`);
   });
 });
 

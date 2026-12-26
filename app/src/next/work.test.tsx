@@ -114,7 +114,7 @@ test("more that waits is reached by one button under the card and by Left and Ri
   expect(screen.getByRole("heading", { name: "About Job 2" })).toBeTruthy();
 });
 
-test("words begun under one thing go with it when another takes its place", async () => {
+test("words begun under one thing answer nothing once another has taken its place", async () => {
   const other = item("job:j2", { state: "needs_you", source: "job", title: "Parser", question: "Merge?", asks: true });
   const { calls, store } = renderApp({ work: [ask, other], page: page("", part(ask), part(other)) }, { place: "work" });
   const field = await screen.findByPlaceholderText("Your answer");
@@ -123,7 +123,10 @@ test("words begun under one thing go with it when another takes its place", asyn
   act(() => void store.dispatch(juneApi.util.updateQueryData("work", 7, (w) => void w.items.splice(0, 1))));
   expect(await screen.findByRole("heading", { name: "About Parser" })).toBeTruthy();
   await userEvent.type(field, "{Enter}");
-  await waitFor(() => expect(calls).toContainEqual({ method: "POST", path: "/jobs/j1/answer", body: { text: "Tabs", question: "Tabs?" } }));
+  // The question the words were for is gone from the front, so they answer nothing and stay in the field.
+  expect(await screen.findByText(/no longer in front, so nothing was sent/)).toBeTruthy();
+  expect(calls.some((c) => c.method === "POST" && (c.path.startsWith("/jobs/") || c.path === "/ask"))).toBe(false);
+  expect((field as HTMLTextAreaElement).value).toBe("Tabs");
 });
 
 test("a refused answer says nothing was sent, beside the question the job asks now", async () => {

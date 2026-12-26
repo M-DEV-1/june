@@ -227,7 +227,8 @@ describe("the window the hotkey shows", () => {
     localStorage.clear();
     const { jobAnswer, ask: daemonAsk, workList } = await import("./daemon");
     vi.mocked(daemonAsk).mockClear();
-    vi.mocked(jobAnswer).mockClear().mockResolvedValueOnce(false).mockResolvedValue(true);
+    let refuse: (took: boolean) => void = () => {};
+    vi.mocked(jobAnswer).mockClear().mockReturnValueOnce(new Promise((r) => (refuse = r))).mockResolvedValue(true);
     const { wireWindow } = await import("./main");
     const { shell } = fakeShell();
     let emit: (ev: DaemonEvent) => void = () => {};
@@ -247,11 +248,15 @@ describe("the window the hotkey shows", () => {
     };
     await vi.waitFor(() => expect(box.querySelector("input")?.placeholder).toBe("Your answer"));
     type("yes");
-    // The job did not take them, so the words are back in the field with the sentence for it.
-    await vi.waitFor(() => expect([box.querySelector("input")!.value, box.textContent?.includes("Could not send. Try again.")]).toEqual(["yes", true]));
+    // More is typed before the job answers. It does not take the first words, so they come back in front of the newer ones with the sentence for it.
+    box.querySelector("input")!.value = "and tabs";
+    refuse(false);
+    await vi.waitFor(() => expect([box.querySelector("input")!.value, box.textContent?.includes("Could not send. Try again.")]).toEqual(["yes and tabs", true]));
     vi.mocked(workList).mockResolvedValue(paged([]));
     type("yes");
     await vi.waitFor(() => expect(box.querySelector(".need")).toBeNull());
+    // The box says the answer went out, where a screen reader hears it.
+    expect(box.querySelector('[role="status"]')?.textContent).toBe("Sent: yes");
     expect(vi.mocked(jobAnswer).mock.calls).toEqual([["a", "yes", "Ship <it>?"], ["a", "yes", "Ship <it>?"]]);
     expect(daemonAsk).not.toHaveBeenCalled();
     vi.mocked(workList).mockResolvedValue(null);

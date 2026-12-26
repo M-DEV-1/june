@@ -59,10 +59,13 @@ function useSend({
     const question = draft.trim();
     if (!question || !key || !ready) return;
 
+    // Words that were not taken go back in the field, in front of anything typed since, so neither is lost.
+    const giveBack = () => dispatch((put, get) => void put(ui.asked({ conversationId: key, text: [question, (get() as RootState).ui.ask[key]].filter(Boolean).join(" ") })));
+
     // Where the field is the answer to something, the words go there and not to June, and come back when they were not taken.
     if (instead) {
       dispatch(ui.asked({ conversationId: key, text: "" }));
-      if (!(await instead(question))) dispatch(ui.asked({ conversationId: key, text: question }));
+      if (!(await instead(question))) giveBack();
       return;
     }
 
@@ -73,7 +76,7 @@ function useSend({
         await answerJob({ id: job.id, text: question }).unwrap();
       } catch {
         // What was typed exists nowhere else once the box has been cleared, so a write that did not go through gives it back rather than making the user write it again.
-        dispatch(ui.asked({ conversationId: key, text: question }));
+        giveBack();
         dispatch(ui.noticed({ text: "Could not send that answer", kind: "error" }));
       }
       return;
