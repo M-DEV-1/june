@@ -54,7 +54,7 @@ export function markdown(s: string): string {
   };
   for (const raw of esc(text).split("\n")) {
     const line = raw.trimEnd();
-    if (line.trimStart().startsWith("```")) {
+    if (code ? /^\s*```$/.test(line) : /^\s*```[^`]*$/.test(line)) {
       flush();
       if (code) close();
       else code = [];
