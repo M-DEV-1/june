@@ -132,7 +132,7 @@ function showBar(): void {
   const said = voice === "speaking" ? turn?.a : voice === "listening" ? turn?.q : undefined;
   // An answer that came while the box was closed waits on the pill, under its question, until it is read.
   const answer = talking && !seen && !boxed && !thinking && !!turn?.a;
-  const words = view.notice?.title ?? said ?? (thinking || voice === "thinking" ? turn?.q : ask ? page?.bar : answer || acting ? turn?.q : jobs.find((j) => j.state === "running")?.title);
+  const words = view.notice?.title ?? said ?? (thinking || voice === "thinking" ? turn?.q : ask ? barwork.needs(items, page)[0]?.line : answer || acting ? turn?.q : jobs.find((j) => j.state === "running")?.title);
   const size = bar.show({ notice: view.notice !== undefined, voice, call, done, failed, words, jobs, ask, thinking, acting, answer });
   if (boxed && boxEl) return barShown({ width: boxEl.offsetWidth, height: boxEl.offsetHeight }, false);
   if (barEl && barEl.dataset.state !== shown) {

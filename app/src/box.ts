@@ -8,7 +8,7 @@ export interface Page {
   bar: string;
   /** The items that need the owner, in order. Every count and list of them is this one. */
   needs?: string[] | null;
-  parts: { item: string; tier: string; text: string; replies: string[] | null; offer: { label: string; goal: string; dir: string } | null }[] | null;
+  parts: { item: string; tier: string; text: string; about?: string; replies: string[] | null; offer: { label: string; goal: string; dir: string } | null }[] | null;
 }
 
 export interface Facts {
@@ -72,7 +72,8 @@ export interface Reply {
 export interface Box {
   lead: string;
   /** At most one question, the notice's before the work list's. */
-  question?: { need?: Need; text: string; where: string; replies: Reply[]; draft?: string; /** The item's own question, behind a fold. */ asked?: string };
+  /** `text` is the subject, `about` June's one or two sentences on it, `asked` the item's question in its own words, with what is too long to show in `rest`, and `where` its project and pull request. */
+  question?: { need?: Need; text: string; about?: string; asked?: string; rest?: string; where: string; replies: Reply[]; draft?: string };
   offer?: { label: string; goal: string; dir: string };
   quiet: string;
   recording?: boolean;
@@ -87,6 +88,26 @@ export interface Box {
   canTalk: boolean;
 }
 
+/** How long a question may be before the rest of it goes behind a fold, in characters. */
+const ASKED_MOST = 240;
+
+/** A question as it is shown: all of it, or its sentences that fit in ASKED_MOST and the rest for a fold. */
+export function askedParts(question: string): [shown: string, rest: string] {
+  if (question.length <= ASKED_MOST) return [question, ""];
+  const ends = [...question.slice(0, ASKED_MOST).matchAll(/[.!?…]\s/g)];
+  const cut = ends.length ? ends[ends.length - 1].index + 1 : question.lastIndexOf(" ", ASKED_MOST);
+  return [question.slice(0, cut).trim(), question.slice(cut).trim()];
+}
+
+/** The number at the end of a pull request's link. */
+export const pullNumber = (pr = "") => /(\d+)\/?$/.exec(pr)?.[1];
+
+/** The small line under a question: its project folder and its pull request's number. */
+export function whereOf(dir = "", pr = ""): string {
+  const n = pullNumber(pr);
+  return [dir.split(/[\\/]/).filter(Boolean).pop(), n && `pull request ${n}`].filter(Boolean).join(" · ");
+}
+
 const COUNTED = ["Nothing needs you", "One needs you", "Two need you", "Three need you"];
 
 /** How many need the owner, in the same words in the bar and the app. Input: the length of the list barwork.needs gives, and the notices held back. */
@@ -97,10 +118,9 @@ export function needsYou(waiting: number, held = 0): string {
 export function boxModel({ notice, pressed, needs, page, running, recording, talk, voice, hint = "", canTalk = false, down = false, refused = "", held = 0 }: Facts): Box {
   const need = needs[0];
   const about = need && page?.parts?.find((p) => p.item === need.id);
-  // June's sentence is about the first thing on her page, so it stands only while that is shown; otherwise the count stands.
-  const fromPage = need && page?.parts?.[0]?.item === need.id ? page?.lead : undefined;
-  // The page's sentence already speaks of the running jobs.
-  const box: Box = { lead: notice || pressed ? "" : refused ? refused : down ? "June is not running. Start June, then ask again." : fromPage || `${needsYou(needs.length)}.`, quiet: running && !fromPage ? `${running} ${running === 1 ? "job is" : "jobs are"} running.` : "", answers: false, recording, waiting: "", hint, canTalk };
+  // One thing that needs the owner is named by its own subject, so only a count of more than one stands over it.
+  const counted = needs.length === 1 ? "" : `${needsYou(needs.length)}.`;
+  const box: Box = { lead: notice || pressed ? "" : refused ? refused : down ? "June is not running. Start June, then ask again." : counted, quiet: running ? `${running} ${running === 1 ? "job is" : "jobs are"} running.` : "", answers: false, recording, waiting: "", hint, canTalk };
   if (voice) return { ...box, lead: "", quiet: "", voice };
   // A notice still to be answered comes first; anything else waits behind the conversation.
   // A refusal is said under the answer, and the Done line counts the notices that wait with what needs the owner.
@@ -116,7 +136,8 @@ export function boxModel({ notice, pressed, needs, page, running, recording, tal
     const own = { draft: ["send", "Send"], session: ["open", "Open it"] }[need.source ?? ""];
     const replies = own ? [own] : (about?.replies ?? []).map((label) => [label, label]);
     box.answers = need.asks && replies.length === 0;
-    box.question = { need, text: need.line, asked: need.question, where: need.dir.split("/").pop() ?? "", replies: [...replies.map(([key, label], i): Reply => ({ key, label, look: i === 0 ? "yes" : "" })), later], draft: need.draft };
+    const [asked, rest] = askedParts(need.question);
+    box.question = { need, text: need.line, about: need.about, asked, rest, where: whereOf(need.dir, need.pr), replies: [...replies.map(([key, label], i): Reply => ({ key, label, look: i === 0 ? "yes" : "" })), later], draft: need.draft };
   } else box.offer = page?.parts?.find((p) => p.offer)?.offer ?? undefined;
   return box;
 }
@@ -124,6 +145,6 @@ export function boxModel({ notice, pressed, needs, page, running, recording, tal
 /** What the box says in plain text, sent with what the owner types so June knows what they answer. Input: the box. Output: its sentence, question with where it is from and its item, choices, draft and offer, or "" while it holds a conversation or voice. */
 export function boxText({ lead, question, offer, talk, voice }: Box): string {
   if (talk || voice) return "";
-  const q = question && [`Question: ${question.text}`, question.where && `From: ${question.where}`, question.need && `Item: ${question.need.id}`, question.replies.length && `Choices: ${question.replies.map((r) => r.label).join(" / ")}`, question.draft && `Draft reply: ${question.draft}`];
+  const q = question && [`Question: ${question.text}`, question.where && `From: ${question.where}`, question.need && `Item: ${question.need.id}`, question.about && `About: ${question.about}`, question.replies.length && `Choices: ${question.replies.map((r) => r.label).join(" / ")}`, question.draft && `Draft reply: ${question.draft}`];
   return [lead, ...(q || []), offer && `Offer: ${offer.label} (${offer.goal})`].filter(Boolean).join("\n");
 }

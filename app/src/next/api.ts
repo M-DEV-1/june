@@ -353,6 +353,7 @@ export type WorkItem = {
 /** One item on the Work page: how soon it matters, the kind of reason with the reason in words, the clock time it is due if there is one, what June says about it and more from its own words, up to three short answers for a waiting question, and something she offers to start. */
 export type PagePart = {
   text: string;
+  about?: string;
   more?: string;
   item: string;
   tier: "now" | "next" | "mine" | "later";

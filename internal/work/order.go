@@ -50,9 +50,6 @@ func (it Item) needs(now time.Time) bool {
 func place(it Item, now time.Time) Part {
 	title, question := plain(it.Title, textRunes), plain(strings.TrimPrefix(it.Question, jobFailed), askTailRunes)
 	p := Part{Item: it.ID, Text: cmp.Or(title, "No title"), More: question, Tier: Later, Why: [2]string{whyLater, "Yours to start"}, Replies: []string{}}
-	if question != "" && !it.failed && it.Source != "draft" {
-		p.Text, p.More = question, title
-	}
 	set := func(t Tier, kind, words string) { p.Tier, p.Why = t, [2]string{kind, words} }
 	at := it.due.At
 	switch {
@@ -138,7 +135,7 @@ func arrange(words *Page, written map[string]fact, items []Item, now time.Time) 
 			w := words.Parts[n]
 			holds++
 			if r.order, r.Replies, r.Offer = n, w.Replies, w.Offer; w.Text != "" {
-				r.Text, r.More, r.needs = w.Text, plain(strings.TrimPrefix(it.Question, jobFailed), askTailRunes), it.needs(now) && (it.Asks || !w.Unclear)
+				r.Text, r.About, r.More, r.needs = w.Text, w.About, plain(strings.TrimPrefix(it.Question, jobFailed), askTailRunes), it.needs(now) && (it.Asks || !w.Unclear)
 			}
 			// June can move up what the owner can act on, behind what the facts put there, and can move nothing down.
 			if it.acts() && (w.Tier == Now || w.Tier == Next && r.Tier == Later) {

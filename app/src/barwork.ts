@@ -28,11 +28,16 @@ export interface WorkRow {
   asks?: boolean;
   /** On a "draft:N" item, the whole reply June wrote. */
   draft?: string;
+  /** The link of its pull request. */
+  pr?: string;
 }
 
-/** Something that needs the owner. `line` is what June says about it, and `asks` means a typed answer can be sent from here. */
+/** Something that needs the owner. `line` is its subject in a few words and `about` what was found or done and why the owner is asked, both June's when she has written them; `asks` means a typed answer can be sent from here. */
 export type Need = Ask & {
   line: string;
+  about: string;
+  /** The link of its pull request, when it has one. */
+  pr?: string;
   asks: boolean;
   /** "draft" is a reply to send. */
   source?: string;
@@ -40,11 +45,12 @@ export type Need = Ask & {
 };
 
 /** What needs the owner, in the daemon's order: every item the page names in `needs`, with June's line about it. */
-export function needs(rows: WorkRow[], page?: { needs?: string[] | null; parts: { item: string; text: string }[] | null } | null): Need[] {
+export function needs(rows: WorkRow[], page?: { needs?: string[] | null; parts: { item: string; text: string; about?: string }[] | null } | null): Need[] {
   return (page?.needs ?? []).flatMap((id) => {
     const r = rows.find((row) => row.id === id);
-    const line = page?.parts?.find((p) => p.item === id)?.text;
-    return r && line ? [{ id, line, title: r.title ?? "", question: r.question ?? "", dir: r.dir ?? "", draft: r.draft, source: r.source, asks: r.asks ?? false }] : [];
+    const part = page?.parts?.find((p) => p.item === id);
+    const line = part?.text;
+    return r && line ? [{ id, line, about: part.about ?? "", pr: r.pr, title: r.title ?? "", question: r.question ?? "", dir: r.dir ?? "", draft: r.draft, source: r.source, asks: r.asks ?? false }] : [];
   });
 }
 

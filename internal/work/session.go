@@ -115,13 +115,13 @@ func question(reply string) string {
 	return ""
 }
 
-// saidRunes is how much of a message's end is kept for June to say what a session is about.
-const saidRunes = 500
+// saidRunes is how much of a message's end is kept for June to say what a session is about, about 450 tokens.
+const saidRunes = 1800
 
-// tail returns the end of a message on one line, at most saidRunes long.
+// tail returns the end of a message with its lines kept, at most saidRunes long.
 func tail(t string) string {
-	r := []rune(strings.Join(strings.Fields(t), " "))
-	return string(r[max(0, len(r)-saidRunes):])
+	r := []rune(strings.TrimSpace(t))
+	return strings.TrimSpace(string(r[max(0, len(r)-saidRunes):]))
 }
 
 // addClaude reads one record of Claude Code's.

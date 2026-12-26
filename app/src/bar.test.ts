@@ -56,9 +56,9 @@ describe("the bar", () => {
     });
     expect(boxModel({ running: 0, page: { lead: "", bar: "", parts, needs: ["job:a"] }, needs: [], notice }).question?.need).toBeUndefined();
     expect(boxes.map((b) => [b.lead, b.question?.text, b.question?.asked, b.question?.replies.map((r) => r.label)])).toEqual([
-      ["Two things.", "The login fix can ship", "Ship it?", ["Ship", "Not now"]],
-      ["One needs you.", "The old parser can go", "Remove it?", ["Not now"]],
-      ["One needs you.", "The rename can go on", "Go on?", ["Open it", "Not now"]],
+      ["Two need you.", "The login fix can ship", "Ship it?", ["Ship", "Not now"]],
+      ["", "The old parser can go", "Remove it?", ["Not now"]],
+      ["", "The rename can go on", "Go on?", ["Open it", "Not now"]],
       ["Nothing needs you.", undefined, undefined, undefined],
     ]);
     expect([boxes[1].answers, boxes[2].answers, boxes[3].offer]).toEqual([true, false, offer]);
