@@ -6,13 +6,14 @@
 package db
 
 import (
-	"fmt"
+	"slices"
 	"strings"
 )
 
 // chunkRunes is how much text goes into one passage, and chunkOverlap is how much of the previous passage each one repeats.
 // The size sits well under maxEmbedRunes so a chunk is never itself truncated, and it is large enough that the average capture (1,528 runes in this store) stays a single chunk — the common case pays nothing.
 // The overlap exists because a split lands wherever the text runs out of room, which is as likely to be mid-sentence as anywhere: without it, an answer straddling a boundary belongs to neither passage and is findable in neither.
+// A stored vector is found again by its passage number, so a change to either number needs a migration that empties memory_vectors.
 const (
 	chunkRunes   = 1500
 	chunkOverlap = 200
@@ -61,30 +62,13 @@ func chunkText(s string, size, overlap int) []string {
 	return out
 }
 
-// chunkVectorID names one passage's vector after its row's "source:id", which the first passage keeps unchanged.
-func chunkVectorID(row string, chunk int) string {
-	if chunk == 0 {
-		return row
-	}
-	return fmt.Sprintf("%s#%d", row, chunk)
-}
-
-// bestPassagePerRow collapses a fused candidate list so each underlying row appears once, represented by its highest-scoring passage. Input: candidates in fused order. Output: the same order with later passages of an already-seen row dropped.
-// Without this a screen that matches a query in three places spends three of the ten rows the model gets, and the ten rows stop covering ten different moments — which is the budget the excerpt work exists to protect.
+// bestPassagePerRow keeps each row's first, highest-scoring passage. Input: candidates in fused order. Output: the same order without the later passages of a row already seen, so ten results cover ten different rows.
 func bestPassagePerRow(cands []rrfCandidate) []rrfCandidate {
-	out := make([]rrfCandidate, 0, len(cands))
-	seen := make(map[string]bool, len(cands))
-	for _, c := range cands {
-		source, refID := splitCandidateID(c.id)
-		// A row id of 0 means the id did not name a row at all; those are kept as-is rather than collapsed together.
-		key := fmt.Sprintf("%s:%d", source, refID)
-		if refID != 0 {
-			if seen[key] {
-				continue
-			}
-			seen[key] = true
-		}
-		out = append(out, c)
-	}
-	return out
+	seen := make(map[passage]bool, len(cands))
+	return slices.DeleteFunc(cands, func(c rrfCandidate) bool {
+		row := passage{source: c.source, refID: c.refID}
+		again := seen[row]
+		seen[row] = true
+		return again
+	})
 }

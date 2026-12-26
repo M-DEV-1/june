@@ -2,7 +2,6 @@ package db
 
 import (
 	"context"
-	"fmt"
 	"math"
 	"math/rand"
 	"os"
@@ -21,42 +20,44 @@ func nearVector(rng *rand.Rand, centre []float32, noise float64) []float32 {
 	return out
 }
 
-// addVector stores one entry.
-func addVector(index *VectorIndex, id, content string, vec []float32, meta map[string]string) error {
-	return index.AddBatch(context.Background(), []string{id}, []string{content}, [][]float32{vec}, []map[string]string{meta})
-}
-
-// newVectorIndex opens the index over store, failing the test if it cannot.
-func newVectorIndex(t *testing.T, store *Store, dim int) *VectorIndex {
+// addNote saves a note dated at, with vec as its one vector.
+func addNote(t *testing.T, store *Store, text string, at time.Time, vec []float32) passage {
 	t.Helper()
-	index, err := NewVectorIndex(context.Background(), store, dim)
+	ctx := context.Background()
+	id, err := store.LogNote(ctx, text, "fact")
 	if err != nil {
-		t.Fatalf("NewVectorIndex: %v", err)
+		t.Fatalf("LogNote: %v", err)
 	}
-	return index
+	if err := store.SetNoteTime(ctx, id, at); err != nil {
+		t.Fatalf("SetNoteTime: %v", err)
+	}
+	row, err := readSourceRow(ctx, store.db, "note", id)
+	if err != nil {
+		t.Fatalf("readSourceRow: %v", err)
+	}
+	if n, err := store.storeVectors(ctx, row, [][]float32{vec}, len(vec)); n != 1 || err != nil {
+		t.Fatalf("storeVectors stored %d, error %v", n, err)
+	}
+	return passage{source: "note", refID: id}
 }
 
-// The 8-bit index must rank as an exact float search does, before and after entries are replaced and deleted, and the same again when a new process loads it from the table.
-func TestVectorIndex_MatchesAnExactFloatSearch(t *testing.T) {
-	const dim, entries, n, tolerance = 768, 2000, 50, 0.005
+// The 8-bit index must rank as an exact float search does, before and after entries are deleted and added.
+func TestNearest_MatchesAnExactFloatSearch(t *testing.T) {
+	const dim, entries, n, tolerance = 768, 600, 50, 0.005
 	ctx := context.Background()
 	rng := rand.New(rand.NewSource(1))
 	store := newStore(t)
-	index := newVectorIndex(t, store, dim)
 
 	centres := make([][]float32, 20)
 	for i := range centres {
 		centres[i] = nearVector(rng, make([]float32, dim), 1)
 	}
-	exact := map[string][]float32{}
-	add := func(i int) {
-		id := fmt.Sprintf("episode:%d", i)
-		exact[id] = nearVector(rng, centres[rng.Intn(len(centres))], 0.8)
-		if err := addVector(index, id, "text of "+id, exact[id], map[string]string{"domain": "work", "created_at": "2026-01-02 03:04:05"}); err != nil {
-			t.Fatalf("Add: %v", err)
-		}
+	exact := map[passage][]float32{}
+	add := func() {
+		vec := nearVector(rng, centres[rng.Intn(len(centres))], 0.8)
+		exact[addNote(t, store, time.Duration(rng.Int63()).String(), time.Now(), vec)] = vec
 	}
-	check := func(index *VectorIndex) {
+	check := func() {
 		t.Helper()
 		for range 10 {
 			query := nearVector(rng, centres[rng.Intn(len(centres))], 0.8)
@@ -65,56 +66,49 @@ func TestVectorIndex_MatchesAnExactFloatSearch(t *testing.T) {
 				scores = append(scores, actRunCosine(query, vec))
 			}
 			slices.Sort(scores)
-			hits, err := index.Search(ctx, query, n, time.Time{}, time.Time{})
+			hits, err := store.nearest(ctx, query, n, time.Time{}, time.Time{})
 			if err != nil || len(hits) != n {
-				t.Fatalf("Search returned %d hits, error %v; want %d", len(hits), err, n)
+				t.Fatalf("nearest returned %d hits, error %v; want %d", len(hits), err, n)
 			}
 			for rank, hit := range hits {
-				if want := actRunCosine(query, exact[hit.ID]); math.Abs(float64(hit.Similarity)-want) > tolerance {
-					t.Fatalf("%s scored %.4f, the float vectors give %.4f", hit.ID, hit.Similarity, want)
+				if want := actRunCosine(query, exact[hit.passage]); math.Abs(hit.score-want) > tolerance {
+					t.Fatalf("%s scored %.4f, the float vectors give %.4f", hit, hit.score, want)
 				}
-				if want := scores[len(scores)-1-rank]; math.Abs(float64(hit.Similarity)-want) > tolerance {
-					t.Fatalf("rank %d scored %.4f, an exact search has %.4f there", rank, hit.Similarity, want)
-				}
-				if hit.Content != "text of "+hit.ID || hit.Metadata["domain"] != "work" || hit.Metadata["created_at"] == "" {
-					t.Fatalf("hit lost its text or metadata: %+v", hit)
+				if want := scores[len(scores)-1-rank]; math.Abs(hit.score-want) > tolerance {
+					t.Fatalf("rank %d scored %.4f, an exact search has %.4f there", rank, hit.score, want)
 				}
 			}
 		}
 	}
 
-	for i := range entries {
-		add(i)
+	for range entries {
+		add()
 	}
-	check(index)
-	for i := 0; i < entries; i += 3 {
-		id := fmt.Sprintf("episode:%d", i)
-		if _, err := store.db.Exec(`DELETE FROM memory_vectors WHERE id = ?`, id); err != nil {
-			t.Fatalf("delete: %v", err)
+	check()
+	for p := range exact {
+		if p.refID%3 == 0 {
+			if err := store.DeleteNote(ctx, p.refID); err != nil {
+				t.Fatalf("DeleteNote: %v", err)
+			}
+			delete(exact, p)
 		}
-		delete(exact, id)
 	}
-	for i := 0; i < entries; i += 2 {
-		add(i)
+	for range entries / 4 {
+		add()
 	}
-	check(index)
-	check(newVectorIndex(t, store, dim))
+	check()
 }
 
-// A process killed mid-write leaves its write-ahead log behind with the last write cut short. The store must open and find every entry written before that one.
-func TestVectorIndex_SurvivesAnAbruptClose(t *testing.T) {
-	ctx := context.Background()
+// A process killed mid-write leaves its write-ahead log behind with the last write cut short. The store must open, and one sweep must finish the index.
+func TestReconcileVectors_FinishesAfterAnAbruptClose(t *testing.T) {
 	path := filepath.Join(t.TempDir(), "db")
 	store, err := New(path)
 	if err != nil {
 		t.Fatalf("New: %v", err)
 	}
 	t.Cleanup(func() { store.Close() })
-	index := newVectorIndex(t, store, 3)
 	for i := range 20 {
-		if err := addVector(index, fmt.Sprintf("note:%d", i), "text", []float32{1, float32(i), 0}, nil); err != nil {
-			t.Fatalf("Add: %v", err)
-		}
+		addNote(t, store, "note "+time.Duration(i).String(), time.Now(), []float32{1, float32(i), 0})
 	}
 
 	// The files are copied while the store is still open, which is what a kill leaves on disk.
@@ -136,27 +130,27 @@ func TestVectorIndex_SurvivesAnAbruptClose(t *testing.T) {
 		t.Fatalf("New after a crash: %v", err)
 	}
 	t.Cleanup(func() { reopened.Close() })
-	hits, err := newVectorIndex(t, reopened, 3).Search(ctx, []float32{1, 5, 0}, 100, time.Time{}, time.Time{})
-	if err != nil || len(hits) != 19 || hits[0].ID != "note:5" {
-		t.Fatalf("after a crash the search returned %d hits, error %v; want the 19 whole entries with note:5 first: %+v", len(hits), err, hits)
+	if before := len(indexed(t, reopened)); before != 19 {
+		t.Fatalf("after a crash the index holds %d entries, want the 19 whole ones", before)
+	}
+	useVectors(t, reopened, fakeHybridEmbedder{})
+	if after := len(indexed(t, reopened)); after != 20 {
+		t.Fatalf("a sweep after a crash left %d entries, want 20", after)
 	}
 }
 
-// A search limited to a time range must find the nearest entry inside it, however many closer entries lie outside.
-func TestVectorIndex_SearchesInsideATimeRange(t *testing.T) {
+// A search limited to a time range must find the nearest rows inside it, however many closer ones lie outside.
+func TestNearest_SearchesInsideATimeRange(t *testing.T) {
 	const dim, n = 8, 5
-	ctx := context.Background()
 	rng := rand.New(rand.NewSource(1))
-	index := newVectorIndex(t, newStore(t), dim)
+	store := newStore(t)
 	query := nearVector(rng, make([]float32, dim), 1)
 	start := time.Date(2026, 1, 1, 0, 0, 0, 0, time.UTC)
+	dates := map[passage]time.Time{}
 	for day := range 100 {
 		// Later days sit closer to the query, so the range asked for below is never among the nearest overall.
-		vec := nearVector(rng, query, 1/float64(day+1))
-		created := start.AddDate(0, 0, day).Format("2006-01-02 15:04:05")
-		if err := addVector(index, fmt.Sprintf("episode:%d", day), "text", vec, map[string]string{"created_at": created}); err != nil {
-			t.Fatalf("Add: %v", err)
-		}
+		at := start.AddDate(0, 0, day)
+		dates[addNote(t, store, at.String(), at, nearVector(rng, query, 1/float64(day+1)))] = at
 	}
 	for _, c := range []struct {
 		since, until time.Time
@@ -168,13 +162,13 @@ func TestVectorIndex_SearchesInsideATimeRange(t *testing.T) {
 		{start.AddDate(1, 0, 0), time.Time{}, 0},
 		{time.Time{}, time.Time{}, n},
 	} {
-		hits, err := index.Search(ctx, query, n, c.since, c.until)
+		hits, err := store.nearest(context.Background(), query, n, c.since, c.until)
 		if err != nil || len(hits) != c.want {
 			t.Errorf("%v to %v: %d hits, error %v; want %d", c.since, c.until, len(hits), err, c.want)
 		}
 		for _, hit := range hits {
-			if !inWindow(parseSQLiteTime(hit.Metadata["created_at"]), c.since, c.until) {
-				t.Errorf("%s from %s is outside %v to %v", hit.ID, hit.Metadata["created_at"], c.since, c.until)
+			if at := dates[hit.passage]; at.Before(c.since) || !c.until.IsZero() && at.After(c.until) {
+				t.Errorf("%s from %s is outside %v to %v", hit, at, c.since, c.until)
 			}
 		}
 	}

@@ -35,11 +35,9 @@ func TestConcurrentLogEpisodeAndHybridSearch(t *testing.T) {
 	store.DB().SetMaxOpenConns(1)
 
 	store.SetEmbedder(fakeEmbed{})
-	index, err := db.NewVectorIndex(context.Background(), store, 8)
-	if err != nil {
+	if err := store.SetVectorIndex(context.Background(), 8, 0.4); err != nil {
 		t.Fatal(err)
 	}
-	store.SetVectorIndex(index)
 
 	ctx := context.Background()
 	var wg sync.WaitGroup

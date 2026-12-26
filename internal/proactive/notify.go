@@ -539,7 +539,7 @@ func (s *Scheduler) maybeTaskNotices(ctx context.Context) {
 
 	// A meeting's items are announced by its after-call card (see PostCard), not one by one.
 	if len(order) > 0 {
-		carded, err := s.store.MeetingActionItems(ctx, 0)
+		carded, err := s.store.AllMeetingActionItems(ctx)
 		if err != nil {
 			slog.Warn("task notices: reading meeting items failed", "error", err)
 			return

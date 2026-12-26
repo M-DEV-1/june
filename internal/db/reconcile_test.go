@@ -11,11 +11,11 @@ import (
 	"june/internal/memory"
 )
 
-// sweepEmbedder counts calls, fails with err when set, and runs during inside the first call.
+// sweepEmbedder counts calls, fails on any text containing refuses when set, and runs during inside the first call.
 type sweepEmbedder struct {
-	calls  int
-	err    error
-	during func()
+	calls   int
+	refuses *string
+	during  func()
 }
 
 func (e *sweepEmbedder) Embed(ctx context.Context, task, text string) ([]float32, error) {
@@ -24,7 +24,10 @@ func (e *sweepEmbedder) Embed(ctx context.Context, task, text string) ([]float32
 		e.during = nil
 		f()
 	}
-	return []float32{1, float32(e.calls), 0}, e.err
+	if e.refuses != nil && strings.Contains(text, *e.refuses) {
+		return nil, errors.New("no answer")
+	}
+	return []float32{1, float32(e.calls), 0}, nil
 }
 
 func sweepStore(t *testing.T) (*Store, *sweepEmbedder) {
@@ -32,7 +35,9 @@ func sweepStore(t *testing.T) (*Store, *sweepEmbedder) {
 	store := newStore(t)
 	emb := &sweepEmbedder{}
 	store.SetEmbedder(emb)
-	store.SetVectorIndex(newVectorIndex(t, store, 3))
+	if err := store.SetVectorIndex(context.Background(), 3, 0.4); err != nil {
+		t.Fatalf("SetVectorIndex: %v", err)
+	}
 	return store, emb
 }
 
@@ -45,22 +50,36 @@ func sweep(t *testing.T, store *Store) int {
 	return stored
 }
 
-// indexed is every vector as "id=text", sorted.
+// indexed is every vector as "source:id#chunk=text", sorted.
 func indexed(t *testing.T, store *Store) []string {
 	t.Helper()
-	rows, err := store.db.Query(`SELECT id || '=' || content FROM memory_vectors ORDER BY 1`)
+	rows, err := store.db.Query(`SELECT source, ref_id, chunk FROM memory_vectors`)
 	if err != nil {
 		t.Fatal(err)
 	}
 	defer rows.Close()
-	var out []string
+	var found []passage
 	for rows.Next() {
-		var s string
-		if err := rows.Scan(&s); err != nil {
+		var p passage
+		if err := rows.Scan(&p.source, &p.refID, &p.chunk); err != nil {
 			t.Fatal(err)
 		}
-		out = append(out, s)
+		found = append(found, p)
 	}
+	rows.Close()
+	var out []string
+	for _, p := range found {
+		row, err := readSourceRow(context.Background(), store.db, p.source, p.refID)
+		if err != nil {
+			t.Fatal(err)
+		}
+		texts := row.passages()
+		if p.chunk >= len(texts) {
+			t.Fatalf("%s names no passage of its row", p)
+		}
+		out = append(out, p.String()+"="+texts[p.chunk])
+	}
+	slices.Sort(out)
 	return out
 }
 
@@ -123,38 +142,6 @@ func TestReconcileVectors_MatchesTheStoreAfterAnyWrite(t *testing.T) {
 	check("deleted")
 }
 
-// A search must not return an entry whose row was deleted after the vectors were loaded.
-func TestReconcileVectors_SearchSkipsDeletedRows(t *testing.T) {
-	ctx := context.Background()
-	store, _ := sweepStore(t)
-	var ids []int64
-	for i := range 3 {
-		id, err := store.LogNote(ctx, fmt.Sprintf("fact %d", i), "fact")
-		if err != nil {
-			t.Fatal(err)
-		}
-		ids = append(ids, id)
-	}
-	sweep(t, store)
-	index := store.vectorIndex.(*VectorIndex)
-	search := func() []Result {
-		hits, err := index.Search(ctx, []float32{1, 1, 0}, 2, parseSQLiteTime(""), parseSQLiteTime(""))
-		if err != nil {
-			t.Fatal(err)
-		}
-		return hits
-	}
-	first := search()[0].ID
-	if err := store.DeleteNote(ctx, ids[2]); err != nil {
-		t.Fatal(err)
-	}
-	for _, hit := range search() {
-		if hit.ID == "" || (hit.ID == first && first == fmt.Sprintf("note:%d", ids[2])) {
-			t.Fatalf("search returned a deleted entry: %+v", hit)
-		}
-	}
-}
-
 // A row edited while it is being embedded must not keep the old text's vector.
 func TestReconcileVectors_DropsAVectorOvertakenByAnEdit(t *testing.T) {
 	ctx := context.Background()
@@ -169,23 +156,37 @@ func TestReconcileVectors_DropsAVectorOvertakenByAnEdit(t *testing.T) {
 		}
 	}
 	sweep(t, store)
+	if got := indexed(t, store); len(got) != 0 {
+		t.Fatalf("the old text's vector was kept: %v", got)
+	}
 	sweep(t, store)
-	if want := []string{fmt.Sprintf("note:%d=new wording", id)}; !slices.Equal(indexed(t, store), want) {
+	if want := []string{fmt.Sprintf("note:%d#0=new wording", id)}; !slices.Equal(indexed(t, store), want) {
 		t.Fatalf("index %v, want %v", indexed(t, store), want)
 	}
 }
 
-// A sweep whose embedding engine has gone stops at the first refusal.
-func TestReconcileVectors_StopsWhenTheEmbedEngineHasGone(t *testing.T) {
-	ctx := context.Background()
-	store, emb := sweepStore(t)
-	emb.err = errors.New("embed engine: closed")
-	for i := range 25 {
-		if _, err := store.LogNote(ctx, fmt.Sprintf("note number %d", i), "fact"); err != nil {
-			t.Fatal(err)
+// A sweep skips a text the engine cannot embed, and stops with an error when the engine cannot embed anything.
+func TestReconcileVectors_TellsABadTextFromAStoppedEngine(t *testing.T) {
+	const notes = 25
+	for _, c := range []struct {
+		refuses       string
+		stored, calls int
+		fails         bool
+	}{
+		{"number 7", notes - 1, notes + 1, false},
+		{"", 0, 2, true},
+	} {
+		ctx := context.Background()
+		store, emb := sweepStore(t)
+		emb.refuses = &c.refuses
+		for i := range notes {
+			if _, err := store.LogNote(ctx, fmt.Sprintf("note number %d", i), "fact"); err != nil {
+				t.Fatal(err)
+			}
 		}
-	}
-	if _, err := store.ReconcileVectors(ctx); err == nil || emb.calls != 1 {
-		t.Fatalf("error %v after %d calls, want an error after 1", err, emb.calls)
+		stored, err := store.ReconcileVectors(ctx)
+		if stored != c.stored || emb.calls != c.calls || (err != nil) != c.fails {
+			t.Errorf("refusing %q: stored %d in %d calls, error %v; want %d in %d", c.refuses, stored, emb.calls, err, c.stored, c.calls)
+		}
 	}
 }

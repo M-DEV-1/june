@@ -33,13 +33,12 @@ type Store struct {
 	// clock is the source of "now" for day resolution, overridable by SetClock so a test can write across a midnight boundary. Nil means time.Now.
 	clock func() time.Time
 
-	// embedder/vectorIndex back HybridSearch's semantic half (see hybrid.go). Both nilable, wired via SetEmbedder/SetVectorIndex — a Store with neither set runs lexical-only.
+	// embedder, vectorDim and vectorFloor back HybridSearch's semantic half, set by SetEmbedder and SetVectorIndex. A Store without them runs lexical-only.
 	embedder    embedder
-	vectorIndex vectorIndex
+	vectorDim   int
+	vectorFloor float64
 	// vectorSweep lets one ReconcileVectors run at a time, so two sweeps never embed the same rows.
 	vectorSweep sync.Mutex
-	// vectorSimilarityFloor overrides minVectorSimilarity for embedders whose cosine scale differs from Gemini's. Zero means use the default. See SetVectorSimilarityFloor.
-	vectorSimilarityFloor float32
 	// actRunSimilarityFloor overrides DefaultActRunSimilarity, the cosine a past screen run's question must reach to be offered as reference. Zero means use the default. See SetActRunSimilarityFloor.
 	actRunSimilarityFloor float64
 	// actRunBackfilling is held for the length of one background pass that embeds act run questions written before they were embedded, so several asks in a row start one pass between them rather than one each. See backfillActRunVectors.

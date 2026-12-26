@@ -647,10 +647,11 @@ var migrations = []Migration{
 	},
 	{
 		Version: 13,
-		Name:    "0013_index_episode_titles",
+		Name:    "0013_add_title_search_vectors_and_work_marks",
 		Up: func(ctx context.Context, tx *sql.Tx) error {
-			// The index is rebuilt from the episodes table, which holds all the text, so no row is touched. The update trigger names its columns so that recording an image path does not index the capture again.
-			_, err := tx.ExecContext(ctx, `
+			// The full-text index is rebuilt from the episodes table, which holds all the text, so no row is touched. The update trigger names its columns so that recording an image path does not index the capture again.
+			// memory_vectors holds one row per embedded passage: source and ref_id name the row it was cut from, chunk is its place in that row's text, and vec is one signed byte per dimension. The text and date stay in the source row, so that a search over every vector reads few pages and neither can go stale.
+			if _, err := tx.ExecContext(ctx, `
 				DROP TRIGGER IF EXISTS episodes_ai;
 				DROP TRIGGER IF EXISTS episodes_ad;
 				DROP TRIGGER IF EXISTS episodes_au;
@@ -666,74 +667,34 @@ var migrations = []Migration{
 					INSERT INTO episodes_fts(episodes_fts, rowid, title, screen_text) VALUES ('delete', OLD.id, OLD.title, OLD.screen_text);
 					INSERT INTO episodes_fts(rowid, title, screen_text) VALUES (NEW.id, NEW.title, NEW.screen_text);
 				END;
-				INSERT INTO episodes_fts(episodes_fts) VALUES ('rebuild')`)
-			return err
-		},
-	},
-	{
-		Version: 14,
-		Name:    "0014_add_memory_vectors",
-		Up: func(ctx context.Context, tx *sql.Tx) error {
-			// One row per embedded passage, read and written by VectorIndex. id names the row the passage came from ("episode:42#1"), num is the key a search holds in memory instead of that text, vec is one signed byte per dimension, and content is the passage a hit is shown as.
-			// No foreign key ties a vector to its source, since the sources are four tables; triggers from migration 16 remove the ones whose row is gone.
-			_, err := tx.ExecContext(ctx, `
+				INSERT INTO episodes_fts(episodes_fts) VALUES ('rebuild');
+
 				CREATE TABLE memory_vectors (
-					num INTEGER PRIMARY KEY,
-					id TEXT NOT NULL UNIQUE,
+					source TEXT NOT NULL,
+					ref_id INTEGER NOT NULL,
+					chunk INTEGER NOT NULL,
 					vec BLOB NOT NULL,
-					domain TEXT NOT NULL DEFAULT '',
-					created_at TEXT NOT NULL DEFAULT '',
-					content TEXT NOT NULL
-				)`)
-			return err
-		},
-	},
-	{
-		Version: 15,
-		Name:    "0015_add_work_marks",
-		Up: func(ctx context.Context, tx *sql.Tx) error {
-			_, err := tx.ExecContext(ctx, `CREATE TABLE work_marks (item_id TEXT PRIMARY KEY, mark TEXT NOT NULL, at DATETIME NOT NULL)`)
-			return err
-		},
-	},
-	{
-		Version: 16,
-		Name:    "0016_drop_stale_vectors_on_write",
-		Up: func(ctx context.Context, tx *sql.Tx) error {
-			// A row's vectors go when its text changes or the row goes, and ReconcileVectors embeds what is left without one. The last two statements delete vectors whose row is already gone or emptied, and those of long captures that only have their first passage, so they are embedded whole again.
-			drop := func(name, event, table, vectorID string) string {
-				return fmt.Sprintf(`CREATE TRIGGER %s AFTER %s ON %s BEGIN
-					DELETE FROM memory_vectors WHERE id = %[4]s OR (id >= %[4]s || '#' AND id < %[4]s || '$');
-				END;`, name, event, table, vectorID)
+					PRIMARY KEY (source, ref_id, chunk)
+				);
+
+				CREATE TABLE work_marks (item_id TEXT PRIMARY KEY, mark TEXT NOT NULL, at DATETIME NOT NULL)`); err != nil {
+				return err
 			}
-			var q strings.Builder
-			for _, t := range []struct {
-				table, vectorID string
-				text            []string
-			}{
-				{"notes", `'note:' || OLD.id`, []string{"content"}},
-				{"nodes", `OLD.type || ':' || OLD.id`, []string{"content"}},
-				{"threads", `'thread:' || OLD.id`, []string{"subject", "state"}},
-				{"episodes", `'episode:' || OLD.id`, []string{"screen_text", "title", "app"}},
+			// A row's vectors go when the row goes or its text changes, and ReconcileVectors embeds what is left without one.
+			for _, t := range []struct{ table, source, columns, changed string }{
+				{"notes", "'note'", "content", "OLD.content IS NOT NEW.content"},
+				{"nodes", "OLD.type", "content", "OLD.content IS NOT NEW.content"},
+				{"threads", "'thread'", "subject, state", "OLD.subject IS NOT NEW.subject OR OLD.state IS NOT NEW.state"},
+				{"episodes", "'episode'", "screen_text, title, app", "OLD.screen_text IS NOT NEW.screen_text OR OLD.title IS NOT NEW.title OR OLD.app IS NOT NEW.app"},
 			} {
-				q.WriteString(drop(t.table+"_vectors_ad", "DELETE", t.table, t.vectorID))
-				var changed []string
-				for _, c := range t.text {
-					changed = append(changed, "OLD."+c+" IS NOT NEW."+c)
+				drop := `BEGIN DELETE FROM memory_vectors WHERE source = ` + t.source + ` AND ref_id = OLD.id; END;`
+				if _, err := tx.ExecContext(ctx, `
+					CREATE TRIGGER `+t.table+`_vectors_ad AFTER DELETE ON `+t.table+` `+drop+`
+					CREATE TRIGGER `+t.table+`_vectors_au AFTER UPDATE OF `+t.columns+` ON `+t.table+` WHEN `+t.changed+` `+drop); err != nil {
+					return err
 				}
-				q.WriteString(drop(t.table+"_vectors_au", "UPDATE OF "+strings.Join(t.text, ", "), t.table+" WHEN "+strings.Join(changed, " OR "), t.vectorID))
 			}
-			q.WriteString(`DELETE FROM memory_vectors WHERE
-	(id LIKE 'note:%' AND NOT EXISTS (SELECT 1 FROM notes WHERE notes.id = CAST(substr(memory_vectors.id, 6) AS INTEGER)))
-	OR (id LIKE 'summary:%' AND NOT EXISTS (SELECT 1 FROM nodes WHERE nodes.id = CAST(substr(memory_vectors.id, 9) AS INTEGER) AND type = 'summary'))
-	OR (id LIKE 'digest:%' AND NOT EXISTS (SELECT 1 FROM nodes WHERE nodes.id = CAST(substr(memory_vectors.id, 8) AS INTEGER) AND type = 'digest'))
-	OR (id LIKE 'thread:%' AND NOT EXISTS (SELECT 1 FROM threads WHERE threads.id = CAST(substr(memory_vectors.id, 8) AS INTEGER)))
-	OR (id LIKE 'episode:%' AND NOT EXISTS (SELECT 1 FROM episodes WHERE episodes.id = CAST(substr(memory_vectors.id, 9) AS INTEGER) AND screen_text <> ''));`)
-			q.WriteString(`DELETE FROM memory_vectors WHERE id IN (
-				SELECT 'episode:' || id FROM episodes e WHERE length(screen_text) > 1500
-				AND NOT EXISTS (SELECT 1 FROM memory_vectors WHERE id = 'episode:' || e.id || '#1'))`)
-			_, err := tx.ExecContext(ctx, q.String())
-			return err
+			return nil
 		},
 	},
 }

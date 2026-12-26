@@ -9,7 +9,6 @@ import (
 	"regexp"
 	"slices"
 	"sort"
-	"strconv"
 	"strings"
 	"time"
 )
@@ -170,22 +169,22 @@ func (s *Store) SimilarLessons(ctx context.Context, goal string, limit int) ([]L
 		})
 		list := make([]rrfCandidate, 0, len(near))
 		for _, n := range near {
-			list = append(list, rrfCandidate{id: strconv.FormatInt(lessons[n.i].ID, 10)})
+			list = append(list, rrfCandidate{passage: passage{refID: lessons[n.i].ID}})
 		}
 		lists = append(lists, list)
 	}
 	lists = append(lists, namedLessons(goal, lessons))
 
-	byID := make(map[string]Lesson, len(lessons))
+	byID := make(map[int64]Lesson, len(lessons))
 	for _, l := range lessons {
-		byID[strconv.FormatInt(l.ID, 10)] = l
+		byID[l.ID] = l
 	}
 	fused := reciprocalRankFusion(rrfK, lists...)
 	sort.SliceStable(fused, func(a, b int) bool {
 		if fused[a].score != fused[b].score {
 			return fused[a].score > fused[b].score
 		}
-		return byID[fused[a].id].Hits > byID[fused[b].id].Hits
+		return byID[fused[a].refID].Hits > byID[fused[b].refID].Hits
 	})
 	want := limit * max(1, len(parts))
 	var out []Lesson
@@ -193,7 +192,7 @@ func (s *Store) SimilarLessons(ctx context.Context, goal string, limit int) ([]L
 		if len(out) == want {
 			break
 		}
-		out = append(out, byID[c.id])
+		out = append(out, byID[c.refID])
 	}
 	return out, nil
 }
@@ -293,7 +292,7 @@ func namedLessons(goal string, lessons []Lesson) []rrfCandidate {
 	})
 	out := make([]rrfCandidate, 0, len(found))
 	for _, m := range found {
-		out = append(out, rrfCandidate{id: strconv.FormatInt(lessons[m.i].ID, 10)})
+		out = append(out, rrfCandidate{passage: passage{refID: lessons[m.i].ID}})
 	}
 	return out
 }

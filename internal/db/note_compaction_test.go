@@ -79,6 +79,28 @@ func TestReplaceAllNotes_KeepsWhenFactsWereConfirmed(t *testing.T) {
 	}
 }
 
+// A merged fact is as old as its oldest source, also when its text is one source's word for word.
+func TestReplaceAllNotes_KeepsTheOldestDate(t *testing.T) {
+	ctx := context.Background()
+	for _, text := range []string{"the user knows fact number 1", "Orla paints"} {
+		store := newFileStore(t)
+		seedFacts(t, store, 2)
+		if _, err := store.db.Exec(`UPDATE notes SET created_at = '2020-03-0' || id || ' 12:00:00', updated_at = '2020-04-0' || id || ' 12:00:00'`); err != nil {
+			t.Fatal(err)
+		}
+		if err := ReplaceFacts(ctx, store, text); err != nil {
+			t.Fatal(err)
+		}
+		notes, err := store.GetNotes(ctx)
+		if err != nil || len(notes) != 1 {
+			t.Fatalf("%d notes, error %v; want 1", len(notes), err)
+		}
+		if got := sqliteUTC(notes[0].CreatedAt) + " " + sqliteUTC(notes[0].UpdatedAt); got != "2020-03-01 12:00:00 2020-04-02 12:00:00" {
+			t.Errorf("%q is dated %s", text, got)
+		}
+	}
+}
+
 // A fact saved, edited or deleted while the model was thinking stays as the user left it, and no merged fact built on it is written.
 func TestReplaceAllNotes_LeavesWhatChangedSinceTheModelLooked(t *testing.T) {
 	ctx := context.Background()

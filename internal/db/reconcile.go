@@ -2,47 +2,84 @@ package db
 
 import (
 	"context"
-	"errors"
+	"database/sql"
 	"fmt"
 	"log/slog"
 	"math"
 	"strings"
+	"time"
 
 	"june/internal/memory"
 )
 
-// vectorSource is one table whose rows are searched by meaning: query selects (id, vector id, text, domain, created_at, app, title) and ends inside its WHERE clause.
-type vectorSource struct{ name, vectorID, query string }
-
-var vectorSources = []vectorSource{
-	{"note", `'note:' || notes.id`, `SELECT id, 'note:' || id, content, '', COALESCE(updated_at, created_at), '', '' FROM notes WHERE 1`},
-	{"node", `nodes.type || ':' || nodes.id`, `SELECT id, type || ':' || id, content, IFNULL(domain, ''), created_at, '', '' FROM nodes WHERE type IN ('summary', 'digest')`},
-	{"thread", `'thread:' || threads.id`, `SELECT id, 'thread:' || id, subject || CASE WHEN IFNULL(state, '') <> '' THEN ' — ' || state ELSE '' END, '', last_seen_at, '', '' FROM threads WHERE 1`},
-	{"episode", `'episode:' || episodes.id`, `SELECT id, 'episode:' || id, screen_text, IFNULL(domain, ''), created_at, app, title FROM episodes WHERE screen_text <> ''`},
+// sourceQueries read the tables whose rows are searched by meaning, one query per table, each giving the columns of sourceRow. The date is the one a time range is matched against.
+var sourceQueries = []string{
+	`SELECT 'note' AS source, id, content AS text, '' AS domain, ` + noteDateColumn + ` AS created_at, '' AS app, '' AS title FROM notes`,
+	`SELECT type AS source, id, content, IFNULL(domain, ''), created_at, '', '' FROM nodes WHERE type IN ('summary', 'digest')`,
+	`SELECT 'thread' AS source, id, subject || CASE WHEN IFNULL(state, '') <> '' THEN ' — ' || state ELSE '' END, '', last_seen_at AS created_at, '', '' FROM threads`,
+	`SELECT 'episode' AS source, id, screen_text, IFNULL(domain, ''), created_at, app, title FROM episodes WHERE screen_text <> ''`,
 }
 
-// vectorRow is one row as its source query returns it.
-type vectorRow struct {
-	id                                          int64
-	vectorID, text, domain, created, app, title string
+// allSourceRows is every row of every source.
+var allSourceRows = strings.Join(sourceQueries, " UNION ALL ")
+
+// sourceRow is one row that is searched by meaning.
+type sourceRow struct {
+	source                   string
+	id                       int64
+	text, domain, app, title string
+	created                  time.Time
 }
 
-// passages is the text to embed for r, one string per vector.
-func (r vectorRow) passages(source string) []string {
-	switch source {
+// passages is the text to embed for r, one string per vector. A search cuts the row again to show the passage it found.
+func (r sourceRow) passages() []string {
+	switch r.source {
 	case "episode":
 		doc := memory.NormalizeFull(r.app, r.title, r.text).Document()
 		if strings.TrimSpace(doc) == "" {
 			doc = r.text
 		}
 		return chunkText(doc, chunkRunes, chunkOverlap)
-	case "node":
+	case "summary", "digest":
 		r.text = SummaryText(r.text)
 	}
 	if strings.TrimSpace(r.text) == "" {
 		return nil
 	}
 	return []string{r.text}
+}
+
+// querier is a database or a transaction in it.
+type querier interface {
+	QueryContext(ctx context.Context, query string, args ...any) (*sql.Rows, error)
+}
+
+func readSourceRows(ctx context.Context, q querier, query string, args ...any) ([]sourceRow, error) {
+	rows, err := q.QueryContext(ctx, query, args...)
+	if err != nil {
+		return nil, fmt.Errorf("read source rows: %w", err)
+	}
+	defer rows.Close()
+	var out []sourceRow
+	for rows.Next() {
+		var r sourceRow
+		var created string
+		if err := rows.Scan(&r.source, &r.id, &r.text, &r.domain, &created, &r.app, &r.title); err != nil {
+			return nil, fmt.Errorf("read source row: %w", err)
+		}
+		r.created = parseSQLiteTime(created)
+		out = append(out, r)
+	}
+	return out, rows.Err()
+}
+
+// readSourceRow returns one row, or an empty one when it is gone.
+func readSourceRow(ctx context.Context, q querier, source string, id int64) (sourceRow, error) {
+	rows, err := readSourceRows(ctx, q, `SELECT * FROM (`+allSourceRows+`) WHERE source = ? AND id = ?`, source, id)
+	if err != nil || len(rows) == 0 {
+		return sourceRow{}, err
+	}
+	return rows[0], nil
 }
 
 // sweepPage is how many rows the sweep holds in memory at once.
@@ -55,31 +92,35 @@ func (s *Store) ReconcileVectors(ctx context.Context) (int, error) {
 	defer s.vectorSweep.Unlock()
 
 	s.mu.RLock()
-	emb, vidx := s.embedder, s.vectorIndex
+	emb, dim := s.embedder, s.vectorDim
 	s.mu.RUnlock()
-	if emb == nil || vidx == nil {
+	if emb == nil || dim == 0 {
 		return stored, nil
 	}
 
-	for _, src := range vectorSources {
-		missing := src.query + ` AND NOT EXISTS (SELECT 1 FROM memory_vectors v WHERE v.id = ` + src.vectorID + `) AND id < ? ORDER BY id DESC LIMIT ?`
+	for _, source := range sourceQueries {
+		missing := `SELECT * FROM (` + source + `) r WHERE NOT EXISTS (SELECT 1 FROM memory_vectors v WHERE v.source = r.source AND v.ref_id = r.id) AND id < ? ORDER BY id DESC LIMIT ?`
 		for before := int64(math.MaxInt64); ; {
-			rows, err := s.vectorRows(ctx, missing, before, sweepPage)
+			rows, err := readSourceRows(ctx, s.db, missing, before, sweepPage)
 			if err != nil {
-				return stored, fmt.Errorf("reconcile: find %ss without vectors: %w", src.name, err)
+				return stored, err
 			}
 			for _, r := range rows {
 				before = r.id
-				added, err := s.indexRow(ctx, emb, vidx, src, r)
-				stored += added
-				if err == nil {
+				vecs, err := embedPassages(ctx, emb, r)
+				if err != nil {
+					// A text the engine cannot embed is skipped, but an engine that cannot embed one plain word has stopped.
+					if _, stopped := emb.Embed(ctx, "RETRIEVAL_DOCUMENT", "word"); stopped != nil {
+						return stored, fmt.Errorf("the embedding engine has stopped: %w", stopped)
+					}
+					slog.Error("reconcile: a row could not be embedded", "source", r.source, "id", r.id, "error", err)
 					continue
 				}
-				if engineGone(ctx, err) {
-					slog.Warn("reconcile: backfill stopped, the embedding engine is gone", "backfilled", stored, "error", err)
+				added, err := s.storeVectors(ctx, r, vecs, dim)
+				if err != nil {
 					return stored, err
 				}
-				slog.Error("reconcile: backfill failed", "id", r.vectorID, "error", err)
+				stored += added
 			}
 			if len(rows) < sweepPage {
 				break
@@ -89,61 +130,14 @@ func (s *Store) ReconcileVectors(ctx context.Context) (int, error) {
 	return stored, nil
 }
 
-// indexRow stores all of a row's vectors in one transaction, so a row with its first vector has them all. Output: how many were stored.
-func (s *Store) indexRow(ctx context.Context, emb embedder, vidx vectorIndex, src vectorSource, r vectorRow) (int, error) {
-	passages := r.passages(src.name)
-	if len(passages) == 0 {
-		return 0, nil
-	}
-	ids := make([]string, len(passages))
-	vecs := make([][]float32, len(passages))
-	metas := make([]map[string]string, len(passages))
-	for i, p := range passages {
-		vec, err := emb.Embed(ctx, "RETRIEVAL_DOCUMENT", p)
+func embedPassages(ctx context.Context, emb embedder, r sourceRow) ([][]float32, error) {
+	var vecs [][]float32
+	for _, text := range r.passages() {
+		vec, err := emb.Embed(ctx, "RETRIEVAL_DOCUMENT", text)
 		if err != nil {
-			return 0, err
-		}
-		ids[i], vecs[i] = chunkVectorID(r.vectorID, i), vec
-		metas[i] = map[string]string{"domain": r.domain, "created_at": r.created}
-	}
-	if err := vidx.AddBatch(ctx, ids, passages, vecs, metas); err != nil {
-		return 0, err
-	}
-	// A write during the embed found no vectors to delete, so the row is read again and stale vectors are removed here.
-	now, err := s.vectorRows(ctx, src.query+` AND id = ?`, r.id)
-	if err != nil {
-		return len(ids), err
-	}
-	if len(now) == 1 && now[0] == r {
-		return len(ids), nil
-	}
-	_, err = s.db.ExecContext(ctx, `DELETE FROM memory_vectors WHERE id = ? OR (id >= ? AND id < ?)`, r.vectorID, r.vectorID+"#", r.vectorID+"$")
-	return 0, err
-}
-
-func (s *Store) vectorRows(ctx context.Context, query string, args ...any) ([]vectorRow, error) {
-	rows, err := s.db.QueryContext(ctx, query, args...)
-	if err != nil {
-		return nil, err
-	}
-	defer rows.Close()
-	var out []vectorRow
-	for rows.Next() {
-		var r vectorRow
-		if err := rows.Scan(&r.id, &r.vectorID, &r.text, &r.domain, &r.created, &r.app, &r.title); err != nil {
 			return nil, err
 		}
-		out = append(out, r)
+		vecs = append(vecs, vec)
 	}
-	return out, rows.Err()
-}
-
-// engineGone reports whether an embed failure means the engine itself has stopped answering, as against one document it could not embed. Input: the sweep's context and the error the embedder returned. Output: true when carrying on would only repeat the same failure for every remaining candidate.
-// The shapes are the ways the engine stops answering every caller at once: a shutdown cancels the root context first, so calls fail on the way out to the server, and closes the engine a few steps later, after which it refuses in memory; a whisper decode takes the GPU for its whole run, and the engine refuses in memory for that whole time too. All three refuse instantly, which is what turns "keep going" into thousands of log lines a second.
-func engineGone(ctx context.Context, err error) bool {
-	if ctx.Err() != nil || errors.Is(err, context.Canceled) {
-		return true
-	}
-	msg := err.Error()
-	return strings.Contains(msg, ": closed") || strings.Contains(msg, "the GPU is held")
+	return vecs, nil
 }

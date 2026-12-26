@@ -1,14 +1,13 @@
 package db
 
 import (
+	"cmp"
 	"context"
 	"database/sql"
 	"fmt"
 	"log/slog"
 	"math"
 	"slices"
-	"sort"
-	"strconv"
 	"strings"
 	"time"
 
@@ -29,151 +28,60 @@ const (
 	momentRecencyFloor    = 0.9
 )
 
-// rrfCandidate is one item in a pre-ranked list going into fusion.
+// rrfCandidate is one item in a pre-ranked list going into fusion. Its passage is its identity across lists, and a lexical hit counts as its row's first passage.
 type rrfCandidate struct {
-	id        string // stable identity across lists, e.g. "episode:42", "summary:7", "note:3", "thread:1"
-	content   string
-	source    string // "episode" | "summary" | "note" | "thread"
-	domain    string // "" if untagged
-	app       string
-	title     string
-	createdAt time.Time
-
-	// score is the fused RRF score, populated by reciprocalRankFusion. Lives on rrfCandidate (not a parallel slice) because HybridSearch needs to read it back per-candidate to apply domainBoostFactor / moment recency before the final sort.
-	score float64
+	passage
+	content    string
+	domain     string // "" if untagged
+	app, title string
+	createdAt  time.Time
+	score      float64 // set by reciprocalRankFusion
 }
 
-// reciprocalRankFusion merges any number of pre-ranked lists (rank 1 = best within that list) into one fused ranking. Every candidate's score is Σ 1/(k+rank) summed across every list it appears in (matched by id) — score, not the raw ranks, decides final order; ties broken by id for determinism. Output is sorted by fused score descending.
+// reciprocalRankFusion merges any number of pre-ranked lists (rank 1 = best within that list) into one ranking. A candidate scores the sum of 1/(k+rank) over the lists it appears in, and keeps the fields of the first of them.
 func reciprocalRankFusion(k int, lists ...[]rrfCandidate) []rrfCandidate {
-	if len(lists) == 0 {
-		return nil
-	}
-
-	merged := make(map[string]*rrfCandidate)
-	var order []string // first-seen order, for a stable starting point before sort
-
+	var out []rrfCandidate
+	at := map[passage]int{}
 	for _, list := range lists {
-		for i, cand := range list {
-			rank := i + 1
-			contribution := 1.0 / float64(k+rank)
-
-			existing, ok := merged[cand.id]
+		for i, c := range list {
+			j, ok := at[c.passage]
 			if !ok {
-				c := cand // copy; first-seen list seeds metadata
-				c.score = contribution
-				merged[cand.id] = &c
-				order = append(order, cand.id)
-				continue
+				j = len(out)
+				at[c.passage] = j
+				c.score = 0
+				out = append(out, c)
 			}
-			existing.score += contribution
-			// Fill gaps from later lists (e.g. vector hit lacks app/title that lexical has, or the reverse for created_at on vector metadata).
-			if existing.domain == "" && cand.domain != "" {
-				existing.domain = cand.domain
-			}
-			if existing.app == "" && cand.app != "" {
-				existing.app = cand.app
-			}
-			if existing.title == "" && cand.title != "" {
-				existing.title = cand.title
-			}
-			if existing.createdAt.IsZero() && !cand.createdAt.IsZero() {
-				existing.createdAt = cand.createdAt
-			}
-			if existing.content == "" && cand.content != "" {
-				existing.content = cand.content
-			}
+			out[j].score += 1.0 / float64(k+i+1)
 		}
 	}
-
-	out := make([]rrfCandidate, 0, len(order))
-	for _, id := range order {
-		out = append(out, *merged[id])
-	}
-
-	sort.Slice(out, func(i, j int) bool {
-		if out[i].score != out[j].score {
-			return out[i].score > out[j].score
-		}
-		return out[i].id < out[j].id
-	})
-
+	sortByScore(out)
 	return out
 }
 
-// embedder and vectorIndex are what Store needs for hybrid search, kept as interfaces so tests can supply fakes.
+// sortByScore puts the best candidate first, and breaks ties by name so the order is always the same.
+func sortByScore(cands []rrfCandidate) {
+	slices.SortFunc(cands, func(a, b rrfCandidate) int {
+		return cmp.Or(cmp.Compare(b.score, a.score), cmp.Compare(a.String(), b.String()))
+	})
+}
+
+// embedder is what Store needs to turn text into vectors, kept as an interface so tests can supply fakes.
 type embedder interface {
 	Embed(ctx context.Context, task string, text string) ([]float32, error)
 }
-type vectorIndex interface {
-	AddBatch(ctx context.Context, ids []string, contents []string, embeddings [][]float32, metadatas []map[string]string) error
-	Search(ctx context.Context, queryEmbedding []float32, n int, since, until time.Time) ([]Result, error)
-}
 
-// Result is one entry a vector search found, with its cosine similarity to the query.
-type Result struct {
-	ID         string
-	Content    string
-	Metadata   map[string]string
-	Similarity float32
-}
-
-// SetEmbedder/SetVectorIndex wire in the hybrid search layer. Both nilable (the zero value) — a Store with neither configured runs lexical-only. Optional, not constructor arguments, so existing db.New(":memory:") callers throughout db_test.go keep working unmodified.
+// SetEmbedder sets what embeds saved text and queries. It is optional, as SetVectorIndex is: a Store without both runs lexical-only.
 func (s *Store) SetEmbedder(e embedder) {
 	s.mu.Lock()
 	s.embedder = e
 	s.mu.Unlock()
 }
 
-func (s *Store) SetVectorIndex(v vectorIndex) {
-	s.mu.Lock()
-	s.vectorIndex = v
-	s.mu.Unlock()
-}
-
-// SetVectorSimilarityFloor overrides the absolute cosine floor a vector hit must clear to enter fusion. minVectorSimilarity's default was measured against Gemini's similarity range; a different embedding model scores the same genuinely-relevant documents on a different scale, and leaving the floor where it is would drop every vector candidate and reduce hybrid search to lexical-only without saying so. Values of zero or below are ignored, so the floor can never be turned off entirely.
-func (s *Store) SetVectorSimilarityFloor(floor float32) {
-	if floor <= 0 {
-		return
-	}
-	s.mu.Lock()
-	s.vectorSimilarityFloor = floor
-	s.mu.Unlock()
-}
-
-// vectorFloor is the absolute cosine floor in force, defaulting to minVectorSimilarity when nothing has overridden it.
-func (s *Store) vectorFloor() float32 {
-	s.mu.RLock()
-	defer s.mu.RUnlock()
-	if s.vectorSimilarityFloor > 0 {
-		return s.vectorSimilarityFloor
-	}
-	return float32(minVectorSimilarity)
-}
-
 // hybridVectorPoolSize bounds how many nearest-neighbor results are pulled from the vector index before fusion — wider than the final `limit` so RRF, not raw vector similarity alone, decides the final order.
 const hybridVectorPoolSize = 50
 
-// minVectorSimilarity is the least cosine similarity a vector hit needs to be used, because a search always returns its nearest entries however weakly related they are.
-const minVectorSimilarity = 0.55
-
-// vectorSimilarityBand is how far below the best hit's cosine similarity a vector hit may sit and still enter fusion. Real similarities on this store span roughly 0.58-0.69, so the absolute minVectorSimilarity floor alone drops nothing and junk rides in alongside genuine matches; the effective floor is max(minVectorSimilarity, topSimilarity-vectorSimilarityBand). Tune against real queries.
+// vectorSimilarityBand is how far below the best hit's cosine similarity a vector hit may sit and still enter fusion. Real similarities on this store span roughly 0.58-0.69, so the index's absolute floor alone drops nothing and junk rides in alongside genuine matches. Tune against real queries.
 const vectorSimilarityBand = 0.06
-
-// splitCandidateID parses an rrfCandidate/vector-result id of the form "<source>:<refID>" (e.g. "episode:42", "note:3") into its parts. refID is 0 if the numeric suffix doesn't parse cleanly (e.g. a vector-only hit whose id shape doesn't map to a nodes/episodes row) — best effort, not an error, since MemoryHit.RefID is informational.
-func splitCandidateID(id string) (source string, refID int64) {
-	idx := strings.LastIndex(id, ":")
-	if idx < 0 {
-		return id, 0
-	}
-	source = id[:idx]
-	// A passage's id carries a "#N" suffix naming which chunk of the row it is. The row is the same one either way, and everything downstream — the domain lookup, the app/title on a formatted hit — wants the row.
-	num := id[idx+1:]
-	if h := strings.IndexByte(num, '#'); h >= 0 {
-		num = num[:h]
-	}
-	refID, _ = strconv.ParseInt(num, 10, 64)
-	return source, refID
-}
 
 // inPlaceholders renders the "?, ?, ?" list and the matching argument slice for an IN clause over n ids. Input: the ids. Output: the placeholder text and the ids as query arguments, so one query can replace a lookup run once per candidate.
 func inPlaceholders(ids []int64) (string, []any) {
@@ -207,61 +115,6 @@ func (s *Store) nodeDomains(ctx context.Context, ids []int64) map[int64]string {
 		out[id] = domain
 	}
 	return out
-}
-
-// fillEpisodeOrigins names the window every episode candidate in cands was captured from, in place, with one query. Input: the fused candidates about to be returned. Output: none; an episode candidate whose app or title is empty takes them from its row, and every other candidate is left as it was.
-// A vector hit carries only its domain and creation time, so its app and title are read from the row here.
-func (s *Store) fillEpisodeOrigins(ctx context.Context, cands []rrfCandidate) {
-	var ids []int64
-	for _, c := range cands {
-		if c.source != "episode" || (c.app != "" && c.title != "") {
-			continue
-		}
-		if _, refID := splitCandidateID(c.id); refID != 0 {
-			ids = append(ids, refID)
-		}
-	}
-	if len(ids) == 0 {
-		return
-	}
-	placeholders, args := inPlaceholders(ids)
-	rows, err := s.db.QueryContext(ctx, `SELECT id, app, title FROM episodes WHERE id IN (`+placeholders+`)`, args...)
-	if err != nil {
-		slog.Warn("hybrid search: looking up where episode hits were seen failed, they stay unnamed", "error", err)
-		return
-	}
-	defer rows.Close()
-	type origin struct{ app, title string }
-	origins := make(map[int64]origin, len(ids))
-	for rows.Next() {
-		var id int64
-		var o origin
-		if err := rows.Scan(&id, &o.app, &o.title); err != nil {
-			slog.Warn("hybrid search: reading where an episode hit was seen failed, the rest stay unnamed", "error", err)
-			break
-		}
-		origins[id] = o
-	}
-	// Whatever was read before a failure is still used: a hit named from its row is better than one left unnamed with the rest.
-	if err := rows.Err(); err != nil {
-		slog.Warn("hybrid search: reading where episode hits were seen failed partway, the rest stay unnamed", "error", err)
-	}
-	for i := range cands {
-		if cands[i].source != "episode" {
-			continue
-		}
-		_, refID := splitCandidateID(cands[i].id)
-		o, ok := origins[refID]
-		if !ok {
-			continue
-		}
-		if cands[i].app == "" {
-			cands[i].app = o.app
-		}
-		if cands[i].title == "" {
-			cands[i].title = o.title
-		}
-	}
 }
 
 // currentDomain returns the domain tag of the most recently logged episode — the store's best guess at "what domain is the user in right now", used to boost (not filter) fused results when the caller didn't pass an explicit domainFilter.
@@ -339,9 +192,8 @@ func (s *Store) HybridSearchWindow(ctx context.Context, query, domainFilter stri
 			domain = domains[h.RefID]
 		}
 		lexical = append(lexical, rrfCandidate{
-			id:        fmt.Sprintf("%s:%d", h.Source, h.RefID),
+			passage:   passage{source: h.Source, refID: h.RefID},
 			content:   h.Content,
-			source:    h.Source,
 			domain:    domain,
 			createdAt: h.CreatedAt,
 		})
@@ -349,9 +201,8 @@ func (s *Store) HybridSearchWindow(ctx context.Context, query, domainFilter stri
 	episodes := make([]rrfCandidate, 0, len(episodeHits))
 	for _, h := range episodeHits {
 		episodes = append(episodes, rrfCandidate{
-			id:        fmt.Sprintf("%s:%d", h.Source, h.RefID),
+			passage:   passage{source: h.Source, refID: h.RefID},
 			content:   h.Content,
-			source:    h.Source,
 			domain:    h.Domain,
 			app:       h.App,
 			title:     h.Title,
@@ -359,129 +210,45 @@ func (s *Store) HybridSearchWindow(ctx context.Context, query, domainFilter stri
 		})
 	}
 
+	otherDomain := func(c rrfCandidate) bool {
+		return domainFilter != "" && !domainMatches(c.source, c.domain, domainFilter)
+	}
 	// buildFTSMatch ORs the query's terms, so a lexical hit must hold at least two of them once the query has three or more, or it is a one-word coincidence.
 	queryTerms := tokenizeQuery(query)
 	unrelated := func(c rrfCandidate) bool {
-		return len(queryTerms) >= 3 && lexicalTermOverlap(c.title+" "+c.content, queryTerms) < 2 ||
-			domainFilter != "" && !domainMatches(c.source, c.domain, domainFilter)
+		return len(queryTerms) >= 3 && lexicalTermOverlap(c.title+" "+c.content, queryTerms) < 2 || otherDomain(c)
 	}
 	lexical = slices.DeleteFunc(lexical, unrelated)
 	episodes = slices.DeleteFunc(episodes, unrelated)
 
-	// --- vector candidates: only if both an embedder and a vector index are wired. ---
-	s.mu.RLock()
-	emb := s.embedder
-	vidx := s.vectorIndex
-	s.mu.RUnlock()
-
-	// An embed or vector-search failure is logged and leaves a lexical-only search.
-	var vector []rrfCandidate
-	if emb != nil && vidx != nil {
-		queryVec, err := emb.Embed(ctx, "RETRIEVAL_QUERY", query)
-		if err != nil {
-			slog.Warn("hybrid search: embed query failed, degrading to lexical-only", "error", err)
-			queryVec = nil
-		}
-
-		if queryVec != nil {
-			// The domain filter is applied below rather than in the index, whose exact match would drop every note and thread for having no domain.
-			_, vecSpan := obs.StartSpan(ctx, "DB.VectorSearch")
-			results, err := vidx.Search(ctx, queryVec, hybridVectorPoolSize, since, until)
-			vecSpan.End()
-			if err != nil {
-				slog.Warn("hybrid search: vector search failed, degrading to lexical-only", "error", err)
-			} else {
-				// The floor is relative to the best hit in this result set, never below the embedder's absolute floor.
-				floor := s.vectorFloor()
-				for _, r := range results {
-					if band := r.Similarity - vectorSimilarityBand; band > floor {
-						floor = band
-					}
-				}
-
-				vector = make([]rrfCandidate, 0, len(results))
-				for _, r := range results {
-					if r.Similarity < floor {
-						continue
-					}
-					source, _ := splitCandidateID(r.ID)
-					if domainFilter != "" && !domainMatches(source, r.Metadata["domain"], domainFilter) {
-						continue
-					}
-					vector = append(vector, rrfCandidate{
-						id:        r.ID,
-						content:   r.Content,
-						source:    source,
-						domain:    r.Metadata["domain"],
-						createdAt: parseSQLiteTime(r.Metadata["created_at"]),
-					})
-				}
-			}
-		}
+	vector, err := s.vectorCandidates(ctx, query, since, until)
+	if err != nil {
+		slog.Warn("hybrid search: vector search failed, degrading to lexical-only", "error", err)
 	}
+	vector = slices.DeleteFunc(vector, otherDomain)
 
 	// One hit per row, so a screen matching in three passages takes one of the ten places.
 	fused := bestPassagePerRow(reciprocalRankFusion(rrfK, lexical, episodes, vector))
 	// A summary whose digest is also in the results would count the same day twice.
 	fused = s.dropSummariesShadowedByDigest(ctx, fused)
 
-	// Kind-aware score shaping after fusion:
-	//  - same-domain soft boost when no explicit domain filter
-	//  - exponential recency decay ONLY for moments (episodes)
-	//  - facts / arcs / periods keep fused score (tree + durable lanes)
-	now := time.Now()
-	needRescore := false
+	current := ""
 	if domainFilter == "" {
-		if current := s.currentDomain(ctx); current != "" {
-			for i := range fused {
-				if fused[i].domain == current {
-					fused[i].score *= domainBoostFactor
-					needRescore = true
-				}
-			}
-		}
+		current = s.currentDomain(ctx)
 	}
-	for i := range fused {
-		if memory.KindOf(fused[i].source) != memory.KindMoment {
-			continue
-		}
-		at := fused[i].createdAt
-		if at.IsZero() {
-			continue
-		}
-		age := now.Sub(at)
-		if age < 0 {
-			age = 0
-		}
-		fused[i].score *= momentRecencyFloor + (1-momentRecencyFloor)*math.Exp2(-age.Hours()/momentRecencyHalfLife.Hours())
-		needRescore = true
-	}
-	if needRescore {
-		sort.Slice(fused, func(i, j int) bool {
-			if fused[i].score != fused[j].score {
-				return fused[i].score > fused[j].score
-			}
-			return fused[i].id < fused[j].id
-		})
-	}
+	shapeScores(fused, current, time.Now())
 
 	if limit > 0 && len(fused) > limit {
 		fused = fused[:limit]
 	}
-	s.fillEpisodeOrigins(ctx, fused)
-
 	s.recordVectorContribution(fused, vector)
 
 	out := make([]MemoryHit, len(fused))
 	for i, c := range fused {
-		source, refID := splitCandidateID(c.id)
-		if c.source != "" {
-			source = c.source
-		}
 		out[i] = MemoryHit{
 			Content:   c.content,
-			Source:    source,
-			RefID:     refID,
+			Source:    c.source,
+			RefID:     c.refID,
 			Domain:    c.domain,
 			App:       c.app,
 			Title:     c.title,
@@ -492,13 +259,71 @@ func (s *Store) HybridSearchWindow(ctx context.Context, query, domainFilter stri
 	return out, nil
 }
 
+// vectorCandidates returns the passages closest in meaning to query, nearest first, with what their source rows say now. Output: nothing when the Store has no embedder or vector index.
+func (s *Store) vectorCandidates(ctx context.Context, query string, since, until time.Time) ([]rrfCandidate, error) {
+	s.mu.RLock()
+	emb, dim, floor := s.embedder, s.vectorDim, s.vectorFloor
+	s.mu.RUnlock()
+	if emb == nil || dim == 0 {
+		return nil, nil
+	}
+	vec, err := emb.Embed(ctx, "RETRIEVAL_QUERY", query)
+	if err != nil {
+		return nil, fmt.Errorf("embed query: %w", err)
+	}
+	ctx, span := obs.StartSpan(ctx, "DB.VectorSearch")
+	defer span.End()
+	matches, err := s.nearest(ctx, vec, hybridVectorPoolSize, since, until)
+	if err != nil {
+		return nil, err
+	}
+	var out []rrfCandidate
+	for _, m := range matches {
+		if m.score < max(floor, matches[0].score-vectorSimilarityBand) {
+			break
+		}
+		row, err := readSourceRow(ctx, s.db, m.source, m.refID)
+		if err != nil {
+			return nil, err
+		}
+		// A row edited or deleted since the scan no longer has this passage.
+		texts := row.passages()
+		if m.chunk >= len(texts) {
+			continue
+		}
+		out = append(out, rrfCandidate{
+			passage:   m.passage,
+			content:   texts[m.chunk],
+			domain:    row.domain,
+			app:       row.app,
+			title:     row.title,
+			createdAt: row.created,
+		})
+	}
+	return out, nil
+}
+
+// shapeScores raises candidates from the current domain, fades moments with age, and sorts again. Facts, arcs and periods do not fade. A current of "" raises nothing.
+func shapeScores(cands []rrfCandidate, current string, now time.Time) {
+	for i := range cands {
+		c := &cands[i]
+		if current != "" && c.domain == current {
+			c.score *= domainBoostFactor
+		}
+		if memory.KindOf(c.source) == memory.KindMoment && !c.createdAt.IsZero() {
+			age := max(now.Sub(c.createdAt), 0)
+			c.score *= momentRecencyFloor + (1-momentRecencyFloor)*math.Exp2(-age.Hours()/momentRecencyHalfLife.Hours())
+		}
+	}
+	sortByScore(cands)
+}
+
 // dropSummariesShadowedByDigest removes a "summary" candidate from cands when its parent node is a "digest" that is also present in cands — the reparenting in ReplaceSummariesWithDigest keeps a compacted day's summaries alive as children of their digest, so both can otherwise reach the same fused result and describe the same day twice. A summary whose parent digest isn't in this result set is left alone.
 func (s *Store) dropSummariesShadowedByDigest(ctx context.Context, cands []rrfCandidate) []rrfCandidate {
 	digestIDs := make(map[int64]bool)
 	for _, c := range cands {
 		if c.source == "digest" {
-			_, refID := splitCandidateID(c.id)
-			digestIDs[refID] = true
+			digestIDs[c.refID] = true
 		}
 	}
 	if len(digestIDs) == 0 {
@@ -508,8 +333,7 @@ func (s *Store) dropSummariesShadowedByDigest(ctx context.Context, cands []rrfCa
 	var summaryIDs []int64
 	for _, c := range cands {
 		if c.source == "summary" {
-			_, refID := splitCandidateID(c.id)
-			summaryIDs = append(summaryIDs, refID)
+			summaryIDs = append(summaryIDs, c.refID)
 		}
 	}
 	parents := s.summaryParents(ctx, summaryIDs)
@@ -517,8 +341,7 @@ func (s *Store) dropSummariesShadowedByDigest(ctx context.Context, cands []rrfCa
 	out := cands[:0:0]
 	for _, c := range cands {
 		if c.source == "summary" {
-			_, refID := splitCandidateID(c.id)
-			if parent, ok := parents[refID]; ok && digestIDs[parent] {
+			if parent, ok := parents[c.refID]; ok && digestIDs[parent] {
 				continue
 			}
 		}
@@ -563,13 +386,13 @@ func (s *Store) recordVectorContribution(fused, vector []rrfCandidate) {
 	if len(vector) == 0 {
 		return
 	}
-	fromVector := make(map[string]bool, len(vector))
+	fromVector := make(map[passage]bool, len(vector))
 	for _, c := range vector {
-		fromVector[c.id] = true
+		fromVector[c.passage] = true
 	}
 	survivors := 0
 	for _, c := range fused {
-		if fromVector[c.id] {
+		if fromVector[c.passage] {
 			survivors++
 		}
 	}
