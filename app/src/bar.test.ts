@@ -25,6 +25,7 @@ describe("the bar", () => {
     const ask = { id: "job:a", title: "", question: "?", dir: "" };
     expect(barState({ ...idle, jobs }).id).toBe("jobs");
     expect(barState({ ...idle, jobs, ask }).id).toBe("ask");
+    expect(barState({ ...idle, jobs, ask, answer: true }).id).toBe("ask");
     for (const done of [false, true]) expect(barState({ ...idle, jobs, ask, done, call }).id).toBe("record");
     expect(barState({ ...idle, jobs, ask, voice: "listening" }).id).toBe("listen");
   });
@@ -86,5 +87,36 @@ describe("the bar", () => {
   it("writes a running time as minutes and seconds", () => {
     expect(elapsed(760_400)).toBe("12:40");
     expect(elapsed(-5)).toBe("0:00");
+  });
+});
+
+describe("a question asked in the box", () => {
+  const talk = { q: "What is on my screen?", doing: "Reading the screen", a: "", failed: false, detail: "", sources: [], spend: "" };
+  const facts = { needs: [], running: 0 };
+  it("counts a notice that waits on top of what June's page says needs the owner", () => {
+    const page = { lead: "", bar: "", parts: ["now", "now", "later"].map((tier, i) => ({ item: `job:${i}`, tier, text: "", replies: null, offer: null })) };
+    expect(boxModel({ ...facts, page, talk, held: 1 }).waiting).toBe("Three need you");
+  });
+  it("is answered in the box, with no mark for a step that failed on the way", async () => {
+    const { boxHtml } = await import("./box-view");
+    const thinking = boxHtml(boxModel({ ...facts, talk }));
+    expect(thinking).toContain("Reading the screen");
+    const answered = boxHtml(boxModel({ ...facts, talk: { ...talk, a: "A **spreadsheet**." } }));
+    expect(answered).toContain("<b>spreadsheet</b>");
+    expect(answered).not.toMatch(/fail|Try again|✗|✓/i);
+    expect(answered).toContain("Ask a follow-up");
+  });
+  it("names each source once", async () => {
+    const { boxHtml } = await import("./box-view");
+    const source = (title: string) => ({ title, meta: "", body: "" });
+    const html = boxHtml(boxModel({ ...facts, talk: { ...talk, a: "Done.", sources: ["note", "note", "diary", "note"].map(source) } }));
+    expect(html).toContain("<summary dir=\"auto\">From note, diary</summary>");
+  });
+  it("says so in one sentence with a way to try again only when the whole question failed", async () => {
+    const { boxHtml } = await import("./box-view");
+    const html = boxHtml(boxModel({ ...facts, talk: { ...talk, a: "No model answered.", failed: true } }));
+    expect(html).toContain("June could not answer that.");
+    expect(html).toContain("No model answered.");
+    expect(html).toContain("data-retry");
   });
 });

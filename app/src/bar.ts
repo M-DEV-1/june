@@ -13,6 +13,8 @@ export interface BarInput {
   call?: { name: string; startedAt: number };
   /** June has the question and no answer yet. */
   thinking?: boolean;
+  /** June has answered and the owner has not seen it. */
+  answer?: boolean;
   /** A computer-use job is working on the screen. */
   acting?: boolean;
   /** Words from what is going on: the request, a step line or what is being said. */
@@ -58,6 +60,7 @@ export const STATES: BarState[] = [
   { id: "fail", when: (i) => i.failed === true, px: "fail", fps: 20 },
   { id: "done", when: (i) => i.done, px: "done", fps: 20 },
   { id: "ask", when: (i) => i.ask !== undefined, px: "wait", fps: 20, moves: 8000, words: (i) => i.words || (i.ask?.question ?? "") },
+  { id: "answer", when: (i) => i.answer === true, px: "wait", fps: 20, moves: 8000, words: said },
   { id: "act", when: (i) => i.acting === true, px: "act", fps: 20, words: said },
   { id: "jobs", when: (i) => (i.jobs?.length ?? 0) > 0, px: "run", fps: 7, words: said },
   { id: "rest", when: () => true, px: "rest", fps: 20, moves: 1200 },
@@ -137,7 +140,7 @@ export function createBar(el: HTMLElement, levels: () => LevelDetail | undefined
     if (clock && input.call) clock.textContent = elapsed(Date.now() - input.call.startedAt);
     // Blocks with nothing running stand still.
     const settled = now - since >= (state.moves ?? Infinity) || (state.id === "jobs" && !blocks(input.jobs).includes("r"));
-    if (!document.hidden) dots((document.body.classList.contains("boxed") && document.querySelector<HTMLCanvasElement>("#box canvas")) || canvas, state.px, settled || reduce ? STILL_S : (now - since) / 1000, blocks(input.jobs), mic, speaker);
+    if (!document.hidden) dots((document.body.classList.contains("boxed") && document.querySelector<HTMLCanvasElement>("#box .head canvas")) || canvas, state.px, settled || reduce ? STILL_S : (now - since) / 1000, blocks(input.jobs), mic, speaker);
     // With reduced motion only real sound and the call's clock still change.
     // A settled or hidden bar draws once and books nothing.
     if (settled || document.body.classList.contains("away")) return;

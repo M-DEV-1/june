@@ -1,35 +1,18 @@
-import {
-  availableMonitors,
-  primaryMonitor,
-  currentMonitor,
-  cursorPosition,
-  getCurrentWindow,
-} from "@tauri-apps/api/window";
+import { primaryMonitor, getCurrentWindow } from "@tauri-apps/api/window";
 import { invoke } from "@tauri-apps/api/core";
 import { applyTheme, readTheme, themeChoice } from "./shared/theme";
 import { listen } from "@tauri-apps/api/event";
 import { PhysicalPosition, PhysicalSize } from "@tauri-apps/api/dpi";
 import {
-  faceState,
-  dotLabel,
-  voiceStateWord,
-  conversationSeparator,
   noticeActionLine,
   NOTICE_MS,
   placeholder,
   placeholderMatter,
-  RESTING_PLACEHOLDER,
-  sourceMeta,
   step,
-  stepIconKind,
   stepLabel,
-  stepSeconds,
-  stepsCollapsed,
-  stepsSummaryLine,
   themeFromStorage,
+  voiceStateWord,
   type JobMeta,
-  type Matter,
-  type ToolStep,
   type View,
 } from "./state";
 // The key a clicked notice's target is left under is defined beside the code in the app window that reads it, so there is one spelling of it rather than two.
@@ -38,8 +21,6 @@ import { isJobLive } from "./shared/job";
 import { closeNotice, nameOf, onNoticeClosed } from "./shared/notice";
 import { costLine } from "./next/format";
 import type { DaemonEvent, Notice } from "./shared/wire";
-import { FACE_TICK_MS, face } from "./shared/faces";
-import { esc, markdown } from "./markdown";
 import { initialView, venueScript } from "./mock";
 import {
   actPauseResume,
@@ -68,27 +49,14 @@ import {
   voiceStop,
 } from "./daemon";
 import { dictationKey } from "./dictate";
-import { renderLevelEvent, workingRow, type LevelDetail } from "./waveform";
+import { renderLevelEvent, type LevelDetail } from "./waveform";
 import { animateDots, createBar, type Bar, type BarInput } from "./bar";
-import { type Box, boxModel, type Page } from "./box";
+import { type Box, boxModel, type Page, type Talk, type Voice } from "./box";
 import { boxHtml, fitDraft } from "./box-view";
 import { createSurface, type Surface } from "./surface";
 import * as barwork from "./barwork";
-import {
-  fitWindow as winplaceFitWindow,
-  barPlacement,
-  usableArea,
-  resolveContext,
-  threadMaxHeight,
-  toggleWindow,
-  type Desktop,
-  type MonitorLike,
-  type Dock,
-  type PlaceContext,
-  type WinLike,
-} from "./winplace";
+import { barPlacement, usableArea, threadMaxHeight, type MonitorLike, type WinLike } from "./winplace";
 
-const root = document.getElementById("w") as HTMLElement;
 const reduce = matchMedia("(prefers-reduced-motion: reduce)").matches;
 /** How long the pointer rests on the pill before the box opens, and is away before it closes. */
 const HOVER_OPEN_MS = 110;
@@ -109,7 +77,6 @@ const devPort = devMode ? params.get("port") : null;
 const devToken = devMode ? params.get("token") : null;
 const devQuestions = devMode ? params.getAll("q") : [];
 const devTheme = devMode ? params.get("theme") : null;
-const devEvidenceOpen = devMode && params.get("evidence") === "open";
 // ?dictate=1 opens the microphone on load and ?voice=1 starts a live session, so both states can be reached without a hand on the keyboard.
 const devDictate = devMode && params.get("dictate") === "1";
 const devVoice = devMode && params.get("voice") === "1";
@@ -117,8 +84,6 @@ if (devPort) setPort(devPort);
 
 let view: View = mockMode ? initialView() : emptyView();
 
-/** Whether the hover is open as a card. The page starts that way and wireWindow closes it into the bar. */
-let cardOpen = true;
 /** The call being recorded, as /meetings/live last described it. */
 let call: BarInput["call"];
 /** Whether the short tick is showing. */
@@ -156,7 +121,7 @@ function showBar(): void {
   const gone = away();
   document.body.classList.toggle("away", gone);
   if (gone) leaveScreen();
-  if (cardOpen || !bar) return;
+  if (!bar) return;
   const voice = view.voice ? (view.voiceState === "speaking" || view.voiceState === "thinking" ? view.voiceState : "listening") : view.dictating ? "listening" : "";
   const turns = view.matters[view.current]?.turns ?? [];
   const turn = turns[turns.length - 1];
@@ -165,8 +130,10 @@ function showBar(): void {
   // A question waits until the call or the voice session is over.
   const ask = asked && !barwork.isClosed(asked) && !call && !voice ? asked : undefined;
   const said = voice === "speaking" ? turn?.a : voice === "listening" ? turn?.q : undefined;
-  const words = view.notice?.title ?? said ?? (thinking || acting || voice === "thinking" ? turn?.q : ask ? page?.bar : jobs.find((j) => j.state === "running")?.title);
-  const size = bar.show({ notice: view.notice !== undefined, voice, call, done, failed, words, jobs, ask, thinking, acting });
+  // An answer that came while the box was closed waits on the pill, under its question, until it is read.
+  const answer = talking && !seen && !boxed && !thinking && !!turn?.a;
+  const words = view.notice?.title ?? said ?? (thinking || voice === "thinking" ? turn?.q : ask ? page?.bar : answer || acting ? turn?.q : jobs.find((j) => j.state === "running")?.title);
+  const size = bar.show({ notice: view.notice !== undefined, voice, call, done, failed, words, jobs, ask, thinking, acting, answer });
   if (boxed && boxEl) return barShown({ width: boxEl.offsetWidth, height: boxEl.offsetHeight }, false);
   if (barEl && barEl.dataset.state !== shown) {
     shown = barEl.dataset.state;
@@ -178,9 +145,8 @@ function showBar(): void {
 /** Told the pill's size on every change, so the shell can move the clickable area with it. */
 let barShown: (size: { width: number; height: number }, resting: boolean) => void = () => {};
 
-/** Shows the tick for work that finished while the card was closed. */
+/** Shows the tick for work that finished. */
 function finished(broke = false): void {
-  if (cardOpen) return;
   done = !broke;
   failed = broke;
   clearTimeout(doneTimer);
@@ -218,6 +184,32 @@ let items: barwork.WorkRow[] = [];
 /** Whether the box is open, and whether the work list has been read since it opened. */
 let boxed = false;
 let read = false;
+/** Whether the box holds the owner's conversation with June, which stays until they press Done. */
+let talking = false;
+/** Whether the conversation's answer has been on screen in the open box. Closing the box then ends the conversation. */
+let seen = false;
+/** Why June could not do what was asked, said in the box until the next question or the box closing. */
+let refused = "";
+
+/** The conversation's last turn as the box shows it: one line for the step under way, and no sign of a step that failed on the way to an answer. */
+function talkNow(): Talk | undefined {
+  const turns = view.matters[view.current]?.turns ?? [];
+  const turn = turns[turns.length - 1];
+  if (!talking || !turn) return undefined;
+  // A step that failed is not what June is doing now.
+  const step = [...(turn.steps ?? [])].reverse().find((s) => !s.error);
+  const live = turn.job && isJobLive(turn.job.state) ? { paused: turn.job.state === "paused", question: turn.job.question ?? "" } : undefined;
+  const sources = (turn.evidence ?? []).map((e) => ({ title: e.title, meta: e.meta, body: e.body ?? "" }));
+  return { q: turn.q, doing: step ? stepLabel(step.name, step.detail) : "Thinking", a: turn.a, failed: turn.failed === true, detail: turn.detail ?? "", sources, spend: turn.job?.spend ? costLine(turn.job.spend) : "", job: live };
+}
+
+/** The live voice session as the box shows it: the wave, the state word, and the last thing heard and said. */
+function voiceNow(): Voice | undefined {
+  if (!view.voice) return undefined;
+  const turns = view.matters[view.current]?.turns ?? [];
+  const turn = turns[turns.length - 1];
+  return { state: voiceStateWord(view.voiceState), speaking: view.voiceState === "speaking", you: turn?.q ?? "", june: turn?.a ?? "" };
+}
 /** Whether the pointer is on the pill or the box. */
 let over = false;
 /** The markup of the box as it is on screen, and what it was made from, which is what a press is about. */
@@ -229,11 +221,11 @@ let waiting: Notice[] = [];
 const fields = () => [...(boxEl?.querySelectorAll<HTMLInputElement | HTMLTextAreaElement>("input, textarea") ?? [])];
 
 /** Whether the owner is at the box, so that it must stay as it is. */
-const busy = () => boxed && read && (over || fields().some((f) => f.value !== f.defaultValue));
+const busy = () => boxed && (mine() || (read && (over || fields().some((f) => f.value !== f.defaultValue))));
 
-/** Shows the news that waited until the owner was done with the box. */
-function catchUp(): void {
-  if (busy()) return;
+/** Shows the news that waited until the owner was done with the box, or at once when they have said they are done. */
+function catchUp(now = false): void {
+  if (!now && busy()) return;
   waiting = waiting.filter((n) => msLeft(n, Date.now()) !== 0);
   const notice = view.notice ? undefined : (waiting.find((n) => n.expires) ?? waiting[0]);
   waiting = waiting.filter((n) => n !== notice);
@@ -244,7 +236,7 @@ function catchUp(): void {
 function boxNow(): Box {
   const pressed = view.notice && noticeActionLine(view.notice, new Date());
   const running = jobs.filter((j) => j.state === "running").length;
-  return boxModel({ notice: view.notice, pressed, needs: barwork.needs(items, asked), page, running, recording: call !== undefined });
+  return boxModel({ notice: view.notice, pressed, needs: barwork.needs(items, asked), page, running, recording: call !== undefined, talk: talkNow(), voice: voiceNow(), refused, held: waiting.length, down: down(), hint: view.dictating || view.hint ? placeholder(view) : "", canTalk: daemonUp });
 }
 
 /** The need drawn now, and until when clicks are ignored because another has just taken its place. */
@@ -253,15 +245,32 @@ let deafUntil = 0;
 /** How long a block that has just changed takes no clicks, so a second click does not answer the next question. */
 const DEAF_MS = 400;
 
+/** What keeps its place in the box while the words above it change. */
+const GLIDES = ["form", ".more"];
+
 /** Writes the box when what it says changed. News waits while the owner is at the box, and `answer` marks what follows from their own press, which does not. */
 function drawBox(answer = false): void {
+  let tops: (number | undefined)[] = [];
   const now = boxNow();
   const html = boxEl ? boxHtml(now) : "";
   if (boxEl && html !== drawn && (answer || !busy())) {
     const old = fields();
+    const focused = old.find((f) => f === document.activeElement);
+    const active = focused?.tagName;
+    const caret = focused ? [focused.selectionStart, focused.selectionEnd] : [];
+    // The same answer keeps its open folds and its place when the box is written again.
+    const same = shownBox?.talk?.a === now.talk?.a;
+    const folds = [...boxEl.querySelectorAll("details")].map((d) => d.open);
+    const place = boxEl.querySelector(".ans")?.scrollTop ?? 0;
+    // Where the field and the last line are, so they can glide to their new places.
+    tops = GLIDES.map((g) => boxEl.querySelector(g)?.getBoundingClientRect().top);
     shownBox = now;
-    const active = old.find((f) => f === document.activeElement)?.tagName;
+    // Only new words fade in.
+    boxEl.classList.toggle("same", same);
     boxEl.innerHTML = drawn = html;
+    if (same) boxEl.querySelectorAll("details").forEach((d, i) => (d.open = folds[i] ?? false));
+    const ans = boxEl.querySelector(".ans");
+    if (same && ans) ans.scrollTop = place;
     const need = boxEl.querySelector<HTMLElement>(".need")?.dataset.need;
     if (need && shownNeed && need !== shownNeed) deafUntil = Date.now() + DEAF_MS;
     for (const field of fields()) {
@@ -269,12 +278,23 @@ function drawBox(answer = false): void {
       // A reply belongs to its own question; the line for June stays.
       // A draft keeps only what the owner changed, so a newer one from June shows.
       if (before && (field.tagName === "INPUT" || (need === shownNeed && before.value !== before.defaultValue))) field.value = before.value;
-      if (field.tagName === active) field.focus();
+      if (field.tagName === active) {
+        field.focus();
+        if (field.tagName === "INPUT") field.setSelectionRange(caret[0] ?? null, caret[1] ?? null);
+      }
     }
     shownNeed = need;
   }
   if (boxEl) fitDraft(boxEl);
+  const talk = boxed ? shownBox?.talk : undefined;
+  if (talk?.a && !talk.job && view.state !== "asking") seen = true;
   showBar();
+  // The dots are sized by now, so the new places are the real ones.
+  GLIDES.forEach((g, i) => {
+    const el = boxEl?.querySelector(g);
+    const moved = (tops[i] ?? NaN) - (el?.getBoundingClientRect().top ?? NaN);
+    if (boxed && !reduce && moved) el?.animate?.([{ translate: `0 ${moved}px` }, { translate: "0 0" }], { duration: 300, easing: "cubic-bezier(0.2, 0.9, 0.3, 1)" });
+  });
 }
 
 /** Takes the newest question off the work list. */
@@ -345,7 +365,6 @@ function emptyView(): View {
   return {
     matters: [placeholderMatter()],
     current: 0,
-    evidenceOpen: false,
     input: "",
     state: "empty",
     contextChip: "",
@@ -359,10 +378,17 @@ function emptyView(): View {
 
 /** Whether the local daemon answered the last health probe; decides if a question goes to it. Refreshed by connect() at start and every time the window is shown. */
 let daemonUp = false;
+/** Whether a probe has found June not running. Before the first probe nothing is known, so nothing is said. */
+let probed = false;
+const down = () => probed && !daemonUp && !mockMode;
 let eventsStarted = false;
 
 /** The daemon's id for the question this window asked. The /events stream carries every client's ask — the CLI and the main app window included — and each event names the ask it belongs to, so this is what tells one apart from another. Undefined until the POST /ask reply lands. */
 let askId: string | undefined;
+/** Whether an ask has been sent and not yet named by the daemon, and the events that came in the meantime. */
+let askPending = false;
+let asksSent = 0;
+let early: DaemonEvent[] = [];
 
 /** The daemon's id for the computer-use job this window started with "do:", the same way askId tracks an ask's. Undefined until the POST /act reply lands, and again once the job is done — a fresh "do:" always starts a fresh job, never answers a stale one. */
 let jobId: string | undefined;
@@ -386,8 +412,11 @@ function onDaemonEvent(ev: DaemonEvent): void {
   if (ev.type === "notice" && ev.notice) {
     if (ev.notice.action) waiting = waiting.filter((n) => nameOf(n) !== nameOf(ev.notice!));
     // One that asks for an answer in time is shown at once, and nothing takes its place. The card it covers comes back after it.
-    if (!ev.notice.action && (view.notice?.expires || (busy() && !ev.notice.expires))) waiting.push(ev.notice);
-    else {
+    if (!ev.notice.action && (view.notice?.expires || (busy() && !ev.notice.expires))) {
+      waiting.push(ev.notice);
+      // The Done line counts it.
+      drawBox(mine());
+    } else {
       if (ev.notice.expires && !ev.notice.action && view.notice && !view.notice.action) waiting.unshift(view.notice);
       dispatch({ kind: "notice", notice: ev.notice });
     }
@@ -435,9 +464,10 @@ function onDaemonEvent(ev: DaemonEvent): void {
     return;
   }
   // Only the answer to the question this window is waiting on is applied: anything that arrives while nothing is pending, or that names a different ask, belongs to another client.
-  // ponytail: an event that beats the POST /ask reply is accepted because askId is not known yet; that only picks up the wrong answer if another client asks in the same instant. Have the daemon accept a client-supplied id if that ever matters.
   if (view.state !== "asking") return;
-  if (ev.id && askId && ev.id !== askId) return;
+  // Until the daemon has named the ask, its events wait, so none of an earlier question lands on this one.
+  if (ev.id && askPending) return void early.push(ev);
+  if (ev.id && ev.id !== askId) return;
   dispatch({ kind: "daemonEvent", ev });
 }
 
@@ -449,14 +479,18 @@ async function connect(): Promise<void> {
     // Not inside Tauri, or the daemon has not written its token file yet; in the dev server the token can come from the query string instead.
     if (devToken) setToken(devToken);
   }
+  const was = down();
   daemonUp = daemonUpAfter(await probe());
+  probed = true;
+  document.body.classList.toggle("down", down());
   if (daemonUp) {
     if (!eventsStarted) {
       eventsStarted = true;
       if (!shellEvents) events(onDaemonEvent);
     }
   }
-  render(view);
+  // Whether June is running is said at once, even over a field with text in it, which is kept.
+  drawBox(was !== down());
 }
 
 /** Fills the card in from the daemon after the window is already up: the context chip, the matters behind it, and whatever live voice session the daemon is running. Input: none. Output: nothing, and nothing is awaited by the caller — /context reads the focused window through AT-SPI and can take seconds, and the hover must not wait on it (each of the three reads gives up after its own deadline, see readJson in daemon.ts). */
@@ -509,6 +543,9 @@ function runDevSwitches(): void {
 function askNextDevQuestion(): void {
   const q = devQuestions.shift();
   if (!q) return;
+  // The dev page asks in the box, as the owner does.
+  talking = boxed = true;
+  document.body.classList.add("boxed");
   dispatch({ kind: "type", value: q });
   dispatch({ kind: "enter" });
 }
@@ -521,101 +558,6 @@ async function loadFromDaemon(): Promise<void> {
   const [ctx, rows] = await Promise.all([context(), matters()]);
   if (ctx) dispatch({ kind: "contextLoaded", ctx });
   if (rows) dispatch({ kind: "mattersLoaded", rows });
-}
-
-/** Renders text that is allowed the two emphasis tags an answer or an evidence body may carry. Everything is escaped first and then only <b> and <mark> are put back, so nothing else in model output or in captured screen text can turn into markup. Input: the raw text. Output: HTML safe to assign. */
-function rich(s: string): string {
-  return esc(s).replace(/&lt;(\/?)(b|mark)&gt;/g, "<$1$2>");
-}
-
-/** Whether the input has text or a turn is on screen; the footer, the divider above it, and the roomier input padding all wait for one of those, so the empty state is one calm row: dot, input, chip. Input: the view and its current matter. Output: true once there is more than that one row to show. */
-function hasContent(v: View, m: Matter): boolean {
-  return v.input.trim() !== "" || m.turns.length > 0;
-}
-
-/** Rebuilds the window's whole innerHTML from the current state, resizes the OS window to fit it, and puts the caret back in the input. Input: the view. Output: nothing, the DOM is the output. */
-function render(v: View): void {
-  const m = v.matters[v.current] ?? placeholderMatter();
-  // Every deferred write into the card is dropped here: the elements they were measured against are about to be thrown away, and what they were going to write is in this render already.
-  clearDeferredWrites();
-  // Whether the input holds the keyboard, and where its caret sits, both read before this rebuild throws that element away. A render can land seconds after the window is shown — the context read answering, see hydrate — and must not pull the user off a fold header or a notice button, nor throw the caret to the end of a line they had gone back into.
-  const had = root.querySelector<HTMLInputElement>(".q");
-  const keepFocus = had === null || had === document.activeElement;
-  const caret = had?.selectionStart ?? null;
-  root.innerHTML = cardHtml(v, m);
-  root.classList.toggle("bare", !hasContent(v, m));
-  // Past its ceiling the thread scrolls inside itself (see threadMaxHeight and --thread-max), and the newest turn is at the bottom of it — but this rebuild has just thrown the old element and its scroll position away, so the freshly built one starts at the top. Pinning it to the bottom is what keeps the answer being written in view.
-  const thread = root.querySelector<HTMLElement>(".thread");
-  if (thread) thread.scrollTop = thread.scrollHeight;
-  renderNotice(v);
-  animateDots(root, levels);
-  fit();
-
-  const input = root.querySelector<HTMLInputElement>(".q");
-  if (input) {
-    if (keepFocus) {
-      // preventScroll: focusing on every render must not jerk a long answer out of view.
-      input.focus({ preventScroll: true });
-      const at = caret ?? input.value.length;
-      input.setSelectionRange(at, at);
-    }
-    input.addEventListener("input", () => {
-      // A full render on every keystroke would move the caret and resize the window each time (see dispatch below), but the footer appearing the moment text shows up needs no re-render, just this class flip; fitWindow no-ops unless the height actually changed.
-      root.classList.toggle(
-        "bare",
-        input.value.trim() === "" && m.turns.length === 0,
-      );
-      fit();
-      dispatch({ kind: "type", value: input.value });
-    });
-    input.addEventListener("keydown", onInputKeydown);
-  }
-  bindFold(root.querySelector(".evd .h"), v.evidenceOpen, () =>
-    dispatch({ kind: "toggleEvidence" }),
-  );
-  bindFold(root.querySelector(".stepsum"), v.stepsOpen === true, () =>
-    dispatch({ kind: "toggleSteps" }),
-  );
-  root.querySelector(".job-stop")?.addEventListener("click", () => {
-    const job = currentJobView();
-    if (job) void jobStop(job.id);
-  });
-  root.querySelector(".job-pauseresume")?.addEventListener("click", () => {
-    const job = currentJobView();
-    if (job) void actPauseResume(job.id, job.state !== "paused");
-  });
-  root
-    .querySelector(".vs-stop")
-    ?.addEventListener("click", () => void toggleVoice());
-}
-
-/** Resizes the OS window to the card that was just drawn, without anyone waiting on it. Input: none. Output: nothing; a window call that fails is logged rather than left as an unhandled rejection, which is all a page with no window to resize can do about it. */
-function fit(): void {
-  void fitWindow().catch((e) => console.error("june: resizing the window failed", e));
-}
-
-/** Makes one of the card's two fold-out headers — the evidence line and the collapsed step summary — a control rather than a div with a click handler: reachable by Tab, operable with Enter and Space, and announced with whether it is open. Input: the header element (or null when the card has none), whether its fold is open, and what to run when it is pressed. Output: nothing. */
-function bindFold(el: Element | null, open: boolean, toggle: () => void): void {
-  if (!(el instanceof HTMLElement)) return;
-  el.setAttribute("role", "button");
-  el.tabIndex = 0;
-  el.setAttribute("aria-expanded", String(open));
-  el.addEventListener("click", toggle);
-  el.addEventListener("keydown", (e) => {
-    if (e.key !== "Enter" && e.key !== " ") return;
-    e.preventDefault();
-    toggle();
-  });
-}
-
-/** The two writes this window defers into a card it may no longer be looking at: the 150ms half of a label's cross-fade (see crossFadeText) and the render that lands after a finished turn's step list has shrunk (see collapseStepsThenRender). Cleared whenever the card is rebuilt or the window is hidden, so neither can write into markup that has since been thrown away. */
-let fadeTimer: ReturnType<typeof setTimeout> | undefined;
-let collapseTimer: ReturnType<typeof setTimeout> | undefined;
-function clearDeferredWrites(): void {
-  clearTimeout(fadeTimer);
-  fadeTimer = undefined;
-  clearTimeout(collapseTimer);
-  collapseTimer = undefined;
 }
 
 /** The notice drawn into the bubble right now, so an unrelated render — a tool event landing while the notice is up — leaves it alone instead of rewriting its markup and replaying its entrance. The reducer builds a new view object for every event but only replaces the notice itself when the notice changes, so identity is what says whether anything has to be redrawn. */
@@ -677,431 +619,43 @@ function openNotice(place: string, id: string): void {
   void post("/window?action=open");
 }
 
-/** Ticks the live step list's elapsed-seconds numbers up and advances its braille working grid while an ask is running; nothing else re-renders on its own between daemon events, so a slow tool call would otherwise sit on a stale number and a frozen grid until the next one arrives. It runs ten times a second because that is the rate the grid needs to read as motion; the seconds numbers, which only ever changed once a second, cost nothing extra for being written more often. Input: none. Output: nothing. */
-const STEP_TICK_MS = 40;
-let stepTicker: ReturnType<typeof setInterval> | undefined;
-function startStepTicker(): void {
-  stopStepTicker();
-  stepTicker = setInterval(tickSteps, STEP_TICK_MS);
-}
-function stopStepTicker(): void {
-  clearInterval(stepTicker);
-  stepTicker = undefined;
-}
-
-/** The live transcript under the voice-mode grid: the last thing the user said and the last thing June said, one line each. Both come straight off the current matter's last turn — a live session's "heard" and "said" events already fold into a turn's q and a the same way a typed question and its answer do (see the voiceEvent case in state.ts) — so there is nothing new to store here, only to read. Input: the matter the session's turns are landing in. Output: the two lines' HTML, either one left out while it has nothing yet, or "" while neither does. */
-function voiceTranscriptHtml(m: Matter): string {
-  const last = m.turns[m.turns.length - 1];
-  const you = last?.q ? `<div class="vs-you">${esc(last.q)}</div>` : "";
-  const june = last?.a ? `<div class="vs-june">${esc(last.a)}</div>` : "";
-  return you || june ? `<div class="vs-transcript">${you}${june}</div>` : "";
-}
-
-/** The stop control's icon: a filled square, the universal "stop" glyph a recorder uses in place of its round record dot. Input: none. Output: the svg's HTML. */
-function voiceStopIcon(): string {
-  return `<svg viewBox="0 0 16 16" width="12" height="12"><rect x="3" y="3" width="10" height="10" rx="1.5"/></svg>`;
-}
-
-/** The whole card while a live voice session runs, replacing the input and the thread entirely — the way Gemini Live and ChatGPT's own voice mode take over the screen instead of sharing it with the composer. The dot wave sits centred as the surface's centrepiece; the state word and transcript above and below it read off the same view and matter the resting card would; the state word is bare, because the wave already says June is there; the stop control ends the session the same way Shift+Space does (see the click handler in render()). Input: the view and the matter the session's turns are landing in. Output: the surface's HTML. */
-function voiceSurfaceHtml(v: View, m: Matter): string {
-  return `
-    <div class="voicebox">
-      <div class="vs-state">${esc(voiceStateWord(v.voiceState))}</div>
-      <canvas data-dots="${v.voiceState === "speaking" ? "speak" : "listen"}" aria-hidden="true"></canvas>
-      ${voiceTranscriptHtml(m)}
-      <div class="vs-ctl">
-        <button type="button" class="vs-stop" aria-label="Stop voice">${voiceStopIcon()}</button>
-        <span class="vs-hint">Shift+Space</span>
-      </div>
-    </div>
-  `;
-}
-
-/** The words shown after the shortcuts in the input's placeholder used to be the only way a user with the input empty and nothing running learned that Space and Shift+Space did anything at all. They now live permanently beside the input instead, in the same slot the window's context chip uses once the daemon reports one, at DESIGN.md's text-micro (11px/1.3/500/+0.02em) rather than the chip's own size, so they read as a quiet legend rather than a second copy of what the chip says. */
-const HINT_TEXT = "⎵ dictate · ⇧⎵ voice";
-
-/** What the input's placeholder actually renders. Same as state.ts's placeholder(v), except at rest, where the full RESTING_PLACEHOLDER sentence (which used to carry the two shortcut hints inline) shortens to "Ask June" now that the hints live beside the input instead (see HINT_TEXT and cardHtml). Input: the view. Output: the placeholder text to render. */
-function displayPlaceholder(v: View): string {
-  const p = placeholder(v);
-  return p === RESTING_PLACEHOLDER ? "Ask June" : p;
-}
-
-/** The whole card: the input line, the thread of what has been asked so far — or, for the whole length of a live voice session, the voice-mode surface instead (see voiceSurfaceHtml). The input carries a fixed aria-label rather than leaning on its placeholder for a name: the placeholder is also this window's status line ("Listening…", "Live voice on"), so it changes under a user who is part way through typing, and a control whose name moves has no name. Input: the view and the matter the turns belong to. Output: the card's HTML. */
-function cardHtml(v: View, m: Matter): string {
-  if (v.voice) return voiceSurfaceHtml(v, m);
-  // June's face sits where a status dot used to: the same states, told apart by a face rather than by a colour nobody can name. When the daemon is down the words "Not connected" take its place in the "something wrong" colour, since a sleeping face alone would read as idle. A state with several faces alternates on re-render, which the level and state events drive often enough while anything is happening.
-  const status = daemonUp
-    ? `<span class="face" role="img" title="${esc(dotLabel(v, daemonUp))}" aria-label="${esc(dotLabel(v, daemonUp))}">${esc(face(faceState(v, daemonUp), Math.floor(Date.now() / FACE_TICK_MS)))}</span>`
-    : `<span role="status" style="flex:none;color:var(--bad);font:400 12px/1.4 var(--body);">${esc(dotLabel(v, daemonUp))}</span>`;
-  // Permanent, not just while resting: the chip shows the window's own context once the daemon reports one, and the shortcut hints otherwise — never both, since there is only room for one aside next to the input.
-  const ctx = v.contextChip
-    ? `<span class="ctx">${esc(v.contextChip)}</span>`
-    : `<span class="ctx" style="font:500 11px/1.3 var(--body);letter-spacing:.02em;color:var(--mute);">${HINT_TEXT}</span>`;
-
-  return `
-    <div class="in${v.dictating ? " holding" : ""}">
-      ${status}
-      <input class="q" value="${esc(v.input)}" aria-label="Ask June" placeholder="${esc(displayPlaceholder(v))}" />
-      <canvas data-dots="listen" aria-hidden="true"></canvas>
-      ${ctx}
-    </div>
-    ${threadHtml(v, m)}
-  `;
-}
-
-/** The check or cross a finished step's mark draws itself with (see the "draw" keyframe in styles.css) — an SVG stroke rather than a character so it can animate stroke-dashoffset instead of just popping in. Input: which one. Output: the svg's HTML; its colour comes from .step-mark's CSS via currentColor, the same way the old plain "✓"/"✕" text did. */
-function markSvg(kind: "ok" | "err"): string {
-  const d = kind === "ok" ? "M3 8.5L6.5 12L13 4" : "M4 4L12 12M12 4L4 12";
-  return `<svg class="mark-svg" viewBox="0 0 16 16" width="12" height="12"><path d="${d}"/></svg>`;
-}
-
-/** One row of the live step list: an icon by tool kind (breathing while the step runs), the plain-English label (shimmering while it runs), a check or cross that draws itself once it finishes, and how many seconds it has run — ticked live for a step still running (see startStepTicker), fixed once it finishes. A failed step also gets the daemon's error text under it, since that is the one row an "June stopped" answer alone does not explain. Input: the step and the current time. Output: the row's HTML (plus its error line, if any). */
-function stepRowHtml(s: ToolStep, now: number): string {
-  const seconds = stepSeconds(s, now);
-  const cls = s.error ? "err" : s.finishedAt !== undefined ? "ok" : "run";
-  const mark = cls === "run" ? "" : markSvg(cls);
-  return `<div class="step ${cls}">
-      <span class="step-ic ${stepIconKind(s.name)}"></span>
-      <span class="step-label">${esc(stepLabel(s.name, s.detail))}</span>
-      <span class="step-mark">${mark}</span>
-      <span class="step-time">${seconds > 0 ? seconds.toFixed(1) + "s" : ""}</span>
-    </div>${s.error ? `<div class="step-err">${esc(s.error)}</div>` : ""}`;
-}
-
-/** How many braille cells wide the live row's working grid is drawn. */
-const WORKING_CELLS = 24;
-
-/** What the live row shows before the first tool call starts, and what it falls back to between one tool call finishing and the next starting: one row of the same braille dot grid live voice draws, which is June's single signature for "listening or working". It replaces the words that used to sit here. Input: none, reads the clock. Output: the row's characters — a fixed first frame under reduced motion, since nothing repaints it there. */
-function workingGridText(): string {
-  return workingRow(WORKING_CELLS, reduce ? 0 : Date.now());
-}
-
-/** The placeholder row shown before any tool call has started. Same four children a real step's row has — icon, mark, time, all empty — as stepRowHtml, not the bare icon-and-label pair this used to be: that structural parity is what lets the live row survive the change from this placeholder to the first real step in place (see patchLiveSteps) instead of being swapped for a differently-shaped element, which was one more place the shimmer used to restart. The label carries the "work" class while it holds the grid, which is what turns the shimmer off for it in styles.css. Input: none. Output: the row's HTML. */
-function gridRowHtml(): string {
-  return `<div class="step run"><span class="step-ic"></span><span class="step-label work">${workingGridText()}</span><span class="step-mark"></span><span class="step-time"></span></div>`;
-}
-
-/** The live step list shown in place of an answer while an ask is still running. A row of the braille dot grid stands in until the first tool call arrives, so the daemon's own "Checking." status text is never what the user sees — that hardcoded, unchanging line was the entire complaint this replaces. Only ever builds the list from scratch, for the first render of a turn; every event after that patches this same markup in place instead (see patchLiveSteps), which is what keeps the running row's animations from restarting on every tool call. Input: the turn's steps so far. Output: the list's HTML. */
-function stepsHtml(steps: ToolStep[]): string {
-  if (steps.length === 0)
-    return `<div class="steps" data-made="0">${gridRowHtml()}</div>`;
-  const now = Date.now();
-  const shown = steps.slice(-STEP_ROWS);
-  return `<div class="steps" data-made="${steps.length}">${moreRowHtml(steps.length - shown.length)}${shown.map((s) => stepRowHtml(s, now)).join("")}</div>`;
-}
-
-/** How many step rows the card keeps while a task is running: one, the step happening now. A screen task calls the same few tools over and over — look, see, look, see — and a row for every one of them filled the card and pushed everything else off it, so a running task says what it is doing in a single line with the rest counted above it. The whole list is still there once the task has finished, folded behind its "N steps" line. */
-const STEP_ROWS = 1;
-
-/** The one line standing in for the steps the card is no longer showing. Input: how many were folded away. Output: the line's HTML, or "" when none were. */
-function moreRowHtml(hidden: number): string {
-  return hidden > 0 ? `<div class="step-more">${hidden} earlier step${hidden === 1 ? "" : "s"}</div>` : "";
-}
-
-/** Drops the oldest rows once the list is longer than STEP_ROWS and keeps the folded-away count on the line above them. Input: the list element. Output: nothing; the live row is never removed, so the animation running on it is untouched. */
-function trimStepRows(wrap: HTMLElement): void {
-  let more = wrap.firstElementChild?.classList.contains("step-more") ? (wrap.firstElementChild as HTMLElement) : null;
-  let hidden = more ? parseInt(more.textContent ?? "0", 10) || 0 : 0;
-  // A step that failed writes a second element after its row, so rows are counted rather than children.
-  const rows = () => wrap.querySelectorAll(":scope > .step");
-  while (rows().length > STEP_ROWS) {
-    const oldest = rows()[0];
-    // The error line a failed step wrote sits right after it and goes with it.
-    const err = oldest.nextElementSibling;
-    if (err?.classList.contains("step-err")) err.remove();
-    oldest.remove();
-    hidden++;
-  }
-  if (hidden === 0) return;
-  if (!more) {
-    more = document.createElement("div");
-    more.className = "step-more";
-    wrap.insertBefore(more, wrap.firstChild);
-  }
-  more.textContent = `${hidden} earlier step${hidden === 1 ? "" : "s"}`;
-}
-
-/** Fades one animated element's contents out and back in instead of swapping the element itself, so a CSS animation running on it (the live row's shimmer, its icon's breathe) keeps running through the change instead of restarting the way replacing the element with a fresh one would. Input: the element and its next inner HTML. Output: nothing; skipped under reduced motion, where every other animation on the card is already cut. */
-function crossFadeText(el: HTMLElement, html: string): void {
-  if (reduce) {
-    el.innerHTML = html;
-    return;
-  }
-  el.style.opacity = "0";
-  clearTimeout(fadeTimer);
-  fadeTimer = setTimeout(() => {
-    fadeTimer = undefined;
-    el.innerHTML = html;
-    el.style.opacity = "1";
-  }, 150);
-}
-
-/** Updates the one live step row in place: the icon's kind and the label's text (cross-faded, see crossFadeText), and only when either actually changed — a "status" event that leaves the running step exactly as it was must touch nothing, or it would blank the ticking elapsed-time number for no reason (see tickSteps) and cross-fade text that never changed. With no step running the label holds the braille grid instead, which repaints from the clock ten times a second (see tickSteps) and so is rewritten rather than cross-faded: a fade on every frame would be a flicker, not a transition. Input: the row element, kept alive across the whole turn by patchLiveSteps, and the step it should now show, or undefined for the grid before the first tool call or between one finishing and the next starting. Output: nothing. */
-function updateLiveRow(row: HTMLElement, s: ToolStep | undefined): void {
-  const iconEl = row.querySelector<HTMLElement>(".step-ic");
-  const labelEl = row.querySelector<HTMLElement>(".step-label");
-  if (!iconEl || !labelEl) return;
-  const timeEl = row.querySelector<HTMLElement>(".step-time");
-  if (!s) {
-    if (!labelEl.classList.contains("work")) {
-      iconEl.className = "step-ic";
-      labelEl.classList.add("work");
-      if (timeEl) timeEl.textContent = "";
-    }
-    labelEl.textContent = workingGridText();
-    return;
-  }
-  const html = esc(stepLabel(s.name, s.detail));
-  if (!labelEl.classList.contains("work") && labelEl.innerHTML === html) return;
-  labelEl.classList.remove("work");
-  iconEl.className = `step-ic ${stepIconKind(s.name)}`;
-  if (timeEl) timeEl.textContent = "";
-  crossFadeText(labelEl, html);
-}
-
-/** Applies a "tool" or "status" daemon event to the live step list without the full-card rebuild render() does: every step that has now finished is appended as its own row, once, and the one row still running is updated in place (see updateLiveRow) instead of recreated. Recreating it on every tool call — and once a second besides, from the elapsed-time ticker — was what actually restarted the shimmer and breathe animations; the reported "stuttering" was that restart, not anything about the animations themselves. Input: the view, already patched by the reducer. Output: whether the patch applied; false when there is no live row on screen yet to patch (the very first render of a turn), which tells the caller to fall back to the ordinary render(). */
-function patchLiveSteps(v: View): boolean {
-  const wrap = root.querySelector<HTMLElement>(".steps");
-  const row = wrap?.lastElementChild as HTMLElement | null;
-  if (!wrap || !row || !row.classList.contains("run")) return false;
-  const turns = v.matters[v.current]?.turns ?? [];
-  const steps = turns[turns.length - 1]?.steps ?? [];
-  const now = Date.now();
-  const last = steps[steps.length - 1];
-  // The index of the step still running, or steps.length when none is (the gap between one finishing and the next starting).
-  const openIdx =
-    last && last.finishedAt === undefined ? steps.length - 1 : steps.length;
-  // Every already-finished step not yet its own row gets appended now, in the order they ran, just before the live row. How many have been drawn is kept on the list itself rather than counted from its children, because trimStepRows removes the oldest rows and a failed step writes two elements for one step.
-  const made = parseInt(wrap.dataset.made ?? "0", 10) || 0;
-  for (let i = made; i < openIdx; i++) {
-    const tmp = document.createElement("template");
-    tmp.innerHTML = stepRowHtml(steps[i], now);
-    while (tmp.content.firstChild)
-      wrap.insertBefore(tmp.content.firstChild, row);
-  }
-  wrap.dataset.made = String(Math.max(made, openIdx));
-  trimStepRows(wrap);
-  updateLiveRow(row, openIdx < steps.length ? steps[openIdx] : undefined);
-  fit();
-  return true;
-}
-
-/** Ticks the running step's own elapsed-seconds number without touching anything else — what startStepTicker calls once a second instead of the full render() it used to, which tore the whole steps list down and rebuilt it every second an ask ran, restarting its shimmer and breathe animations on a one-second loop regardless of whether any tool call had actually happened. Input: none, reads the live DOM and the view. Output: nothing; does nothing once the running step has finished (the gap before the next one starts, or the turn's last step already done) rather than show a stale number. */
-function tickSteps(): void {
-  // An ask, and a computer-use job even more so, runs for minutes; none of what this draws is on screen while the window is hidden, so the ten wakeups a second do no work until it comes back.
-  if (document.hidden) return;
-  const turns = view.matters[view.current]?.turns ?? [];
-  const last = turns[turns.length - 1];
-
-  // The braille row standing in while no tool call is running is drawn from the clock, so this is the only thing that moves it; under reduced motion it stays on the frame it was built with.
-  if (!reduce) {
-    const gridEl = root.querySelector<HTMLElement>(
-      ".steps .step.run .step-label.work",
-    );
-    if (gridEl) gridEl.textContent = workingGridText();
-  }
-
-  // A live job's title line carries its own running seconds, next to the goal — ticked here in place for the same reason a step's own time is: rebuilding the row on every tick would restart its animations.
-  if (last?.job && isJobLive(last.job.state)) {
-    const elapsedEl = root.querySelector<HTMLElement>(".qq .elapsed");
-    if (elapsedEl)
-      elapsedEl.textContent = ` · ${Math.floor((Date.now() - last.job.startedAt) / 1000)}s`;
-  }
-
-  const timeEl = root.querySelector<HTMLElement>(".steps .step.run .step-time");
-  if (!timeEl) return;
-  const steps = last?.steps ?? [];
-  const s = steps[steps.length - 1];
-  if (!s || s.finishedAt !== undefined) return;
-  const seconds = stepSeconds(s, Date.now());
-  timeEl.textContent = seconds > 0 ? seconds.toFixed(1) + "s" : "";
-}
-
-/** The one-line summary a finished turn's step list collapses to ("4 steps · 6.2 s"), click to expand back into the full list (see toggleSteps). Input: the view (for stepsOpen's arrow) and the turn's steps. Output: the line's HTML. Only called once stepsSummaryLine has something to say. */
-function stepsSummaryHtml(v: View, steps: ToolStep[]): string {
-  return `<div class="stepsum">${esc(stepsSummaryLine(steps))}<span class="tw">${v.stepsOpen ? "⇧ hide" : "⇩ show"}</span></div>`;
-}
-
 /** The job on the turn on screen, if there is one. Input: none, reads the module's own view. Output: the job, or undefined. Used by the control buttons' click handlers, which are bound once per render and so cannot close over the turn a later render replaces. */
 function currentJobView(): JobMeta | undefined {
   const turns = view.matters[view.current]?.turns ?? [];
   return turns[turns.length - 1]?.job;
 }
 
-/** The title line above a turn's steps: the question for an ask, or, for a job, the goal plus its running seconds (ticked in place by tickSteps, same as a step's own time) and, for one Escape away from being stopped, the confirmation prompt. Input: the view (for confirmStopJob) and the turn. Output: the line's HTML. */
-function qqHtml(v: View, last: Matter["turns"][number]): string {
-  if (!last.job) return `<div class="qq">${esc(last.q)}</div>`;
-  const elapsed = Math.floor((Date.now() - last.job.startedAt) / 1000);
-  const confirm = v.confirmStopJob
-    ? `<span class="confirm"> — esc again to stop</span>`
-    : "";
-  return `<div class="qq">${esc(last.q)}<span class="elapsed"> · ${elapsed}s</span>${confirm}</div>`;
-}
+/** Whether the box holds something of the owner's own: a conversation, a live voice session or a dictation. It stays open until they close it. */
+const mine = () => talking || !!view.voice || view.dictating === true;
+/** Opens the box. The shell wiring replaces this with one that also places the window. */
+let showBox: () => void = () => {
+  boxed = true;
+  document.body.classList.add("boxed");
+};
 
-/** The Stop and Pause/Resume controls on a live job's card, the second one label alone deciding which of the two it means. Input: the job (for its state, which says whether the second button reads Pause or Resume). Output: the controls' HTML. The click handlers below read the job fresh off the view rather than close over this one, since a render between the click and here would leave them holding a stale copy. */
-function jobControlsHtml(job: JobMeta): string {
-  const paused = job.state === "paused";
-  return `<div class="jobctl"><button type="button" class="job-stop">Stop</button><button type="button" class="job-pauseresume">${paused ? "Resume" : "Pause"}</button></div>`;
-}
-
-/** The one question a stuck job is waiting on, shown as the current row under its steps — in the same big type an answer reads at, since it is the one thing on the card asking for a reply right now. The composer underneath it is already focused (render() focuses the input on every render), and Enter there posts the reply to /jobs/{id}/answer instead of asking something new (see the submit case in state.ts). Input: the job. Output: the row's HTML, or "" when nothing is asked right now. */
-function jobQuestionHtml(job: JobMeta): string {
-  if (!job.question) return "";
-  return `<div class="jobq">${esc(job.question)}</div>`;
-}
-
-/** The quiet rule between two conversations in the thread, drawn just above the turn at index i when state.ts's conversationSeparator says one lapsed and the next began there. Input: the matter's turns and the index about to be drawn. Output: the rule's HTML, or "" when no break belongs above that turn. */
-function conversationSepHtml(turns: Matter["turns"], i: number): string {
-  const label = conversationSeparator(turns, i);
-  return label ? `<div class="conv-sep">${esc(label)}</div>` : "";
-}
-
-/** The thread under the input line: only the newest turn — its question in grey, the live step list or its collapsed summary, the answer in big type, and the evidence fold-out. Older turns stay in the matter's own state and in the full window; the hover floods the screen if it renders the whole back-and-forth, so it shows just what is happening now. Input: the view and the matter. Output: the thread's HTML, or "" when nothing has been asked. */
-function threadHtml(v: View, m: Matter): string {
-  const last = m.turns[m.turns.length - 1];
-  if (!last) return "";
-
-  const evidence = last.evidence ?? [];
-  const steps = last.steps ?? [];
-  // The "answer" event lands a beat before "done" flips the state, so a turn can be mid-transition with an answer already in hand but state still "asking" — last.a, not v.state alone, is what decides whether the step list is still the live one or something to collapse.
-  const stillAsking = v.state === "asking" && !last.a;
-
-  const stepsBlock = stillAsking
-    ? stepsHtml(steps)
-    : steps.length === 0
-      ? ""
-      : stepsCollapsed(steps, v.stepsOpen)
-        ? stepsSummaryHtml(v, steps)
-        : stepsHtml(steps);
-
-  return `<div class="thread">
-      ${conversationSepHtml(m.turns, m.turns.length - 1)}
-      ${qqHtml(v, last)}
-      ${last.job && isJobLive(last.job.state) ? jobControlsHtml(last.job) : ""}
-      ${stepsBlock}
-      ${last.job ? jobQuestionHtml(last.job) : ""}
-      ${stillAsking ? "" : `<div class="a">${last.a ? markdown(last.a) : ""}</div>`}
-      ${last.job?.spend ? `<div class="spend">${esc(costLine(last.job.spend))}</div>` : ""}
-      ${
-        evidence.length > 0
-          ? `<div class="evd">
-              <div class="h">read <b>${esc(evidence[0].title)}</b>${metaSuffix(evidence[0])}${evidence.length > 1 ? ` +${evidence.length - 1} more` : ""}<span class="tw">${v.evidenceOpen ? "⇧ hide" : "⇩ show"}</span></div>
-              ${v.evidenceOpen ? `<div class="items">${evidence.map(evidenceBlock).join("")}</div>` : ""}
-            </div>`
-          : detailHtml(v, last)
-      }
-    </div>`;
-}
-
-/** The fold under a failed ask, holding the whole of a message the answer slot only took one line of (see state.errorLine). It is the same fold-out an answer's sources use, which means the same look and, more to the point, the same 300px scrolling body: a provider's error has no size limit, and nothing it sends can grow the window past the screen from in there. Input: the view and the turn on screen. Output: the fold's HTML, or "" when the turn kept nothing back. */
-function detailHtml(v: View, last: Matter["turns"][number]): string {
-  if (!last.detail) return "";
-  return `<div class="evd">
-      <div class="h">the whole message<span class="tw">${v.evidenceOpen ? "⇧ hide" : "⇩ show"}</span></div>
-      ${v.evidenceOpen ? `<div class="items"><div class="body">${esc(last.detail)}</div></div>` : ""}
-    </div>`;
-}
-
-/** The part of an evidence line that follows its title, already escaped and with its leading separator, or "" when the meta says nothing the title has not. Input: the item. Output: the HTML fragment. */
-function metaSuffix(e: { title: string; meta: string }): string {
-  const parts = sourceMeta(e.title, e.meta);
-  return parts.length > 0 ? ` · ${esc(parts.join(" · "))}` : "";
-}
-
-/** Renders one evidence item as its own block: title, meta and body. Input: an Evidence entry. Output: the block's HTML. */
-function evidenceBlock(e: {
-  title: string;
-  meta: string;
-  body?: string;
-}): string {
-  return `<div class="body"><div class="im"><b>${esc(e.title)}</b>${metaSuffix(e)}</div>${rich(e.body ?? "")}</div>`;
-}
-
-/** Applies an event to the pure state, re-renders, and carries out any effect it returns. Typing is the one event that skips the re-render, because the input element already holds the new value and rebuilding it on every keystroke would move the caret and resize the OS window each time. A "tool" or "status" event that leaves the ask still running patches the live step list in place instead (see patchLiveSteps), which is what keeps its shimmer and breathe animations from restarting on every single tool call. Input: the event. Output: nothing. */
+/** Applies one event to the view, redraws what it changed and runs its effect. */
 export function dispatch(event: Parameters<typeof step>[1]): void {
-  const before = view.state;
-  const wasAsking = before === "asking";
+  const before = view;
+  const held = mine();
   const result = step(view, event);
   view = result.view;
-  // The moment an ask finishes gets its own render below (see collapseStepsThenRender), timed to land after the 200ms shrink instead of snapping the step list down immediately.
-  const justFinished = wasAsking && view.state !== "asking";
-  const stillRunning =
-    event.kind === "daemonEvent" &&
-    (event.ev.type === "tool" || event.ev.type === "status") &&
-    wasAsking &&
-    view.state === "asking";
-  const patched = stillRunning && patchLiveSteps(view);
-  // A "level" tick only moves the dots, which read it on their own clock.
-  const isVoiceLevel = event.kind === "voiceEvent" && event.ev.type === "level";
-  // "asked" only writes down which conversation the daemon put the question in, which nothing on the card draws, so it is not worth a rebuild and a window resize mid-question.
-  if (
-    event.kind !== "type" &&
-    event.kind !== "asked" &&
-    !justFinished &&
-    !patched &&
-    !isVoiceLevel
-  )
-    render(view);
-  // Only the notice's own events restart its time: a brief that arrived while a question was being answered must not be held up by every tool event that follows.
+  renderNotice(view);
+  // Only the notice's own events restart its time.
   if (event.kind.startsWith("notice")) armNotice(view);
-  if (result.effect?.kind === "close") hideWindow();
-  // A failed ask carries its detail on the turn, and gets no tick.
-  const turns = view.matters[view.current]?.turns;
-  if (justFinished && view.state === "answered" && !turns?.[turns.length - 1]?.detail) finished();
-  showBar();
-  if (result.effect?.kind === "openNotice")
-    openNotice(result.effect.place, result.effect.id);
-  if (result.effect?.kind === "noticeAct")
-    actOnNotice(result.effect.notice, result.effect.act);
-  if (result.effect?.kind === "ask") {
-    startAsk(result.effect.question, result.effect.conversation);
-    startStepTicker();
-  }
-  if (result.effect?.kind === "startJob") {
-    startJob(result.effect.goal);
-    startStepTicker();
-  }
-  if (result.effect?.kind === "stopJob") void jobStop(result.effect.id);
-  if (result.effect?.kind === "answerJob")
-    void jobAnswer(result.effect.id, result.effect.text);
-  if (justFinished) {
-    stopStepTicker();
-    collapseStepsThenRender();
-  }
-  if (before !== "answered" && view.state === "answered") {
-    if (devEvidenceOpen && !view.evidenceOpen)
-      dispatch({ kind: "toggleEvidence" });
-    askNextDevQuestion();
-  }
-}
-
-/** Plays the 200ms shrink when a finished turn's step list is about to fold down to its one-line summary, instead of the next render just snapping straight to the short form. Runs the instant a turn finishes, while the full list from the render before this one is still on screen: measures its current height, then transitions it to nothing before the deferred render() below settles the DOM into its normal (unanimated) collapsed shape. Plain immediate render instead — no animation — when there is nothing to collapse to (stepsCollapsed says no, e.g. a step failed and stays expanded) or the viewer asked for reduced motion. Input: none, reads the view and the DOM the last render left behind. Output: nothing. */
-function collapseStepsThenRender(): void {
-  const turns = view.matters[view.current]?.turns ?? [];
-  const last = turns[turns.length - 1];
-  const wrap = root.querySelector<HTMLElement>(".steps");
-  if (
-    !last ||
-    !wrap ||
-    reduce ||
-    !stepsCollapsed(last.steps ?? [], view.stepsOpen)
-  ) {
-    render(view);
-    return;
-  }
-  wrap.style.height = `${wrap.getBoundingClientRect().height}px`;
-  wrap.style.overflow = "hidden";
-  void wrap.offsetHeight; // commits the explicit height above so the transition below has something to animate away from, instead of starting from "auto"
-  wrap.style.transition = "height 200ms ease, opacity 200ms ease";
-  requestAnimationFrame(() => {
-    wrap.style.height = "0px";
-    wrap.style.opacity = "0";
-  });
-  clearTimeout(collapseTimer);
-  collapseTimer = setTimeout(() => {
-    collapseTimer = undefined;
-    render(view);
-  }, 200);
+  if (result.effect?.kind === "close") hide();
+  // Voice and dictation show in the box, however they were started.
+  if ((view.voice && !before.voice) || (view.dictating && !before.dictating)) showBox();
+  const field = boxEl?.querySelector("input");
+  if (event.kind === "dictated" && field) field.value = view.input;
+  // What has just ended leaves the box too, wherever the pointer is.
+  if (event.kind !== "type") drawBox(held || mine());
+  if (boxEl && view.voice) animateDots(boxEl, levels);
+  if (result.effect?.kind === "openNotice") openNotice(result.effect.place, result.effect.id);
+  if (result.effect?.kind === "noticeAct") actOnNotice(result.effect.notice, result.effect.act);
+  if (result.effect?.kind === "ask") startAsk(result.effect.question, result.effect.conversation);
+  if (result.effect?.kind === "startJob") startJob(result.effect.goal);
+  if (result.effect?.kind === "answerJob") void jobAnswer(result.effect.id, result.effect.text);
+  if (before.state !== "answered" && view.state === "answered") askNextDevQuestion();
 }
 
 /** Sends the question that has just been put on the pending turn: to the daemon when it answered the last probe, to the mock script under ?mock=1, and otherwise straight to the offline sentence in the answer slot. Input: the question, and the conversation to append it to, or undefined to have the daemon open one (see askConversation). Output: nothing; the answer arrives later as daemon events. */
@@ -1110,18 +664,27 @@ function startAsk(q: string, conversation: string | undefined): void {
   if (!m) return;
   if (daemonUp) {
     askId = undefined;
+    askPending = true;
+    early = [];
+    // Only the newest ask may name itself, so a late reply to an older one changes nothing.
+    const sent = ++asksSent;
     // The screen context is read behind the show rather than before it (see hydrate), and a question about what is on screen is worth nothing without it, so the ask waits for that read. The wait is bounded by the read's own deadline: readJson gives up after READ_TIMEOUT_MS (3s, see daemon.ts) and answers null, which leaves contextText as it was and sends the question with whatever the matter already carried.
     void Promise.resolve(contextRead)
       .then(() => ask(q, view.contextText || m.context, conversation))
       .then((res) => {
+        if (sent !== asksSent) return;
         askId = res.id;
+        askPending = false;
+        early.splice(0).filter((ev) => ev.id === askId).forEach(onDaemonEvent);
         // The daemon says which conversation it stored the question in. Writing it down here is the whole of the follow-up: the next question names it, and the daemon then puts the turns already in it in front of the model.
         if (res.conversationId)
           dispatch({ kind: "asked", conversationId: res.conversationId });
       })
-      .catch(() =>
-        offline("June's daemon stopped answering, so I could not look this up."),
-      );
+      .catch(() => {
+        if (sent !== asksSent) return;
+        askPending = false;
+        offline("June's daemon stopped answering, so I could not look this up.");
+      });
   } else if (mockMode) {
     scheduleAnswer(m.id);
   } else {
@@ -1136,6 +699,10 @@ function startJob(goal: string): void {
     return;
   }
   jobId = undefined;
+  // An ask still under way must not write on the job's turn.
+  askId = undefined;
+  askPending = false;
+  asksSent++;
   void actStart(goal).then((id) => {
     if (!id) {
       offline("June's daemon would not start that job.");
@@ -1257,6 +824,12 @@ async function stopVoice(): Promise<void> {
 
 /** Puts one sentence in the answer slot and moves the view to answered, for the cases where nothing was asked of the daemon at all. Input: the sentence. Output: nothing. */
 function offline(text: string): void {
+  // With no question waiting the sentence is said in the box, and no turn is touched.
+  if (view.state !== "asking") {
+    refused = text;
+    showBox();
+    return drawBox(true);
+  }
   dispatch({
     kind: "daemonEvent",
     ev: { id: "", type: "error", text, evidence: [] },
@@ -1293,16 +866,16 @@ function scheduleAnswer(matterId: string): void {
 document.addEventListener(
   "keydown",
   (e) => {
-    // A key typed into any field but the question's own belongs to that field.
-    if ((e.target as HTMLElement | null)?.matches?.("input:not(.q), textarea")) return;
+    // A key typed into a reply being drafted belongs to it.
+    if ((e.target as HTMLElement | null)?.matches?.("textarea")) return;
     if (e.code === "Space" && e.shiftKey) {
       e.preventDefault();
       void toggleVoice();
       return;
     }
-    // Every control on the card is pressed with Space: the two fold-out headers, which carry role="button" (see bindFold), and the notice's own actions, the voice stop and a job's stop and pause, which are native buttons and so carry no role attribute at all. A Space that belongs to one of them is not a Space that opens the microphone.
-    if ((e.target as HTMLElement | null)?.closest?.('button, [role="button"]')) return;
-    const value = root.querySelector<HTMLInputElement>(".q")?.value ?? "";
+    // A button is pressed with Space, and a space in an answer to a question is typed.
+    if ((e.target as HTMLElement | null)?.closest?.("button") || shownBox?.answers) return;
+    const value = boxEl?.querySelector("input")?.value ?? "";
     const action = dictationKey(
       e,
       value.trim() === "",
@@ -1318,47 +891,20 @@ document.addEventListener(
   true,
 );
 
-function onInputKeydown(e: KeyboardEvent): void {
-  if (e.key === "Enter") {
-    e.preventDefault();
-    // Ctrl+Enter is the way to ask something unrelated without waiting the few minutes out: it drops the thread in hand so the daemon opens a new conversation for this question. Plain Enter carries on in the thread (see askConversation), which is what a follow-up needs.
-    dispatch({ kind: "enter", fresh: e.ctrlKey });
-  } else if (e.key === "Escape") {
-    e.preventDefault();
-    dispatch({ kind: "escape" });
-  }
-}
-
 // Tauri wiring; harmless in a plain browser.
 /** Hides the OS window. Replaced by the real one below when this page is running inside Tauri. */
-let hide: () => Promise<void> = async () => {};
-/** Hides the hover and stops the step ticker with it, whichever way the hide was asked for — Escape or the card being clicked through. Input: none. Output: nothing. */
-function hideWindow(): void {
-  stopStepTicker();
-  clearDeferredWrites();
-  void hide().catch((e) => console.error("june: hiding the window failed", e));
-}
+let hide: () => void = () => {};
 /** How wide the hover is, in logical pixels: the width of the ask card. */
 const HOVER_WIDTH = 720;
 /** The room the window keeps above the pill and for its shadow. */
 const BAR_MARGIN = 32;
-/** The room beside the card for its shadow. */
-const CARD_GUTTER = 18;
+/** The room beside the open box for its shadow, both sides together. */
+const BOX_GUTTER = 36;
 /** The smallest height a press can be aimed at. */
 const MIN_TARGET = 32;
-/** How wide the hover is while a live voice session runs, in logical pixels. A voice session has no composer and no thread — a state word, the dot wave, two clipped transcript lines and the stop control — and all of that sits centred, so at the ask card's own 720 the sides were empty. */
-const VOICE_WIDTH = 580;
-
-/** Sizes the OS window to the rendered content so the empty state is a short strip and an answer grows the window, keeping it anchored to the dock whenever that height changes while the window is visible. Input: none. Output: the logical size the window was set to. */
-let fitWindow: () => Promise<{ width: number; height: number }> = async () => ({
-  width: HOVER_WIDTH,
-  height: 0,
-});
-
 /** What the Tauri shell hands this module: the window itself, the desktop the placement reads, the one focus request, and a way to hear the toggle hotkey. Passed in rather than reached for, so the show, the bar and the sizing can all be driven from a fake — under jsdom getCurrentWindow() throws, and everything wired up below it was unreachable from any test. */
 export interface Shell {
   win: WinLike;
-  desktop: Desktop;
   raise: () => Promise<void>;
   /** Gives the keyboard back to the window that had it before `raise`. */
   release?: () => Promise<void>;
@@ -1377,14 +923,12 @@ export interface Shell {
 
 /** Wires the window calls this module cannot make on its own: hide, fitWindow, the bar and the toggle hotkey. Input: the shell. Output: nothing; the module-level bindings above are what it leaves behind. */
 export function wireWindow(shell: Shell): void {
-  const { win, desktop } = shell;
+  const { win } = shell;
   shellEvents = shell.onDaemonEvent !== undefined;
   shell.onDaemonEvent?.(onDaemonEvent);
   releaseKeyboard = () => void shell.release?.().catch((e) => console.error("june: could not give the keyboard back", e));
   /** Whether this system can pass clicks through part of a window. If it can, one window is placed once and never hidden, moved or resized, and the bar and the card are both drawn in it. If it cannot, the window is only as big as the pill or the card, and is hidden while there is nothing to show. */
   let passes = false;
-  /** The card window's last logical width. */
-  let lastWidth = 0;
   let placed = "";
   /** Sizes the window and centres it under the main monitor's top bar. The height is the work area's when none is given. Does nothing when nothing changed. */
   const place = async (width: number, height?: number): Promise<void> => {
@@ -1410,104 +954,18 @@ export function wireWindow(shell: Shell): void {
     }
     void (async () => {
       if (resting) return win.hide();
-      await place(pill.width, pill.height + BAR_MARGIN);
+      // The open box keeps the room its shadow falls in.
+      await place(pill.width + (boxed ? BOX_GUTTER : 0), pill.height + BAR_MARGIN + (boxed ? BOX_GUTTER / 2 : 0));
       await win.show();
     })().catch((e) => console.error("june: showing the bar failed", e));
   };
 
-  /** Lets the card take clicks, once its size is known. */
-  const openRegion = async (): Promise<void> => {
-    const card = root.getBoundingClientRect();
-    await shell.bar?.clickable([Math.round(card.left), Math.round(card.top), Math.ceil(card.width), Math.ceil(card.height)]);
-  };
-  const openCard = async (): Promise<void> => {
-    cardOpen = true;
-    root.getAnimations?.().forEach((a) => a.cancel());
-    document.body.classList.add("open");
-    animateDots(root, levels);
-    void fitWindow();
-    surface?.enter(root);
-    void place(HOVER_WIDTH);
-    // The screen is read before this window takes the keyboard.
-    await beforeShow();
-    if (!cardOpen) return;
-    await shell.raise();
-    if (!cardOpen) return shell.release?.();
-    root.querySelector<HTMLInputElement>(".q")?.focus();
-  };
-  const closeCard = async (): Promise<void> => {
-    cardOpen = summoned = false;
-    (document.activeElement as HTMLElement | null)?.blur?.();
-    const gone = surface?.leave(root);
-    await shell.release?.();
-    await gone;
-    if (cardOpen) return;
-    document.body.classList.remove("open");
-    root.getAnimations?.().forEach((a) => a.cancel());
-    shown = undefined;
-    showBar();
-  };
-  /** The window as the card sees it where clicks cannot pass: visible only while open, and hiding it leaves the bar behind. */
-  const card: WinLike = {
-    isVisible: async () => cardOpen,
-    show: async () => {
-      cardOpen = true;
-      await win.show();
-    },
-    hide: async () => {
-      cardOpen = summoned = false;
-      await win.hide();
-      if (!shell.bar) return;
-      document.body.classList.remove("open");
-      showBar();
-    },
-    setPosition: (p) => win.setPosition(p),
-    setSize: (s) => win.setSize(s),
-    scaleFactor: () => win.scaleFactor(),
-  };
-  hide = () => (passes ? closeCard() : card.hide());
-
-  // The monitor and dock this open used, held for as long as the window stays up so that an answer growing the window keeps sitting where it opened instead of following the pointer onto another screen.
-  let placeCtx: PlaceContext | null = null;
-
-  // The card does not fill the window: the body keeps a gutter around it so the card's shadow has somewhere to fall, so the window has to be as tall as the card's bottom edge plus that gutter. Growing it downwards alone would walk it off the position it opened at, so every height change is followed by a move (see winplace.fitWindow).
-  let lastHeight = 0;
-  fitWindow = async () => {
-    if (!cardOpen && shell.bar) return { width: 0, height: 0 };
-    if (passes) {
-      const width = view.voice ? VOICE_WIDTH : HOVER_WIDTH;
-      root.style.width = `${width - 2 * CARD_GUTTER}px`;
-      await openRegion();
-      return { width, height: 0 };
-    }
-    const gutter =
-      parseFloat(getComputedStyle(document.body).paddingBottom) || 0;
-    const bottom = root.getBoundingClientRect().bottom;
-    const height = Math.max(96, Math.ceil(bottom + gutter));
-    const width = view.voice ? VOICE_WIDTH : HOVER_WIDTH;
-    const changed = height !== lastHeight || width !== lastWidth;
-    lastHeight = height;
-    lastWidth = width;
-    const size = { width, height };
-    await winplaceFitWindow(card, size, changed, placeCtx);
-    return size;
-  };
-  /** Sets the thread's ceiling for the screen this open landed on; the stylesheet reads it as --thread-max and scrolls the thread inside itself past it. The cap is written as CSS pixels, so it is worked out with this window's own scale factor rather than with the pointer monitor's, which is a different number on a mixed-DPI desk. Input: the placement context, or null when no monitor was resolved. Output: nothing. */
-  const capThread = async (ctx: PlaceContext | null): Promise<void> => {
-    if (!ctx) return;
-    const cap = threadMaxHeight(ctx.work, await win.scaleFactor());
-    document.body.style.setProperty("--thread-max", `${cap}px`);
-  };
-  // The hover is a dock-type window so that it stacks above ordinary windows without the always-on-top flag that stops other windows being focused (see arm_hover in lib.rs). Mutter never gives a dock the keyboard on its own and a click on one moves no focus at all, so a press inside the hover has to ask for it, or everything typed after clicking the card would go to whatever window had the keyboard before.
-  root.addEventListener("pointerdown", () => {
-    void shell.raise().catch((e) => console.error("june: could not take the keyboard", e));
-  });
   // The daemon takes the hover off the screen for the moment it photographs the screen, and puts it back only if it was up in the first place. Nothing else about the window changes: no re-placing, no re-sizing, so it comes back where it was rather than where it would be opened.
   let concealed = false;
   shell.onConceal?.((hiding) => {
     // Where clicks pass the window stays mapped. It goes transparent only when it shows something to read, so a resting bar never blinks.
     if (passes) {
-      const reading = cardOpen || boxed || view.notice !== undefined || barEl?.dataset.state === "ask";
+      const reading = boxed || view.notice !== undefined || barEl?.dataset.state === "ask";
       document.body.style.opacity = hiding && reading ? "0" : "";
       return;
     }
@@ -1543,7 +1001,6 @@ export function wireWindow(shell: Shell): void {
     if (!boxEl?.contains(document.activeElement)) boxEl?.querySelector("input")?.focus();
   };
   const openBox = (keys: boolean): void => {
-    if (cardOpen) return;
     boxed = true;
     read = false;
     document.body.classList.add("boxed");
@@ -1563,6 +1020,9 @@ export function wireWindow(shell: Shell): void {
     if (!boxed) return;
     // A window that is hidden or shrinks away from the pointer hears of no leaving.
     boxed = held = summoned = over = false;
+    // A conversation that was read is over; one June still owes an answer to stays.
+    if (seen) talking = seen = false;
+    refused = "";
     clearTimeout(closing);
     if (boxEl) boxEl.style.minHeight = "";
     (document.activeElement as HTMLElement | null)?.blur?.();
@@ -1578,14 +1038,15 @@ export function wireWindow(shell: Shell): void {
     over = true;
     clearTimeout(closing);
     dispatch({ kind: "noticeHold" });
-    if (!boxed && !cardOpen) opening = setTimeout(() => openBox(false), HOVER_OPEN_MS);
+    if (!boxed) opening = setTimeout(() => openBox(false), HOVER_OPEN_MS);
   });
   surfaceEl?.addEventListener("pointerleave", () => {
     over = false;
     clearTimeout(opening);
     dispatch({ kind: "noticeRelease" });
     catchUp();
-    closing = setTimeout(() => held || closeBox(), HOVER_CLOSE_MS);
+    // A conversation stays open when the pointer drifts off.
+    closing = setTimeout(() => held || mine() || closeBox(), HOVER_CLOSE_MS);
   });
   surfaceEl?.addEventListener("pointermove", (e) => {
     pointerY = e.clientY - surfaceEl.getBoundingClientRect().top;
@@ -1595,7 +1056,7 @@ export function wireWindow(shell: Shell): void {
   });
   window.addEventListener("blur", () => {
     held = hasKeys = false;
-    if (!over) closeBox();
+    if (!over && !mine()) closeBox();
   });
   boxEl?.addEventListener("pointerdown", (e) => {
     if ((e.target as HTMLElement).closest("input, textarea")) void takeKeys();
@@ -1606,6 +1067,11 @@ export function wireWindow(shell: Shell): void {
     catchUp();
   });
   boxEl?.addEventListener("keydown", (e) => {
+    // Ctrl+Enter asks in a fresh conversation.
+    if (e.key === "Enter" && e.ctrlKey && (e.target as HTMLElement).matches("input")) {
+      e.preventDefault();
+      return ask((e.target as HTMLInputElement).value.trim(), true);
+    }
     if (e.key !== "Escape") return;
     if (view.notice && !shownBox?.question?.need) {
       closeNotice(view.notice);
@@ -1622,6 +1088,17 @@ export function wireWindow(shell: Shell): void {
     if (t.closest(".need") && Date.now() < deafUntil) return;
     // The box keeps its height under the pointer while an answer changes what is in it.
     boxEl.style.minHeight = over ? `${pointerY + 22}px` : "";
+    if (button?.matches("[data-voice]")) return void toggleVoice();
+    if (button?.matches("[data-hush]")) return void stopVoice();
+    if (button?.matches("[data-back]")) {
+      talking = false;
+      drawBox(true);
+      return catchUp(true);
+    }
+    if (button?.matches("[data-retry]")) return ask(shownBox?.talk?.q ?? "", false);
+    const job = currentJobView();
+    if (button?.dataset.job === "stop" && job) return void jobStop(job.id);
+    if (button?.dataset.job === "pause" && job) return void actPauseResume(job.id, job.state !== "paused");
     if (button?.matches(".more")) return showInApp("");
     if (button?.matches("[data-stop]")) {
       button.disabled = true;
@@ -1649,11 +1126,24 @@ export function wireWindow(shell: Shell): void {
     else if (act === "open") showInApp(need.id);
     else void answerAsk(need, act).then((sent) => void (sent || tryAgain("Could not send. Try again.")));
   });
+  /** Asks June in the box, where the answer is written under the question. */
+  const ask = (text: string, fresh: boolean): void => {
+    if (!text || !boxEl) return;
+    // With June not running the question stays in the field while she is looked for again.
+    if (down()) return void connect();
+    const input = boxEl.querySelector("input");
+    if (input) input.value = "";
+    talking = true;
+    seen = false;
+    refused = "";
+    dispatch({ kind: "type", value: text });
+    dispatch({ kind: "enter", fresh });
+  };
   boxEl?.addEventListener("submit", (e) => {
     e.preventDefault();
     const input = boxEl.querySelector("input") as HTMLInputElement;
     const text = input.value.trim();
-    if (!text) return;
+    if (!text || (down() && !(shownBox ?? boxNow()).answers && (void connect(), true))) return;
     input.value = "";
     // The keyboard is in use, so there is no pointer to keep the box under.
     boxEl.style.minHeight = "";
@@ -1664,80 +1154,35 @@ export function wireWindow(shell: Shell): void {
         input.value = text;
         boxEl.insertAdjacentHTML("beforeend", `<p class="quiet nf">Could not send. Try again.</p>`);
       });
-    // A question for June is answered in the card's thread.
-    closeBox();
-    void openCard().then(() => {
-      dispatch({ kind: "type", value: text });
-      dispatch({ kind: "enter" });
-    });
+    ask(text, false);
   });
-  leaveScreen = () => {
-    closeBox();
-    if (cardOpen) void (passes ? closeCard() : card.hide());
-  };
-  const hotkey = (): void | Promise<void> => {
+  leaveScreen = hide = closeBox;
+  showBox = () => void (boxed || openBox(false));
+  const hotkey = (): void => {
     if (boxed) return closeBox();
-    if (cardOpen) return closeCard();
     summoned = call !== undefined;
-    const matter = view.matters[view.current];
-    if (matter && hasContent(view, matter)) return openCard();
     openBox(true);
   };
-  const toggle = (): void => {
-    void ready
-      .then(() => {
-        if (passes) return hotkey();
-        if (boxed) return closeBox();
-        summoned = call !== undefined;
-        return toggleCard();
-      }).catch((e) => console.error("june: the toggle failed", e));
-  };
-  const toggleCard = (): Promise<void> =>
-    toggleWindow(card, {
-      // Probe the daemon and open its stream before this window takes focus; what fills the card in follows behind the show (see beforeShow and hydrate).
-      beforeShow: async () => {
-        await beforeShow();
-        await win.hide();
-        // The card counts as open from here, so nothing the bar does can narrow the clickable area under it.
-        cardOpen = true;
-        await shell.bar?.clickable(null);
-        document.body.classList.add("open");
-        // A wave drawn while the card was off screen starts moving now.
-        animateDots(root, levels);
-        lastHeight = 0;
-      },
-      openContext: async () => {
-        placeCtx = await resolveContext(desktop);
-        await capThread(placeCtx);
-        return placeCtx;
-      },
-      sizeToContent: fitWindow,
-      raise: shell.raise,
-      focusInput: () => root.querySelector<HTMLInputElement>(".q")?.focus(),
-    });
+  const toggle = (): void => void ready.then(hotkey).catch((e) => console.error("june: the toggle failed", e));
   shell.onToggle(toggle);
   // GTK can hand the whole window back to the pointer on a resize, so the clickable area is sent again.
   window.addEventListener("resize", () => {
     if (passes) void place(HOVER_WIDTH);
-    if (cardOpen) fit();
-    else showBar();
+    showBar();
   });
   // A press on the pill opens the box, the same as the hotkey.
   barEl?.addEventListener("click", (e) => {
     if ((e.target as HTMLElement).closest(".stop")) void meetingStop();
-    else if (!cardOpen) openBox(true);
+    else openBox(true);
   });
   // The resting pill's target is taller than the surface, so a press just outside it is a press on the pill.
   document.addEventListener("click", (e) => {
-    if (e.target === document.body && !cardOpen && barEl?.dataset.state === "rest") openBox(true);
+    if (e.target === document.body && barEl?.dataset.state === "rest") openBox(true);
   });
-  // The window starts hidden, so the card starts closed.
-  cardOpen = false;
   const bar = shell.bar;
   if (bar)
     ready = (async () => {
       passes = await bar.clickable([0, 0, 1, 1]);
-      document.body.classList.remove("open");
       if (passes) await place(HOVER_WIDTH);
       showBar();
       if (passes) await win.show();
@@ -1746,19 +1191,8 @@ export function wireWindow(shell: Shell): void {
 
 try {
   const win = getCurrentWindow();
-  // Where the dock is, asked for on every open and every notice. The Rust side answers from a reading it holds for 30 seconds (DOCK_CACHE_FOR in lib.rs), because reading it forks up to six gsettings processes, so moving the dock takes effect on the first hotkey press after that cache expires rather than on the very next one. Nothing here needs a fresher answer than that: the notice is placed against the same reading as the hover, and a dock does not move between one keypress and the next. The last answer is kept as the fallback, and the first one is a bottom dock that reserves no space, which is also what the Rust side returns when it can read nothing.
-  let dock: Dock = { edge: "bottom", clearance: 0 };
   wireWindow({
     win,
-    desktop: {
-      monitors: () => availableMonitors(),
-      pointer: () => cursorPosition(),
-      focused: () => currentMonitor(),
-      dock: async () => {
-        dock = await invoke<Dock>("dock_anchor").catch(() => dock);
-        return dock;
-      },
-    },
     raise: () => invoke("raise"),
     release: () => invoke("release"),
     bar: {
@@ -1809,8 +1243,6 @@ onNoticeClosed((closed) => {
 /** Dev switch ?bar=rest|listen|speak|record|done|notice|jobs|ask: closes the card into the bar with made-up facts, so each state can be photographed. */
 const devBar = devMode ? params.get("bar") : null;
 if (devBar) {
-  cardOpen = false;
-  document.body.classList.remove("open");
   if (devBar === "listen" || devBar === "speak") {
     view = { ...view, voice: "dev", voiceState: devBar === "speak" ? "speaking" : "listening", voiceLevel: { mic: 0.5, speaker: 0.5 } };
   }
@@ -1824,5 +1256,5 @@ if (devBar) {
   if (devBar === "ask") asked = { id: "job:a", title: "Fix the login bug", question: "The login fix works, but it changes the database. Ship it?", dir: "/home/me/june" };
   if (devBar === "notice") view = { ...view, notice: { title: "The login fix works, but it changes the database.", body: "Ship it now, or hold it for review.", place: "", id: "", kind: "brief", actions: [{ key: "default", label: "Open" }, { key: "hour", label: "In an hour" }] } };
 }
-render(view);
+drawBox();
 showBar();

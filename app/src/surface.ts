@@ -21,15 +21,19 @@ export function createSurface(el: HTMLElement, sheet: HTMLElement, reduce: boole
   let spring = PILL;
   let full = [0, 0];
   let raf = 0;
+  /** Whether the surface is turning from the pill into the box or back, which is when its contents wait for it. */
+  let turning = false;
+  let box = false;
   let last = 0;
 
   const paint = () => {
     el.style.width = `${at[0]}px`;
     el.style.height = `${at[1]}px`;
     el.style.borderRadius = `${at[2]}px`;
-    // The contents show only once the surface covers them, so nothing is ever seen cut off.
+    // New contents show only once the surface covers them; a box that only grows or shrinks keeps what it shows.
     const cover = Math.min(at[0] / full[0], at[1] / full[1]);
-    sheet.style.opacity = `${Math.max(0, Math.min(1, (cover - 0.93) / 0.07))}`;
+    if (cover >= 1) turning = false;
+    sheet.style.opacity = turning ? `${Math.max(0, Math.min(1, (cover - 0.93) / 0.07))}` : "1";
   };
   const frame = (now: number) => {
     const dt = Math.min(0.064, last ? (now - last) / 1000 : 1 / 60);
@@ -49,12 +53,16 @@ export function createSurface(el: HTMLElement, sheet: HTMLElement, reduce: boole
   /** Keeps the current size and speed, so a change of mind midway turns around smoothly. */
   const aim = () => {
     const [width, height] = (full = [sheet.offsetWidth, sheet.offsetHeight]);
-    const next = [width, height, Math.min(height / 2, document.body.classList.contains("open") ? 16 : document.body.classList.contains("boxed") ? 24 : height / 2)];
+    const next = [width, height, Math.min(height / 2, document.body.classList.contains("boxed") ? 24 : height / 2)];
     if (next.every((v, i) => v === to[i])) return paint();
-    spring = document.body.matches(".open, .boxed") ? OPEN : PILL;
+    const boxed = document.body.classList.contains("boxed");
+    if (boxed !== box) turning = true;
+    box = boxed;
+    spring = document.body.classList.contains("boxed") ? OPEN : PILL;
     to = next;
     if (reduce || !at[0]) {
       to.forEach((t, i) => ((at[i] = t), (speed[i] = 0)));
+      turning = false;
       paint();
     } else if (!raf) {
       last = 0;

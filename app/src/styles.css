@@ -31,155 +31,6 @@ body { padding: 8px 18px 40px; color: var(--fg); font: 16px/1.5 var(--body); ove
 #surface { position: relative; margin: 0 auto; overflow: hidden; background: var(--surface); color: var(--fg); box-shadow: 0 0 0 1px var(--surface-edge) inset, var(--surface-drop); }
 #sheet { position: absolute; top: 0; left: 50%; translate: -50% 0; width: max-content; }
 
-.W {
-  width: 684px;
-  display: grid;
-  overflow: hidden;
-}
-
-.W .in { display: flex; align-items: center; gap: 14px; padding: var(--pad); border-bottom: 1px solid var(--line); }
-.W .in .face { flex: none; padding: 2px 6px; border: 1px solid var(--border-strong); border-radius: 4px; font: 500 11px/1.2 var(--mono); color: var(--fg); white-space: nowrap; }
-/* DESIGN.md's text-lead: the size a document's opening paragraph reads at, used here for the composer's own typed line, at the 500 weight the design system uses to pick a line out rather than just read it. */
-.W .in .q { flex: 1; font-size: 17px; line-height: 1.55; font-weight: 500; letter-spacing: -.008em; min-width: 0; border: 0; outline: 0; background: transparent; color: inherit; font-family: inherit; padding: 0; }
-.W .in .q::placeholder { color: var(--mute); font-weight: 400; }
-/* The context chip is a label saying what is on screen, not a button: no fill, no border, no code font, just muted proportional text that gives way to the input when the window title is long. DESIGN.md's text-ui: every control's size. */
-.W .in .ctx { font: 400 13px/1.45 var(--body); color: var(--mute); white-space: nowrap; max-width: 38%; overflow: hidden; text-overflow: ellipsis; flex: none; }
-
-/* The voice-mode surface (see main.ts's voiceSurfaceHtml): replaces the input and the thread entirely for the whole length of a live voice session, the way Gemini Live and ChatGPT's own voice mode take over the screen instead of sharing it with the composer. */
-.W .voicebox { display: grid; justify-items: center; gap: 13px; padding: 22px 24px 16px; }
-.W .vs-state { font: 600 10px/1.2 var(--body); letter-spacing: .08em; text-transform: uppercase; color: var(--mute); }
-/* A dot wave on the card, dark like the bar it comes from. */
-.W canvas[data-dots] { box-sizing: content-box; padding: 6px 14px; }
-/* The last thing the user said and the last thing June said, one line each, clipped rather than wrapped — a live session's transcript is a glance, not something to read in full here. */
-.W .vs-transcript { display: grid; gap: 4px; justify-items: center; max-width: 100%; }
-.W .vs-you, .W .vs-june { font-size: 14px; line-height: 1.5; max-width: 420px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.W .vs-you { color: var(--mute); }
-.W .vs-june { color: var(--fg); }
-/* The stop control sits at the surface's bottom right, same as a recorder's own stop button, with the key that does the same thing named beside it. */
-.W .vs-ctl { justify-self: end; display: flex; align-items: center; gap: 8px; }
-.W .vs-stop { width: 30px; height: 30px; padding: 0; border-radius: 50%; border: 1px solid var(--line); background: var(--well); color: var(--bad); display: flex; align-items: center; justify-content: center; cursor: pointer; }
-.W .vs-stop svg { fill: currentColor; }
-.W .vs-hint { font: 500 11px/1.3 var(--body); letter-spacing: .02em; text-transform: uppercase; color: var(--mute); }
-
-/* The empty state before anything is asked: one calm row, about 64px tall. No divider and no footer until there is text in the input or a turn on screen (see .bare in main.ts's hasContent). */
-.W.bare .in { padding: 17px 24px; border-bottom: none; }
-
-/* The thread stops growing at six tenths of the screen it is on (--thread-max, set by main.ts from the placement of each open) and scrolls inside itself past that, so an answer that keeps coming never walks the card up the screen. */
-.W .thread { padding: var(--pad); display: grid; gap: 10px; max-height: var(--thread-max, 640px); overflow-y: auto; }
-/* The answer is the loudest thing on the card: DESIGN.md's text-lead, the size an opening paragraph reads at, and full-strength colour. */
-.W .a { font-size: 17px; line-height: 1.55; letter-spacing: -.008em; color: var(--fg); }
-/* The reply is markdown now (see src/markdown.ts), so its blocks need the spacing the browser's own defaults would give a document rather than a chat line: paragraphs apart, lists indented enough for the marker to sit outside the text. */
-.W .a p { margin: 0 0 .7em; }
-.W .a p:last-child { margin-bottom: 0; }
-.W .a ul, .W .a ol { margin: 0 0 .7em; padding-left: 1.25em; }
-.W .a ul:last-child, .W .a ol:last-child { margin-bottom: 0; }
-.W .a li { margin: 0 0 .3em; }
-.W .a li:last-child { margin-bottom: 0; }
-.W .a code { font: 0.9em/1.4 var(--mono, ui-monospace, monospace); background: var(--hairline, rgba(127,127,127,.14)); border-radius: 4px; padding: .1em .35em; }
-.W .a b { font-weight: 600; }
-/* The question the answer on screen belongs to, and above it every earlier turn folded to a grey question-and-answer pair. DESIGN.md's text-read: what a person reads a sentence of. */
-.W .qq { color: var(--mute); font-size: 15px; line-height: 1.62; letter-spacing: -.003em; }
-/* A job's running seconds, next to its goal on the qq line — same size and tabular numerals as a step's own time, since tickSteps updates the two the same way. */
-.W .qq .elapsed { font: 400 12px/1.4 var(--mono); font-variant-numeric: tabular-nums; }
-.W .qq .confirm { color: var(--bad); }
-
-/* Stop and Pause/Resume, the two controls on a live job's card — the same keycap look the footer's own hints use, but clickable. */
-.W .jobctl { display: flex; gap: 8px; }
-.W .jobctl button { font: 500 11px/1.3 var(--body); letter-spacing: .02em; text-transform: uppercase; color: var(--mute); background: var(--well); border: 1px solid var(--line); border-radius: 4px; padding: 3px 8px; cursor: pointer; }
-.W .jobctl button:hover { color: var(--fg); }
-
-/* The cost line a finished job ends on: rounds and tokens, in the same quiet meta size the step time reads at. */
-.W .spend { font: 400 12px/1.4 var(--mono); color: var(--mute); }
-
-/* The one question a stuck job is waiting on — the same size and weight an answer reads at, since it is the one thing on the card asking for a reply right now. */
-.W .jobq { font-size: 17px; line-height: 1.55; letter-spacing: -.008em; color: var(--fg); }
-.W .prev { color: var(--mute); font-size: 15px; line-height: 1.62; letter-spacing: -.003em; display: grid; gap: 4px; opacity: .75; }
-.W .prev b { font-weight: 500; color: var(--fg); opacity: .75; }
-
-/* The quiet break the thread draws wherever one conversation lapsed and the next began (see state.ts's conversationSeparator) — a hairline rule topped with the clock time the newer conversation opened, no louder than the meta text elsewhere on the card, so it reads as a boundary and not a heading. */
-.W .conv-sep { padding-top: 10px; border-top: 1px solid var(--line); font: 400 13px/1.45 var(--mono); color: var(--mute); }
-
-/* The live step list, shown in place of the answer while an ask is still running (see main.ts's stepsHtml) — one row per tool call, in the order they ran. Every row plays a brief slide-and-fade entrance on mount (step-in), once: main.ts patches a running turn's list in place (see patchLiveSteps) rather than rebuilding it on every event, so a finished row is appended exactly once and never touched again, and this only plays for the row it is actually new for. */
-.W .steps { display: grid; gap: 8px; }
-/* DESIGN.md's text-read, the same size and rhythm every step row in the main window's own document view reads at. */
-.W .step-more { font-size: 13px; color: var(--mute); opacity: .8; }
-.W .step { display: flex; align-items: center; gap: 10px; font-size: 15px; line-height: 1.62; letter-spacing: -.003em; color: var(--fg); animation: step-in 180ms ease-out; }
-.W .step.ok, .W .step.err { color: var(--mute); }
-@keyframes step-in { from { opacity: 0; transform: translateY(6px); } to { opacity: 1; transform: translateY(0); } }
-
-.W .step-ic { width: 14px; flex: none; text-align: center; opacity: .7; }
-/* The running step's icon breathes in place of a spinner — scale and opacity, nothing that triggers layout. */
-.W .step.run .step-ic { animation: breathe 1.2s ease-in-out infinite; }
-@keyframes breathe { 0%, 100% { transform: scale(1); opacity: .7; } 50% { transform: scale(1.08); opacity: 1; } }
-
-.W .step-label { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-/* The running step's label shimmers — a bright band sweeping through otherwise-muted text — the same read Claude's and ChatGPT's own "thinking" states use. background-clip: text is the one property in this file that is not transform/opacity: there is no compositor-only way to paint a moving gradient through glyphs. main.ts keeps this element itself alive across every tool event and every tick of the elapsed-time clock (see updateLiveRow / patchLiveSteps), which is what this animation needs to actually read as one continuous sweep instead of restarting every time something on the card changes; linear and a position that starts and ends off the two opposite edges is what keeps the loop point itself invisible. The opacity transition is what the row's label cross-fades through when the text underneath it changes without the animation missing a beat. */
-.W .step.run .step-label {
-  background-image: linear-gradient(90deg, var(--mute) 25%, var(--fg) 50%, var(--mute) 75%);
-  background-size: 200% 100%;
-  -webkit-background-clip: text;
-  background-clip: text;
-  color: transparent;
-  animation: shimmer 1.8s linear infinite;
-  transition: opacity 150ms ease;
-}
-@keyframes shimmer { from { background-position: -200% 0; } to { background-position: 200% 0; } }
-
-/* The braille row the live step row shows while no tool call is running (see main.ts's workingGridText), in place of the words that used to sit here: the same dot grid live voice draws, one row of it, muted. It carries no shimmer — the row itself is already the moving thing, redrawn from the clock ten times a second, and a gradient sweeping through it would be two motions where the design asks for one. */
-.W .step.run .step-label.work { font: 400 15px/1.62 var(--mono); color: var(--mute); background: none; animation: none; }
-
-.W .step-mark { flex: none; display: inline-flex; }
-.W .step.ok .step-mark { color: var(--ok); }
-.W .step.err .step-mark { color: var(--bad); }
-/* A finished step's check or cross draws itself: the path starts fully hidden behind its own dash and slides into view rather than popping in already drawn. stroke-dashoffset is paint-only, not layout, so it costs about what an opacity change does. */
-.W .mark-svg path { fill: none; stroke: currentColor; stroke-width: 2; stroke-linecap: round; stroke-linejoin: round; stroke-dasharray: 24; stroke-dashoffset: 24; animation: draw 240ms ease-out forwards; }
-@keyframes draw { to { stroke-dashoffset: 0; } }
-
-/* DESIGN.md's text-meta: the size a time beside a row reads at. */
-.W .step-time { flex: none; font: 400 12px/1.4 var(--mono); color: var(--mute); min-width: 2.5em; text-align: right; font-variant-numeric: tabular-nums; }
-.W .step-err { font-size: 13px; line-height: 1.45; color: var(--bad); padding-left: 24px; }
-/* One glyph per tool kind, named from stepIconKind; a bare dot for the tools this card has no icon of its own for. */
-.W .step-ic::before { content: "•"; }
-.W .step-ic.look::before { content: "◎"; }
-.W .step-ic.point::before { content: "➤"; }
-.W .step-ic.click::before { content: "●"; }
-.W .step-ic.type::before { content: "▤"; }
-.W .step-ic.scroll::before { content: "↕"; }
-.W .step-ic.note::before { content: "✎"; }
-.W .step-ic.search::before { content: "⌕"; }
-.W .step-ic.open::before { content: "↗"; }
-
-/* A finished turn's steps collapse to this one line ("4 steps · 6.2 s"), the same fold-out affordance the evidence line and the error detail use (.tw). The 200ms height transition itself is played from main.ts (collapseStepsThenRender) against the .steps element still on screen: this line and that list are two different pieces of markup swapped in on the next render, not one element a CSS transition alone could animate between. */
-/* DESIGN.md's text-ui, the one interface size controls and rows are told apart from prose with. */
-.W .stepsum { display: flex; align-items: center; gap: 12px; font-size: 13px; line-height: 1.45; color: var(--mute); cursor: pointer; }
-/* Both fold-out headers are reachable from the keyboard (role="button", tabindex 0 — see main.ts), so both need a focus ring; nothing else on the card is a tab stop except the composer and the notice's own buttons. */
-.W .stepsum:focus-visible, .W .evd .h:focus-visible { outline: 2px solid var(--accent); outline-offset: -2px; }
-.W .stepsum .tw { margin-left: auto; font: 400 13px/1.45 var(--mono); flex: none; }
-
-/* Shimmer and breathing are the two continuous, looping motions here — the ones reduced motion exists for. The row's entrance and the check/cross draw-in are short one-shot state changes and stay on. */
-@media (prefers-reduced-motion: reduce) {
-  .W .step.run .step-ic, .W .step.run .step-label { animation: none; }
-  .W .step.run .step-label { background: none; color: var(--fg); }
-}
-
-.W .evd { border: 1px solid var(--line); border-radius: var(--radius); overflow: hidden; background: var(--well); }
-.W .evd .h { display: flex; align-items: center; gap: 12px; padding: 14px 16px; font-size: 15px; line-height: 1.62; letter-spacing: -.003em; color: var(--mute); cursor: pointer; }
-.W .evd .h b { color: var(--fg); font-weight: 500; }
-.W .evd .h .tw { margin-left: auto; font: 400 13px/1.45 var(--mono); flex: none; }
-/* An answer can cite eight sources; the list scrolls inside the fold-out rather than growing the window past the bottom of the screen. */
-.W .evd .items { max-height: 300px; overflow-y: auto; }
-.W .evd .body { padding: 14px 16px; font-size: 15px; line-height: 1.62; letter-spacing: -.003em; color: var(--fg); border-top: 1px solid var(--line); white-space: pre-wrap; }
-.W .evd .body .im { font-size: 13px; line-height: 1.45; color: var(--mute); margin-bottom: 6px; }
-.W .evd .body .im b { color: var(--fg); font-weight: 500; }
-.W .evd mark { background: var(--mark); color: inherit; padding: 0 2px; border-radius: 3px; }
-
-
-/* The wave that stands for the microphone while the space bar is held, shown while the input row is .holding. */
-.W .in canvas[data-dots] { display: none; flex: none; margin: -12px 0; zoom: .7; }
-.W .in.holding canvas[data-dots] { display: block; }
-/* The dot breathes for the whole time a live voice session is running, amber while listening or thinking and green while speaking, so the session stays visible at a glance rather than only readable by its steady colour. */
-@keyframes pulse { 0%, 100% { opacity: 1; } 50% { opacity: .3; } }
-
 :root { --px-v: 92, 70, 235; --px-a: 196, 106, 0; --px-g: 15, 140, 80; --px-r: 205, 45, 35; --px-dot: 20, 20, 24; }
 :root[data-theme="dark"] { --px-v: 157, 144, 255; --px-a: 255, 190, 92; --px-g: 92, 214, 146; --px-r: 255, 98, 86; --px-dot: 245, 242, 247; }
 #surface { --fg: #17171a; --mute: #5f5f68; --line: #0000001c; --well: #ececf0; }
@@ -187,11 +38,12 @@ body { padding: 8px 18px 40px; color: var(--fg); font: 16px/1.5 var(--body); ove
 
 /* The pill: pixels and the words for what is going on. */
 #bar { margin: 0 auto; display: flex; align-items: center; justify-content: center; gap: 11px; overflow: hidden; font-size: 14px; font-weight: 500; white-space: nowrap; cursor: pointer; }
-body.open #bar, body.boxed #bar, body:not(.boxed) #box, body.boxed .W { display: none; }
-body:not(.open) .W { display: none; }
+body.boxed #bar, body:not(.boxed) #box { display: none; }
 .open-june { flex: none; display: flex; padding: 0; border: 0; background: none; cursor: pointer; }
 #bar canvas, #box canvas { display: block; flex: none; will-change: transform; }
+/* The dots keep one place whatever they draw, so the words beside them never move. */
 #box .head canvas { align-self: center; }
+#box .head:has(h2) { display: grid; grid-template-columns: 58px 1fr; gap: 10px; min-height: 38px; align-items: center; }
 body.away #surface { visibility: hidden; }
 .say { display: flex; align-items: center; gap: 11px; }
 .say:empty { display: none; }
@@ -210,9 +62,41 @@ body.away #surface { visibility: hidden; }
 #box .acts button.yes { background: var(--fg); color: var(--surface); }
 #box .acts button.later { background: none; color: var(--mute); }
 #box .quiet { margin: 15px 0 0; font-size: 15px; color: var(--mute); }
-#box form { margin: 14px 0 0; }
+#box form { position: relative; margin: 14px 0 0; }
 #box textarea { width: 100%; max-height: 156px; margin-top: 12px; padding: 9px 16px; border: 1px solid var(--line); border-radius: 21px; background: transparent; color: inherit; font: 16px/1.42 var(--body); resize: none; outline: 0; }
 #box input { width: 100%; height: 42px; padding: 0 16px; border: 1px solid var(--line); border-radius: 21px; background: transparent; color: inherit; font: 16px var(--body); outline: 0; }
 #box input:focus, #box textarea:focus { border-color: var(--accent); outline: 0; }
 #box .more { display: block; width: 100%; min-height: 30px; margin-top: 9px; border: 0; background: none; color: var(--mute); font: 14px var(--body); cursor: pointer; }
 #bar button:focus-visible, #box button:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+/* A conversation in the box: the question, one line of what June is doing, then the answer, which scrolls past the thread ceiling. */
+#box h2 { margin: 0; align-self: center; font-size: 15px; line-height: 1.35; font-weight: 500; color: var(--mute); }
+#box .ans { margin: 14px 0 0; max-height: var(--thread-max, 420px); overflow: auto; font-size: 16px; line-height: 1.5; animation: box-in 0.28s ease-out; }
+#box .ans > :first-child { margin-top: 0; }
+#box .ans > :last-child { margin-bottom: 0; }
+#box .doing { animation: box-in 0.28s ease-out; }
+/* The sources wait until the field has moved out of their place. */
+#box .ans ~ details { animation: box-in 0.28s 0.12s ease-out backwards; }
+#box.same .ans, #box.same .ans ~ details { animation: none; }
+@keyframes box-in { from { opacity: 0; transform: translateY(4px); } }
+@media (prefers-reduced-motion: reduce) { #box .ans, #box .doing, #box .ans ~ details { animation: none; } }
+#box .why { margin-top: 4px; }
+#box .why::first-letter { text-transform: uppercase; }
+#box details { margin-top: 10px; font-size: 14px; color: var(--mute); }
+#box summary { cursor: pointer; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+#box details p { max-height: 160px; overflow: auto; margin: 8px 0 0; color: var(--fg); }
+#box mark { background: var(--mark); color: inherit; border-radius: 3px; }
+/* Three dots at the end of the field start a voice session, the same dots the wave is made of. */
+#box .talk { position: absolute; right: 5px; top: 5px; width: 32px; height: 32px; display: flex; align-items: center; justify-content: center; gap: 3px; padding: 0; border: 0; border-radius: 50%; background: var(--well); cursor: pointer; }
+#box .talk i { width: 3px; height: 3px; border-radius: 50%; background: rgb(var(--px-v)); transition: height 0.18s ease-out; }
+#box .talk:hover i:nth-child(2) { height: 13px; border-radius: 2px; }
+#box .talk:hover i { height: 7px; border-radius: 2px; }
+#box form:has(.talk) input { padding-right: 44px; }
+/* Live voice: the wave in the middle, the state under it, then the words heard and said. */
+#box .voice { display: grid; justify-items: center; gap: 8px; padding: 10px 0 2px; text-align: center; }
+#box .voice canvas { margin: 6px 0; }
+#box .voice small { margin: 0; letter-spacing: 0.02em; }
+#box .voice p { margin: 0; max-height: 4.2em; overflow: hidden; font-size: 16px; line-height: 1.4; }
+#box .voice .you { color: var(--mute); font-size: 14px; }
+#box .voice .acts { margin-top: 6px; }
+/* With June not running the dots go grey and faint. */
+body.down #bar canvas, body.down #box .head canvas { filter: grayscale(1); opacity: 0.35; }
