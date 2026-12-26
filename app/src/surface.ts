@@ -1,11 +1,10 @@
 /** The one dark surface behind the bar and the card. It springs to the size of whatever is laid out on it, so every change of state is the same object growing or shrinking. */
 
-/** The two springs, one for the open box and one for the pill. The box's is critically damped and is within a hundredth of its size, sideways and down together, 170 ms after it starts. */
-const OPEN = { k: 1600, d: 80 };
-const PILL = { k: 560, d: 46 };
-/** The contents start to show this long after a change begins, and take this long. */
-const ENTER = { delay: 50, duration: 140 };
-const LEAVE_MS = 80;
+/** The spring, critically damped: the surface is within a hundredth of its size, sideways and down together, 95 ms after it starts. */
+const SPRING = { k: 4900, d: 140 };
+/** How long new contents take to show, and old ones to go, in milliseconds. */
+const ENTER_MS = 80;
+const LEAVE_MS = 60;
 
 export interface Surface {
   /** Fades new contents in, rising a little. */
@@ -19,7 +18,6 @@ export function createSurface(el: HTMLElement, sheet: HTMLElement, reduce: boole
   const at = [0, 0, 0];
   const speed = [0, 0, 0];
   let to = [0, 0, 0];
-  let spring = PILL;
   let full = [0, 0];
   let raf = 0;
   /** Whether the surface is turning from the pill into the box or back, which is when its contents wait for it. */
@@ -42,7 +40,7 @@ export function createSurface(el: HTMLElement, sheet: HTMLElement, reduce: boole
     for (let left = dt; left > 0; left -= 0.004) {
       const h = Math.min(left, 0.004);
       for (let i = 0; i < 3; i++) {
-        speed[i] += (spring.k * (to[i] - at[i]) - spring.d * speed[i]) * h;
+        speed[i] += (SPRING.k * (to[i] - at[i]) - SPRING.d * speed[i]) * h;
         at[i] += speed[i] * h;
       }
     }
@@ -60,7 +58,6 @@ export function createSurface(el: HTMLElement, sheet: HTMLElement, reduce: boole
     const boxed = document.body.classList.contains("boxed");
     if (boxed !== box) turning = true;
     box = boxed;
-    spring = document.body.classList.contains("boxed") ? OPEN : PILL;
     to = next;
     if (reduce || !at[0]) {
       to.forEach((t, i) => ((at[i] = t), (speed[i] = 0)));
@@ -78,7 +75,7 @@ export function createSurface(el: HTMLElement, sheet: HTMLElement, reduce: boole
       if (reduce) return;
       for (const e of els) {
         e.getAnimations?.().forEach((a) => a.id === "fade" && a.cancel());
-        e.animate?.([{ opacity: 0, translate: "0 6px" }, { opacity: 1, translate: "0 0" }], { ...ENTER, fill: "backwards", id: "fade" });
+        e.animate?.([{ opacity: 0, translate: "0 6px" }, { opacity: 1, translate: "0 0" }], { duration: ENTER_MS, fill: "backwards", id: "fade" });
       }
     },
     leave(...els) {
