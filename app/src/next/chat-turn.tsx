@@ -1,7 +1,7 @@
 /** The turn list: everything said in one conversation, oldest first, with a heading between one day and the next, the question in flight, and a "do:" job's own turn at the end. */
 
 import { shownQuestion } from "../box";
-import { Fragment } from "react";
+import { Fragment, lazy, Suspense } from "react";
 
 import { Button } from "@/components/ui/button";
 import { Skeleton } from "@/components/ui/skeleton";
@@ -18,12 +18,14 @@ import {
   useReading,
 } from "./parts";
 import type { JobRun, Run } from "./store";
-import { ReplyMarkdown } from "./chat-markdown";
 import { ReplyMeta } from "./chat-reply";
 import { ThreadRail } from "./chat-rail";
 import { JobTurn } from "./chat-job";
 import { WorkingDots } from "./working-dots";
 import { Face } from "./face";
+
+/** The reply renderer, fetched with the first reply shown, since it is over a third of the page's code and only chats use it. */
+const ReplyMarkdown = lazy(() => import("./chat-markdown").then((m) => ({ default: m.ReplyMarkdown })));
 
 /** What the question in flight shows while it runs: the tools called so far as a list of steps down a rule, and under them the dot grid — the one shape that means June is busy, whether nothing has arrived yet or the answer is still streaming in. Input: the run. Output: the block. A tool step already says what it did, so the run's status words are left off when they only repeat the last one. */
 function Working({ run }: { run: Run }) {
@@ -131,7 +133,9 @@ function ThreadTurn({ turn, folded }: { turn: Turn; folded: boolean }) {
           <Face state="refused" />
         </div>
       ) : null}
-      <ReplyMarkdown text={turnText(turn)} />
+      <Suspense fallback={<p className="whitespace-pre-wrap">{turnText(turn)}</p>}>
+        <ReplyMarkdown text={turnText(turn)} />
+      </Suspense>
       {/* A failure the person can fix carries the way to fix it, so the sentence never has to send anyone to a terminal or a file. */}
       {turn.kind === "error" && brainTrouble(turnText(turn)) ? (
         <Button variant="outline" size="sm" className="mt-2" onClick={() => openSettingsAt("brain")}>
