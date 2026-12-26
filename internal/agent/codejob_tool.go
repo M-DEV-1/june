@@ -7,6 +7,7 @@ import (
 	"os/exec"
 	"path/filepath"
 	"regexp"
+	"slices"
 	"strings"
 	"time"
 
@@ -42,7 +43,7 @@ var codeJobTool = &genai.FunctionDeclaration{
 	},
 }
 
-// Waiting is one job that waits for the owner's answer: its work-list id, the directory of its project and the question as it stands.
+// Waiting is one item that needs the owner: its work-list id, the directory of its project and the question as it stands.
 type Waiting struct{ ID, Dir, Question string }
 
 // waitingMost is how many waiting jobs an ask is told about, about 40 tokens each.
@@ -57,10 +58,9 @@ func (a *Agent) WaitingBlock(ctx context.Context) string {
 		return ""
 	}
 	var b strings.Builder
-	for i, w := range a.Waits(ctx) {
-		if i == waitingMost {
-			break
-		}
+	// Only a job can be answered from here, so nothing else is told.
+	jobs := slices.DeleteFunc(a.Waits(ctx), func(w Waiting) bool { return !strings.HasPrefix(w.ID, "job:") })
+	for _, w := range jobs[:min(len(jobs), waitingMost)] {
 		fmt.Fprintf(&b, "%s · %s · %s\n", w.ID, filepath.Base(w.Dir), util.OneLine(w.Question))
 	}
 	lines := strings.TrimSpace(hide.Secrets(b.String()))
@@ -163,7 +163,7 @@ func (a *Agent) codeJob(ctx context.Context, args map[string]any) string {
 	// A job of the same project that waits for an answer is named first, so a new one is started on purpose and not in place of an answer.
 	if fresh, _ := args["new"].(bool); arg("action") == "start" && !fresh && a.Waits != nil {
 		for _, w := range a.Waits(ctx) {
-			if in, err := filepath.Rel(w.Dir, arg("dir")); err == nil && w.Dir != "" && filepath.IsLocal(in) {
+			if in, err := filepath.Rel(w.Dir, arg("dir")); err == nil && strings.HasPrefix(w.ID, "job:") && w.Dir != "" && filepath.IsLocal(in) {
 				return fmt.Sprintf("Nothing was started. Job %s in this project waits for an answer to %q. If their words answer that, use action answer with that id and question; to start another job all the same, call start again with new set to true.", strings.TrimPrefix(w.ID, "job:"), w.Question)
 			}
 		}
