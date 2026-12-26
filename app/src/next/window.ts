@@ -79,7 +79,8 @@ export async function rememberWindow(): Promise<void> {
     if (timer) clearTimeout(timer);
     timer = setTimeout(async () => {
       try {
-        const [size, position] = await Promise.all([win!.outerSize(), win!.outerPosition()]);
+        // The size without the title bar, since that is what setSize sets.
+        const [size, position] = await Promise.all([win!.innerSize(), win!.outerPosition()]);
         storeGeometry({ x: position.x, y: position.y, width: size.width, height: size.height });
       } catch {
         /* the window went away */
