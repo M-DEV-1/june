@@ -451,7 +451,7 @@ function onDaemonEvent(ev: DaemonEvent): void {
   if (view.state !== "asking") return;
   // Until the daemon has named the ask, its events wait, so none of an earlier question lands on this one.
   if (ev.id && askPending) return void early.push(ev);
-  if (ev.id && askId && ev.id !== askId) return;
+  if (ev.id && ev.id !== askId) return;
   dispatch({ kind: "daemonEvent", ev });
 }
 
@@ -681,6 +681,10 @@ function startJob(goal: string): void {
     return;
   }
   jobId = undefined;
+  // An ask still under way must not write on the job's turn.
+  askId = undefined;
+  askPending = false;
+  asksSent++;
   void actStart(goal).then((id) => {
     if (!id) {
       offline("June's daemon would not start that job.");
