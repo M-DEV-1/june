@@ -252,3 +252,15 @@ func TestFold(t *testing.T) {
 		}
 	}
 }
+
+// A value that stands earlier in the same match is not taken for the secret itself.
+func TestSecretsTakesOutTheValueAndNotItsTwin(t *testing.T) {
+	for text, want := range map[string]string{
+		"postgres://admin:admin@db.example/x":       "postgres://admin:" + SecretGone + "@db.example/x",
+		"password: password1 and token=password123": "password: " + SecretGone + " and token=" + SecretGone,
+	} {
+		if got := Secrets(text); got != want {
+			t.Errorf("%q became %q, want %q", text, got, want)
+		}
+	}
+}

@@ -51,12 +51,11 @@ func Secrets(text string) string {
 		if r.kind != "Secret" && r.kind != "Account" {
 			continue
 		}
-		text = r.find.ReplaceAllStringFunc(text, func(m string) string {
-			if g := r.find.FindStringSubmatch(m); len(g) > 1 && g[1] != "" {
-				return strings.Replace(m, g[1], SecretGone, 1)
-			}
-			return SecretGone
-		})
+		found := r.find.FindAllStringSubmatchIndex(text, -1)
+		// From the last to the first, so that what is still to be taken out keeps its place.
+		for _, m := range slices.Backward(found) {
+			text = text[:m[len(m)-2]] + SecretGone + text[m[len(m)-1]:]
+		}
 	}
 	return text
 }
