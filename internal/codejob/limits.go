@@ -8,6 +8,7 @@ import (
 	"os"
 	"os/exec"
 	"regexp"
+	"runtime"
 	"slices"
 	"strconv"
 	"time"
@@ -48,6 +49,30 @@ func checkLimits(ctx context.Context, cli string) error {
 		return check()
 	}
 	return nil
+}
+
+// ErrNoSandbox means this computer does not let the claude command start the sandbox that keeps a job inside its own copy, so no job can run on it.
+var ErrNoSandbox = errors.New("this computer blocks the sandbox a job is kept in")
+
+// claudeCheck starts the sandbox the claude command uses on Linux once with nothing in it, since that command only finds out after a job has begun. Ubuntu blocks it until an AppArmor profile allows it: https://code.claude.com/docs/en/sandbox-troubleshooting
+func claudeCheck() error {
+	if runtime.GOOS != "linux" {
+		return nil
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	defer cancel()
+	if out, err := exec.CommandContext(ctx, "bwrap", "--ro-bind", "/", "/", "--unshare-net", "true").CombinedOutput(); err != nil {
+		return fmt.Errorf("%w: %w: %s", ErrNoSandbox, err, util.OneLine(string(out)))
+	}
+	return nil
+}
+
+// Ready says why no job can start on a tool now, or nil. Input: a tool from Names, or "" for the owner's usual one.
+func (r *Runner) Ready(ctx context.Context, cli string) error {
+	if cli == "" {
+		cli = r.usual()
+	}
+	return checkLimits(ctx, cli)
 }
 
 // codexCheck refuses administrator settings that switch the read limits off, since those win over the arguments a job is started with.

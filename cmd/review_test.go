@@ -6,6 +6,7 @@ import (
 	"errors"
 	"os"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"testing"
 
@@ -28,6 +29,10 @@ printf '{"type":"result","structured_output":{"status":"done","text":"on %s, rev
 
 func TestReviewStaysOnTheOwnersCode(t *testing.T) {
 	bin, theirs, mine := t.TempDir(), t.TempDir(), t.TempDir()
+	// The sandbox a real job is kept in need not be there.
+	if err := os.WriteFile(filepath.Join(bin, "bwrap"), []byte("#!/bin/sh\n"), 0o755); err != nil {
+		t.Fatal(err)
+	}
 	if err := os.WriteFile(filepath.Join(bin, "claude"), []byte(fakeReviewer), 0o755); err != nil {
 		t.Fatal(err)
 	}
@@ -138,6 +143,10 @@ func TestReviewReadsAPrivateRepositoryWithTheLoginOfGh(t *testing.T) {
 
 func TestASecondReviewReadsWhatChangedSince(t *testing.T) {
 	bin, theirs, mine, folder := t.TempDir(), t.TempDir(), t.TempDir(), t.TempDir()
+	// The sandbox a real job is kept in need not be there.
+	if err := os.WriteFile(filepath.Join(bin, "bwrap"), []byte("#!/bin/sh\n"), 0o755); err != nil {
+		t.Fatal(err)
+	}
 	if err := os.WriteFile(filepath.Join(bin, "claude"), []byte(fakeReviewer), 0o755); err != nil {
 		t.Fatal(err)
 	}
@@ -209,7 +218,7 @@ func TestASecondReviewReadsWhatChangedSince(t *testing.T) {
 	}
 }
 
-func TestNoReviewIsStartedOnAFullDisk(t *testing.T) {
+func TestNoReviewIsStartedWhereNoneCanRun(t *testing.T) {
 	was := freeSpace
 	defer func() { freeSpace = was }()
 	freeSpace = func(string) int64 { return roomLeast - 1 }
@@ -218,6 +227,23 @@ func TestNoReviewIsStartedOnAFullDisk(t *testing.T) {
 		t.Errorf("error %v", err)
 	}
 	freeSpace = func(string) int64 { return 10 << 30 }
+	// Nor is one begun where the sandbox cannot start, whatever the coding tool would do then.
+	bin := t.TempDir()
+	for name, script := range map[string]string{"claude": fakeReviewer, "bwrap": "#!/bin/sh\necho not permitted >&2\nexit 1\n"} {
+		if err := os.WriteFile(filepath.Join(bin, name), []byte(script), 0o755); err != nil {
+			t.Fatal(err)
+		}
+	}
+	t.Setenv("PATH", bin+string(os.PathListSeparator)+os.Getenv("PATH"))
+	jobs, err := codejob.New(dbtest.Open(t), t.TempDir(), nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer jobs.Close()
+	claude := func() config.ReviewConfig { return config.ReviewConfig{Tool: "claude", Model: "opus"} }
+	if _, _, err := reviewer(jobs, nil, t.TempDir(), claude)(t.Context(), "https://github.com/acme/api/pull/7", nil); runtime.GOOS == "linux" && (!errors.Is(err, pulls.ErrCannotStart) || !errors.Is(err, codejob.ErrNoSandbox)) {
+		t.Errorf("without a sandbox: %v", err)
+	}
 	if room(t.TempDir(), 4<<30) == nil || room(t.TempDir(), 1<<30) != nil {
 		t.Error("the size of the repository was not gone by")
 	}

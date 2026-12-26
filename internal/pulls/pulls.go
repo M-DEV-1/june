@@ -72,8 +72,11 @@ type Record struct {
 	Verdict Verdict   `json:"verdict"`
 }
 
+// ErrCannotStart means something about this computer keeps every review from starting for now, so the one asked for is not counted and is tried again.
+var ErrCannotStart = errors.New("no review can start now")
+
 // ErrNoRoom means the disk is too full to start a review.
-var ErrNoRoom = errors.New("too little free disk space for a review")
+var ErrNoRoom = fmt.Errorf("%w: too little free disk space", ErrCannotStart)
 
 // state is the file's content. Since is how far back the first look reached, Starts when the reviews of the last day began, and Tried the head last started on for each address, so a review that failed is not begun again.
 type state struct {

@@ -43,9 +43,9 @@ type Watcher struct {
 	// Changed is called when a record was added or removed.
 	Changed func()
 
-	// looked is when each pull request had last been touched at the look that dealt with it, and full that the lack of disk space was logged. Both are Look's alone.
-	looked map[string]time.Time
-	full   bool
+	// looked is when each pull request had last been touched at the look that dealt with it, and blocked that no review could start was logged. Both are Look's alone.
+	looked  map[string]time.Time
+	blocked bool
 	// approving lets one press be acted on at a time.
 	approving sync.Mutex
 }
@@ -228,12 +228,11 @@ func (w *Watcher) review(ctx context.Context, p found, me string, before *Verdic
 	ctx, cancel := context.WithTimeout(ctx, within)
 	defer cancel()
 	v, private, err := w.Review(ctx, p.URL, before)
-	// A review that never began for lack of room is not counted, and is tried again.
-	if errors.Is(err, ErrNoRoom) {
-		if !w.full {
-			slog.Warn("reviews: waiting for free disk space", "error", err)
+	if errors.Is(err, ErrCannotStart) {
+		if !w.blocked {
+			slog.Warn("reviews: waiting until one can start", "error", err)
 		}
-		w.full = true
+		w.blocked = true
 		delete(w.looked, p.URL)
 		w.Store.change(func(s *state) {
 			delete(s.Tried, p.URL)
@@ -241,7 +240,7 @@ func (w *Watcher) review(ctx context.Context, p found, me string, before *Verdic
 		})
 		return
 	}
-	w.full = false
+	w.blocked = false
 	if err != nil {
 		// A review cut off by June ending is begun again next time.
 		if errors.Is(ctx.Err(), context.Canceled) {

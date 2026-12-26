@@ -100,6 +100,14 @@ func reviewer(jobs *codejob.Runner, dirs func() []string, folder string, setting
 		if err := room(folder, 0); err != nil {
 			return none, false, err
 		}
+		// A model's name belongs to one tool, so naming a model also picks review.tool.
+		set, tool := settings(), ""
+		if set.Model != "" {
+			tool = set.Tool
+		}
+		if err := jobs.Ready(ctx, tool); err != nil {
+			return none, false, fmt.Errorf("%w: %w", pulls.ErrCannotStart, err)
+		}
 		public, err := os.MkdirTemp(folder, "public-")
 		if err != nil {
 			return none, false, err
@@ -153,18 +161,13 @@ func reviewer(jobs *codejob.Runner, dirs func() []string, folder string, setting
 				before = nil
 			}
 		}
-		set, guide := settings(), ""
+		guide := ""
 		if set.Guide != "" {
 			text, err := os.ReadFile(set.Guide)
 			if err != nil {
 				slog.Warn("review: could not read the guide", "error", err)
 			}
 			guide = util.Runes(string(text), guideRunes)
-		}
-		// A model's name belongs to one tool, so naming a model also picks review.tool.
-		tool := ""
-		if set.Model != "" {
-			tool = set.Tool
 		}
 		job, err := jobs.StartReview(ctx, reviewPrompt(guide, before), repo, ref, codejob.Ask{Tool: tool, Model: set.Model, Effort: set.Effort, Shape: reviewShape, Quiet: quietly(ctx)})
 		if err != nil {

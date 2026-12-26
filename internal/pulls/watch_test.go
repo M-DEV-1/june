@@ -111,6 +111,25 @@ func TestLookOrderAndShare(t *testing.T) {
 	}
 }
 
+// A review that could not begin takes nothing of the day's share and is begun once one can.
+func TestABlockedStartIsNotCounted(t *testing.T) {
+	h := start(t)
+	h.write("asked", "["+pr(1, "ines", false, time.Hour)+","+pr(2, "ines", false, 2*time.Hour)+"]")
+	h.shows(1, "OPEN", "a", "")
+	h.shows(2, "OPEN", "a", "")
+	works := h.Review
+	h.Review = func(context.Context, string, *Verdict) (Verdict, bool, error) { return Verdict{}, false, ErrNoRoom }
+	for range 3 {
+		h.Look(t.Context())
+	}
+	h.restart()
+	h.Review = works
+	h.Look(t.Context())
+	if want := []string{"1", "2"}; !slices.Equal(h.reviewed, want) {
+		t.Errorf("reviewed %q, want %q", h.reviewed, want)
+	}
+}
+
 func TestMovedHeadApprovalAndLeaving(t *testing.T) {
 	h := start(t)
 	h.write("asked", "["+pr(1, "ines", false, time.Hour)+"]")

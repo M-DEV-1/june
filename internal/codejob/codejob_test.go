@@ -42,6 +42,10 @@ esac
 
 func setup(t *testing.T) (*Runner, *db.Store, string) {
 	bin := t.TempDir()
+	// The sandbox a real job is kept in need not be there.
+	if err := os.WriteFile(filepath.Join(bin, "bwrap"), []byte("#!/bin/sh\n"), 0o755); err != nil {
+		t.Fatal(err)
+	}
 	if err := os.WriteFile(filepath.Join(bin, "claude"), []byte(fakeCLI), 0o755); err != nil {
 		t.Fatal(err)
 	}

@@ -63,7 +63,7 @@ type tool struct {
 	min string
 	// args starts a session, or resumes r.session when that is set, and names the side files to write into the job's folder first.
 	args func(r run) (args []string, files map[string]string)
-	// result reads the file the tool leaves its result in, and check refuses a machine whose settings switch its limits off. Both may be nil.
+	// result reads the file the tool leaves its result in, and check refuses a machine that switches its limits off or cannot keep them. Both may be nil.
 	result func(dir string) result
 	check  func() error
 	// rules is the owner's personal instructions under home, or "" when the tool reads them by itself.
@@ -74,7 +74,7 @@ type tool struct {
 
 // tools is every coding tool a job can run on, by its command.
 var tools = map[string]tool{
-	"claude": {min: "2.1.358", args: claudeArgs, rules: ".claude/CLAUDE.md"},
+	"claude": {min: "2.1.358", args: claudeArgs, check: claudeCheck, rules: ".claude/CLAUDE.md"},
 	"codex":  {min: "0.166.0", args: codexArgs, result: codexResult, check: codexCheck, adds: true},
 }
 

@@ -134,6 +134,7 @@ func TestStepSentenceNamesTheKindOfFailure(t *testing.T) {
 		{wrap(agent.ErrLoggedOut), askLoggedOut},
 		{wrap(context.DeadlineExceeded), askTooLong},
 		{wrap(codejob.ErrBadRequest), stepNoRepo},
+		{wrap(codejob.ErrNoSandbox, codejob.ErrBadRequest), stepNoSandbox},
 		{wrap(exec.ErrNotFound, codejob.ErrBadRequest), stepNoTool},
 		{errors.New(raw), ""},
 		{nil, ""},

@@ -56,6 +56,9 @@ func TestReadableOpensToolsButNoLogins(t *testing.T) {
 func TestOldCLIIsRefused(t *testing.T) {
 	bin := t.TempDir()
 	t.Setenv("PATH", bin)
+	if err := os.WriteFile(filepath.Join(bin, "bwrap"), []byte("#!/bin/sh\n"), 0o755); err != nil {
+		t.Fatal(err)
+	}
 	for version, ok := range map[string]bool{"2.1.357": false, "2.0.999": false, "": false, tools["claude"].min: true, "2.1.1000": true, "3.0.0": true} {
 		if err := os.WriteFile(filepath.Join(bin, "claude"), []byte("#!/bin/sh\necho '"+version+" (Claude Code)'\n"), 0o755); err != nil {
 			t.Fatal(err)
