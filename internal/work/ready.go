@@ -374,8 +374,8 @@ func (s *Service) finish(ctx context.Context, item string, o *Offer, told string
 	return r, err
 }
 
-// dress puts what June made and how her steps stand on the page: each result with its item, no step on an item whose step is running or done, the state of a step that runs or failed, and a sentence of her own about a finished text when she wrote none. A result goes when its item is done or gone. The caller holds the lock.
-func (s *Service) dress(page *Page, items []Item) *Page {
+// clear drops what June made for an item that is done or gone. Input: the items of the usual list, since a shorter one leaves out some that still stand. The caller holds the lock.
+func (s *Service) clear(items []Item) {
 	for id := range s.cache.Ready {
 		if !slices.ContainsFunc(items, func(it Item) bool { return it.ID == id && it.State != Done }) {
 			delete(s.cache.Ready, id)
@@ -386,6 +386,10 @@ func (s *Service) dress(page *Page, items []Item) *Page {
 			delete(s.cache.Tried, id)
 		}
 	}
+}
+
+// dress puts what June made and how her steps stand on the page: each result with its item, no step on an item whose step is running or done, the state of a step that runs or failed, and a sentence of her own about a finished text when she wrote none. The caller holds the lock.
+func (s *Service) dress(page *Page, items []Item) *Page {
 	for i, p := range page.Parts {
 		part := &page.Parts[i]
 		n := slices.IndexFunc(items, func(it Item) bool { return it.ID == p.Item })

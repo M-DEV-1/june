@@ -109,7 +109,7 @@ func TestRunStepOncePerPress(t *testing.T) {
 		t.Fatalf("kept %+v", kept.cache.Ready)
 	}
 	kept.mu.Lock()
-	kept.dress(&Page{}, []Item{{ID: "owed:7", State: Done}})
+	kept.clear([]Item{{ID: "owed:7", State: Done}})
 	kept.mu.Unlock()
 	if len(kept.cache.Ready) != 0 {
 		t.Fatal("the result stayed after the item was done")

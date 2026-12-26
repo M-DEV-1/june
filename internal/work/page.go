@@ -212,6 +212,7 @@ func (s *Service) served(items []Item, usual bool) (*Page, bool) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	if usual {
+		s.clear(items)
 		s.seen = s.cache.Written
 		if s.stale(items, time.Now()) {
 			go s.write()
