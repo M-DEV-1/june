@@ -1635,6 +1635,7 @@ export function wireWindow(shell: Shell): void {
       if (act === "open" && notice.kind === "card") actOnNotice(notice, act);
       dispatch(act === "dismiss" ? { kind: "noticeGone" } : act ? { kind: "noticeAct", act } : { kind: "noticeClick" });
       if (!view.notice) closeNotice(notice);
+      if (act === undefined || act === "open") closeBox();
       return;
     }
     const need = question?.need;

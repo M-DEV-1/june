@@ -238,6 +238,24 @@ func (a ActionItem) Note() string {
 	return line + " (" + a.Source + ", " + a.Raised.Format(raisedFormat) + ")"
 }
 
+// lastGroup finds the parenthesised group a line ends with, which may hold brackets of its own. Input: a line ending in ")". Output: where its " (" starts, or -1.
+func lastGroup(line string) int {
+	depth := 0
+	for i := len(line) - 1; i > 0; i-- {
+		switch line[i] {
+		case ')':
+			depth++
+		case '(':
+			depth--
+			if depth == 0 && line[i-1] == ' ' {
+				return i - 1
+			}
+		}
+	}
+	// A title with a bracket that has no partner leaves the count open.
+	return strings.LastIndex(line, " (")
+}
+
 // ParseAction reads one action note back into an ActionItem. Input: a note's content. Output: the item and true, or false for any content that is not an action note — an ordinary fact note, or a line whose status and priority prefix is missing or unrecognised. The work text may itself contain brackets, dashes and brackets of its own: only the leading prefix and the trailing "(source, date)" are treated as structure.
 func ParseAction(content string) (ActionItem, bool) {
 	rest, ok := strings.CutPrefix(strings.TrimSpace(content), "[")
@@ -261,12 +279,11 @@ func ParseAction(content string) (ActionItem, bool) {
 	rest = strings.TrimSpace(rest)
 	// The provenance suffix is the last parenthesised group at the very end, so work text carrying its own brackets survives.
 	if strings.HasSuffix(rest, ")") {
-		if i := strings.LastIndex(rest, " ("); i >= 0 {
+		if i := lastGroup(rest); i >= 0 {
 			// Two shapes: "(meeting, date)" when the minutes named the meeting, "(date)" when they did not.
-			inner := strings.TrimSuffix(rest[i+2:], ")")
-			source, raised, found := strings.Cut(inner, ", ")
-			if !found {
-				source, raised = "", inner
+			source, raised := "", strings.TrimSuffix(rest[i+2:], ")")
+			if comma := strings.LastIndex(raised, ", "); comma >= 0 {
+				source, raised = raised[:comma], raised[comma+2:]
 			}
 			if when, err := time.Parse(raisedFormat, raised); err == nil {
 				a.Source, a.Raised, rest = source, when, strings.TrimSpace(rest[:i])
