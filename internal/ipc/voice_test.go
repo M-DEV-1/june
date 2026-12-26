@@ -339,6 +339,39 @@ func TestVoiceSession_FilesWhatWasSaidAsVoiceTurns(t *testing.T) {
 	}
 }
 
+// TestVoiceState_FollowsTheSpeakerAfterTheTurnEnds verifies the session stays "speaking" while a finished turn is still being played, through a short pause in it, and is "listening" once the speaker is silent, while the turn itself is filed at once.
+func TestVoiceState_FollowsTheSpeakerAfterTheTurnEnds(t *testing.T) {
+	store := dbtest.Open(t)
+	srv, _, _, spk, run := newVoiceServerStore(t, store)
+	voicePost(t, srv, "/voice/start").Body.Close()
+	<-run.running
+
+	stillSpeaking := func(during string, wait time.Duration) {
+		t.Helper()
+		for end := time.Now().Add(wait); time.Now().Before(end); time.Sleep(20 * time.Millisecond) {
+			if _, _, state := voiceStatus(t, srv); state != "speaking" {
+				t.Fatalf("state = %q during %s, want speaking", state, during)
+			}
+		}
+	}
+	spk.setAmplitude(0.4)
+	run.text <- agent.ResponseChunk{Text: "A long answer."}
+	waitState(t, srv, "speaking")
+	run.text <- agent.ResponseChunk{TurnBoundary: true}
+	stillSpeaking("playback", voiceQuietAfter+200*time.Millisecond)
+	convs, err := store.ListConversations(context.Background(), 10)
+	if err != nil || len(convs) != 1 {
+		t.Fatalf("%d conversations filed while the answer was still playing, want 1 (error %v)", len(convs), err)
+	}
+	spk.setAmplitude(0)
+	stillSpeaking("a pause", voiceQuietAfter/3)
+	spk.setAmplitude(0.4)
+	stillSpeaking("the rest of the answer", voiceQuietAfter)
+	spk.setAmplitude(0)
+	waitState(t, srv, "listening")
+	voicePost(t, srv, "/voice/stop").Body.Close()
+}
+
 // TestVoiceHeard_StopEndsTheSession covers the spoken way out: the window can be hidden while a session runs, so "stop" has to end it from the daemon's side rather than from a key the hidden window never sees.
 func TestVoiceHeard_StopEndsTheSession(t *testing.T) {
 	for _, said := range []string{"stop", "Stop.", "June, stop!", "June STOP"} {

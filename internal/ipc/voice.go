@@ -246,7 +246,7 @@ func (v *VoiceSession) Start(w http.ResponseWriter, r *http.Request) {
 	slog.Info("voice session started", "id", id)
 	v.emit(id, "state", "listening")
 	v.touched()
-	go v.watch(ctx, id, run)
+	go v.watch(ctx, id, run, speaker)
 	go v.dial(ctx, id, run, micChan, done)
 	go v.levels(ctx, id, mic, speaker)
 
@@ -405,19 +405,36 @@ func (t *voiceTranscript) file(role string, held *strings.Builder) {
 	}
 }
 
+// voiceQuietAfter is how long the speaker must be silent before the session is shown as listening, so a pause between two sentences does not count.
+const voiceQuietAfter = 700 * time.Millisecond
+
 // watch turns the agent's own channels into events on the hub for as long as the session runs: what the user said becomes "heard", what June said becomes "said", each tool call becomes "tool", and the session's state changes become "state". It also files the conversation as voice turns, and files what is left when the session ends.
-func (v *VoiceSession) watch(ctx context.Context, id string, run voiceRunner) {
+func (v *VoiceSession) watch(ctx context.Context, id string, run voiceRunner, speaker audio.Speaker) {
 	transcript := &voiceTranscript{store: v.store}
 	defer transcript.flush()
+	// June's words are generated seconds before they have all been played, so unless she is thinking the speaker says whether she is still speaking.
+	thinking, lastAudible := false, time.Now()
+	playback := time.NewTicker(levelTickInterval)
+	defer playback.Stop()
 	for {
 		select {
 		case <-ctx.Done():
 			return
+		case now := <-playback.C:
+			if thinking {
+				continue
+			}
+			if speaker.CurrentAmplitude() > agent.SpeakerAudible {
+				lastAudible = now
+				v.setState(id, "speaking")
+			} else if now.Sub(lastAudible) >= voiceQuietAfter {
+				v.setState(id, "listening")
+			}
 		case chunk := <-run.Text():
 			switch {
 			case chunk.TurnBoundary:
 				transcript.flush()
-				v.setState(id, "listening")
+				thinking, lastAudible = false, time.Now()
 				// The end-of-turn marker is the one thing the live session sends per turn, so it is where the turn's token count is read and filed.
 				v.recordTurnUsage(run.Usage())
 			case chunk.Sender == agent.SenderYou:
@@ -430,8 +447,10 @@ func (v *VoiceSession) watch(ctx context.Context, id string, run voiceRunner) {
 			case chunk.Sender == agent.SenderSystem:
 				// Connection notices and "[june stopped]" are the terminal transcript's business, not the window's.
 			case chunk.IsThought:
+				thinking = true
 				v.setState(id, "thinking")
 			case chunk.Text != "":
+				thinking, lastAudible = false, time.Now()
 				// The first transcribed word of a reply is the closest thing to the first sound the agent reports outside its logs, so it is what marks the session as speaking.
 				v.setState(id, "speaking")
 				transcript.said(chunk.Text)
@@ -439,6 +458,7 @@ func (v *VoiceSession) watch(ctx context.Context, id string, run voiceRunner) {
 			}
 		case tool := <-run.Tools():
 			if tool.Phase == agent.ToolStarted {
+				thinking = true
 				v.setState(id, "thinking")
 				v.emit(id, "tool", tool.Name)
 			} else if tool.Phase == agent.ToolFinished {

@@ -45,8 +45,8 @@ const (
 // bargeInConfirmWindow is how long an Interrupted that arrived with no user transcript is held open, waiting for one. The Live server raises Interrupted the moment its voice detector fires, and the matching InputTranscription fragment lands a few hundred milliseconds later, so requiring the transcript to already be there rejected real interruptions: 35 of 93 in the machine's log, 8 of them after echo cancellation was in place and the mic had stopped hearing June at all.
 const bargeInConfirmWindow = 1200 * time.Millisecond
 
-// bargeInEchoAmplitude is the speaker level above which June counts as audibly speaking. The speaker reports RMS scaled to [0,1] (see the audio package), where an idle stream sits at ~0 and speech runs 0.2-0.6, so this sits just above silence. Used to reject an interrupt that arrived with no user transcript while June's own voice was still playing — the room hearing itself, not someone cutting in.
-const bargeInEchoAmplitude = 0.05
+// SpeakerAudible is the speaker level above which June counts as audibly speaking. The speaker reports RMS scaled to [0,1] (see the audio package), where an idle stream sits at ~0 and speech runs 0.2-0.6, so this sits just above silence. Used to reject an interrupt that arrived with no user transcript while June's own voice was still playing — the room hearing itself, not someone cutting in.
+const SpeakerAudible = 0.05
 
 // realtimeInputConfig builds the Live API's voice-activity-detection config. Extracted from Connect() so it's testable without dialing a real websocket.
 func realtimeInputConfig() *genai.RealtimeInputConfig {
@@ -522,7 +522,7 @@ func (a *Agent) waitForSpeakerQuiet(limit time.Duration) {
 	}
 	deadline := time.Now().Add(limit)
 	for time.Now().Before(deadline) {
-		if a.speaker.CurrentAmplitude() <= bargeInEchoAmplitude {
+		if a.speaker.CurrentAmplitude() <= SpeakerAudible {
 			return
 		}
 		time.Sleep(goAwayDrainPoll)
@@ -916,7 +916,7 @@ func (a *Agent) receiveLoop(ctx context.Context, session liveSession, model stri
 			// Whether the user is actually saying anything is the one signal that separates a real interruption from everything else that trips the server's voice detector.
 			interruptedByUser := flushInputTranscript()
 			// Nobody has said anything yet and June's own speaker is audibly running. This is either the room (a ceiling fan produced 47 of these in 17 minutes, every one flushing the audio mid-sentence) or a real interruption whose transcript has not landed yet — the server raises Interrupted on voice detection, and the words follow a few hundred milliseconds later. Hold it open instead of deciding now: the InputTranscription branch above cuts June off if speech arrives inside bargeInConfirmWindow, and nothing happens if it does not.
-			if !interruptedByUser && a.speaker.CurrentAmplitude() > bargeInEchoAmplitude {
+			if !interruptedByUser && a.speaker.CurrentAmplitude() > SpeakerAudible {
 				pendingBargeIn = time.Now()
 				slog.Debug("barge-in held open: no user transcript yet while june is speaking")
 				continue
@@ -1069,9 +1069,9 @@ func scheduleFor(name string, speaking bool) genai.FunctionResponseScheduling {
 }
 
 // isSpeaking reports whether June's own voice is audible right now, the same check receiveLoop's echo guard uses.
-// Input: none, reads a.speaker. Output: false when there is no speaker (e.g. in a test harness), otherwise whether the current amplitude is above bargeInEchoAmplitude.
+// Input: none, reads a.speaker. Output: false when there is no speaker (e.g. in a test harness), otherwise whether the current amplitude is above SpeakerAudible.
 func (a *Agent) isSpeaking() bool {
-	return a.speaker != nil && a.speaker.CurrentAmplitude() > bargeInEchoAmplitude
+	return a.speaker != nil && a.speaker.CurrentAmplitude() > SpeakerAudible
 }
 
 // toolInterruptWindow is how long after an INTERRUPT-scheduled FunctionResponse send an Interrupted event is credited to that delivery instead of to the user. Production measured 72-80ms; a second is more than ten times that and still far shorter than a person deciding to cut in.
