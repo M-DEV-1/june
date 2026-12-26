@@ -655,7 +655,7 @@ func noticeActionFor(kind, action string) func() error {
 func taskItem(noticeID string) string { return "owed:" + noticeID }
 
 // SetStep wires the step June can take on a task by herself. step returns what the page calls that step for a work item and its goal, "" when it has none; take starts it once for the label the owner saw and calls done with the text she made or why it failed. Unset, task notices carry their usual buttons.
-func (s *Scheduler) SetStep(step func(item string) (label, goal string), take func(item, label string, done func(text string, err error)) error) {
+func (s *Scheduler) SetStep(step func(item string) (label, goal string), take func(item, label string, done func(text, note string, err error)) error) {
 	s.step, s.take = step, take
 }
 
@@ -682,10 +682,19 @@ func (s *Scheduler) takeStep(n Notice) error {
 		return ErrBadNoticeAction
 	}
 	item := taskItem(n.ID)
-	label, _ := s.step(item)
-	return s.take(item, label, func(text string, err error) {
+	// The label is the one on the button that was pressed, so a step that has changed since is refused.
+	i := slices.IndexFunc(n.Actions, func(a Action) bool { return a.Key == actionStep })
+	if i < 0 {
+		return ErrBadNoticeAction
+	}
+	label := n.Actions[i].Label
+	return s.take(item, label, func(text, note string, err error) {
 		if err != nil {
 			s.say(Notice{Title: "Could not do that", Body: n.Body + "\n" + err.Error(), Place: "work", ID: item, Kind: "note", Actions: openOnlyActions})
+			return
+		}
+		if text == "" {
+			s.say(Notice{Title: "Not ready yet: " + label, Body: note, Place: "work", ID: item, Kind: "note", Actions: openOnlyActions})
 			return
 		}
 		s.say(Notice{Title: "Ready to read: " + label, Body: util.RunesEllipsis(strings.TrimSpace(text), 200), Place: "work", ID: item, Kind: "note", Actions: openOnlyActions})

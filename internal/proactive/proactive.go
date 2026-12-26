@@ -108,7 +108,7 @@ type Scheduler struct {
 	taskKnown, taskWorth func(item string) bool
 	// step and take are the step June can take on a task by herself; see SetStep.
 	step func(item string) (label, goal string)
-	take func(item, label string, done func(text string, err error)) error
+	take func(item, label string, done func(text, note string, err error)) error
 	// dutyTimeout is how long one duty on a tick may take before its context is cancelled. Set from defaultDutyTimeout in New and shortened by tests.
 	dutyTimeout time.Duration
 	// retryAfter is the earliest moment a duty that failed may be attempted again, keyed by duty name, and retries counts its consecutive failures, which is what picks the backoff step. Both are read and written only on the tick goroutine, so neither needs a lock.

@@ -1,7 +1,6 @@
 package cmd
 
 import (
-	"cmp"
 	"context"
 	"errors"
 	"fmt"
@@ -821,8 +820,8 @@ func startDaemonServices(ctx context.Context, listener net.Listener) (stop func(
 		return tr.Answer, err
 	}
 	scheduler.SetTaskWorth(workList.Known, workList.Worth)
-	scheduler.SetStep(workList.TextStep, func(item, label string, done func(string, error)) error {
-		return workList.Take(context.WithoutCancel(ctx), item, label, func(made work.Ready, err error) { done(cmp.Or(made.Text, made.Note), err) })
+	scheduler.SetStep(workList.TextStep, func(item, label string, done func(text, note string, err error)) error {
+		return workList.Take(context.WithoutCancel(ctx), item, label, func(made work.Ready, err error) { done(made.Text, made.Note, err) })
 	})
 	askAgent.Waits = func(ctx context.Context) []agent.Waiting {
 		var waits []agent.Waiting

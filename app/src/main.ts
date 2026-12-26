@@ -116,7 +116,7 @@ let shown: string | undefined;
 /** When June leaves the screen for the call under way, and whether the hotkey has brought it back for one use. */
 let quietFrom = 0;
 let summoned = false;
-const away = () => call !== undefined && !view.voice && !view.dictating && !summoned && Date.now() >= quietFrom;
+const away = () => call !== undefined && !sending && !view.voice && !view.dictating && !summoned && Date.now() >= quietFrom;
 /** Closes whatever is open. Set by the shell wiring. */
 let leaveScreen: () => void = () => {};
 
@@ -282,6 +282,8 @@ async function sendHeld(): Promise<void> {
   const held = sending;
   if (!held) return;
   sending = undefined;
+  // From here it cannot be taken back, so Undo goes before the reply does.
+  showBar();
   if ((await draftPress(held.need.id, "send", held.text)) !== undefined) return closeAsk(held.need);
   showBox();
   await tryAgain("Could not do that. It may have changed.");
