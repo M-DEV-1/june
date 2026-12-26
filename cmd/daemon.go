@@ -853,7 +853,7 @@ func startDaemonServices(ctx context.Context, listener net.Listener) (stop func(
 	})
 	drafts.Start = func(ctx context.Context, d db.Draft) (string, error) {
 		goal := inbox.SendGoal(d)
-		askAgent.ApproveSend(goal, d.Reply, d.Name(), d.Last())
+		askAgent.ApproveSend(goal, d.Reply, d.Name(), inbox.Shown(d))
 		job, err := actRunner.Start(ctx, goal, actjob.Opts{Window: d.Place})
 		if err != nil {
 			askAgent.EndSend(goal)

@@ -40,6 +40,11 @@ func TestHandler_ReportsWhatIsNewUnderItsOwnPath(t *testing.T) {
 	if n := post("false", "false", maa, "see you"); len(n) != 1 || n[0].Path[0] != "Maa" {
 		t.Errorf("someone new who wrote gave %+v", n)
 	}
+	post("false", "false", maa, "the notes \u2063<https://files.example/a.pdf?sig=one>")
+	quiet("a link signed anew", post("false", "false", maa, "the notes \u2063<https://files.example/a.pdf?sig=two>"))
+	if n := post("false", "false", maa, "the notes \u2063<https://files.example/b.pdf?sig=two>"); len(n) != 1 {
+		t.Errorf("a link to something else gave %+v", n)
+	}
 	shut = true
 	quiet("an excluded site", post("false", "false", maa, "a secret"))
 }

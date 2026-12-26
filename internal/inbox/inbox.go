@@ -168,7 +168,9 @@ func (s *Service) request(ctx context.Context, d db.Draft) {
 				open = b
 			}
 		}
-		lines = slices.DeleteFunc(lines, func(l string) bool { return slices.Contains(had, l) })
+		lines = slices.DeleteFunc(lines, func(l string) bool {
+			return slices.ContainsFunc(had, func(h string) bool { return tabs.Words(h) == tabs.Words(l) })
+		})
 	}
 	if len(lines) == 0 {
 		return

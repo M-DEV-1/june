@@ -28,6 +28,16 @@
     return el;
   };
 
+  // The address of a link that leaves the site, given after the last of its words so that June can open it. An invisible separator marks it as added, which tabs.go reads. Links within the site, such as the time of a message, words that already are the address and addresses over 300 characters get none.
+  const addressAfter = (node) => {
+    const a = node.parentElement.closest("a[href]");
+    if (!a || !/^https?:$/.test(a.protocol) || a.origin === location.origin || a.href.length > 300 || a.href.replace(/\/$/, "") === a.textContent.trim().replace(/\/$/, "")) return "";
+    const rest = document.createTreeWalker(a, NodeFilter.SHOW_TEXT);
+    rest.currentNode = node;
+    while (rest.nextNode()) if (rest.currentNode.data.trim()) return "";
+    return ` \u2063<${a.href}>`;
+  };
+
   // Gathers the visible text of the changed elements, one item for each path, without headers and what the owner is typing. What was put in above text of the same path is old, such as history loaded by scrolling.
   const gather = () => {
     const items = new Map(), known = new Map(), done = new Set();
@@ -41,12 +51,13 @@
         if (done.has(node) || !node.data.trim() || line.isContentEditable || line.closest(heads + ",header")) continue;
         if (!line.checkVisibility({ visibilityProperty: true, opacityProperty: true })) continue;
         done.add(node);
-        const text = getComputedStyle(line).whiteSpace.startsWith("pre") ? node.data : node.data.replace(/\s+/g, " ");
+        const shown = node.data.replace(/\u2063/g, "");
+        const text = getComputedStyle(line).whiteSpace.startsWith("pre") ? shown : shown.replace(/\s+/g, " ");
         const path = pathOf(line, known), key = JSON.stringify([path, old]);
         // Words of one sentence stand inside each other's element, while a message and its time stand side by side.
         const joined = last && block(last.parentElement) === line && node.previousSibling?.nodeName !== "BR" && (last.parentElement.contains(node) || node.parentElement.contains(last));
         if (!items.has(key)) items.set(key, { path, old, text: "" });
-        items.get(key).text += (joined ? "" : "\n") + text;
+        items.get(key).text += (joined ? "" : "\n") + text + addressAfter(node);
         last = node;
       }
     }
@@ -82,6 +93,11 @@
     if (changed.size) wait(10000);
   });
   changes.observe(document, { subtree: true, childList: true, characterData: true });
-  for (const kind of ["wheel", "pointerdown", "keydown"]) addEventListener(kind, () => (touched = Date.now()), { capture: true, passive: true });
+  // What changed while the owner left the page alone is sent before their touch counts, so that a message they click on is not taken for text of a page just opened.
+  const touch = () => {
+    if (changed.size && Date.now() - touched >= 20000) look();
+    touched = Date.now();
+  };
+  for (const kind of ["wheel", "pointerdown", "keydown"]) addEventListener(kind, touch, { capture: true, passive: true });
   look();
 })();
