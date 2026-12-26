@@ -107,3 +107,21 @@ func TestTextEngine_YieldsTheCardAndStaysOffItForTheWholeDecode(t *testing.T) {
 		t.Errorf("the text server did not come back after the decode: %v", err)
 	}
 }
+
+// TestStartWaitsForTheStoppingServer checks that a request that comes while the last server is still stopping gets a new server, and not the old one, which answers health checks until it is gone.
+func TestStartWaitsForTheStoppingServer(t *testing.T) {
+	t.Setenv("EMBED_HELPER_STOP_MS", "300")
+	e := newTestTextEngine(t, time.Hour)
+	if _, err := e.Generate(context.Background(), "hello"); err != nil {
+		t.Fatalf("Generate: %v", err)
+	}
+	go e.StopIfIdle()
+	waitFor(t, 5*time.Second, "the server to be told to stop", func() bool { return !e.running() })
+	if _, err := e.Generate(context.Background(), "hello again"); err != nil {
+		t.Fatalf("Generate while the old server stops: %v", err)
+	}
+	time.Sleep(400 * time.Millisecond)
+	if !e.running() {
+		t.Fatal("the new server died, since the old one still held its port")
+	}
+}
