@@ -117,8 +117,6 @@ type ReviewConfig struct {
 	Tool   string `json:"tool,omitempty"`
 	Model  string `json:"model,omitempty"`
 	Effort string `json:"effort,omitempty"`
-	// PerDay is the most pull requests June reviews by herself in a day. Absent or 0 means she starts none.
-	PerDay int `json:"per_day,omitempty"`
 	// Guide is the path of a text file with the owner's own way of reviewing, "" for none.
 	Guide string `json:"guide,omitempty"`
 }

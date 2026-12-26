@@ -18,8 +18,6 @@ import (
 )
 
 const (
-	// every is how often the watcher looks.
-	every = 10 * time.Minute
 	// quiet is how long a pull request must have been left alone, so one that is still being pushed to is not reviewed.
 	quiet = 10 * time.Minute
 	// firstLook is how far back the first look reaches, so an old backlog is left alone.
@@ -42,8 +40,8 @@ type Watcher struct {
 	Review func(ctx context.Context, url string, before *Verdict) (Verdict, bool, error)
 	// Busy reports whether June may start nothing now.
 	Busy func() bool
-	// PerDay is the most reviews in any 24 hours, 0 while the owner has not asked for any.
-	PerDay func() int
+	// PerDay is the most reviews in any 24 hours.
+	PerDay int
 	// Press is told when the owner approved a review or left one unused, and Less reports whether June should leave a review out; nil records nothing and leaves nothing out.
 	Press func(kind, key, press string)
 	Less  func(kind, key string) bool
@@ -53,6 +51,8 @@ type Watcher struct {
 	Why  func(error) string
 	Tell func(string)
 
+	// looking lets one Look run at a time.
+	looking sync.Mutex
 	// looked is when each pull request had last been touched at the look that dealt with it. It is Look's alone.
 	looked map[string]time.Time
 	// approving lets one press be acted on at a time.
@@ -110,23 +110,12 @@ func view(ctx context.Context, url string) (s seen, err error) {
 	return s, ghJSON(ctx, &s, "pr", "view", url, "--json", "state,headRefOid,reviews")
 }
 
-// Run looks every so often until ctx ends.
-func (w *Watcher) Run(ctx context.Context) {
-	for {
-		w.Look(ctx)
-		select {
-		case <-ctx.Done():
-			return
-		case <-time.After(every):
-		}
-	}
-}
-
-// Look removes the records that are dealt with and reviews what waits on the owner, one at a time. Requests made to a team the owner is in do not count. It does nothing and calls no gh while PerDay is 0, and says nothing where gh is missing or signed out.
+// Look removes the records that are dealt with and reviews what waits on the owner, one at a time. Requests made to a team the owner is in do not count. It does nothing while another Look runs, and says nothing where gh is missing or signed out.
 func (w *Watcher) Look(ctx context.Context) {
-	if w.PerDay() <= 0 || w.Busy() {
+	if w.Busy() || !w.looking.TryLock() {
 		return
 	}
+	defer w.looking.Unlock()
 	var me login
 	if err := ghJSON(ctx, &me, "api", "user"); err != nil || me.Login == "" {
 		slog.Debug("reviews: gh is not signed in", "error", err)
@@ -225,7 +214,7 @@ func lastDay(starts []time.Time) []time.Time {
 func (w *Watcher) spent() bool {
 	w.Store.mu.Lock()
 	defer w.Store.mu.Unlock()
-	return len(lastDay(w.Store.s.Starts)) >= w.PerDay()
+	return len(lastDay(w.Store.s.Starts)) >= w.PerDay
 }
 
 // start counts one more review of head, and reports false when it was begun before or the day has had its share.

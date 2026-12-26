@@ -15,7 +15,7 @@ func TestReviewsAreRecordedAndLessLeavesARepositoryOut(t *testing.T) {
 	var got []string
 	h.Press = func(kind, key, press string) { got = append(got, kind+"|"+key+"|"+press) }
 	h.Less = func(kind, key string) bool { return kind == "review" && key == "acme/web" }
-	h.PerDay = func() int { return 10 }
+	h.PerDay = 10
 	other := strings.ReplaceAll(pr(3, "ines", false, time.Hour), "acme/api", "acme/web")
 	h.write("asked", "["+pr(1, "ines", false, time.Hour)+","+pr(2, "ines", false, 2*time.Hour)+","+other+"]")
 	for n := 1; n <= 3; n++ {

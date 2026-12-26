@@ -76,6 +76,9 @@ func (r *Runner) habitsStage(ctx context.Context, night string) error {
 		return nil
 	}
 	p := places[reply.N-1]
+	if also := r.Also(p.Place); also != "" {
+		says += " " + also
+	}
 	return r.store.OfferHabit(ctx, db.Habit{App: p.App, Place: p.Place, Says: says, Schedule: schedule(p)})
 }
 

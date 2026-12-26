@@ -142,9 +142,11 @@ type Runner struct {
 	OnNight func(running bool)
 	// Blocked says which app or web address the owner keeps June out of. No habit is made of one.
 	Blocked func(name string) bool
-	store   Store
-	brain   brain.Brain
-	probes  Probes
+	// Also gives one more sentence for a habit about an address, for what June can do there besides writing a text, or "".
+	Also   func(place string) string
+	store  Store
+	brain  brain.Brain
+	probes Probes
 	// dreamHour opens the window (negative disables dreaming); briefHour closes it. Both local hours.
 	dreamHour int
 	briefHour int
@@ -183,7 +185,7 @@ type Runner struct {
 
 // New builds a Runner from the store, a one-shot brain, the machine probes, and the two local hours that bound the window.
 func New(store Store, b brain.Brain, probes Probes, dreamHour, briefHour int) *Runner {
-	return &Runner{store: store, brain: b, probes: probes, dreamHour: dreamHour, briefHour: briefHour, now: time.Now, watchEvery: defaultWatchEvery, retention: configRetention, Blocked: func(string) bool { return false }}
+	return &Runner{store: store, brain: b, probes: probes, dreamHour: dreamHour, briefHour: briefHour, now: time.Now, watchEvery: defaultWatchEvery, retention: configRetention, Blocked: func(string) bool { return false }, Also: func(string) string { return "" }}
 }
 
 // nightKey returns the night a moment belongs to: the current local day once the dream hour has passed, otherwise the day before — so 23:30 and 02:00 the next morning are the same night.

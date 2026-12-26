@@ -35,6 +35,9 @@ Reply with status "done", a few lines in text on what the change does, and under
 // reviewShape is the JSON schema of a verdict.
 const reviewShape = `{"type":"object","properties":{"verdict":{"type":"string","enum":["ready","not_ready","unfinished"]},"why":{"type":"string"},"must_fix":{"type":"array","maxItems":3,"items":{"type":"object","properties":{"breaks":{"type":"string"},"where":{"type":"string"},"fix":{"type":"string"},"checked":{"type":"string"}},"required":["breaks","where","fix","checked"],"additionalProperties":false}},"note":{"type":"string"},"done":{"type":"array","items":{"type":"string"}}},"required":["verdict","why","must_fix","note","done"],"additionalProperties":false}`
 
+// reviewsPerDay is the most pull requests June reviews ahead in any 24 hours, since each takes a whole coding job.
+const reviewsPerDay = 6
+
 // guideRunes is the most of the owner's guide that a review is given.
 const guideRunes = 8000
 

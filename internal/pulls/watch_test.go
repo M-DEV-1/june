@@ -45,7 +45,7 @@ func start(t *testing.T) *harness {
 	t.Setenv("PATH", h.dir+string(os.PathListSeparator)+os.Getenv("PATH"))
 	h.write("mine", "[]")
 	h.write("asked", "[]")
-	h.Watcher = &Watcher{Busy: func() bool { return false }, PerDay: func() int { return 2 }, Changed: func() { h.changed++ }, Why: error.Error, Tell: func(string) { h.blocked++ }}
+	h.Watcher = &Watcher{Busy: func() bool { return false }, PerDay: 2, Changed: func() { h.changed++ }, Why: error.Error, Tell: func(string) { h.blocked++ }}
 	h.restart()
 	h.Review = func(_ context.Context, url string, before *Verdict) (Verdict, bool, error) {
 		n := url[strings.LastIndex(url, "/")+1:]
@@ -104,7 +104,7 @@ func TestLookOrderAndShare(t *testing.T) {
 	if len(h.reviewed) != 2 {
 		t.Errorf("the day's share was forgotten by a restart: %q", h.reviewed)
 	}
-	h.PerDay = func() int { return 10 }
+	h.PerDay = 10
 	h.Look(t.Context())
 	// Drafts, the owner's own, the old backlog and the one still being pushed to are left alone.
 	if want := []string{"7", "2", "1"}; !slices.Equal(h.reviewed, want) {
@@ -199,7 +199,7 @@ func TestMovedHeadApprovalAndLeaving(t *testing.T) {
 		t.Errorf("approval: %s", h.calls())
 	}
 	for i, end := range [][2]string{{"MERGED", ""}, {"CLOSED", ""}, {"OPEN", "d"}} {
-		h.PerDay = func() int { return 10 }
+		h.PerDay = 10
 		h.shows(1, "OPEN", "d", "")
 		h.Store.change(func(s *state) { clear(s.Tried) })
 		h.write("asked", "["+pr(1, "ines", false, time.Duration(40-i)*time.Minute)+"]")
@@ -224,17 +224,6 @@ func TestASignedOutOrMissingGHIsSilent(t *testing.T) {
 	h.Look(t.Context())
 	if len(h.reviewed) != 0 || h.changed != 0 {
 		t.Errorf("reviewed %q", h.reviewed)
-	}
-}
-
-func TestNothingIsStartedForAnOwnerWhoNeverAskedForIt(t *testing.T) {
-	h := start(t)
-	h.write("asked", "["+pr(1, "ines", false, time.Hour)+"]")
-	h.shows(1, "OPEN", "a", "")
-	h.PerDay = func() int { return 0 }
-	h.Look(t.Context())
-	if len(h.reviewed) != 0 || h.calls() != "" {
-		t.Errorf("reviewed %q and called gh:\n%s", h.reviewed, h.calls())
 	}
 }
 

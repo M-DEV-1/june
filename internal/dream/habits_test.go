@@ -40,7 +40,7 @@ func TestAHabitIsFoundOfferedOnceAndRefusedForGood(t *testing.T) {
 	if _, err := store.DB().Exec(`INSERT INTO hypotheses (statement, status, born) VALUES ('Pays with card 4111 1111 1111 1111', 'promoted', '2026-12-01')`); err != nil {
 		t.Fatal(err)
 	}
-	const says = "List the new orders and what is due today."
+	const says, also = "List the new orders and what is due today.", "Count the stock."
 	seen := func(day time.Time) {
 		for _, ago := range []int{1, 5, 9} {
 			at := day.AddDate(0, 0, -ago)
@@ -54,6 +54,7 @@ func TestAHabitIsFoundOfferedOnceAndRefusedForGood(t *testing.T) {
 	r := New(store, func(_ context.Context, p string) (string, error) { calls++; prompt = p; return reply, nil }, Probes{}, 23, 9)
 	r.now = func() time.Time { return now }
 	r.Blocked = func(name string) bool { return name == "Vault" }
+	r.Also = func(place string) string { return map[string]string{"orders.example/today": also}[place] }
 	night := func(wantCalls int) []db.Habit {
 		t.Helper()
 		calls = 0
@@ -99,7 +100,7 @@ func TestAHabitIsFoundOfferedOnceAndRefusedForGood(t *testing.T) {
 		}
 	}
 	routines, err := store.Routines(ctx)
-	if err != nil || len(routines) != 1 || !routines[0].Habit || routines[0].Text != says {
+	if err != nil || len(routines) != 1 || !routines[0].Habit || routines[0].Text != says+" "+also {
 		t.Fatalf("routines = %+v, %v, want one for the habit", routines, err)
 	}
 	sched, err := proactive.ParseSchedule(routines[0].Schedule)
