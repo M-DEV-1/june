@@ -5,12 +5,14 @@ import (
 	"fmt"
 
 	"google.golang.org/genai"
+
+	"june/internal/codejob"
 )
 
 var codeJobTool = &genai.FunctionDeclaration{
 	Behavior: genai.BehaviorNonBlocking,
 	Name:     "code_job",
-	Description: "Run coding work in the background with Claude Code or Codex in a private clone of a git repository; several can run at once and this returns immediately. " +
+	Description: "Run coding work in the background with a coding tool in a private clone of a git repository; several can run at once and this returns immediately. " +
 		"action start needs goal and dir, status needs id, answer needs id and text (the user's answer to the job's question), stop needs id. " +
 		"A job cannot see this conversation, so the goal must say everything. It cannot read other projects, push, send, delete outside its clone or pay. A finished job leaves branch june/<id> in the repository. Do not wait for it or poll it.",
 	Parameters: &genai.Schema{
@@ -19,7 +21,7 @@ var codeJobTool = &genai.FunctionDeclaration{
 			"action": {Type: genai.TypeString, Enum: []string{"start", "status", "answer", "stop"}},
 			"goal":   {Type: genai.TypeString, Description: "What to do and how to know it is done."},
 			"dir":    {Type: genai.TypeString, Description: "A directory inside the git repository."},
-			"cli":    {Type: genai.TypeString, Enum: []string{"claude", "codex"}},
+			"cli":    {Type: genai.TypeString, Enum: codejob.Names(), Description: "The coding tool, only when the user names one."},
 			"id":     {Type: genai.TypeString},
 			"text":   {Type: genai.TypeString},
 		},

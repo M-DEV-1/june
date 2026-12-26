@@ -196,6 +196,9 @@ export type SettingsView = {
   allow_fallback?: boolean;
   /** Whether June offers to record when another app has held the microphone long enough to be a call. */
   meetings_offer?: "ask" | "off";
+  /** The coding tool code jobs run on, "" for the one used last, and the installed ones. */
+  code_tool?: string;
+  code_tools?: string[];
 };
 
 /** What POST /settings may change, any subset at once: a field left out is left as it is. autostart is the start-at-sign-in choice GET /setup reports. */
@@ -204,6 +207,7 @@ export type SettingsChange = Partial<{
   update_check: boolean;
   allow_fallback: boolean;
   meetings_offer: "ask" | "off";
+  code_tool: string;
   autostart: boolean;
 }>;
 
@@ -331,7 +335,10 @@ export type WorkItem = {
   /** True when a June job waits for an answer to question. */
   asks?: boolean;
   running?: boolean;
-  source: "claude" | "job" | "task" | "meeting";
+  source: "session" | "job" | "task" | "meeting";
+  /** The coding tool it runs in, and the shell command that reopens a session. */
+  tool?: string;
+  resume?: string;
   link?: string;
   dir?: string;
   branch?: string;

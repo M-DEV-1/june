@@ -1,4 +1,4 @@
-// Package codejob runs coding goals through the claude or codex command line, several at once, each in its own clone of the owner's repository.
+// Package codejob runs coding goals through a coding tool's command line, several at once, each in its own clone of the owner's repository.
 package codejob
 
 import (
@@ -85,6 +85,9 @@ type Runner struct {
 	emit  func(j CodeJob, moved bool)
 	free  func() uint64
 
+	// Usual lists the coding tools a job that names none may run on, best first: the owner's choice, then those they used last.
+	Usual func() []string
+
 	mu     sync.Mutex
 	jobs   map[string]*CodeJob
 	procs  map[string]*exec.Cmd
@@ -117,7 +120,7 @@ func newRunner(store *db.Store, dir string, emit func(j CodeJob, moved bool)) *R
 	if abs, err := filepath.Abs(dir); err == nil {
 		dir = abs
 	}
-	return &Runner{store: store, dir: dir, emit: emit, free: memAvailable, jobs: map[string]*CodeJob{}, procs: map[string]*exec.Cmd{}}
+	return &Runner{store: store, dir: dir, emit: emit, free: memAvailable, Usual: Names, jobs: map[string]*CodeJob{}, procs: map[string]*exec.Cmd{}}
 }
 
 func (r *Runner) load() error {
@@ -185,14 +188,14 @@ func (r *Runner) removeOld() {
 
 func (r *Runner) jobDir(id string) string { return filepath.Join(r.dir, id) }
 
-// Start clones the repository and queues a job for it. Input: the goal, a directory inside a git repository, and "claude" (the default) or "codex". Output: the new job.
+// Start clones the repository and queues a job for it. Input: the goal, a directory inside a git repository, and a tool from Names, or "" for the owner's usual one. Output: the new job.
 func (r *Runner) Start(ctx context.Context, goal, dir, cli string) (_ CodeJob, failed error) {
 	if cli == "" {
-		cli = "claude"
+		cli = r.usual()
 	}
 	goal = strings.TrimSpace(goal)
-	if goal == "" || dir == "" || (cli != "claude" && cli != "codex") {
-		return CodeJob{}, fmt.Errorf("%w: it needs a goal, a dir, and a cli that is claude or codex", ErrBadRequest)
+	if goal == "" || dir == "" || !slices.Contains(Names(), cli) {
+		return CodeJob{}, fmt.Errorf("%w: it needs a goal, a dir, and one of these coding tools installed: %s", ErrBadRequest, strings.Join(Names(), ", "))
 	}
 	if err := checkLimits(ctx, cli); err != nil {
 		return CodeJob{}, fmt.Errorf("%w: %w", ErrBadRequest, err)
@@ -258,6 +261,17 @@ func (r *Runner) Start(ctx context.Context, goal, dir, cli string) (_ CodeJob, f
 	r.emit(out, true)
 	r.pump()
 	return r.Get(ctx, id)
+}
+
+// usual is the first installed tool of those in Usual and then of all, or "" when none is installed.
+func (r *Runner) usual() string {
+	installed := Installed()
+	for _, name := range append(r.Usual(), Names()...) {
+		if slices.Contains(installed, name) {
+			return name
+		}
+	}
+	return ""
 }
 
 // Get returns a job, running or finished.
@@ -420,6 +434,7 @@ func (r *Runner) run(j *CodeJob, cmd *exec.Cmd, started chan struct{}) {
 	// The parent-death signal follows the thread that started the child, so this goroutine keeps its thread until the child ends.
 	runtime.LockOSThread()
 	defer runtime.UnlockOSThread()
+	t := tools[j.CLI]
 	var stderr strings.Builder
 	cmd.Stderr = &stderr
 	// A pipe of our own with WaitDelay, so a process the CLI left holding stdout cannot keep the run open.
@@ -438,7 +453,7 @@ func (r *Runner) run(j *CodeJob, cmd *exec.Cmd, started chan struct{}) {
 		followed := make(chan struct{})
 		go func() {
 			defer close(followed)
-			res = follow(stdout, j.CLI, func(session, line string) { r.progress(j, session, line) })
+			res = follow(stdout, func(session, line string) { r.progress(j, session, line) })
 		}()
 		err = cmd.Wait()
 		sink.Close()
@@ -446,8 +461,8 @@ func (r *Runner) run(j *CodeJob, cmd *exec.Cmd, started chan struct{}) {
 		release()
 	}
 	sweep(r.jobDir(j.ID))
-	if j.CLI == "codex" {
-		res = codexResult(r.jobDir(j.ID))
+	if t.result != nil {
+		res = t.result(r.jobDir(j.ID))
 	}
 	r.finish(j, res, err, util.LogHead(stderr.String()))
 	r.pump()

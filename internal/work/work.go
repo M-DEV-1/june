@@ -9,6 +9,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"regexp"
 	"slices"
 	"strings"
 	"sync"
@@ -16,6 +17,7 @@ import (
 	"time"
 
 	"june/internal/actjob"
+	"june/internal/codejob"
 	"june/internal/db"
 	"june/internal/memory"
 	"june/internal/util"
@@ -51,10 +53,7 @@ const (
 	cacheFileName = "work-sessions.json"
 )
 
-// codeCLIs are the brain names a code job's row carries.
-var codeCLIs = []string{"claude", "codex"}
-
-// Item is one line of the list. Asks means one of June's jobs is waiting for an answer to Question, which can be sent from here.
+// Item is one line of the list. Asks means one of June's jobs is waiting for an answer to Question, which can be sent from here. Tool is the coding tool it runs in, and Resume the shell command that reopens a session.
 type Item struct {
 	ID       string    `json:"id"`
 	State    State     `json:"state"`
@@ -67,13 +66,15 @@ type Item struct {
 	Dir      string    `json:"dir"`
 	Branch   string    `json:"branch"`
 	PR       string    `json:"pr"`
+	Tool     string    `json:"tool"`
+	Resume   string    `json:"resume"`
 	LastAt   time.Time `json:"last_at"`
 
 	// pull is the state of the pull request, as gh names it.
 	pull string
 }
 
-// Headline is the count in each state and the newest question from one of June's own jobs. Questions in Claude sessions are only counted, because the user reads those in the session itself.
+// Headline is the count in each state and the newest question from one of June's own jobs. Questions in sessions are only counted, because the user reads those in the session itself.
 type Headline struct {
 	NeedsYou   int   `json:"needs_you"`
 	InProgress int   `json:"in_progress"`
@@ -122,10 +123,10 @@ type Service struct {
 	// Brain answers one prompt with the model that writes the page. Without it there is no page.
 	Brain func(ctx context.Context, prompt string) (string, error)
 
-	store    *db.Store
-	projects string
-	path     string
-	gh       string
+	store   *db.Store
+	readers []reader
+	path    string
+	gh      string
 
 	scanning, asking, publishing, writing sync.Mutex
 
@@ -149,9 +150,9 @@ type Service struct {
 	lastEnded int
 }
 
-// New builds a service over the session folder projects, keeping its offsets and facts in a private file in dataDir.
+// New builds a service over Claude Code's session folder projects, keeping its offsets and facts in a private file in dataDir.
 func New(store *db.Store, projects, dataDir string) *Service {
-	s := &Service{store: store, projects: projects, path: filepath.Join(dataDir, cacheFileName), gh: "gh"}
+	s := &Service{store: store, readers: []reader{{"claude", filepath.Join(projects, "*", "*.jsonl"), "--resume", addClaude}}, path: filepath.Join(dataDir, cacheFileName), gh: "gh"}
 	if b, err := os.ReadFile(s.path); err == nil {
 		_ = json.Unmarshal(b, &s.cache)
 	}
@@ -159,6 +160,35 @@ func New(store *db.Store, projects, dataDir string) *Service {
 		s.cache = cache{Files: map[string]session{}, PRs: map[string]pull{}}
 	}
 	return s
+}
+
+// ReadCodex adds the sessions of a Codex home folder to the list. Call it before Run.
+func (s *Service) ReadCodex(home string) {
+	s.readers = append(s.readers, reader{"codex", filepath.Join(home, "sessions", "*", "*", "*", "*.jsonl"), "resume", addCodex})
+}
+
+// Tools names the coding tool of each session the owner had in the last year, newest first. June's own jobs are not their choice, so they do not count.
+func (s *Service) Tools(ctx context.Context) (tools []string) {
+	list, _ := s.build(ctx, 365)
+	for _, it := range list.Items {
+		if it.Source == "session" {
+			tools = append(tools, it.Tool)
+		}
+	}
+	return tools
+}
+
+// sessionID is the id at the end of a session file's name.
+var sessionID = regexp.MustCompile(`[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}$`)
+
+// readerOf returns the reader whose files path is among, or an empty one.
+func (s *Service) readerOf(path string) reader {
+	for _, r := range s.readers {
+		if ok, _ := filepath.Match(r.glob, path); ok {
+			return r
+		}
+	}
+	return reader{}
 }
 
 // Run does the first scan at low priority, then rescans when a session file changes while a window is listening.
@@ -192,7 +222,11 @@ func (s *Service) Run(ctx context.Context) {
 }
 
 func (s *Service) files() map[string]fs.FileInfo {
-	paths, _ := filepath.Glob(filepath.Join(s.projects, "*", "*.jsonl"))
+	var paths []string
+	for _, r := range s.readers {
+		found, _ := filepath.Glob(r.glob)
+		paths = append(paths, found...)
+	}
 	out := make(map[string]fs.FileInfo, len(paths))
 	for _, p := range paths {
 		if info, err := os.Stat(p); err == nil {
@@ -220,7 +254,11 @@ func (s *Service) Scan(ctx context.Context) bool {
 		if info.Size() == old.Offset {
 			continue
 		}
-		next, err := read(path, info.Size(), old)
+		add := s.readerOf(path).add
+		if add == nil {
+			continue
+		}
+		next, err := read(path, info.Size(), old, add)
 		if err != nil || next == old {
 			continue
 		}
@@ -301,7 +339,7 @@ func (s *Service) publish(ctx context.Context) {
 		go s.write()
 	}
 	b, _ := json.Marshal(list.Headline)
-	jobs, err := s.store.JobsByBrain(ctx, codeCLIs...)
+	jobs, err := s.store.JobsByBrain(ctx, codejob.Names()...)
 	if err != nil {
 		return
 	}
@@ -372,7 +410,7 @@ func cutoff(now time.Time, days int) time.Time { return now.Add(-time.Duration(d
 
 // sessionItem applies the state rules to one session, and reports false when it is not listed.
 func sessionItem(f session, pr pull, now time.Time) (Item, bool) {
-	it := Item{Title: f.title(), Source: "claude", Dir: f.Dir, Branch: f.Branch, PR: f.PR, Link: f.PR, LastAt: f.Last, pull: pr.State}
+	it := Item{Title: f.title(), Source: "session", Dir: f.Dir, Branch: f.Branch, PR: f.PR, Link: f.PR, LastAt: f.Last, pull: pr.State}
 	switch {
 	case !f.Human || f.headless():
 		return it, false
@@ -404,20 +442,31 @@ func (s *Service) build(ctx context.Context, days int) (List, error) {
 	s.mu.Lock()
 	for path, f := range s.cache.Files {
 		if it, ok := sessionItem(f, s.cache.PRs[f.PR], now); ok && f.Last.After(since) {
-			it.ID = "session:" + strings.TrimSuffix(filepath.Base(path), ".jsonl")
+			id, r := strings.TrimSuffix(filepath.Base(path), ".jsonl"), s.readerOf(path)
+			if r.add == nil {
+				continue
+			}
+			// The command is pasted into a shell, so a name that does not end in a session id gets none.
+			if uuid := sessionID.FindString(id); uuid != "" {
+				id, it.Resume = uuid, strings.Join([]string{r.tool, r.resume, uuid}, " ")
+				if f.Dir != "" {
+					it.Resume = "cd -- '" + strings.ReplaceAll(f.Dir, "'", `'\''`) + "' && " + it.Resume
+				}
+			}
+			it.ID, it.Tool = "session:"+id, r.tool
 			items = append(items, it)
 		}
 	}
 	s.mu.Unlock()
 
-	jobs, err := s.store.JobsByBrain(ctx, codeCLIs...)
+	jobs, err := s.store.JobsByBrain(ctx, codejob.Names()...)
 	if err != nil {
 		return List{}, err
 	}
 	for _, j := range jobs {
 		var c struct{ Repo, Branch, Question, Err string }
 		_ = json.Unmarshal(j.Checkpoint, &c)
-		it := Item{ID: "job:" + j.ID, Title: j.Goal, Source: "job", Dir: c.Repo, Branch: c.Branch, LastAt: j.Started}
+		it := Item{ID: "job:" + j.ID, Title: j.Goal, Source: "job", Tool: j.Brain, Dir: c.Repo, Branch: c.Branch, LastAt: j.Started}
 		switch j.State {
 		case "stuck":
 			it.State, it.Question, it.Asks = NeedsYou, c.Question, true

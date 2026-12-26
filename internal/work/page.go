@@ -172,7 +172,7 @@ func prompt(list List, seen map[string]fact, doing string, now time.Time) string
 			continue
 		}
 		shown++
-		l := itemLine{N: i + 1, State: it.State, From: strings.Replace(it.Source, "claude", "session", 1), Title: util.Runes(it.Title, askTailRunes), Question: it.Question, Reply: it.Asks, Pull: strings.ToLower(it.pull), Running: it.Running, Moved: age(now.Sub(it.LastAt))}
+		l := itemLine{N: i + 1, State: it.State, From: it.Source, Title: util.Runes(it.Title, askTailRunes), Question: it.Question, Reply: it.Asks, Pull: strings.ToLower(it.pull), Running: it.Running, Moved: age(now.Sub(it.LastAt))}
 		if it.Dir != "" {
 			l.Project = filepath.Base(it.Dir)
 		}

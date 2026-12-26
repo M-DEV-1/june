@@ -668,6 +668,28 @@ export function SettingsScreen() {
                   </Row>
                 </div>
               ) : null}
+              {daemon?.code_tools?.length ? (
+                <div className="border-b">
+                  <Row label="Coding tool" hint="what June runs coding work with">
+                    <DropdownMenu>
+                      <DropdownMenuTrigger asChild>
+                        <Button variant="ghost" size="sm" aria-label="Coding tool" className="gap-1 px-1.5 font-normal">
+                          {daemon.code_tool || "the one I used last"}
+                          <ChevronDown className="opacity-60" />
+                        </Button>
+                      </DropdownMenuTrigger>
+                      <DropdownMenuContent align="end">
+                        {["", ...daemon.code_tools].map((t) => (
+                          <DropdownMenuItem key={t} onClick={() => void save({ code_tool: t })}>
+                            <Check className={t === (daemon.code_tool ?? "") ? "" : "invisible"} />
+                            {t || "the one I used last"}
+                          </DropdownMenuItem>
+                        ))}
+                      </DropdownMenuContent>
+                    </DropdownMenu>
+                  </Row>
+                </div>
+              ) : null}
               {brains.length === 0 ? (
                 <p className="px-3.5 py-3 text-ui text-muted-foreground">{isError ? "Not connected." : "No brains reported."}</p>
               ) : (
