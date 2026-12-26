@@ -141,6 +141,11 @@ func TestTieredCapture_OCRReadsOnlyAChangedWindow(t *testing.T) {
 		if !first() {
 			t.Fatal("OCR was not given the window")
 		}
+		// Long enough ago that only the pixels decide.
+		for w, read := range d.ocrBudget.reads {
+			read.at = read.at.Add(-2 * minVisionInterval)
+			d.ocrBudget.reads[w] = read
+		}
 		if again := first(); again != changes {
 			t.Errorf("OCR ran again = %v on a window whose pixels changed = %v", again, changes)
 		}

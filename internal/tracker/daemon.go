@@ -91,8 +91,9 @@ type Daemon struct {
 	seenAgain func(app, title string)
 	// behindJune is the package's windowBehindJune.
 	behindJune func() (*Activity, error)
-	// lastRead is the application and picture OCR last read, which only the capture touches.
-	lastRead ocrRead
+	// ocrBudget is when OCR may run, and readAgain when a window OCR could not read yet is worth another try, as Unix nanoseconds, 0 for none; the tick loop reads that one.
+	ocrBudget ocrBudget
+	readAgain atomic.Int64
 }
 
 // withBudget runs work and returns what it produced, or the zero value once ctx's deadline passes, whichever happens first. Input: a context carrying the deadline and a function doing the work. Output: the work's value, or the zero value when the deadline won.
@@ -306,6 +307,7 @@ func (d *Daemon) Start(ctx context.Context) {
 
 			if changed {
 				lastActivity = activity
+				d.readAgain.Store(0)
 				pendingActivity = activity
 				pendingSince = time.Now()
 				emittedCurrent = false
@@ -331,8 +333,8 @@ func (d *Daemon) Start(ctx context.Context) {
 						attribute.String("tracker.state", "dwelling"),
 					)
 				}
-			} else if emittedCurrent && d.capturer == nil && time.Since(d.lastCaptureAt()) >= recaptureInterval {
-				// periodic re-capture: same window, 5 min elapsed. Also off this goroutine, and dropped when the screen has not changed.
+			} else if emittedCurrent && d.capturer == nil && (time.Since(d.lastCaptureAt()) >= recaptureInterval || d.readDue()) {
+				// periodic re-capture: same window, 5 min elapsed, or OCR may now read what it could not before. Also off this goroutine, and dropped when the screen has not changed.
 				d.captureAndEmit(ctx, *lastActivity, capture, true)
 				span.SetAttributes(
 					attribute.Bool("tracker.changed", false),
@@ -348,6 +350,12 @@ func (d *Daemon) Start(ctx context.Context) {
 			span.End()
 		}
 	}
+}
+
+// readDue reports whether a window OCR could not read yet may be tried again.
+func (d *Daemon) readDue() bool {
+	at := d.readAgain.Load()
+	return at != 0 && time.Now().UnixNano() >= at
 }
 
 // captureAndEmit reads the screen for one activity and puts the result on the activity channel, on a goroutine of its own so the tick loop keeps polling while a slow screenshot or model call is in flight. Input: the context that ends at shutdown, the activity to capture for, the capture function, and whether a capture that found nothing new should be dropped rather than emitted. Output: false when a capture was already in flight and this one was skipped, true when one was started.
@@ -498,12 +506,6 @@ func (d *Daemon) watchMeetingWindow(ctx context.Context) {
 // CanOCR reports whether this machine has the local OCR program the capture falls back on, which takes screenshots of its own even when no vision model is set up.
 func (d *Daemon) CanOCR() bool { return d.ocr != nil }
 
-// ocrRead identifies one picture OCR read: the application in it and a hash of its pixels.
-type ocrRead struct {
-	app string
-	sum uint64
-}
-
 var pixelSeed = maphash.MakeSeed()
 
 // screenRead is what one accessibility read of the focused window returned: its text, and the address of the web page it shows when it shows one.
@@ -530,7 +532,7 @@ func applyCapture(ev *Activity, out captureOut) {
 }
 
 // tieredCapture reads accessibility text first (free), and only escalates to vision (screenshot -> LLM) when that text is too thin to describe what's on screen. A window that published no text at all and got nothing from vision is read off the screenshot by the local OCR program instead.
-// Returns empty text when content is unchanged since the last capture, so callers never re-emit the same screen. Vision and OCR share one limit, thinTextThreshold and minVisionInterval, to keep cost down.
+// Returns empty text when content is unchanged since the last capture, so callers never re-emit the same screen. Vision runs at most once per minVisionInterval, and OCR as ocrBudget allows. A window neither could read is stored without text: its title is never passed off as its content.
 func (d *Daemon) tieredCapture(ctx context.Context, act Activity, lastA11yText, lastVisionText *string, lastVisionTime *time.Time) captureOut {
 	// The accessibility read takes no context — the platform readers each open their own connection — so it is bounded from out here instead.
 	textCtx, cancelText := context.WithTimeout(ctx, d.bounds.text)
@@ -552,7 +554,13 @@ func (d *Daemon) tieredCapture(ctx context.Context, act Activity, lastA11yText, 
 		out.url = page.url
 		return out
 	}
-	d.lastCapture.Store(time.Now().UnixNano())
+	now := time.Now()
+	// A try for OCR alone, between two ordinary reads, runs no description and does not put off the next ordinary read.
+	retry := d.readDue() && now.Sub(d.lastCaptureAt()) < recaptureInterval
+	if !retry {
+		d.lastCapture.Store(now.UnixNano())
+	}
+	d.readAgain.Store(0)
 	// The text length before any diffing is what says whether the window publishes anything: an unchanged screen emits no text either, so the emitted episode cannot tell blind from unchanged.
 	slog.Debug("read the focused window's text", "app", act.App, "runes", len([]rune(text)))
 
@@ -565,25 +573,42 @@ func (d *Daemon) tieredCapture(ctx context.Context, act Activity, lastA11yText, 
 	mediaActive := withBudget(mediaCtx, func() bool { return d.media(mediaCtx) })
 	cancelMedia()
 
-	if !shouldUseVision(len([]rune(text)), visionEnabled || ocrEnabled, mediaActive, time.Since(*lastVisionTime)) {
+	visionDue := !retry && shouldUseVision(len([]rune(text)), visionEnabled, mediaActive, now.Sub(*lastVisionTime))
+	window := ocrWindow{app: act.App, title: act.Title}
+	ocrDue := false
+	if ocrEnabled {
+		wait := d.ocrBudget.wait(window, now)
+		if ocrDue = wait == 0; !ocrDue && !d.ocrBudget.known(window, now) {
+			d.readAgain.Store(now.Add(wait).UnixNano())
+		}
+	}
+	unread := func() captureOut {
 		return withURL(resolveCapture(lastA11yText, lastVisionText, text, false, "", Sight{}, nil))
+	}
+	if !visionDue && !ocrDue {
+		return unread()
 	}
 
 	shotCtx, cancelShot := context.WithTimeout(ctx, d.bounds.screenshot)
 	grab := withBudget(shotCtx, func() shot {
-		window, err := d.screenshot(shotCtx, act.App)
-		return shot{windowShot: window, err: err}
+		pic, err := d.screenshot(shotCtx, act.App)
+		return shot{windowShot: pic, err: err}
 	})
 	cancelShot()
 	// The limiter is stamped on the attempt, not on the success: a portal that refuses, or a compositor too busy to answer, otherwise left the interval unstarted and the next capture two seconds later tried the screenshot again.
-	*lastVisionTime = time.Now()
+	if visionDue {
+		*lastVisionTime = time.Now()
+	}
 	if grab.err != nil || len(grab.png) == 0 {
 		slog.Debug("took no picture of the window", "app", act.App, "error", grab.err)
-		return withURL(resolveCapture(lastA11yText, lastVisionText, text, false, "", Sight{}, nil))
+		if ocrDue {
+			d.readAgain.Store(now.Add(minVisionInterval).UnixNano())
+		}
+		return unread()
 	}
 	var sight Sight
 	var frame []byte
-	if visionEnabled {
+	if visionDue {
 		visionCtx, cancelVision := context.WithTimeout(ctx, d.bounds.vision)
 		sight = withBudget(visionCtx, func() Sight { return d.visionFn(visionCtx, grab.png) })
 		cancelVision()
@@ -593,21 +618,22 @@ func (d *Daemon) tieredCapture(ctx context.Context, act Activity, lastA11yText, 
 	// Vision capture: drop a11y entirely. Browser/TUI chrome is why screenshots of June itself polluted memory.
 	// Searchable text is the model's structured description, else the OCR text.
 	desc := sight.Text()
-	if desc == "" && ocrEnabled {
-		if grab.read == d.lastRead {
+	if desc != "" {
+		d.ocrBudget.read(window, now, grab.sum)
+	}
+	if desc == "" && ocrDue {
+		if d.ocrBudget.known(window, now) && grab.sum == d.ocrBudget.reads[window].sum {
 			return withURL(captureOut{})
 		}
 		ocrCtx, cancelOCR := context.WithTimeout(ctx, d.bounds.ocr)
 		started := time.Now()
 		desc = withBudget(ocrCtx, func() string { return d.ocr(ocrCtx, grab.png) })
 		cancelOCR()
-		if desc != "" {
-			d.lastRead = grab.read
-		}
+		d.ocrBudget.ran(window, now, grab.sum)
 		slog.Debug("read the screenshot by OCR", "app", act.App, "runes", len([]rune(desc)), "elapsed", time.Since(started))
 	}
 	if desc == "" {
-		return withURL(resolveCapture(lastA11yText, lastVisionText, text, false, "", Sight{}, nil))
+		return unread()
 	}
 	return withURL(resolveCapture(lastA11yText, lastVisionText, text, true, desc, sight, frame))
 }

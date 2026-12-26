@@ -57,7 +57,7 @@ func TestTieredCapture_OCRFallback(t *testing.T) {
 			d.media = func(context.Context) bool { return false }
 			d.screenshot = func(context.Context, string) (windowShot, error) {
 				shots++
-				return windowShot{png: shot, jpeg: shot, read: ocrRead{app: c.app, sum: 1}}, nil
+				return windowShot{png: shot, jpeg: shot, sum: 1}, nil
 			}
 			d.visionFn = c.vision
 			d.ocr = func(context.Context, []byte) string { reads++; return c.ocrText }
@@ -99,7 +99,7 @@ func TestTieredCapture_ReturnsWhenOCRNeverAnswers(t *testing.T) {
 	d.text = func() (screenRead, error) { return screenRead{}, nil }
 	d.media = func(context.Context) bool { return false }
 	d.screenshot = func(context.Context, string) (windowShot, error) {
-		return windowShot{png: []byte("png"), read: ocrRead{sum: 1}}, nil
+		return windowShot{png: []byte("png"), sum: 1}, nil
 	}
 	d.visionFn = nil
 	d.ocr = func(context.Context, []byte) string { <-forever; return "" }
