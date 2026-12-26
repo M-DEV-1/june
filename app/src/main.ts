@@ -1018,6 +1018,8 @@ export interface Shell {
   remember?: () => Promise<boolean>;
   back?: () => Promise<void>;
   onToggle: (run: () => void) => void;
+  /** Called when the pointer leaves the window, which the page itself is not always told. Optional: without it only the page's own pointerleave counts. */
+  onLeft?: (run: () => void) => void;
   /** Called with true when the daemon is about to photograph the screen and false once it has. June's hover is drawn over whatever the user was looking at, so a picture taken while it is up has June's own card in the middle of the thing the question was about. Optional: a shell that cannot listen for it simply never steps out of the picture. */
   onConceal?: (run: (hiding: boolean) => void) => void;
   /** Hands over each event the shell reads off the daemon's stream. Optional: without it this page reads the stream itself. */
@@ -1155,7 +1157,9 @@ export function wireWindow(shell: Shell): void {
     // A pointer that stays opens the pill only when something on it waits for the owner; otherwise it takes a press or the hotkey.
     if (!boxed && WAITS.includes(barEl?.dataset.state ?? "")) opening = setTimeout(() => openBox(false), HOVER_OPEN_MS);
   });
-  surfaceEl?.addEventListener("pointerleave", () => {
+  const left = () => {
+    // The page and the shell may both tell of the same leaving.
+    if (!over) return;
     over = false;
     clearTimeout(opening);
     if (boxEl) boxEl.style.minHeight = "";
@@ -1163,7 +1167,9 @@ export function wireWindow(shell: Shell): void {
     catchUp();
     // A conversation stays open when the pointer drifts off.
     closing = setTimeout(() => held || mine() || closeBox(), HOVER_CLOSE_MS);
-  });
+  };
+  surfaceEl?.addEventListener("pointerleave", left);
+  shell.onLeft?.(left);
   surfaceEl?.addEventListener("pointermove", (e) => {
     pointerY = e.clientY - surfaceEl.getBoundingClientRect().top;
   });
@@ -1398,6 +1404,9 @@ try {
       void listen("june://toggle", run).catch((e) =>
         console.error("june: the toggle listener would not attach", e),
       );
+    },
+    onLeft: (run) => {
+      void listen("june://left", run).catch((e) => console.error("june: the leaving listener would not attach", e));
     },
     onConceal: (run) => {
       void listen("june://conceal", () => run(true)).catch((e) =>

@@ -843,7 +843,8 @@ describe("the window the hotkey shows", () => {
     const { wireWindow } = await import("./main");
     const { shell, calls } = fakeShell();
     let emit: (ev: DaemonEvent) => void = () => {};
-    wireWindow({ ...shell, onDaemonEvent: (run) => (emit = run), bar: { monitor: async () => null, clickable: async () => true } });
+    let shellLeft = () => {};
+    wireWindow({ ...shell, onLeft: (run) => (shellLeft = run), onDaemonEvent: (run) => (emit = run), bar: { monitor: async () => null, clickable: async () => true } });
     await new Promise((r) => setTimeout(r, 0));
     const surface = document.getElementById("surface") as HTMLElement;
     const isOpen = () => document.body.classList.contains("boxed");
@@ -868,6 +869,12 @@ describe("the window the hotkey shows", () => {
       await pointer("pointerleave", 300);
       expect(isOpen()).toBe(true);
       await vi.advanceTimersByTimeAsync(30);
+      expect(isOpen()).toBe(false);
+      // The page is not told of every leaving, so the shell's word closes the box too.
+      await pointer("pointerenter", 320);
+      expect(isOpen()).toBe(true);
+      shellLeft();
+      await vi.advanceTimersByTimeAsync(330);
       expect(isOpen()).toBe(false);
       await pointer("pointerenter", 320);
       // A press keeps the box as tall as the pointer is low, for a moment or until the pointer leaves.

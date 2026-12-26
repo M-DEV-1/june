@@ -607,6 +607,8 @@ fn arm_overlay(app: &AppHandle) {
     let _ = w.set_always_on_top(true);
     #[cfg(target_os = "linux")]
     hush_overlay(app);
+    #[cfg(target_os = "linux")]
+    tell_leaving(app);
     let _ = w.show();
     let _ = w.set_ignore_cursor_events(true);
 }
@@ -693,6 +695,25 @@ fn hush_overlay(app: &AppHandle) {
     let later = gtk_win.clone();
     gtk::glib::timeout_add_local_once(std::time::Duration::from_secs(1), move || {
         drop_attention_demand(&later)
+    });
+}
+
+/// Tells the hover's page each time the pointer leaves its window. Input: the app handle. Output: nothing.
+/// WebKit sends the page no pointerleave when what was under the pointer has just been redrawn, and the box then stayed open.
+#[cfg(target_os = "linux")]
+fn tell_leaving(app: &AppHandle) {
+    use gtk::prelude::{WidgetExt, WidgetExtManual};
+    let Some(gtk_win) = app.get_webview_window("main").and_then(|w| w.gtk_window().ok()) else {
+        return;
+    };
+    let app = app.clone();
+    gtk_win.add_events(gtk::gdk::EventMask::LEAVE_NOTIFY_MASK);
+    gtk_win.connect_leave_notify_event(move |_, e| {
+        // Going from the window into the page inside it is no leaving, and neither is a menu taking the pointer.
+        if e.detail() != gtk::gdk::NotifyType::Inferior && e.mode() == gtk::gdk::CrossingMode::Normal {
+            let _ = app.emit("june://left", ());
+        }
+        gtk::glib::Propagation::Proceed
     });
 }
 
