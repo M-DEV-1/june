@@ -169,10 +169,10 @@ func arrange(words *Page, written map[string]fact, items []Item, now time.Time) 
 	room(Now, nowMost, Next)
 	room(Next, nextMost, Later)
 	// Her lead is about what is in front, so it goes when that is something else or something new has come up.
-	says, quiet := holds == len(words.Parts), true
+	says := holds == len(words.Parts)
 	for i, r := range rows {
 		if r.Tier == Now || r.Tier == Next {
-			says, quiet = says && r.known && (i > 0 || r.order < unsaid), false
+			says = says && r.known && (i > 0 || r.order < unsaid)
 		}
 	}
 	for _, r := range rows {
@@ -183,9 +183,6 @@ func arrange(words *Page, written map[string]fact, items []Item, now time.Time) 
 	}
 	if says {
 		page.Lead = words.Lead
-	}
-	if page.Lead == "" && quiet {
-		page.Lead = "Nothing needs you"
 	}
 	return page
 }

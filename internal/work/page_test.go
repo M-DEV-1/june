@@ -110,7 +110,7 @@ func TestPageOlderThanItsItems(t *testing.T) {
 		{items[1:2], 4 * time.Hour, "|now Send the quote by Tuesday noon Was due 12:00"},
 		{items[1:2], 200 * time.Hour, "|next Send the quote by Tuesday noon Was due 15 December 12:00"},
 		{[]Item{changed}, 0, "|now Spaces? Stopped until you answer"},
-		{nil, 0, "Nothing needs you"},
+		{nil, 0, ""},
 	} {
 		page := arrange(words, factsOf(items), c.items, now.Add(c.after))
 		got := page.Lead
@@ -202,7 +202,7 @@ func TestPageIsWrittenOncePerChange(t *testing.T) {
 			}
 			synctest.Wait()
 		}
-		look("Nothing needs you")
+		look("")
 		look("a")
 		for i := range 5 {
 			if _, err := s.store.AddUserTask(t.Context(), fmt.Sprint("Water plant ", i), 0); err != nil {
@@ -285,7 +285,7 @@ func TestThePageOutlivesARestart(t *testing.T) {
 			}
 		}
 		s := begin()
-		look(s, 0, "Nothing needs you")
+		look(s, 0, "")
 		paused.Store(false)
 		look(s, 1, "Send it")
 		s.mu.Lock()
