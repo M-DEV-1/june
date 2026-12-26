@@ -133,7 +133,7 @@ const queryMemoryHits = 10
 var sensitivePathSubstrings = []string{".ssh/", ".gnupg/", ".aws/", ".env", "id_rsa", "id_ed25519", "credentials", "shadow", "ipc-token"}
 var sensitivePathSuffixes = []string{".pem", ".key"}
 
-// isSensitivePath reports whether path matches one of the patterns above. It only looks at the string and never touches the filesystem, since redactLine runs it on every line of free text that goes into a delegate brief; isSensitiveFile is the version that also resolves the path.
+// isSensitivePath reports whether path matches one of the patterns above. It only looks at the string and never touches the filesystem, since RedactBlock runs it on every line of free text that goes into a delegate brief; isSensitiveFile is the version that also resolves the path.
 func isSensitivePath(path string) bool {
 	candidates := []string{path}
 	if abs, err := filepath.Abs(path); err == nil {
@@ -159,7 +159,13 @@ func isSensitivePath(path string) bool {
 	return false
 }
 
-// isSensitiveFile is isSensitivePath for a path read_file is about to open, and also checks the file the path really is: a path can reach a key through a symbolic link, or on Windows through an 8.3 short name (C:\Users\me\AWS~1\CREDEN~1), and neither spells out a pattern. Resolving a path does filesystem I/O, and on Windows a //host/share path opens an SMB connection to that host, which is why only read_file does it, on a path it is about to open anyway, and not redactLine on every line of a brief. Only an existing path resolves, and read_file can only read one of those.
+// RedactBlock drops every line of s that names a secret, by the field words of secretPattern or a credential path, before s goes out unattended.
+func RedactBlock(s string) string {
+	kept := slices.DeleteFunc(strings.Split(s, "\n"), func(line string) bool { return secretPattern.MatchString(line) || isSensitivePath(line) })
+	return strings.Join(kept, "\n")
+}
+
+// isSensitiveFile is isSensitivePath for a path read_file is about to open, and also checks the file the path really is: a path can reach a key through a symbolic link, or on Windows through an 8.3 short name (C:\Users\me\AWS~1\CREDEN~1), and neither spells out a pattern. Resolving a path does filesystem I/O, and on Windows a //host/share path opens an SMB connection to that host, which is why only read_file does it, on a path it is about to open anyway, and not RedactBlock on every line of a brief. Only an existing path resolves, and read_file can only read one of those.
 func isSensitiveFile(path string) bool {
 	if isSensitivePath(path) {
 		return true

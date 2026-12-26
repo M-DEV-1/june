@@ -254,7 +254,8 @@ type askLookState struct {
 	acted string
 	// job marks the state of a computer-use job (see NewScreenScope) rather than of an ask: its brain reads text only, so no picture can be shown to it, and its own prompt offers it branch, which an ask is not offered (see jobAllowedTools).
 	job bool
-	// approved is the owner having said yes to the step last asked about, and spent the turn whose up-front OK has been used.
+	// asked is the step the owner was last asked to OK, approved their yes to it, and spent the turn whose up-front OK has been used.
+	asked    askedStep
 	approved bool
 	spent    string
 	// tab is a job's page in June's own browser, and nil once the job works on the owner's screen.

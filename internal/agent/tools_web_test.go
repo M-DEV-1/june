@@ -176,7 +176,7 @@ func TestJobsFinishWebTasksInJunesOwnBrowser(t *testing.T) {
 					if sent.Load() != 0 {
 						t.Fatal("it was sent before the owner agreed")
 					}
-					if runner.Answer(id, task.answer) == nil {
+					if runner.Answer(id, task.answer, "") == nil {
 						asked = true
 						time.Sleep(50 * time.Millisecond)
 					}

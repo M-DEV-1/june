@@ -30,7 +30,8 @@ vi.mock("./daemon", () => ({
   meetingLive: vi.fn().mockResolvedValue(null),
   meetingStop: vi.fn(),
   workList: vi.fn().mockResolvedValue(null),
-  codeAnswer: vi.fn(),
+  jobAnswer: vi.fn(),
+  jobStop: vi.fn(),
   ask: vi.fn().mockReturnValue(new Promise(() => {})),
   // The real post, minus the base URL and the token, so a test sees each call on the stubbed fetch.
   post: vi.fn(async (path: string, body?: unknown) => {
@@ -44,9 +45,7 @@ vi.mock("./daemon", () => ({
   voiceStatus: vi.fn().mockResolvedValue(null),
   voiceStop: vi.fn(),
   actStart: vi.fn().mockReturnValue(new Promise(() => {})),
-  actStop: vi.fn(),
   actPauseResume: vi.fn(),
-  actAnswer: vi.fn(),
 }));
 
 // What the daemon puts on a task notice: the same five buttons its desktop banner offers (noticeActions in internal/proactive/notify.go).
@@ -213,8 +212,8 @@ describe("the window the hotkey shows", () => {
   it("shows a job's question, answers it from the keyboard and keeps it closed", async () => {
     document.body.innerHTML = `<div id="bar"><canvas></canvas><div class="say"></div><div class="N" id="n" hidden></div></div><div class="W" id="w"></div>`;
     localStorage.clear();
-    const { codeAnswer } = await import("./daemon");
-    vi.mocked(codeAnswer).mockResolvedValue(true);
+    const { jobAnswer } = await import("./daemon");
+    vi.mocked(jobAnswer).mockResolvedValue(true);
     const { wireWindow } = await import("./main");
     const { shell } = fakeShell();
     let emit: (ev: DaemonEvent) => void = () => {};
@@ -231,7 +230,7 @@ describe("the window the hotkey shows", () => {
     (bar.querySelector("input") as HTMLInputElement).value = "yes";
     bar.querySelector("form")?.dispatchEvent(new Event("submit", { bubbles: true, cancelable: true }));
     await vi.waitFor(() => expect(bar.dataset.state).toBe("rest"));
-    expect(codeAnswer).toHaveBeenCalledWith("a", "yes");
+    expect(jobAnswer).toHaveBeenCalledWith("a", "yes");
     work();
     expect(bar.dataset.state).toBe("rest");
 

@@ -3,27 +3,9 @@ package agent
 import (
 	"context"
 	"fmt"
-	"strings"
 
 	"google.golang.org/genai"
 )
-
-// redactLine reports whether line names a secret, by the field words of secretPattern or the credential paths of isSensitivePath. A bare token with neither passes.
-func redactLine(line string) bool {
-	return secretPattern.MatchString(line) || isSensitivePath(line)
-}
-
-// RedactBlock drops every line of s that redactLine matches.
-func RedactBlock(s string) string {
-	lines := strings.Split(s, "\n")
-	kept := lines[:0]
-	for _, l := range lines {
-		if !redactLine(l) {
-			kept = append(kept, l)
-		}
-	}
-	return strings.Join(kept, "\n")
-}
 
 var codeJobTool = &genai.FunctionDeclaration{
 	Behavior: genai.BehaviorNonBlocking,
@@ -55,7 +37,7 @@ func (a *Agent) codeJob(ctx context.Context, args map[string]any) string {
 	var err error
 	switch arg("action") {
 	case "start":
-		j, err := a.CodeJobs.Start(ctx, RedactBlock(arg("goal")), arg("dir"), arg("cli"))
+		j, err := a.CodeJobs.Start(ctx, arg("goal"), arg("dir"), arg("cli"))
 		if err != nil {
 			return toolError(err.Error())
 		}
@@ -67,7 +49,7 @@ func (a *Agent) codeJob(ctx context.Context, args map[string]any) string {
 		}
 		return fmt.Sprintf("Code job %s is %s on branch %s, %d commits. Goal: %s. Question: %s. Result: %s. Error: %s. Latest: %s", j.ID, j.State, j.Branch, j.Commits, j.Goal, j.Question, j.Say, j.Err, j.Last)
 	case "answer":
-		err = a.CodeJobs.Answer(id, RedactBlock(arg("text")))
+		err = a.CodeJobs.Answer(id, arg("text"), "")
 	case "stop":
 		err = a.CodeJobs.Stop(id)
 	default:

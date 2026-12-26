@@ -13,7 +13,6 @@ import (
 	"net/http"
 	"os"
 	"path/filepath"
-	"regexp"
 	"runtime"
 	"strconv"
 	"strings"
@@ -70,7 +69,7 @@ var (
 // defaultCodexClient returns the process-wide client for the real backend, using JUNE_CODEX_MODEL when set, then the model Codex itself is set to, then codexDefaultModel.
 func defaultCodexClient() *codexClient {
 	defaultCodexOnce.Do(func() {
-		model, version := codexSettings(filepath.Dir(codexAuthPath()))
+		model, version := codexSettings(util.CodexHome())
 		model = cmp.Or(os.Getenv("JUNE_CODEX_MODEL"), model, codexDefaultModel)
 		// The client carries no overall timeout, which would cut a streaming answer off mid-sentence; the dial, handshake and header stages are bounded instead, and the ask's own deadline bounds the whole turn.
 		transport := &http.Transport{
@@ -86,23 +85,14 @@ func defaultCodexClient() *codexClient {
 	return defaultCodex
 }
 
-// codexModelLine matches the model setting of a Codex config file.
-var codexModelLine = regexp.MustCompile(`(?m)^\s*model\s*=\s*["']([^"']+)["']`)
-
 // codexSettings reads the model the user's own Codex is set to and the version it last ran as, because an account is not offered every model and not every version may use one. Input: Codex's folder. Output: each, or "" when it is not recorded.
 func codexSettings(dir string) (model, version string) {
-	raw, _ := os.ReadFile(filepath.Join(dir, "config.toml"))
-	// Settings below the first table belong to that table, such as a profile the user is not on.
-	top, _, _ := strings.Cut("\n"+string(raw), "\n[")
-	if m := codexModelLine.FindStringSubmatch(top); m != nil {
-		model = m[1]
-	}
 	var models struct {
 		ClientVersion string `json:"client_version"`
 	}
-	raw, _ = os.ReadFile(filepath.Join(dir, "models_cache.json"))
+	raw, _ := os.ReadFile(filepath.Join(dir, "models_cache.json"))
 	_ = json.Unmarshal(raw, &models)
-	return model, models.ClientVersion
+	return util.CodexSetting(dir, "model"), models.ClientVersion
 }
 
 // codexLoggedIn reports whether the Codex CLI auth file exists and holds an access token, so a caller can decide whether Codex is worth trying.

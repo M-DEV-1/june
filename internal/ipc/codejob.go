@@ -4,9 +4,11 @@ import (
 	"encoding/json"
 	"errors"
 	"net/http"
+	"strings"
 
 	"june/internal/codejob"
 	"june/internal/db"
+	"june/internal/util"
 )
 
 // CodeEmitter sends each code job's state changes and progress on /events as type "code": Text is one line, Detail is the job as JSON.
@@ -22,12 +24,16 @@ func CodeEmitter(s *Server) func(codejob.CodeJob) {
 func CodeRoutes(mux *http.ServeMux, auth func(http.HandlerFunc) http.HandlerFunc, jobs *codejob.Runner) {
 	mux.HandleFunc("POST /code", auth(func(w http.ResponseWriter, r *http.Request) {
 		var in struct{ Goal, Dir, CLI string }
-		if !readCodeBody(w, r, &in) {
+		if !DecodeJSON(w, r, &in) {
 			return
 		}
 		j, err := jobs.Start(r.Context(), in.Goal, in.Dir, in.CLI)
+		if errors.Is(err, codejob.ErrBadRequest) {
+			http.Error(w, err.Error(), http.StatusBadRequest)
+			return
+		}
 		if err != nil {
-			codeError(w, err)
+			fail(w, err, http.StatusInternalServerError)
 			return
 		}
 		w.Header().Set("Content-Type", "application/json")
@@ -37,49 +43,38 @@ func CodeRoutes(mux *http.ServeMux, auth func(http.HandlerFunc) http.HandlerFunc
 	mux.HandleFunc("GET /code/{id}", auth(func(w http.ResponseWriter, r *http.Request) {
 		j, err := jobs.Get(r.Context(), r.PathValue("id"))
 		if err != nil {
-			codeError(w, err)
+			http.Error(w, err.Error(), http.StatusNotFound)
 			return
 		}
-		w.Header().Set("Content-Type", "application/json")
-		json.NewEncoder(w).Encode(j)
+		util.WriteJSON(w, j)
 	}))
-	mux.HandleFunc("POST /code/{id}/answer", auth(func(w http.ResponseWriter, r *http.Request) {
-		var in struct{ Text string }
-		if !readCodeBody(w, r, &in) {
+}
+
+// JobRoutes adds POST /jobs/{id}/answer with body {"text": string, "question": string} and POST /jobs/{id}/stop, which reach the runner the job belongs to. Output of both: 204, or 404 with the runner's own sentence when the job cannot take the call, or 409 when question is given and is not the one the job is asking. code is nil when code jobs are off.
+func JobRoutes(mux *http.ServeMux, auth func(http.HandlerFunc) http.HandlerFunc, act *ActJobs, code *codejob.Runner) {
+	runner := func(id string) interface {
+		Answer(id, text, question string) error
+		Stop(id string) error
+	} {
+		if code != nil && strings.HasPrefix(id, db.CodeJobPrefix) {
+			return code
+		}
+		return act.runner
+	}
+	mux.HandleFunc("POST /jobs/{id}/answer", auth(func(w http.ResponseWriter, r *http.Request) {
+		var in struct{ Text, Question string }
+		if !DecodeJSON(w, r, &in) {
 			return
 		}
-		codeDone(w, jobs.Answer(r.PathValue("id"), in.Text))
+		if strings.TrimSpace(in.Text) == "" {
+			http.Error(w, "an answer needs some text", http.StatusBadRequest)
+			return
+		}
+		id := r.PathValue("id")
+		jobControl(w, runner(id).Answer(id, in.Text, in.Question))
 	}))
-	mux.HandleFunc("POST /code/{id}/stop", auth(func(w http.ResponseWriter, r *http.Request) {
-		codeDone(w, jobs.Stop(r.PathValue("id")))
+	mux.HandleFunc("POST /jobs/{id}/stop", auth(func(w http.ResponseWriter, r *http.Request) {
+		id := r.PathValue("id")
+		jobControl(w, runner(id).Stop(id))
 	}))
-}
-
-func readCodeBody(w http.ResponseWriter, r *http.Request, into any) bool {
-	if err := json.NewDecoder(http.MaxBytesReader(w, r.Body, 64<<10)).Decode(into); err != nil {
-		http.Error(w, "the body must be JSON: "+err.Error(), http.StatusBadRequest)
-		return false
-	}
-	return true
-}
-
-func codeDone(w http.ResponseWriter, err error) {
-	if err != nil {
-		codeError(w, err)
-		return
-	}
-	w.WriteHeader(http.StatusNoContent)
-}
-
-func codeError(w http.ResponseWriter, err error) {
-	status := http.StatusInternalServerError
-	switch {
-	case errors.Is(err, codejob.ErrBadRequest):
-		status = http.StatusBadRequest
-	case errors.Is(err, codejob.ErrState):
-		status = http.StatusConflict
-	case db.NoActJob(err):
-		status = http.StatusNotFound
-	}
-	http.Error(w, err.Error(), status)
 }

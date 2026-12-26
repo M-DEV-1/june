@@ -7,7 +7,6 @@ import (
 	"errors"
 	"fmt"
 	"net/http"
-	"strings"
 	"time"
 
 	"june/internal/actjob"
@@ -98,7 +97,7 @@ func (j *ActJobs) Spoken(ctx context.Context, ask agent.JobRequest) (string, err
 	id := ask.ID
 	var err error
 	if ask.Answer != "" {
-		err = j.runner.Answer(id, ask.Answer)
+		err = j.runner.Answer(id, ask.Answer, "")
 	} else {
 		id, err = j.runner.Start(ctx, ask.Goal, actjob.Opts{Window: ask.Window})
 	}
@@ -184,14 +183,9 @@ func (j *ActJobs) Get(w http.ResponseWriter, r *http.Request) {
 	util.WriteJSON(w, job)
 }
 
-// Stop handles POST /act/{id}/stop: the job ends as soon as the tool it is in returns, and nothing further runs. Output: 204, or 404 when no job with that id is running.
-func (j *ActJobs) Stop(w http.ResponseWriter, r *http.Request) {
-	actJobControl(w, j.runner.Stop(r.PathValue("id")))
-}
-
 // Pause handles POST /act/{id}/pause: the job takes no further step until POST /act/{id}/resume. Output: 204, or 404 when no job with that id is running.
 func (j *ActJobs) Pause(w http.ResponseWriter, r *http.Request) {
-	actJobControl(w, j.runner.Pause(r.PathValue("id")))
+	jobControl(w, j.runner.Pause(r.PathValue("id")))
 }
 
 // Resume handles POST /act/{id}/resume: a paused job carries on, and a job this daemon has never seen — what a restart leaves behind — is read back from its last checkpoint and started again from there. Input: an optional body {"budget": {"wall_seconds": number, "input_tokens": number, "steps": number}}, in the same shape POST /act takes, applied over the budget the job already has field by field; an omitted or zero field leaves that part of the job's own budget alone. Raising the budget is also what brings back a job that ran out of one — a job the user stopped, or that reached its goal, stays ended. Output: 204, 400 for a body that will not decode, or 404 when there is no such job or it may not be resumed.
@@ -208,30 +202,19 @@ func (j *ActJobs) Resume(w http.ResponseWriter, r *http.Request) {
 	}
 	ctx, cancel := context.WithTimeout(r.Context(), actJobReadTimeout)
 	defer cancel()
-	actJobControl(w, j.runner.Resume(ctx, r.PathValue("id"), actjob.Budget{
+	jobControl(w, j.runner.Resume(ctx, r.PathValue("id"), actjob.Budget{
 		Wall:        time.Duration(req.Budget.WallSeconds) * time.Second,
 		InputTokens: req.Budget.InputTokens,
 		Steps:       req.Budget.Steps,
 	}))
 }
 
-// Answer handles POST /act/{id}/answer with body {"text": string}: the user's reply to the one question a stuck job asked, which is kept with the goal from then on and lets the loop carry on. Output: 204, 400 for a body that will not decode or an empty answer, or 404 when no job with that id is running or it is not waiting on a question.
-func (j *ActJobs) Answer(w http.ResponseWriter, r *http.Request) {
-	var req struct {
-		Text string `json:"text"`
-	}
-	if !DecodeJSON(w, r, &req) {
+// jobControl writes the answer every control route shares: nothing at all when it worked, 409 for an answer to a question the job no longer asks, and 404 with the runner's own sentence otherwise. Every other reason the runner refuses is about the job named not being there to take the call — no such job, not running, not paused, not waiting on a question, already ended — so there is one code to give and the sentence says which it was.
+func jobControl(w http.ResponseWriter, err error) {
+	if errors.Is(err, actjob.ErrQuestionChanged) {
+		http.Error(w, err.Error(), http.StatusConflict)
 		return
 	}
-	if strings.TrimSpace(req.Text) == "" {
-		http.Error(w, "an answer needs some text", http.StatusBadRequest)
-		return
-	}
-	actJobControl(w, j.runner.Answer(r.PathValue("id"), req.Text))
-}
-
-// actJobControl writes the answer every control route shares: nothing at all when it worked, 404 with the runner's own sentence when it did not. Every reason the runner refuses is about the job named not being there to take the call — no such job, not running, not paused, not waiting on a question, already ended — so there is one code to give and the sentence says which it was.
-func actJobControl(w http.ResponseWriter, err error) {
 	if err != nil {
 		http.Error(w, err.Error(), http.StatusNotFound)
 		return

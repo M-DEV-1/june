@@ -813,9 +813,11 @@ func startDaemonServices(ctx context.Context, listener net.Listener) (stop func(
 	workList.Listening = func() bool { return ipcServer.Subscribed(0) }
 	go workList.Run(ctx)
 	emitCode := ipc.CodeEmitter(ipcServer)
-	codeJobs, err := codejob.New(store, filepath.Join(config.DataDir(), "jobs"), func(j codejob.CodeJob) {
+	codeJobs, err := codejob.New(store, filepath.Join(config.DataDir(), "jobs"), func(j codejob.CodeJob, moved bool) {
 		emitCode(j)
-		go workList.Refresh(ctx)
+		if moved {
+			go workList.Refresh(ctx)
+		}
 	})
 	if err != nil {
 		slog.Error("code jobs are off: could not load them", "error", err)

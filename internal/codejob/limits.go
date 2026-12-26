@@ -1,15 +1,16 @@
 package codejob
 
 import (
-	"cmp"
+	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"os"
 	"os/exec"
 	"regexp"
 	"slices"
 	"strconv"
-	"strings"
+	"time"
 
 	"june/internal/util"
 )
@@ -22,9 +23,12 @@ var (
 	sandboxMode   = regexp.MustCompile(`(?m)^\s*sandbox_mode\s*=`)
 )
 
-// checkLimits fails when the CLI is too old for the read limits, or when a system-wide codex setting would switch them off.
-func checkLimits(cli string) error {
-	cmd := exec.Command(cli, "--version")
+// checkLimits fails when the CLI is missing, does not answer or is too old for the read limits, or when the administrator's codex settings switch them off.
+func checkLimits(ctx context.Context, cli string) error {
+	ctx, cancel := context.WithTimeout(ctx, 10*time.Second)
+	defer cancel()
+	cmd := exec.CommandContext(ctx, cli, "--version")
+	cmd.WaitDelay = time.Second
 	util.HideConsole(cmd)
 	out, err := cmd.Output()
 	if err != nil {
@@ -44,10 +48,9 @@ func checkLimits(cli string) error {
 		return fmt.Errorf("this %s is too old to keep a job inside its own copy; update it to %s or later", cli, minVersion[cli])
 	}
 	if cli == "codex" {
-		for _, f := range []string{"/etc/codex/config.toml", "/etc/codex/managed_config.toml"} {
-			if b, _ := os.ReadFile(f); sandboxMode.Match(b) {
-				return fmt.Errorf("%s sets sandbox_mode, which switches off the limit on what a job can read", f)
-			}
+		// The administrator's settings win over the arguments a job is started with.
+		if b, _ := os.ReadFile("/etc/codex/managed_config.toml"); sandboxMode.Match(b) {
+			return errors.New("/etc/codex/managed_config.toml sets sandbox_mode, which switches off the limit on what a job can read")
 		}
 	}
 	return nil
@@ -71,12 +74,9 @@ func codexLimits(paths []string, cache string) []string {
 		fs += "," + strconv.Quote(p) + `="read"`
 	}
 	args := []string{"--ignore-user-config", "--ignore-rules", "--strict-config", "-c", `default_permissions="june"`, "-c", "permissions.june={filesystem={" + fs + "},network={enabled=false}}", "-c", `approval_policy="never"`}
-	config, _ := os.ReadFile(cmp.Or(os.Getenv("CODEX_HOME"), os.ExpandEnv("$HOME/.codex")) + "/config.toml")
-	// Settings below the first table belong to that table.
-	top, _, _ := strings.Cut("\n"+string(config), "\n[")
-	for _, line := range strings.Split(top, "\n") {
-		if key, _, _ := strings.Cut(line, "="); slices.Contains([]string{"model", "model_reasoning_effort"}, strings.TrimSpace(key)) {
-			args = append(args, "-c", strings.TrimSpace(line))
+	for _, key := range []string{"model", "model_reasoning_effort"} {
+		if value := util.CodexSetting(util.CodexHome(), key); value != "" {
+			args = append(args, "-c", key+"="+strconv.Quote(value))
 		}
 	}
 	return args

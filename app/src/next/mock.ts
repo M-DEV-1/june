@@ -319,12 +319,11 @@ export function daemonFetch(canned: Canned = {}, calls: Call[] = [], emit?: (ev:
     const noticeAction = /^\/notices\/[^/]+\/[^/]+\/action$/.exec(path);
     const routineID = /^\/routines\/([^/]+)$/.exec(path);
     const jobID = /^\/act\/([^/]+)$/.exec(path);
-    const jobStop = /^\/act\/([^/]+)\/stop$/.exec(path);
     const jobPause = /^\/act\/([^/]+)\/pause$/.exec(path);
     const jobResume = /^\/act\/([^/]+)\/resume$/.exec(path);
-    const jobAnswer = /^\/act\/([^/]+)\/answer$/.exec(path);
     const mark = /^\/work\/([^/]+)\/mark$/.exec(path);
-    const code = /^\/code\/([^/]+?)(\/answer|\/stop)?$/.exec(path);
+    const code = /^\/code\/([^/]+)$/.exec(path);
+    const control = /^\/jobs\/([^/]+)\/(answer|stop)$/.exec(path);
     if (method === "GET" && path === "/work") {
       const items = work.filter((i) => marks.get(i.id) !== "hidden").map((i) => (marks.get(i.id) === "done" ? { ...i, state: "done", running: false, question: undefined, last_at: new Date().toISOString() } : i));
       return { status: 200, body: { items } };
@@ -340,11 +339,11 @@ export function daemonFetch(canned: Canned = {}, calls: Call[] = [], emit?: (ev:
       codeJobs[id] = { id, goal, state: "running", last: "Copying the project" };
       return { status: 202, body: { id } };
     }
-    if (code) {
-      if (method === "GET" && codeJobs[code[1]]) return { status: 200, body: codeJobs[code[1]] };
-      if (method === "POST" && code[2] === "/answer") moveJob(code[1], "in_progress", true, "Reading your answer");
-      if (method === "POST" && code[2] === "/stop") moveJob(code[1], "done", false, "Stopped");
-      if (method === "POST") return { status: 204, body: null };
+    if (method === "GET" && code && codeJobs[code[1]]) return { status: 200, body: codeJobs[code[1]] };
+    if (method === "POST" && control) {
+      if (control[2] === "answer") moveJob(control[1], "in_progress", true, "Reading your answer");
+      else moveJob(control[1], "done", false, "Stopped");
+      return { status: 204, body: null };
     }
     if (method === "GET" && path === "/conversations") return { status: 200, body: { conversations } };
     if (method === "GET" && conversation) return { status: 200, body: canned.turns?.[decodeURIComponent(conversation[1])] ?? { id: conversation[1], title: "", brain: "", turns: [] } };
@@ -370,7 +369,7 @@ export function daemonFetch(canned: Canned = {}, calls: Call[] = [], emit?: (ev:
       const fallback: ActJob = { id: jobID[1], goal: "", state: "done", plan: "", steps: [], question: "", say: "", err: "", spend: { rounds: 0, input: 0, cached: 0, output: 0 }, elapsed_ms: 0 };
       return { status: 200, body: canned.jobs?.[decodeURIComponent(jobID[1])] ?? fallback };
     }
-    if (method === "POST" && (jobStop || jobPause || jobResume || jobAnswer)) return { status: 204, body: null };
+    if (method === "POST" && (jobPause || jobResume)) return { status: 204, body: null };
     if (method === "GET" && path === "/tasks") {
       // Mirrors internal/ipc/tasks.go's listTasks: ?owner defaults to "me", "all" filters nothing out, anything else matches the row's own owner exactly.
       const owner = params.get("owner") || "me";

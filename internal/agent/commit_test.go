@@ -194,6 +194,27 @@ func TestMayActOneOKOneStep(t *testing.T) {
 	}
 }
 
+// Two jobs may ask at the same time, and each yes runs the step its own job asked about.
+func TestMayActKeepsEachJobsQuestion(t *testing.T) {
+	a := &Agent{}
+	jobs := map[string]context.Context{}
+	press := func(label string) string {
+		return a.mayAct(jobs[label], step{how: "click", commits: "sends it", item: act.Item{Role: "push button", Label: label}})
+	}
+	for _, label := range []string{"Enviar", "Absenden"} {
+		jobs[label] = a.NewScreenScope(context.Background(), "", "", false)
+		if press(label) == "" {
+			t.Fatal("ran without a yes")
+		}
+	}
+	for label, job := range jobs {
+		a.Approve(job, "yes")
+		if got := press(label); got != "" {
+			t.Errorf("%s asked again: %s", label, got)
+		}
+	}
+}
+
 // Every acting tool call needs the commits field, and a declared commitment stops every path before any input.
 func TestEveryActingPathIsGated(t *testing.T) {
 	a, f := actingAgent(t)
