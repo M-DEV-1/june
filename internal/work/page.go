@@ -399,7 +399,7 @@ What the lines mean:
 Decide what matters:
 - Read every item and judge it by what it says: who is stuck because of it, what breaks or gets late, what costs them only one word. Newest is not the same as most important.
 - Give a tier to what deserves a look: "now" for at most three they should act on first, "next" for at most three after those. Only something they can act on has one. Most of what waits can wait, so leave the rest out: the window shows it as what can wait, and shows what is running by itself.
-- Every "job" that needs_you has a tier, because it stands still until they answer.
+- Every "job" and "session" that needs_you has a tier, because it stands still until they answer.
 - When nothing needs them, the lead is the whole page: parts is [] and an old task of theirs goes unmentioned.
 - When there are no lines at all, they are new here. The lead then tells them what you will keep an eye on for them, and that nothing has come up yet.
 - If they are in the middle of something, say first what touches it.

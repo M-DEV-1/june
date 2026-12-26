@@ -374,7 +374,7 @@ func TestAReadyDraftGivesItsWholeReply(t *testing.T) {
 	}
 }
 
-// What needs the owner is exactly what June has a line for and can settle herself, "Not now" takes it off for a service started later too, and an old question goes by itself.
+// What needs the owner is what can be settled where June shows it: a question in its own words, and a reply once she has a line for it. "Not now" takes it off for a service started later too, and an old question goes by itself.
 func TestNeedsIsOneList(t *testing.T) {
 	store := dbtest.Open(t)
 	dir := t.TempDir()
@@ -397,14 +397,14 @@ func TestNeedsIsOneList(t *testing.T) {
 		asked := func(id, resume string, ago time.Duration) Item {
 			return Item{ID: id, State: NeedsYou, Title: id, Question: "Go on?", Resume: resume, Dir: "/code", LastAt: time.Now().Add(-ago)}
 		}
-		items := append(l.Items, asked("session:a", "claude --resume a", 0), asked("session:old", "claude --resume old", askedFor), asked("session:shut", "", 0), Item{ID: "session:nowhere", State: NeedsYou, Question: "Go on?", Resume: "claude --resume n", LastAt: time.Now()}, asked("session:vague", "claude --resume vague", 0), Item{ID: "job:j", State: NeedsYou, Asks: true, Question: "Tabs?", LastAt: time.Now()})
+		items := append(l.Items, asked("session:a", "claude --resume a", 0), asked("session:new", "claude --resume new", 0), asked("session:old", "claude --resume old", askedFor), asked("session:shut", "", 0), Item{ID: "session:nowhere", State: NeedsYou, Question: "Go on?", Resume: "claude --resume n", LastAt: time.Now()}, asked("session:vague", "claude --resume vague", 0), Item{ID: "job:j", State: NeedsYou, Asks: true, Question: "Tabs?", LastAt: time.Now()})
 		words := &Page{Parts: []Part{{Item: "session:a", Text: "The rename waits"}, {Item: "draft:1", Text: "Tomas gets the report"}, {Item: "session:old", Text: "Old"}, {Item: "session:shut", Text: "Cannot be opened"}, {Item: "session:nowhere", Text: "Has no folder"}, {Item: "session:vague", Text: "Something waits", Unclear: true}, {Item: "job:j", Text: "Something about tabs", Unclear: true}}}
 		got := arrange(words, factsOf(items), items, time.Now()).Needs
 		slices.Sort(got)
-		if !slices.Contains(got, "job:j") || !slices.Contains(got, "session:a") {
-			t.Errorf("needs %v lack the job, whose question stands though its line is unclear, or the fresh session", got)
+		if !slices.Contains(got, "job:j") || !slices.Contains(got, "session:a") || !slices.Contains(got, "session:new") {
+			t.Errorf("needs %v lack the job, whose question stands though its line is unclear, or a fresh session, written about or not", got)
 		}
-		return slices.DeleteFunc(got, func(id string) bool { return id == "job:j" || id == "session:a" })
+		return slices.DeleteFunc(got, func(id string) bool { return id == "job:j" || id == "session:a" || id == "session:new" })
 	}
 	if got := needs(); !slices.Equal(got, []string{"draft:1"}) {
 		t.Fatalf("besides the job and the fresh session, needs %v, want only the reply June wrote about", got)

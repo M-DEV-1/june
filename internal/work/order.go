@@ -129,8 +129,8 @@ func arrange(words *Page, written map[string]fact, items []Item, now time.Time) 
 			r.off = it.due.At.Sub(now).Abs()
 		}
 		r.fact = r.Tier
-		// A question from one of June's own jobs was written for the owner, so it stands whatever she writes about it.
-		r.needs = it.Asks && it.needs(now)
+		// A job's or a session's question is shown in its own words, so it counts before June has written about it. A prepared reply waits for her words.
+		r.needs = it.needs(now) && it.Draft == ""
 		if n := slices.IndexFunc(words.Parts, func(w Part) bool { return r.known && w.Item == it.ID }); n >= 0 {
 			w := words.Parts[n]
 			holds++
