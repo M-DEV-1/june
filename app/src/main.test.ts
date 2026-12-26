@@ -558,6 +558,23 @@ describe("the window the hotkey shows", () => {
     vi.unstubAllGlobals();
   });
 
+  it("keeps a voice session on the pill, where it can be stopped", async () => {
+    document.body.innerHTML = `<div id="surface"><div id="bar"><canvas></canvas><div class="say"></div></div><div id="box"></div></div>`;
+    vi.stubGlobal("ResizeObserver", class { observe() {} });
+    const { voiceStop } = await import("./daemon");
+    vi.mocked(voiceStop).mockClear().mockResolvedValue(undefined);
+    const { wireWindow, dispatch } = await import("./main");
+    const { shell } = fakeShell();
+    wireWindow({ ...shell, bar: { monitor: async () => null, clickable: async () => true } });
+    await new Promise((r) => setTimeout(r, 0));
+    dispatch({ kind: "voiceOn", id: "v1" });
+    expect(document.body.classList.contains("boxed")).toBe(false);
+    document.querySelector<HTMLButtonElement>("#bar .stop")!.click();
+    await vi.waitFor(() => expect(voiceStop).toHaveBeenCalled());
+    expect(document.body.classList.contains("boxed")).toBe(false);
+    vi.unstubAllGlobals();
+  });
+
   it("takes the voice view away when the session ends, with the pointer still on the box", async () => {
     const { workList } = await import("./daemon");
     vi.mocked(workList).mockResolvedValue({ headline: { ask: null }, items: [] });

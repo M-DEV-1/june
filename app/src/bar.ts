@@ -157,7 +157,9 @@ export function createBar(el: HTMLElement, levels: () => LevelDetail | undefined
       el.dataset.state = to.id;
       input = next;
       const words = to.words?.(next) ?? "";
-      const extra = to.id === "record" ? `<span class="clock"></span><button class="stop" type="button" aria-label="Stop recording">Stop</button>` : "";
+      // A recording and a live voice session or dictation can be stopped on the pill itself.
+      const stop = (label: string) => `<button class="stop" type="button" aria-label="${label}">Stop</button>`;
+      const extra = to.id === "record" ? `<span class="clock"></span>${stop("Stop recording")}` : next.voice ? stop("Stop voice") : "";
       const html = (words ? `<span class="words" dir="auto">${esc(words)}</span>` : "") + extra;
       if (say.dataset.html !== html) say.innerHTML = say.dataset.html = html;
       const rows = D[to.px][1];

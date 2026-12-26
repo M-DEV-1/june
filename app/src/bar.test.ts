@@ -67,6 +67,16 @@ describe("the bar", () => {
     expect([boxes[1].answers, boxes[2].answers, boxes[3].offer]).toEqual([true, false, offer]);
   });
 
+  it("can be stopped on the pill while a voice session is live", () => {
+    const el = document.createElement("div");
+    el.innerHTML = `<canvas></canvas><div class="say"></div>`;
+    const bar = createBar(el, () => undefined, true);
+    bar.show({ ...idle, voice: "listening", notice: true });
+    expect([el.dataset.state, el.querySelector(".stop")?.getAttribute("aria-label")]).toEqual(["listen", "Stop voice"]);
+    bar.show({ ...idle, thinking: true });
+    expect(el.querySelector(".stop")).toBeNull();
+  });
+
   it("books no frame for a failed job alone", () => {
     vi.useFakeTimers();
     const el = document.createElement("div");

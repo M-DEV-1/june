@@ -203,7 +203,7 @@ function talkNow(): Talk | undefined {
   const step = [...(turn.steps ?? [])].reverse().find((s) => !s.error);
   const live = turn.job && isJobLive(turn.job.state) ? { paused: turn.job.state === "paused", question: turn.job.question ?? "" } : undefined;
   const sources = (turn.evidence ?? []).map((e) => ({ title: e.title, meta: e.meta, body: e.body ?? "" }));
-  return { q: turn.q, doing: step ? stepLabel(step.name, step.detail) : "Thinking", a: turn.a, failed: turn.failed === true, direct: turn.failed === true && typedUnder !== undefined, detail: turn.detail ?? "", sources, spend: turn.job?.spend ? costLine(turn.job.spend) : "", job: live };
+  return { long: turns.length > 1 && view.conversationId !== undefined, q: turn.q, doing: step ? stepLabel(step.name, step.detail) : "Thinking", a: turn.a, failed: turn.failed === true, direct: turn.failed === true && typedUnder !== undefined, detail: turn.detail ?? "", sources, spend: turn.job?.spend ? costLine(turn.job.spend) : "", job: live };
 }
 
 /** The live voice session as the box shows it: the wave, the state word, and the last thing heard and said. */
@@ -656,8 +656,8 @@ export function dispatch(event: Parameters<typeof step>[1]): void {
   // Only the notice's own events restart its time.
   if (event.kind.startsWith("notice")) armNotice(view);
   if (result.effect?.kind === "close") hide();
-  // Voice and dictation show in the box, however they were started.
-  if ((view.voice && !before.voice) || (view.dictating && !before.dictating)) showBox();
+  // Voice and dictation stay on the pill; the box opens when there are dictated words to see.
+  if (event.kind === "dictated" && view.input) showBox();
   const field = boxEl?.querySelector("input");
   if (event.kind === "dictated" && field) field.value = view.input;
   // What has just ended leaves the box too, wherever the pointer is.
@@ -1129,6 +1129,12 @@ export function wireWindow(shell: Shell): void {
     lettingGo = setTimeout(() => boxEl.querySelector("button:hover") || (boxEl.style.minHeight = ""), TALL_MS);
     if (button?.matches("[data-voice]")) return void toggleVoice();
     if (button?.matches("[data-hush]")) return void stopVoice();
+    if (button?.matches("[data-window]")) {
+      // The whole conversation goes on in the main window, in the same thread.
+      const thread = view.conversationId ?? "";
+      closeBox();
+      return openNotice("chats", thread);
+    }
     if (button?.matches("[data-back]")) {
       talking = false;
       drawBox(true);
@@ -1239,7 +1245,8 @@ export function wireWindow(shell: Shell): void {
   });
   // A press on the pill opens the box, the same as the hotkey.
   barEl?.addEventListener("click", (e) => {
-    if ((e.target as HTMLElement).closest(".stop")) void meetingStop();
+    // The pill's one Stop ends what the pill shows: the voice session, the dictation or the recording.
+    if ((e.target as HTMLElement).closest(".stop")) void (view.voice ? stopVoice() : view.dictating ? endDictation() : meetingStop());
     else openBox(true);
   });
   // The resting pill's target is taller than the surface, so a press just outside it is a press on the pill.

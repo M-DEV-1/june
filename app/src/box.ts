@@ -45,6 +45,8 @@ export interface Voice {
 
 /** The question the owner asked in the box and how far June is with it. */
 export interface Talk {
+  /** The conversation has more than one question, so it can be taken to the main window. */
+  long?: boolean;
   q: string;
   /** What June is doing now, while there is no answer. */
   doing: string;

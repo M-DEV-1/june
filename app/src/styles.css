@@ -73,6 +73,8 @@ body.away #surface { visibility: hidden; }
 #box input { width: 100%; height: 42px; padding: 0 16px; border: 1px solid var(--line); border-radius: 21px; background: transparent; color: inherit; font: 16px var(--body); outline: 0; }
 #box input:focus, #box textarea:focus { border-color: var(--accent); outline: 0; }
 #box .more { display: block; width: 100%; min-height: 30px; margin-top: 9px; border: 0; background: none; color: var(--mute); font: 14px var(--body); cursor: pointer; }
+/* Under a conversation: the way back, and from the second question the way to the main window beside it. */
+#box .ends { display: flex; }
 #bar button:focus-visible, #box button:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
 /* A conversation in the box: the question, one line of what June is doing, then the answer, which scrolls past the thread ceiling. */
 #box h2 { margin: 0; align-self: center; font-size: 15px; line-height: 1.35; font-weight: 500; color: var(--mute); }
