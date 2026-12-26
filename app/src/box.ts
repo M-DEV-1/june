@@ -23,6 +23,8 @@ export interface Facts {
   voice?: Voice;
   /** What the field says while it is listening or has something to report. */
   hint?: string;
+  /** June is not running. */
+  down?: boolean;
   /** Voice can be started, so the box offers it. */
   canTalk?: boolean;
 }
@@ -85,7 +87,7 @@ export function needsYou(page: { parts: { tier: string }[] | null } | null | und
   return COUNTED[n] ?? `${n} need you`;
 }
 
-export function boxModel({ notice, pressed, needs, page, running, recording, talk, voice, hint = "", canTalk = false }: Facts): Box {
+export function boxModel({ notice, pressed, needs, page, running, recording, talk, voice, hint = "", canTalk = false, down = false }: Facts): Box {
   const place = (n: Need) => page?.parts?.findIndex((p) => p.item === n.id) ?? -1;
   // The page's order decides what comes first, after a question so new that the page does not have it.
   const need = [...needs].sort((a, b) => place(a) - place(b))[0];
@@ -94,7 +96,7 @@ export function boxModel({ notice, pressed, needs, page, running, recording, tal
   // June's sentence is about the first thing on her page, so it stands only while that is shown; otherwise the count stands.
   const fromPage = need && place(need) === 0 ? page?.lead : undefined;
   // The page's sentence already speaks of the running jobs.
-  const box: Box = { lead: notice || pressed ? "" : fromPage || `${counted}.`, quiet: running && !fromPage ? `${running} ${running === 1 ? "job is" : "jobs are"} running.` : "", answers: false, recording, waiting: "", hint, canTalk };
+  const box: Box = { lead: notice || pressed ? "" : down ? "June is not running. Start June, then ask again." : fromPage || `${counted}.`, quiet: running && !fromPage ? `${running} ${running === 1 ? "job is" : "jobs are"} running.` : "", answers: false, recording, waiting: "", hint, canTalk };
   if (voice) return { ...box, lead: "", quiet: "", voice };
   // A notice still comes first; anything else waits behind the conversation.
   if (talk && !notice && !pressed) return { ...box, lead: "", quiet: "", talk, waiting: need ? counted : "" };

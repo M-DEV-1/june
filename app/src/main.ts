@@ -230,7 +230,7 @@ function catchUp(): void {
 function boxNow(): Box {
   const pressed = view.notice && noticeActionLine(view.notice, new Date());
   const running = jobs.filter((j) => j.state === "running").length;
-  return boxModel({ notice: view.notice, pressed, needs: barwork.needs(items, asked), page, running, recording: call !== undefined, talk: talkNow(), voice: voiceNow(), hint: view.dictating || view.hint ? placeholder(view) : "", canTalk: daemonUp });
+  return boxModel({ notice: view.notice, pressed, needs: barwork.needs(items, asked), page, running, recording: call !== undefined, talk: talkNow(), voice: voiceNow(), down: down(), hint: view.dictating || view.hint ? placeholder(view) : "", canTalk: daemonUp });
 }
 
 /** The need drawn now, and until when clicks are ignored because another has just taken its place. */
@@ -345,6 +345,9 @@ function emptyView(): View {
 
 /** Whether the local daemon answered the last health probe; decides if a question goes to it. Refreshed by connect() at start and every time the window is shown. */
 let daemonUp = false;
+/** Whether a probe has found June not running. Before the first probe nothing is known, so nothing is said. */
+let probed = false;
+const down = () => probed && !daemonUp && !mockMode;
 let eventsStarted = false;
 
 /** The daemon's id for the question this window asked. The /events stream carries every client's ask — the CLI and the main app window included — and each event names the ask it belongs to, so this is what tells one apart from another. Undefined until the POST /ask reply lands. */
@@ -436,6 +439,8 @@ async function connect(): Promise<void> {
     if (devToken) setToken(devToken);
   }
   daemonUp = daemonUpAfter(await probe());
+  probed = true;
+  document.body.classList.toggle("down", down());
   if (daemonUp) {
     if (!eventsStarted) {
       eventsStarted = true;
@@ -816,9 +821,14 @@ document.addEventListener(
       view.dictating === true,
       dictateStopping,
     );
+    // The held key types no more spaces once June is listening.
+    if (view.dictating && e.key === " ") e.preventDefault();
     if (!action) return;
     e.preventDefault();
     e.stopPropagation();
+    const field = boxEl?.querySelector("input");
+    // The space the first press typed goes, so the field holds only what was said.
+    if (action === "start" && field) field.value = "";
     if (action === "start") beginDictation();
     else void endDictation();
   },
@@ -1058,6 +1068,8 @@ export function wireWindow(shell: Shell): void {
   /** Asks June in the box, where the answer is written under the question. */
   const ask = (text: string, fresh: boolean): void => {
     if (!text || !boxEl) return;
+    // With June not running the question stays in the field while she is looked for again.
+    if (down()) return void connect();
     const input = boxEl.querySelector("input");
     if (input) input.value = "";
     talking = true;
@@ -1068,7 +1080,7 @@ export function wireWindow(shell: Shell): void {
     e.preventDefault();
     const input = boxEl.querySelector("input") as HTMLInputElement;
     const text = input.value.trim();
-    if (!text) return;
+    if (!text || (down() && !(shownBox ?? boxNow()).answers && (void connect(), true))) return;
     input.value = "";
     // The keyboard is in use, so there is no pointer to keep the box under.
     boxEl.style.minHeight = "";

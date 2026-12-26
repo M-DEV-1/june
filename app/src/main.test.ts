@@ -182,6 +182,15 @@ describe("the window the hotkey shows", () => {
     pressHotkey();
     await vi.waitFor(() => expect(probe).toHaveBeenCalledTimes(3));
     await vi.waitFor(() => expect(canTalk()).toBe(false));
+
+    // The box says so, and a question typed now stays in the field.
+    const { ask } = await import("./daemon");
+    expect(document.querySelector("#box h1")?.textContent).toContain("June is not running");
+    const field = document.querySelector<HTMLInputElement>("#box input")!;
+    field.value = "what is on my screen";
+    document.querySelector("#box form")!.dispatchEvent(new Event("submit", { bubbles: true, cancelable: true }));
+    expect(field.value).toBe("what is on my screen");
+    expect(ask).not.toHaveBeenCalled();
   });
 
   it("places the window once where clicks pass, and ends where the presses say however fast they come", async () => {
@@ -314,8 +323,8 @@ describe("the window the hotkey shows", () => {
     await news();
     notice("Brief");
     expect(says()).toBe("Lunch 1?");
-    // A space in a reply being drafted is typed; in the empty field for June it starts dictation, as it did in the card.
-    for (const field of box.querySelectorAll("textarea")) {
+    // A tap of the space bar is typed in every field; only a held one starts dictation.
+    for (const field of box.querySelectorAll("textarea, input")) {
       const space = new KeyboardEvent("keydown", { code: "Space", key: " ", bubbles: true, cancelable: true });
       field.dispatchEvent(space);
       expect(space.defaultPrevented).toBe(false);
