@@ -57,7 +57,10 @@ type CodeJob struct {
 	// Arrived says that the commits of an ended job are in the owner's repository.
 	Arrived bool `json:"arrived"`
 	// Review marks a job that only reads somebody else's change: nothing comes back from its folder, which goes when it ends.
-	Review    bool      `json:"review,omitempty"`
+	Review bool `json:"review,omitempty"`
+	// Ask is what a review asks of the tool, and Report the part of its reply under "review" when Ask names a shape for it.
+	Ask       Ask       `json:"ask,omitzero"`
+	Report    string    `json:"report,omitempty"`
 	StartedAt time.Time `json:"started_at"`
 	// Counted is the input, cached and output tokens filed so far, for a tool that reports those of the whole session.
 	Counted [3]int `json:"counted"`
@@ -203,8 +206,24 @@ func (r *Runner) removeOld() {
 
 func (r *Runner) jobDir(id string) string { return filepath.Join(r.dir, id) }
 
+// Ask is how a review job runs. Model and Effort are the tool's own names, "" for its usual ones. Shape is the JSON schema of an object the reply must also hold under "review", "" for none.
+type Ask struct {
+	Model  string `json:"model,omitempty"`
+	Effort string `json:"effort,omitempty"`
+	Shape  string `json:"shape,omitempty"`
+}
+
+// StartReview is Start for a job that only reads the change at ref, run as ask says.
+func (r *Runner) StartReview(ctx context.Context, goal, dir, ref string, ask Ask) (CodeJob, error) {
+	return r.start(ctx, goal, dir, "", ask, ref)
+}
+
 // Start clones the repository and queues a job for it. Input: the goal, a directory inside a git repository, a tool from Names or "" for the owner's usual one, and for a review one ref of the repository, which the copy gets as the branch "pr". Output: the new job.
-func (r *Runner) Start(ctx context.Context, goal, dir, cli string, refs ...string) (_ CodeJob, failed error) {
+func (r *Runner) Start(ctx context.Context, goal, dir, cli string, refs ...string) (CodeJob, error) {
+	return r.start(ctx, goal, dir, cli, Ask{}, refs...)
+}
+
+func (r *Runner) start(ctx context.Context, goal, dir, cli string, ask Ask, refs ...string) (_ CodeJob, failed error) {
 	if cli == "" {
 		cli = r.usual()
 	}
@@ -232,7 +251,7 @@ func (r *Runner) Start(ctx context.Context, goal, dir, cli string, refs ...strin
 	r.next++
 	id := db.CodeJobPrefix + strconv.FormatUint(r.next, 10)
 	r.mu.Unlock()
-	j := &CodeJob{ID: id, Goal: goal, CLI: cli, Repo: repo, Copy: filepath.Join(r.jobDir(id), "copy"), Branch: "june/" + id, Base: base, State: Queued, Next: goal, StartedAt: time.Now(), Review: len(refs) > 0}
+	j := &CodeJob{ID: id, Goal: goal, CLI: cli, Repo: repo, Copy: filepath.Join(r.jobDir(id), "copy"), Branch: "june/" + id, Base: base, State: Queued, Next: goal, StartedAt: time.Now(), Review: len(refs) > 0, Ask: ask}
 	if changes != "" {
 		j.Last = dirtyNote
 	}
@@ -549,7 +568,7 @@ func (r *Runner) finish(j *CodeJob, res result, runErr error, stderr string) {
 	case res.Status == "question":
 		j.State, j.Question = Stuck, res.Text
 	case res.Status == "done" && j.Arrived:
-		j.State, j.Say = Done, res.Text
+		j.State, j.Say, j.Report = Done, res.Text, string(res.Review)
 	case res.Status == "done":
 		j.State, j.Say = Failed, res.Text
 	default:
