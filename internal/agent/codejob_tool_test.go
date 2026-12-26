@@ -69,3 +69,18 @@ func TestCodeJobAboutReadsTheEndOfASession(t *testing.T) {
 		t.Fatalf("out = %q", out)
 	}
 }
+
+// "Not now" typed to June puts off the item the box showed, and nothing in a turn the owner did not start or with no item shown.
+func TestCodeJobPutsOffOnlyTheItemShown(t *testing.T) {
+	var off []string
+	a := &Agent{PutOff: func(_ context.Context, item string) error { off = append(off, item); return nil }}
+	args := map[string]any{"action": "later", "item": "session:other"}
+	for _, ctx := range []context.Context{t.Context(), WithShownItem(t.Context(), "", "")} {
+		if out := a.codeJob(ctx, args); !strings.HasPrefix(out, "error") || len(off) != 0 {
+			t.Fatalf("put off %v without a shown item in an owner's turn: %s", off, out)
+		}
+	}
+	if out := a.codeJob(WithShownItem(t.Context(), "session:a", "Go on?"), args); strings.HasPrefix(out, "error") || len(off) != 1 || off[0] != "session:a" {
+		t.Fatalf("put off %v: %s", off, out)
+	}
+}

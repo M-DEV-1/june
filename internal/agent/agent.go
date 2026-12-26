@@ -139,6 +139,8 @@ type Agent struct {
 	RunJob func(ctx context.Context, job JobRequest) (string, error)
 	// SessionEnd returns the last exchange of the session behind a work item, "" for none, for the code_job tool's about action; nil when no work list is wired.
 	SessionEnd func(item string) string
+	// PutOff takes a work item off what needs the owner until it moves again, as the Not now button does, for the code_job tool's later action; nil when no work list is wired.
+	PutOff func(ctx context.Context, item string) error
 	// AnswerJob passes the owner's answer to a waiting job of either kind, with the question it answers; nil means only CodeJobs can be answered.
 	AnswerJob func(id, text, question string) error
 	// CodeJobs runs the code_job tool's jobs; nil means this session cannot run them.
