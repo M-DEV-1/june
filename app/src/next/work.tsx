@@ -282,7 +282,7 @@ export function WorkScreen() {
       });
       if (!undo) return;
       setAway((all) => [...all, item.id]);
-      clear({ item, words, undo: () => (undo(), back(item)) });
+      clear({ item, words, undo: () => holding(item.id) && (undo(), back(item)) });
     },
     back,
     told: (words) => {
