@@ -28,12 +28,19 @@ type pane struct {
 	server, id string
 }
 
+// noPane returns env without what names a multiplexer's pane, so a program June starts is not taken for one in the pane June was started in.
+func noPane(env []string) []string {
+	return slices.DeleteFunc(env, func(v string) bool {
+		return strings.HasPrefix(v, "HERDR_") || strings.HasPrefix(v, "TMUX") || strings.HasPrefix(v, "TERM_PROGRAM=")
+	})
+}
+
 // run runs one command with June's own environment, in which env takes the place of any multiplexer June was started in, and returns what it printed. The program is found on June's own PATH.
 func (p pane) run(ctx context.Context, name string, args ...string) ([]byte, error) {
 	ctx, cancel := context.WithTimeout(ctx, paneTimeout)
 	defer cancel()
 	cmd := exec.CommandContext(ctx, name, args...)
-	cmd.Env = append(slices.DeleteFunc(os.Environ(), func(v string) bool { return strings.HasPrefix(v, "HERDR_") || strings.HasPrefix(v, "TMUX") }), p.env...)
+	cmd.Env = append(noPane(os.Environ()), p.env...)
 	// A child that keeps the output open must not hold June up after the command is stopped.
 	cmd.WaitDelay = 100 * time.Millisecond
 	return cmd.Output()

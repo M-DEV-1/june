@@ -88,7 +88,7 @@ type Item struct {
 	// Draft is the whole stored reply of a ready draft, which a press on send gives back.
 	Draft string `json:"draft"`
 	Asks  bool   `json:"asks"`
-	// Say means the owner's words can be typed into the session's own terminal from here (see Service.Say).
+	// Say means the owner's words can be given to the session from here (see Service.Say).
 	Say     bool      `json:"say"`
 	Running bool      `json:"running"`
 	Source  string    `json:"source"`
@@ -253,7 +253,7 @@ type Service struct {
 
 // New builds a service over Claude Code's session folder projects, keeping its offsets and facts in a private file in dataDir.
 func New(store *db.Store, projects, dataDir string) *Service {
-	s := &Service{store: store, readers: []reader{{"claude", filepath.Join(projects, "*", "*.jsonl"), "--resume", addClaude, filepath.Join(filepath.Dir(projects), "sessions")}}, path: filepath.Join(dataDir, cacheFileName), gh: "gh"}
+	s := &Service{store: store, readers: []reader{{"claude", filepath.Join(projects, "*", "*.jsonl"), "--resume", addClaude, filepath.Join(filepath.Dir(projects), "sessions"), claudeGoOn}}, path: filepath.Join(dataDir, cacheFileName), gh: "gh"}
 	if b, err := os.ReadFile(s.path); err == nil {
 		_ = json.Unmarshal(b, &s.cache)
 	}
@@ -265,7 +265,7 @@ func New(store *db.Store, projects, dataDir string) *Service {
 
 // ReadCodex adds the sessions of a Codex home folder to the list. Call it before Run.
 func (s *Service) ReadCodex(home string) {
-	s.readers = append(s.readers, reader{"codex", filepath.Join(home, "sessions", "*", "*", "*", "*.jsonl"), "resume", addCodex, ""})
+	s.readers = append(s.readers, reader{"codex", filepath.Join(home, "sessions", "*", "*", "*", "*.jsonl"), "resume", addCodex, "", nil})
 }
 
 // Tools names the coding tool of each session the owner had in the last year, newest first. June's own jobs are not their choice, so they do not count.

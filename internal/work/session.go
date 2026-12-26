@@ -70,6 +70,8 @@ type reader struct {
 	add                func(s *session, line []byte)
 	// live is the folder where the tool keeps one file for each session that is running, or "" when it keeps none.
 	live string
+	// goOn is the arguments that continue a session, whose id follows them, without a terminal and with the words read from stdin, or nil when June does not continue this tool's sessions.
+	goOn []string
 }
 
 func (s *session) title() string {

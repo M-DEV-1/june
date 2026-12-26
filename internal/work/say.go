@@ -183,7 +183,7 @@ func herdrSay(ctx context.Context, p pane, session, text string) error {
 	return nil
 }
 
-// sayable sets Say on each session that waits for the owner at its prompt. Each multiplexer server is asked once in promptsFor, whatever the number of items, and all of them together have paneTimeout.
+// sayable sets Say on each session that waits for the owner at its prompt, or that has ended and can be continued. Each multiplexer server is asked once in promptsFor, whatever the number of items, and all of them together have paneTimeout.
 func (s *Service) sayable(ctx context.Context, items []Item) {
 	ctx, cancel := context.WithTimeout(ctx, paneTimeout)
 	defer cancel()
@@ -193,15 +193,18 @@ func (s *Service) sayable(ctx context.Context, items []Item) {
 		if it.State != NeedsYou || it.Source != "session" {
 			continue
 		}
-		path, uuid, _ := s.find(it.ID)
-		folder := s.readerOf(path).live
-		if folder == "" {
+		path, uuid, dir := s.find(it.ID)
+		r := s.readerOf(path)
+		if r.live == "" {
 			continue
 		}
-		if _, read := live[folder]; !read {
-			live[folder] = running(folder)
+		if _, read := live[r.live]; !read {
+			live[r.live] = running(r.live)
 		}
-		if p, ok := claimed(live[folder][uuid]); ok && p.say != nil {
+		pid := holder(live[r.live], r.tool, uuid, dir)
+		if pid == 0 {
+			it.Say = r.canGoOn(dir)
+		} else if p, ok := claimed(pid); ok && p.say != nil {
 			it.Say = slices.Contains(s.atPrompt(ctx, p), uuid)
 		}
 	}
@@ -229,13 +232,10 @@ func (s *Service) atPrompt(ctx context.Context, p pane) []string {
 	return was.sessions
 }
 
-// Say types the owner's own words into the session that waits for them, submits them, and puts the item off as Open does. Input: the item's id, the words, and the question the owner saw. It is only for words the owner typed or pressed. Output: nil once they are sent; ErrSay with the reason when nothing was submitted, which is so unless the item still waits with that question, its file has been read to the end, and its tool is at an empty prompt; any other error when June cannot tell whether they arrived. The pane is shown to the owner when something in it stands in the way.
+// Say gives the owner's own words to the session that waits for them, and puts the item off as Open does. They are typed into its terminal and submitted, or, when its process has ended, the session is continued with them (see goOn). Input: the item's id, the words, and the question the owner saw. It is only for words the owner typed or pressed. Output: nil once they are sent; ErrSay with the reason when nothing was submitted, which is so unless the item still waits with that question, its file has been read to the end, and its tool is at an empty prompt or has ended; any other error when June cannot tell whether they arrived. The pane is shown to the owner when something in it stands in the way.
 func (s *Service) Say(ctx context.Context, id, text, question string) error {
 	if text = typed(text); !sendable(text) {
 		return refused{why: "An answer cannot be empty, begin with /, ! or #, or hold an @, so June sent nothing."}
-	}
-	if len([]rune(text)) > sayRunes {
-		return refused{why: "That answer is too long to send from here. Open the session to give it."}
 	}
 	// One at a time, so a second press finds the item put off by the first.
 	s.saying.Lock()
@@ -247,13 +247,18 @@ func (s *Service) Say(ctx context.Context, id, text, question string) error {
 	}) || !s.readToEnd(id) {
 		return refused{why: "That session no longer waits with that question, so June sent nothing."}
 	}
-	path, uuid, _ := s.find(id)
-	pid := running(s.readerOf(path).live)[uuid]
-	p, ok := paneOf(ctx, pid)
-	if !ok || p.say == nil {
+	path, uuid, dir := s.find(id)
+	r := s.readerOf(path)
+	pid := holder(running(r.live), r.tool, uuid, dir)
+	if pid == 0 {
+		err = s.goOn(r, path, uuid, dir, text)
+	} else if p, ok := paneOf(ctx, pid); !ok || p.say == nil {
 		return refused{why: "June cannot type into the terminal that session is open in."}
+	} else if len([]rune(text)) > sayRunes {
+		return refused{why: "That answer is too long to type into that session. Open it to give the answer there."}
+	} else {
+		err = p.say(ctx, p, uuid, text)
 	}
-	err = p.say(ctx, p, uuid, text)
 	if err != nil {
 		if no := (refused{}); errors.As(err, &no) && no.look {
 			s.show(ctx, pid)
