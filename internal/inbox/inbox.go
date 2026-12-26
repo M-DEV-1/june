@@ -286,7 +286,7 @@ func (s *Service) decide(ctx context.Context, id int64, answer string) error {
 	return nil
 }
 
-// JobMoved is told that a job ended, or stopped with a question, in the words it used. A question ends a sending job, because only the owner's press may allow anything.
+// JobMoved is told that a job ended, was paused, or stopped with a question, and the words for it. A pause and a question end a sending job, because only a new press of the owner may allow anything.
 func (s *Service) JobMoved(ctx context.Context, job string, done bool, words string) {
 	s.sending.Lock()
 	defer s.sending.Unlock()

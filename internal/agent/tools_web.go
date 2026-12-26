@@ -369,7 +369,9 @@ func (a *Agent) borrowLogin(ctx context.Context, tab *browser.Tab) string {
 	}
 	s := a.askState(ctx)
 	s.mu.Lock()
-	again, approved := s.loginTried == site, s.approved
+	approved := s.approved.stands(true)
+	// A yes that no longer stands is asked for again, unlike a no.
+	again := s.loginTried == site && (approved || s.approved == yes{})
 	s.loginTried = site
 	s.mu.Unlock()
 	if again && !approved {

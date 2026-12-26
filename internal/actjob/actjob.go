@@ -480,6 +480,7 @@ func (r *Runner) Pause(id string) error {
 		return fmt.Errorf("job %s is not running", id)
 	}
 	l.paused.Store(true)
+	l.spent.Store(true)
 	// The pause goes to disk as well as to the window: a daemon that stops here comes back knowing the job was being held, instead of resuming it into the screen the user had just asked it to leave alone.
 	r.save(l, l.set(func(j *Job) { j.State = Paused }))
 	r.emit(Event{Job: id, Kind: "paused", State: Paused})
@@ -698,6 +699,9 @@ func (r *Runner) loop(ctx context.Context, l *live) {
 		// failedAt is the action that came back refused or with an error, which ends the burst, and -1 when every action went through.
 		failedAt := -1
 		for i, a := range actions {
+			if l.spent.Swap(false) {
+				r.approve(ctx, "")
+			}
 			result = r.exec.ExecuteAskTool(ctx, a.Tool, a.Args)
 			if len(actions) > 1 {
 				step.Tried = i + 1
@@ -832,18 +836,27 @@ func (r *Runner) endedWaiting(ctx context.Context, l *live) {
 	r.end(l, Stopped, "", stoppedSay(l.snapshot()))
 }
 
-// askApproval puts a stopped step to the user and passes the answer to the executor, so a yes lets that step run once.
+// askApproval puts a stopped step to the user and passes the answer to the executor, so a yes lets that step run once. A pause that ended before the answer does not count against it.
 func (r *Runner) askApproval(ctx context.Context, l *live, question string) bool {
 	if !r.askUser(ctx, l, question) {
 		return false
 	}
+	l.spent.Store(false)
+	if l.paused.Load() {
+		l.spent.Store(true)
+	}
+	answers := l.snapshot().Answers
+	r.approve(ctx, answers[len(answers)-1])
+	return true
+}
+
+// approve tells the executor what the owner answered about a stopped step. "" takes back what they allowed before.
+func (r *Runner) approve(ctx context.Context, answer string) {
 	if gate, ok := r.exec.(interface {
 		Approve(context.Context, string)
 	}); ok {
-		answers := l.snapshot().Answers
-		gate.Approve(ctx, answers[len(answers)-1])
+		gate.Approve(ctx, answer)
 	}
-	return true
 }
 
 // askUser puts the job in stuck with one plain question and waits for the answer, which is kept with the goal so every later round sees it. Input: the job's context, the live job and the question. Output: true when an answer came, false when the job was stopped or its time ran out while waiting.

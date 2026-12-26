@@ -335,11 +335,18 @@ func TestOnePressSendsWhatWasRead(t *testing.T) {
 		if d := h.drafts(db.DraftReady); len(d) != 1 || d[0].Note == "" {
 			t.Errorf("a job that sent nothing left %+v", d)
 		}
+		if err := h.Act(ctx, id, "send", "Fine by me"); err != nil {
+			t.Fatal(err)
+		}
+		h.JobMoved(ctx, "act-2", false, "The job was paused.")
+		if d := h.drafts(db.DraftReady); len(d) != 1 || !strings.Contains(d[0].Note, "did not send") || !strings.Contains(d[0].Note, "paused") {
+			t.Errorf("a send that was paused left %+v, want it waiting for a new press", d)
+		}
 		used = true
 		if err := h.Act(ctx, id, "send", "Fine by me"); err != nil {
 			t.Fatal(err)
 		}
-		h.JobMoved(ctx, "act-2", true, "All done")
+		h.JobMoved(ctx, "act-3", true, "All done")
 		if len(h.drafts(db.DraftSent)) != 1 {
 			t.Error("the sent draft is not marked as sent")
 		}

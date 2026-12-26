@@ -6,6 +6,7 @@ import (
 	"regexp"
 	"slices"
 	"strings"
+	"time"
 	"unicode"
 
 	"june/internal/act"
@@ -168,6 +169,23 @@ func (s step) why() string {
 // askedStep is the step the owner was last asked about, and the turn that asked.
 type askedStep struct{ key, turn, verb string }
 
+// yesLasts is how long a yes stands. A job on its default budget works for less, so this ends only a yes from before the laptop slept or before the job waited on another question, neither of which is a pause.
+const yesLasts = 10 * time.Minute
+
+// yes is the owner's OK for one step of a job: when they gave it, and the count of June's pauses and resumes by then. The zero yes is none.
+type yes struct {
+	at     time.Time
+	pauses uint64
+}
+
+// yesNow is a yes given now. Its time has no monotonic reading, because that clock stops while a laptop sleeps.
+func yesNow() yes { return yes{time.Now().Round(0), tracker.PauseChanges()} }
+
+// stands reports whether the yes still counts. A pause of June ends it, except for a job on a page of June's own browser, which works on through one.
+func (y yes) stands(onPage bool) bool {
+	return time.Since(y.at) < yesLasts && (onPage || y.pauses == tracker.PauseChanges())
+}
+
 // mayAct is the one gate every input goes through: it returns "" when the step may run, or the question to put to the owner. An OK covers one step on one target.
 func (a *Agent) mayAct(ctx context.Context, s step) string {
 	if l := a.askState(ctx).limits; l != nil {
@@ -196,32 +214,44 @@ func (a *Agent) mayAct(ctx context.Context, s step) string {
 	if !state.job {
 		pending = &a.askScreen
 	}
+	onPage := a.webTab(ctx) != nil
 	pending.mu.Lock()
 	defer pending.mu.Unlock()
+	approved := pending.approved.stands(onPage)
 	said := goAllowed(ctx) || goAhead(question, verb)
-	answering := pending.asked.key != "" && (pending.asked.turn != turn || pending.approved)
+	answering := pending.asked.key != "" && (pending.asked.turn != turn || approved)
 	switch {
-	case pending.asked.key == key && (pending.approved || said && answering):
+	case pending.asked.key == key && (approved || said && answering):
 	case !answering && state.spent != turn && (goAllowed(ctx) || verb != "" && consented(question, verb)):
 		state.spent = turn
 	case why == noName && s.how == "click":
 		return sayWhat
 	default:
-		pending.asked, pending.approved = askedStep{key, turn, verb}, false
+		pending.asked, pending.approved = askedStep{key, turn, verb}, yes{}
 		prompt := consentMark + "go ahead\" and I will."
 		if verb != "" {
 			prompt = consentPrompt(verb)
 		}
 		return fmt.Sprintf("%s. %s", why, prompt)
 	}
-	pending.asked, pending.approved = askedStep{}, false
+	pending.asked, pending.approved = askedStep{}, yes{}
 	return ""
 }
 
-// Approve records the owner's answer to the question a job's stopped step raised, so that same step may run once.
+// Approve records the owner's answer to the question a job's stopped step raised, so that same step may run once. An answer that is no yes, such as "" from a job that was paused, takes back what the owner allowed the job, a send included.
 func (a *Agent) Approve(ctx context.Context, answer string) {
 	s := a.askState(ctx)
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	s.approved = goAhead(answer, s.asked.verb)
+	if answer == "" && s.approved != (yes{}) {
+		// The owner said yes to a login that was not used, so it is asked about again instead of taken as a no.
+		s.loginTried = ""
+	}
+	if s.approved = (yes{}); goAhead(answer, s.asked.verb) {
+		s.approved = yesNow()
+	} else if s.limits != nil && s.limits.send != nil {
+		s.limits.send.mu.Lock()
+		defer s.limits.send.mu.Unlock()
+		s.limits.send.ok = yes{}
+	}
 }

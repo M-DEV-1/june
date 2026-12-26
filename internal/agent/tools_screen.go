@@ -256,7 +256,7 @@ type askLookState struct {
 	job bool
 	// asked is the step the owner was last asked to OK, approved their yes to it, and spent the turn whose up-front OK has been used.
 	asked    askedStep
-	approved bool
+	approved yes
 	spent    string
 	// tab is a job's page in June's own browser, and nil once the job works on the owner's screen.
 	tab *browser.Tab
