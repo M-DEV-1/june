@@ -101,6 +101,12 @@ describe("a question asked in the box", () => {
     expect(answered).not.toMatch(/fail|Try again|✗|✓/i);
     expect(answered).toContain("Ask a follow-up");
   });
+  it("names each source once", async () => {
+    const { boxHtml } = await import("./box-view");
+    const source = (title: string) => ({ title, meta: "", body: "" });
+    const html = boxHtml(boxModel({ ...facts, talk: { ...talk, a: "Done.", sources: ["note", "note", "diary", "note"].map(source) } }));
+    expect(html).toContain("<summary dir=\"auto\">From note, diary</summary>");
+  });
   it("says so in one sentence with a way to try again only when the whole question failed", async () => {
     const { boxHtml } = await import("./box-view");
     const html = boxHtml(boxModel({ ...facts, talk: { ...talk, a: "No model answered.", failed: true } }));
