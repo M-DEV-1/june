@@ -501,10 +501,16 @@ func TestSubjectAndAboutComeFromTheEndOfTheSession(t *testing.T) {
 	if err != nil || len(page.Parts) != 2 {
 		t.Fatalf("%+v, error %v", page, err)
 	}
-	if a, b := page.Parts[0], page.Parts[1]; a.Text != "Stop calling staff 3 times" || !strings.Contains(a.About, "412") || b.Text != "" || b.About != "" {
+	if a, b := page.Parts[0], page.Parts[1]; a.Text != "Stop calling staff 3 times" || !strings.Contains(a.About, "412") || b.Text == "" || b.About != "" {
 		t.Errorf("parts = %+v", page.Parts)
 	}
-	if got := arrange(page, factsOf(list.Items), list.Items, now).Parts; got[0].About == "" || got[0].More != "Should those be corrected?" || got[1].Text != "Fix the call list" {
+	if got := arrange(page, factsOf(list.Items), list.Items, now).Parts; got[0].About == "" || got[0].More != "Should those be corrected?" || got[1].Text == "" {
 		t.Errorf("arranged = %+v", got[:2])
+	}
+	// The session stops again with the same question, so what June said about the first stop goes.
+	written := factsOf(list.Items)
+	list.Items[0].said = "Pull request 413 is ready.\nShould those be corrected?"
+	if got := arrange(page, written, list.Items, now).Parts; slices.ContainsFunc(got, func(p Part) bool { return p.Item == "session:0" && p.About != "" }) || !news(list.Items, written) {
+		t.Errorf("an earlier stop is still described: %+v", got)
 	}
 }
