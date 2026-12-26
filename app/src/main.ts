@@ -221,9 +221,9 @@ const fields = () => [...(boxEl?.querySelectorAll<HTMLInputElement | HTMLTextAre
 /** Whether the owner is at the box, so that it must stay as it is. */
 const busy = () => boxed && (mine() || (read && (over || fields().some((f) => f.value !== f.defaultValue))));
 
-/** Shows the news that waited until the owner was done with the box. */
-function catchUp(): void {
-  if (busy()) return;
+/** Shows the news that waited until the owner was done with the box, or at once when they have said they are done. */
+function catchUp(now = false): void {
+  if (!now && busy()) return;
   waiting = waiting.filter((n) => msLeft(n, Date.now()) !== 0);
   const notice = view.notice ? undefined : (waiting.find((n) => n.expires) ?? waiting[0]);
   waiting = waiting.filter((n) => n !== notice);
@@ -234,7 +234,7 @@ function catchUp(): void {
 function boxNow(): Box {
   const pressed = view.notice && noticeActionLine(view.notice, new Date());
   const running = jobs.filter((j) => j.state === "running").length;
-  return boxModel({ notice: view.notice, pressed, needs: barwork.needs(items, asked), page, running, recording: call !== undefined, talk: talkNow(), voice: voiceNow(), refused, down: down(), hint: view.dictating || view.hint ? placeholder(view) : "", canTalk: daemonUp });
+  return boxModel({ notice: view.notice, pressed, needs: barwork.needs(items, asked), page, running, recording: call !== undefined, talk: talkNow(), voice: voiceNow(), refused, held: waiting.length, down: down(), hint: view.dictating || view.hint ? placeholder(view) : "", canTalk: daemonUp });
 }
 
 /** The need drawn now, and until when clicks are ignored because another has just taken its place. */
@@ -259,8 +259,8 @@ function drawBox(answer = false): void {
     shownBox = now;
     boxEl.innerHTML = drawn = html;
     if (same) boxEl.querySelectorAll("details").forEach((d, i) => (d.open = folds[i] ?? false));
-    const answer = boxEl.querySelector(".ans");
-    if (same && answer) answer.scrollTop = place;
+    const ans = boxEl.querySelector(".ans");
+    if (same && ans) ans.scrollTop = place;
     const need = boxEl.querySelector<HTMLElement>(".need")?.dataset.need;
     if (need && shownNeed && need !== shownNeed) deafUntil = Date.now() + DEAF_MS;
     for (const field of fields()) {
@@ -371,6 +371,7 @@ let eventsStarted = false;
 let askId: string | undefined;
 /** Whether an ask has been sent and not yet named by the daemon, and the events that came in the meantime. */
 let askPending = false;
+let asksSent = 0;
 let early: DaemonEvent[] = [];
 
 /** The daemon's id for the computer-use job this window started with "do:", the same way askId tracks an ask's. Undefined until the POST /act reply lands, and again once the job is done — a fresh "do:" always starts a fresh job, never answers a stale one. */
@@ -395,8 +396,11 @@ function onDaemonEvent(ev: DaemonEvent): void {
   if (ev.type === "notice" && ev.notice) {
     if (ev.notice.action) waiting = waiting.filter((n) => nameOf(n) !== nameOf(ev.notice!));
     // One that asks for an answer in time is shown at once, and nothing takes its place. The card it covers comes back after it.
-    if (!ev.notice.action && (view.notice?.expires || (busy() && !ev.notice.expires))) waiting.push(ev.notice);
-    else {
+    if (!ev.notice.action && (view.notice?.expires || (busy() && !ev.notice.expires))) {
+      waiting.push(ev.notice);
+      // The Done line counts it.
+      drawBox(mine());
+    } else {
       if (ev.notice.expires && !ev.notice.action && view.notice && !view.notice.action) waiting.unshift(view.notice);
       dispatch({ kind: "notice", notice: ev.notice });
     }
@@ -459,6 +463,7 @@ async function connect(): Promise<void> {
     // Not inside Tauri, or the daemon has not written its token file yet; in the dev server the token can come from the query string instead.
     if (devToken) setToken(devToken);
   }
+  const was = down();
   daemonUp = daemonUpAfter(await probe());
   probed = true;
   document.body.classList.toggle("down", down());
@@ -468,7 +473,8 @@ async function connect(): Promise<void> {
       if (!shellEvents) events(onDaemonEvent);
     }
   }
-  drawBox();
+  // Whether June is running is said at once, even over a field with text in it, which is kept.
+  drawBox(was !== down());
 }
 
 /** Fills the card in from the daemon after the window is already up: the context chip, the matters behind it, and whatever live voice session the daemon is running. Input: none. Output: nothing, and nothing is awaited by the caller — /context reads the focused window through AT-SPI and can take seconds, and the hover must not wait on it (each of the three reads gives up after its own deadline, see readJson in daemon.ts). */
@@ -642,10 +648,13 @@ function startAsk(q: string, conversation: string | undefined): void {
     askId = undefined;
     askPending = true;
     early = [];
+    // Only the newest ask may name itself, so a late reply to an older one changes nothing.
+    const sent = ++asksSent;
     // The screen context is read behind the show rather than before it (see hydrate), and a question about what is on screen is worth nothing without it, so the ask waits for that read. The wait is bounded by the read's own deadline: readJson gives up after READ_TIMEOUT_MS (3s, see daemon.ts) and answers null, which leaves contextText as it was and sends the question with whatever the matter already carried.
     void Promise.resolve(contextRead)
       .then(() => ask(q, view.contextText || m.context, conversation))
       .then((res) => {
+        if (sent !== asksSent) return;
         askId = res.id;
         askPending = false;
         early.splice(0).filter((ev) => ev.id === askId).forEach(onDaemonEvent);
@@ -654,6 +663,7 @@ function startAsk(q: string, conversation: string | undefined): void {
           dispatch({ kind: "asked", conversationId: res.conversationId });
       })
       .catch(() => {
+        if (sent !== asksSent) return;
         askPending = false;
         offline("June's daemon stopped answering, so I could not look this up.");
       });
@@ -850,14 +860,9 @@ document.addEventListener(
       view.dictating === true,
       dictateStopping,
     );
-    // The held key types no more spaces once June is listening.
-    if (view.dictating && e.key === " ") e.preventDefault();
     if (!action) return;
     e.preventDefault();
     e.stopPropagation();
-    const field = boxEl?.querySelector("input");
-    // The space the first press typed goes, so the field holds only what was said.
-    if (action === "start" && field) field.value = "";
     if (action === "start") beginDictation();
     else void endDictation();
   },
@@ -1064,7 +1069,8 @@ export function wireWindow(shell: Shell): void {
     if (button?.matches("[data-voice]")) return void toggleVoice();
     if (button?.matches("[data-back]")) {
       talking = false;
-      return drawBox(true);
+      drawBox(true);
+      return catchUp(true);
     }
     if (button?.matches("[data-retry]")) return ask(shownBox?.talk?.q ?? "", false);
     const job = currentJobView();

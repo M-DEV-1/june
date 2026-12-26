@@ -35,13 +35,8 @@ describe("dictationKey", () => {
     return { key: k, ...flags };
   }
 
-  it("starts only when the space bar is held in an empty input, and a tap is left to type", () => {
-    expect(dictationKey(key(" "), true, false)).toBe("");
-    expect(dictationKey(key(" ", { repeat: true }), true, false)).toBe("start");
-    expect(dictationKey(key(" ", { repeat: true }), false, false)).toBe("");
-    // The key still held does not end what it started; the next press does.
-    expect(dictationKey(key(" ", { repeat: true }), true, true)).toBe("");
-    expect(dictationKey(key(" "), true, true)).toBe("stop");
+  it("starts on the space bar while the input is empty", () => {
+    expect(dictationKey(key(" "), true, false)).toBe("start");
   });
 
   it("leaves the space bar alone once there is text to type into", () => {

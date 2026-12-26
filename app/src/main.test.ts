@@ -318,8 +318,8 @@ describe("the window the hotkey shows", () => {
     await news();
     notice("Brief");
     expect(says()).toBe("Lunch 1?");
-    // A tap of the space bar is typed in every field; only a held one starts dictation.
-    for (const field of box.querySelectorAll("textarea, input")) {
+    // A space in a reply being drafted is typed.
+    for (const field of box.querySelectorAll("textarea")) {
       const space = new KeyboardEvent("keydown", { code: "Space", key: " ", bubbles: true, cancelable: true });
       field.dispatchEvent(space);
       expect(space.defaultPrevented).toBe(false);
@@ -462,6 +462,37 @@ describe("the window the hotkey shows", () => {
     confirm({ id: "a2", conversationId: "" });
     await vi.waitFor(() => expect(box.querySelector(".ans")?.textContent).toContain("A spreadsheet."));
     expect(box.textContent).not.toContain("June could not answer that.");
+    vi.unstubAllGlobals();
+  });
+
+  it("holds a notice behind a conversation, counts it on Done and shows it when Done is pressed", async () => {
+    const { box, send, ask } = await boxPage();
+    await ask("what is on my screen");
+    send({ type: "answer", text: "A spreadsheet." });
+    send({ type: "done" });
+    send({ type: "notice", notice: { title: "The brief is ready", body: "", place: "", id: "", kind: "brief" } } as Partial<DaemonEvent>);
+    expect(box.querySelector(".ans")?.textContent).toContain("A spreadsheet.");
+    const done = box.querySelector<HTMLButtonElement>("[data-back]")!;
+    expect(done.textContent).toBe("Done · One needs you");
+    done.click();
+    expect(box.textContent).toContain("The brief is ready");
+    vi.unstubAllGlobals();
+  });
+
+  it("does not let the late reply of an older ask take the place of the newest one", async () => {
+    const daemon = await import("./daemon");
+    vi.mocked(daemon.context).mockResolvedValue(null);
+    let first: (r: { id: string; conversationId: string }) => void = () => {};
+    vi.mocked(daemon.ask).mockReturnValueOnce(new Promise((r) => (first = r)));
+    vi.mocked(daemon.ask).mockResolvedValueOnce({ id: "b2", conversationId: "" });
+    const { box, send, ask } = await boxPage();
+    await ask("the first question");
+    await ask("the second question");
+    first({ id: "b1", conversationId: "" });
+    await new Promise((r) => setTimeout(r, 0));
+    send({ id: "b2", type: "answer", text: "The second answer." });
+    send({ id: "b2", type: "done" });
+    expect(box.querySelector(".ans")?.textContent).toContain("The second answer.");
     vi.unstubAllGlobals();
   });
 

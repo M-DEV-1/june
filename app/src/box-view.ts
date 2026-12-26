@@ -36,7 +36,7 @@ export function boxHtml({ lead, question, offer, quiet, answers, recording, talk
   const stop = recording ? `<div class="acts">${button("data-stop", "Stop recording")}</div>` : "";
   const hint = says || (talk?.job?.question || answers ? "Your answer" : talk ? "Ask a follow-up" : "Ask or tell June");
   const field = `<form><input dir="auto" aria-label="${hint}" placeholder="${hint}" autocomplete="off" />${canTalk ? `<button type="button" class="talk" data-voice aria-label="Talk to June" title="Talk to June (Shift+Space)"><i></i><i></i><i></i></button>` : ""}</form>`;
-  if (talk) return `${talkHtml(talk)}${field}<button type="button" class="more" data-back>${esc(waiting ? `Done · ${waiting}` : "Done")}</button>`;
+  if (talk) return `${talkHtml(talk)}${quiet ? `<p class="quiet" dir="auto">${esc(quiet)}</p>` : ""}${field}<button type="button" class="more" data-back>${esc(waiting ? `Done · ${waiting}` : "Done")}</button>`;
   return `<div class="head"><canvas aria-hidden="true"></canvas>${lead ? `<h1 dir="auto">${esc(lead)}</h1>` : ""}</div>${need}${quiet ? `<p class="quiet">${esc(quiet)}</p>` : ""}${make}${stop}${field}<button type="button" class="more">See everything</button>`;
 }
 
