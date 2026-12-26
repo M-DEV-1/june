@@ -33,7 +33,7 @@ type a11yReader struct {
 	pid      func(context.Context, string) (uint32, bool)
 }
 
-// titleLooks asks a Chromium browser which of its windows are private, and keeps each answer until the window's title changes.
+// titleLooks asks a Chromium browser which of its windows are private, and keeps each sure answer until the window's title changes.
 type titleLooks struct {
 	mu       sync.Mutex
 	bus      func(context.Context) (reader a11yReader, connection any, ok bool)
@@ -64,35 +64,32 @@ var privateLooks = titleLooks{bus: func(ctx context.Context) (a11yReader, any, b
 }}
 
 // title finds out whether a Chromium window is private when its title came from X or the compositor, which are given it without the mark. Input: the application, the window, that title and a way to read it again. Output: the browser's own title of a private window on the same page, the title as it was for an ordinary one, and the title with cannotTell or notYet after it when the bus does not say.
-// An ordinary window on the same page as a private one is taken for private, because nothing here tells them apart.
+// An ordinary window with the same title as a private one is taken for private for as long as both are open, because nothing here tells them apart.
 func (l *titleLooks) title(app string, id windowID, title string, reread func() string) string {
 	if !chromiumApp.MatchString(app) {
 		return title
 	}
 	l.mu.Lock()
 	defer l.mu.Unlock()
-	if known, ok := l.answers[id]; ok && known.title == title {
+	// A window never stops being private, so one known to be is not asked about again.
+	if known, ok := l.answers[id]; ok && (known.title == title || chromiumMark.MatchString(known.answer)) {
 		return known.answer
 	}
-	for range 2 {
-		answer, final := l.ask(app, id.pid, title)
-		// The page may have changed between the two reads, and the answer would then be another page's.
-		if now := reread(); now != title {
-			title = now
-			continue
-		}
-		if final {
-			if l.answers == nil || len(l.answers) >= 100 {
-				l.answers = map[windowID]titleAnswer{}
-			}
-			l.answers[id] = titleAnswer{title, answer}
-		}
-		return answer
+	answer, final := l.ask(app, id.pid, title)
+	// The page may have changed between the two reads, and the answer would then be another page's. The next poll asks again.
+	if now := reread(); now != title {
+		return now + notYet
 	}
-	return title + notYet
+	if final {
+		if l.answers == nil || len(l.answers) >= 100 {
+			l.answers = map[windowID]titleAnswer{}
+		}
+		l.answers[id] = titleAnswer{title, answer}
+	}
+	return answer
 }
 
-// ask looks for the page of title among the browser's windows. Output: what title returns, and whether the browser said so.
+// ask looks for the page of title among the browser's windows. Output: what title returns, and whether that is sure, which it is not while private and ordinary windows both fit.
 func (l *titleLooks) ask(app string, pid uint32, title string) (string, bool) {
 	ctx, cancel := context.WithTimeout(context.Background(), browserWait)
 	defer cancel()
@@ -115,19 +112,22 @@ func (l *titleLooks) ask(app string, pid uint32, title string) (string, bool) {
 		l.quiet[pid] = quietBrowser{mark, time.Now().Add(wait)}
 		return title + mark, false
 	}
-	shown := false
+	best, answer := noMatch, title+notYet
+	private, ordinary := false, false
 	for _, name := range names {
-		if samePage(title, name) {
-			if chromiumMark.MatchString(name) {
-				return name, true
-			}
-			shown = true
+		match, marked := matchTitle(title, name), chromiumMark.MatchString(name)
+		if match == noMatch {
+			continue
 		}
+		private, ordinary = private || marked, ordinary || !marked
+		if marked && match >= best {
+			answer = name
+		} else if match > best {
+			answer = title
+		}
+		best = max(best, match)
 	}
-	if !shown {
-		return title + notYet, false
-	}
-	return title, true
+	return answer, best == sameTitle && private != ordinary
 }
 
 // windowNames reads the titles of a browser's windows. Output: the titles, or why there are none: cannotTell when the bus says the browser is not on it, notYet when something did not answer.
@@ -192,15 +192,38 @@ func findBrowser(ctx context.Context, bus a11yReader, app string, pid uint32) (a
 	return aref{}, err
 }
 
-// samePage reports whether two titles of a Chromium window name the same page: the whole of what is before the browser's name in the first, and in the second up to what the browser added.
-func samePage(title, accessible string) bool {
-	const added, wrapping = "-–—:(（", " \u00a0\u200e\u200f\u202a\u202b„“”\""
-	if i := strings.LastIndexAny(title, "-–—:"); i >= 0 {
-		title = title[:i]
+// How well a window's title on the bus fits one from X.
+const (
+	noMatch = iota
+	// samePage is the same page and browser with words between them: the browser's on the tab, such as that it plays sound, or more of another page's title.
+	samePage
+	// sameTitle is the whole title, with nothing after it but the browser's mark or a profile's name.
+	sameTitle
+)
+
+// matchTitle compares a Chromium window's title from X with one on the bus.
+func matchTitle(title, accessible string) int {
+	const dashes, wrapping = "-–—:", " \u00a0\u200e\u200f\u202a\u202b„“”\""
+	after := func(start string) (string, bool) {
+		rest, ok := strings.CutPrefix(strings.TrimLeft(accessible, wrapping), strings.Trim(start, wrapping))
+		return strings.TrimLeft(rest, wrapping), ok
 	}
-	rest, ok := strings.CutPrefix(strings.TrimLeft(accessible, wrapping), strings.Trim(title, wrapping))
-	rest = strings.TrimLeft(rest, wrapping)
-	return ok && (rest == "" || strings.IndexAny(rest, added) == 0)
+	rest, ok := after(title)
+	if ok && rest == "" {
+		return sameTitle
+	}
+	cut := max(0, strings.LastIndexAny(title, dashes))
+	// A title that does not end in the browser's name, such as an installed web app's, is given nothing more.
+	if browserProduct(title[cut:]) == "" {
+		return noMatch
+	}
+	if ok && strings.IndexAny(rest, dashes+"(（") == 0 {
+		return sameTitle
+	}
+	if rest, ok = after(title[:cut]); ok && strings.IndexAny(rest, dashes) == 0 {
+		return samePage
+	}
+	return noMatch
 }
 
 // unframed names the application and title of an X11 window on Wayland, which the accessibility bus gives as x11Frames, by asking X. Input: the application and title from the bus. Output: the same for any other window, and a title June may not read when X does not say whose window it is.

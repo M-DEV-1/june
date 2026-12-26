@@ -4,25 +4,28 @@ import (
 	"context"
 	"errors"
 	"testing"
-
-	"github.com/godbus/dbus/v5"
 )
 
-func TestSamePage(t *testing.T) {
+func TestMatchTitle(t *testing.T) {
 	for _, c := range []struct {
 		title, accessible string
-		want              bool
+		want              int
 	}{
-		{"Test page - Google Chrome", "Test page - Google Chrome (Incognito)", true},
-		{"Test page - Google Chrome", "Test page - Audio playing - Google Chrome (Incognito)", true},
-		{"„Test page“ – „Brave“", "„Test page“ – „Brave“ (Privatus)", true},
-		{"Test page: Brave", "Test page: Brave", true},
-		{"Test - Google Chrome", "Test page - Google Chrome (Incognito)", false},
-		{" - Google Chrome", "Test page - Google Chrome (Incognito)", false},
-		{"Test page - Google Chrome", "Other page - Google Chrome (Incognito)", false},
+		{"Test page - Google Chrome", "Test page - Google Chrome (Incognito)", sameTitle},
+		{"Test page - Google Chrome", "Test page - Google Chrome - Work", sameTitle},
+		{"„Test page“ – „Brave“", "„Test page“ – „Brave“ (Privatus)", sameTitle},
+		{"Test page: Brave", "Test page: Brave", sameTitle},
+		{"Chat", "Chat", sameTitle},
+		{"Test page - Google Chrome", "Test page - Audio playing - Google Chrome (Incognito)", samePage},
+		{"GitHub - Brave", "GitHub - foo/bar - Brave (Private)", samePage},
+		{"Inbox - Brave", "Inbox (3) - Brave (Private)", noMatch},
+		{"Inbox", "Inbox (3)", noMatch},
+		{"GitHub", "GitHub - foo/bar - Brave (Private)", noMatch},
+		{"Test - Google Chrome", "Test page - Google Chrome (Incognito)", noMatch},
+		{" - Google Chrome", "Test page - Google Chrome (Incognito)", noMatch},
 	} {
-		if got := samePage(c.title, c.accessible); got != c.want {
-			t.Errorf("samePage(%q, %q) = %v", c.title, c.accessible, got)
+		if got := matchTitle(c.title, c.accessible); got != c.want {
+			t.Errorf("matchTitle(%q, %q) = %d, want %d", c.title, c.accessible, got, c.want)
 		}
 	}
 }
@@ -33,6 +36,8 @@ type fakeBus struct {
 	pages map[string]string
 	hung  map[string]bool
 	asked int
+	// second is the title of a second window of every program, "" for none.
+	second string
 }
 
 func (b *fakeBus) looks() *titleLooks {
@@ -41,7 +46,11 @@ func (b *fakeBus) looks() *titleLooks {
 			children: func(_ context.Context, r aref) (refs []aref, err error) {
 				b.asked++
 				if r != registryRoot {
-					return []aref{{r.Name, dbus.ObjectPath("/window")}}, nil
+					refs = []aref{{r.Name, "/window"}}
+					if b.second != "" {
+						refs = append(refs, aref{r.Name, "/second"})
+					}
+					return refs, nil
 				}
 				for name := range b.pids {
 					refs = append(refs, aref{name, "/app"})
@@ -52,6 +61,9 @@ func (b *fakeBus) looks() *titleLooks {
 				b.asked++
 				if b.hung[r.Name] {
 					return "", errors.New("no answer")
+				}
+				if r.Path == "/second" {
+					return b.second, nil
 				}
 				return b.pages[r.Name], nil
 			},
@@ -78,7 +90,11 @@ func TestTitleLooks(t *testing.T) {
 		if got := l.title("Brave", id, page, still(page)); got != private || b.asked != 0 {
 			t.Errorf("the second poll got %q and asked %d times", got, b.asked)
 		}
-		if l.title("Brave", id, "Next - Brave", still("Next - Brave")); b.asked == 0 {
+		b.pages["brave"] = page
+		other := windowID{7, 2}
+		l.title("Brave", other, page, still(page))
+		b.asked = 0
+		if l.title("Brave", other, "Next - Brave", still("Next - Brave")); b.asked == 0 {
 			t.Error("a new title was not looked up")
 		}
 	})
@@ -98,13 +114,43 @@ func TestTitleLooks(t *testing.T) {
 			t.Errorf("missing: got %q", got)
 		}
 	})
-	t.Run("a title that moved during the look is looked up again", func(t *testing.T) {
+	t.Run("a title that moved during the look waits for the next poll", func(t *testing.T) {
 		b := &fakeBus{pids: map[string]uint32{"brave": 7}, pages: map[string]string{"brave": page}}
+		l := b.looks()
 		moved := func() string {
 			b.pages["brave"] = "Next - Brave (Private)"
 			return "Next - Brave"
 		}
-		if got := b.looks().title("Brave", id, page, moved); got != "Next - Brave (Private)" {
+		if got := l.title("Brave", id, page, moved); got != "Next - Brave"+notYet {
+			t.Errorf("got %q", got)
+		}
+		if got := l.title("Brave", id, "Next - Brave", still("Next - Brave")); got != "Next - Brave (Private)" {
+			t.Errorf("the next poll got %q", got)
+		}
+	})
+	t.Run("a title both kinds of window have is private until the private one closes", func(t *testing.T) {
+		b := &fakeBus{pids: map[string]uint32{"brave": 7}, pages: map[string]string{"brave": page}, second: private}
+		l := b.looks()
+		if got := l.title("Brave", id, page, still(page)); got != private {
+			t.Errorf("both open: got %q", got)
+		}
+		b.second = ""
+		if got := l.title("Brave", id, page, still(page)); got != page {
+			t.Errorf("after the private one closed: got %q", got)
+		}
+	})
+	t.Run("a longer title in a private window leaves an ordinary one alone", func(t *testing.T) {
+		b := &fakeBus{pids: map[string]uint32{"brave": 7}, pages: map[string]string{"brave": page}, second: "Test page - more - Brave (Private)"}
+		if got := b.looks().title("Brave", id, page, still(page)); got != page {
+			t.Errorf("got %q", got)
+		}
+	})
+	t.Run("a window known to be private stays so when its title no longer tells", func(t *testing.T) {
+		b := &fakeBus{pids: map[string]uint32{"brave": 7}, pages: map[string]string{"brave": private}}
+		l := b.looks()
+		l.title("Brave", id, page, still(page))
+		b.pages["brave"], b.second = "Next - Brave", "Next - Audio playing - Brave (Private)"
+		if got := l.title("Brave", id, "Next - Brave", still("Next - Brave")); !IsPrivateWindow("Brave", got) {
 			t.Errorf("got %q", got)
 		}
 	})

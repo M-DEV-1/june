@@ -85,6 +85,9 @@ type Daemon struct {
 	windowUnread atomic.Bool
 	// untold is the browser whose private windows June cannot tell from the others, nil for none.
 	untold atomic.Pointer[string]
+	// unsureApp is the browser that last was notYet and unsurePolls how many polls in a row found it so; only the tick loop uses them.
+	unsureApp   string
+	unsurePolls int
 
 	// seenAgain is told of a window that was read again and had not changed.
 	seenAgain func(app, title string)
@@ -417,11 +420,7 @@ func (d *Daemon) movedOn(ev Activity) bool {
 // noteWindow records the window the tick loop just polled, whether or not it is one worth recording. Input: the polled activity, empty when the poll failed. Output: none. A window that is about to be skipped is exactly the one a capture in flight needs to know about, so this runs before skipReason.
 func (d *Daemon) noteWindow(a Activity) {
 	d.lastSeen.Store(&a)
-	if strings.HasSuffix(a.Title, cannotTell) {
-		d.untold.Store(&a.App)
-	} else if app := d.untold.Load(); app != nil && *app == a.App && !strings.HasSuffix(a.Title, notYet) {
-		d.untold.Store(nil)
-	}
+	d.noteUntold(a)
 	if passedOver(a) {
 		return
 	}
@@ -430,6 +429,28 @@ func (d *Daemon) noteWindow(a Activity) {
 		return
 	}
 	d.lastReal.Store(&Activity{App: a.App, Title: a.Title})
+}
+
+// noteUntold keeps which browser June cannot tell the private windows of: one that says so, or one that stays notYet, with no poll in between that could tell, for as long as sightTrouble has to last before the owner is told.
+func (d *Daemon) noteUntold(a Activity) {
+	switch app := d.untold.Load(); {
+	case strings.HasSuffix(a.Title, cannotTell):
+		d.untold.Store(&a.App)
+	case strings.HasSuffix(a.Title, notYet) && browserProduct(a.App) != "":
+		if d.unsureApp != a.App {
+			d.unsureApp, d.unsurePolls = a.App, 0
+		}
+		if d.unsurePolls++; time.Duration(d.unsurePolls)*d.interval >= sightChecksBeforeTelling*sightCheckEvery {
+			d.untold.Store(&a.App)
+		}
+	default:
+		if app != nil && *app == a.App {
+			d.untold.Store(nil)
+		}
+		if d.unsureApp == a.App {
+			d.unsurePolls = 0
+		}
+	}
 }
 
 // windowInFrontWait bounds each of the two reads WindowInFront makes, which a question waits for.

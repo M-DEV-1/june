@@ -75,6 +75,17 @@ func TestPrivateWindowIsLeftAloneByEveryReader(t *testing.T) {
 	if got := d.sightTrouble(); got != "" {
 		t.Errorf("the browser answers again, and the owner is still told %q", got)
 	}
+	for range int(sightChecksBeforeTelling*sightCheckEvery/d.interval) - 1 {
+		d.noteWindow(Activity{App: app, Title: plain + notYet})
+		d.noteWindow(Activity{App: "Code", Title: "notes"})
+	}
+	if got := d.sightTrouble(); got != "" {
+		t.Errorf("told too early: %q", got)
+	}
+	d.noteWindow(Activity{App: app, Title: plain + notYet})
+	if d.sightTrouble() == "" {
+		t.Error("a browser that never could be told from a private one was left out without a word")
+	}
 	window := deskWindow{id: 1, app: app, name: private, rect: image.Rect(0, 0, 500, 500)}
 	under := deskWindow{id: 2, app: "Code", name: "notes", rect: image.Rect(100, 100, 900, 900)}
 	dialog := withParent(deskWindow{id: 3, app: app, name: "Save file", rect: image.Rect(0, 0, 300, 300), parent: 1}, window)
