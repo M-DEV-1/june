@@ -4,10 +4,11 @@
     <meta charset="UTF-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1.0" />
     <title>June</title>
-    <!-- The first frame has the page's colour before the stylesheet and the script arrive. It follows the system's look and holds the two --background values of src/shared/tokens.css; a look picked in Settings shows once the script has run. -->
+    <!-- Until the script has stamped the theme on the root, the page has the colour of the system's look, which is one of the two --background values of src/shared/tokens.css, and the body does not paint the light one over it. A look picked in Settings shows once the script has run. -->
     <style>
-      html { background: #ffffff; }
-      @media (prefers-color-scheme: dark) { html { background: #0a0a0d; } }
+      html:not([data-theme]) { background: #ffffff; }
+      @media (prefers-color-scheme: dark) { html:not([data-theme]) { background: #0a0a0d; } }
+      html:not([data-theme]) body { background: transparent; }
     </style>
     <script type="module" src="/src/next/main.tsx"></script>
   </head>

@@ -6,5 +6,5 @@ test("the window's first frame has the two background colours of the theme", () 
   const tokens = readFileSync(new URL("../shared/tokens.css", import.meta.url), "utf8");
   const backgrounds = [...tokens.matchAll(/--background: (#[0-9a-f]{6});/g)].map((m) => m[1]);
   expect(backgrounds.length).toBe(2);
-  expect([...page.matchAll(/html \{ background: (#[0-9a-f]{6}); \}/g)].map((m) => m[1])).toEqual(backgrounds);
+  expect([...page.matchAll(/html:not\(\[data-theme\]\) \{ background: (#[0-9a-f]{6}); \}/g)].map((m) => m[1])).toEqual(backgrounds);
 });
