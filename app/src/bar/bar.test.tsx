@@ -1538,6 +1538,17 @@ describe("a bar the owner has turned away from", () => {
     expect(store.getState().held).toBe(false);
   });
 
+  it("asks nothing more once the desktop cannot say where the pointer is, and folds and holds nothing by that", async () => {
+    let asked = 0;
+    const { store } = await bar({ list: [row("job:a", "Ship a?")], shell: { pointer: async () => (asked++, Promise.reject(new Error("no"))) } });
+    pointer("pointerenter");
+    await go(5000);
+    expect([isOpen(), store.getState().over, asked]).toEqual([true, true, 3]);
+    pointer("pointerleave");
+    await go(1000);
+    expect(isOpen()).toBe(false);
+  });
+
   it("stays while the pointer is still on it", async () => {
     await bar();
     pointer("pointerenter");

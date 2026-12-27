@@ -174,7 +174,7 @@ export function createHover() {
       if (h.entered.match(action)) {
         await api.delay(HOVER_OPEN_MS);
         // A pointer that only passed by may have left without the page being told.
-        if (!(await api.pause(desk.over().catch(() => true)))) return void api.dispatch(h.left());
+        if ((await api.pause(desk.over().catch(() => undefined))) === false) return void api.dispatch(h.left());
         // At rest the bar takes a press or the hotkey; the pointer alone opens it only on something that waits.
         if (opensOnHover(get()) && !get().open) api.dispatch(open(false));
       }
@@ -193,7 +193,7 @@ export function createHover() {
       if (api.getState().keys && !document.hasFocus()) api.dispatch(blurred());
     },
   });
-  // The page is not always told that the pointer has left, so the desktop is asked while the pointer alone keeps the bar open or the pill grown. A change meanwhile makes the answer worthless.
+  // The page is not always told that the pointer has left, so the desktop is asked while the pointer alone keeps the bar open or the pill grown, for as long as it can say. A change meanwhile makes the answer worthless.
   const byPointer = (s: Hover) => s.over && !s.held && (!!s.grown || (s.open && !stays(s)));
   auto.startListening({
     predicate: (_a, now, was) => byPointer(now) !== byPointer(was),
@@ -201,7 +201,9 @@ export function createHover() {
       api.cancelActiveListeners();
       while (byPointer(api.getState())) {
         await api.delay(STILL_OVER_MS);
-        if (!(await api.pause(desk.over().catch(() => true)))) api.dispatch(h.left());
+        const on = await api.pause(desk.over().catch(() => undefined));
+        if (on === undefined) return;
+        if (!on) api.dispatch(h.left());
       }
     },
   });

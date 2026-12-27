@@ -140,7 +140,7 @@ export function Bar({ onSize }: { onSize: () => void }) {
     while (moved.current && !getState().over) {
       moved.current = false;
       const before = leavings.current;
-      if ((await desk.over().catch(() => true)) && before === leavings.current) run(h.entered());
+      if ((await desk.over().catch(() => undefined)) !== false && before === leavings.current) run(h.entered());
     }
     asking.current = false;
   };

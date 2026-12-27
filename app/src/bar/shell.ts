@@ -150,7 +150,7 @@ export function wireWindow(store: HoverStore, shell: Shell): () => void {
     over: async () => {
       const [at, monitor] = await Promise.all([shell.pointer?.().catch(() => undefined), shell.bar?.monitor()]);
       const r = document.getElementById("surface")?.getBoundingClientRect();
-      if (!passes || !at || !monitor || !r) return true;
+      if (!passes || !at || !monitor || !r) return undefined;
       const [spot, scale] = [barPlacement(monitor, { width: HOVER_WIDTH, height: 0 }), monitor.scaleFactor || 1];
       const [x, y] = [(at.x - spot.x) / scale, (at.y - spot.y) / scale];
       return x >= r.left && x <= r.right && y >= r.top && y <= r.bottom;
