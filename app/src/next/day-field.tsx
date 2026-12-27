@@ -7,8 +7,8 @@ import { isoDay } from "./format";
 
 /** How far apart the dots are in pixels, and the hour the day starts at when nothing was seen earlier. */
 const [PITCH, FIRST_HOUR] = [8, 6];
-/** How often the pointer is followed, how often the sun moves on, and how often at most a window that changes size is drawn again, in milliseconds. */
-const [POINTER_MS, SUN_MS, SETTLED_MS] = [83, 60_000, 100];
+/** How long the pointer stays on a hill before the hill answers, so one that is only passed over draws nothing, how often the sun moves on, and how often at most a window that changes size is drawn again, in milliseconds. */
+const [POINTED_MS, SUN_MS, SETTLED_MS] = [80, 60_000, 100];
 /** How many dots of light the sun has around it, how many columns apart two lamps stand at least, and how many minutes a stretch is. */
 const [HALO, APART, STRETCH_MIN] = [13, 5, 10];
 
@@ -26,7 +26,7 @@ let drawn: string[] = [];
 /** Something that waits for the owner: its item, when it began to wait, and its subject in a few words. */
 export type Wait = { id: string; at: string; subject: string };
 
-/** Draws the day as a still picture: it is drawn when what it shows changes and once a minute, and nothing on it moves by itself. Input: today's stretches and an earlier day's, the goals, what waits for the owner and which of those is in front, how many more wait than have a lamp, the goal that is open, whether the page's words need room so the hills stand lower, and what to do when a goal's hill, a waiting thing's lamp or the lamp for the rest is pressed. Output: a canvas that fills its parent, a small one for the sun, a lamp to press for each waiting thing, and a small line of words that follows the pointer. */
+/** Draws the day as a still picture: it is drawn when what it shows changes and once a minute, and nothing on it moves by itself. Input: today's stretches and an earlier day's, the goals, what waits for the owner and which of those is in front, how many more wait than have a lamp, the goal that is open, whether the page's words need room so the hills stand lower, and what to do when a goal's hill, a waiting thing's lamp or the lamp for the rest is pressed. Output: a canvas that fills its parent, a small one for the sun, a lamp to press for each waiting thing, and a small line of words over the hill or lamp that is pointed at. */
 export function DayField({ day, goals, waits, more = 0, front, open, low = false, onPick, onFront, onMore, className = "" }: { day: Day[]; goals: { id: string; name: string }[]; waits: Wait[]; more?: number; front?: string; open?: string; low?: boolean; onPick: (goal: string) => void; onFront: (item: string) => void; onMore: () => void; className?: string }) {
   const place = useRef<HTMLDivElement>(null);
   const sunCanvas = useRef<HTMLCanvasElement>(null);
@@ -74,6 +74,8 @@ export function DayField({ day, goals, waits, more = 0, front, open, low = false
     const free = (e: Event) => !(e.target as Element).closest?.("button, a, input, textarea, summary, article, h1, p, [role=dialog]");
     /** How high the hill stands at a column. */
     const top = (h: Hill, c: number) => (h.goal === -1 ? h.tops[c] : land + (h.tops[c] - land) * (live.current.low ? 0.45 : 1));
+    /** Whether the hill rises above the ground at a column, since beside its work it runs on flat. */
+    const stands = (h: Hill, c: number) => h.tops[c] > land + 0.3;
     /** The nearest hill that covers a dot, and how far under its ridge the dot is. */
     const hillAt = (c: number, r: number): [Hill, number] | undefined => {
       for (let i = hills.length - 1; i >= 0; i--) if (rows - r <= top(hills[i], c)) return [hills[i], top(hills[i], c) - (rows - r)];
@@ -139,12 +141,6 @@ export function DayField({ day, goals, waits, more = 0, front, open, low = false
     const lampAt = (b: number) => Math.round(Math.max(...hills.map((h) => top(h, b))) + 3);
     /** Puts each lamp's button over its dots. */
     const placeLamps = () => beacons.forEach((b, n) => lamps.current[n] && (lamps.current[n]!.style.transform = `translate(${(b + 0.5) * PITCH - 16}px, ${(rows - lampAt(b) + 0.5) * PITCH - 16}px)`));
-    /** The first and last column where a goal's hill stands above the ground. */
-    const span = (goal: number) => {
-      const tops = hills.find((h) => h.goal === goal)?.tops ?? [];
-      const over = tops.flatMap((t, c) => (t > land + 0.3 ? [c] : []));
-      return [over[0] ?? 0, over[over.length - 1] ?? -1];
-    };
     /** How bright one dot is, in which colour and how big: the sun or moon and their light, a beacon, a hill, or the sky. */
     const scene = (c: number, r: number): [number, string, number] => {
       const hit = hillAt(c, r);
@@ -152,7 +148,7 @@ export function DayField({ day, goals, waits, more = 0, front, open, low = false
         const [h, under] = hit;
         const light = (sun.night ? 0.62 : 0.72) + (sun.night ? 0.3 : 0.5) * Math.exp(-(((c - sun.c) / (cols * 0.16)) ** 2));
         let a = (h.goal === -2 ? 0.13 : h.goal === -1 ? 0.4 : 0.38 + 0.34 * h.near) * (0.4 + 0.6 * Math.exp(-under / 6)) * light * (c > nowCol ? 0.6 : 1);
-        if (h.goal >= 0 && h.goal === (hover >= 0 ? hover : live.current.goals.findIndex((g) => g.id === live.current.open))) a = a * 1.5 + 0.15;
+        if (h.goal >= 0 && stands(h, c) && h.goal === (hover >= 0 ? hover : live.current.goals.findIndex((g) => g.id === live.current.open))) a = a * 1.5 + 0.15;
         return [a, "v", 0.34];
       }
       // The lamp of the thing in front is the brightest, the one for the rest is a ring, and amber is only ever a lamp.
@@ -225,31 +221,39 @@ export function DayField({ day, goals, waits, more = 0, front, open, low = false
       paint();
       paintSun();
     };
-    /** Says the time under the pointer, and the goal when it is on a hill, which lights up. */
-    let last = 0;
-    const move = (e: PointerEvent) => {
-      // Over a lamp the words are the lamp's own, set by its button.
-      if (Date.now() - last < POINTER_MS || cols < 4 || (e.target as Element).closest?.("[data-lamp]")) return;
-      last = Date.now();
+    /** The hill a pointer event is on and the column it is at: -2 is the earlier day's, and -1 is none. */
+    const under = (e: MouseEvent) => {
       const box = cv.parentElement!.getBoundingClientRect();
       const [c, r] = [Math.floor((e.clientX - box.left) / PITCH), Math.floor((e.clientY - box.top) / PITCH)];
-      const wasOver = hover;
-      const point = c >= 0 && c < cols && r >= 0 && r < rows && free(e);
-      const goal = point ? (hillAt(c, r)?.[0].goal ?? -3) : -3;
-      hover = goal >= 0 ? goal : -1;
-      const said = words.current!;
-      const near = point && rows - r <= Math.max(...hills.map((h) => h.tops[c])) + 4;
-      said.style.opacity = near ? "1" : "0";
-      document.body.style.cursor = hover >= 0 ? "pointer" : "";
-      if (near) {
-        said.textContent = [new Date(first + c * each).toLocaleTimeString([], { hour: "numeric", minute: "2-digit" }), hover >= 0 ? live.current.goals[hover]?.name : goal === -2 ? far : ""].filter(Boolean).join(" · ");
-        said.style.transform = `translate(${Math.min(box.width - 260, Math.max(8, e.clientX - box.left + 14))}px, ${e.clientY - box.top - 34}px)`;
+      return { c, goal: c >= 0 && c < cols && r >= 0 && r < rows && free(e) ? (hillAt(c, r)?.[0].goal ?? -1) : -1 };
+    };
+    /** Lights the hill that is pointed at and says its goal above it, and puts out the one before. */
+    const light = (goal: number, c: number) => {
+      const [was, said] = [hover, words.current!];
+      hover = goal;
+      said.style.opacity = goal === -1 ? "0" : "1";
+      document.body.style.cursor = goal >= 0 ? "pointer" : "";
+      if (goal !== -1) {
+        said.textContent = goal === -2 ? far : (live.current.goals[goal]?.name ?? "");
+        said.style.transform = `translate(${Math.min(cols * PITCH - 260, Math.max(8, c * PITCH - 20))}px, ${(rows - Math.max(...hills.map((h) => top(h, c)))) * PITCH - 40}px)`;
       }
-      // A hill lights up by drawing only the part of the land it stands on again.
-      if (hover !== wasOver) for (const g of [wasOver, hover]) if (g >= 0) paint(span(g)[0], rows - Math.ceil(land + rows * 0.2 + goals.length * 3 + 3), span(g)[1], rows - 1);
+      // Only the dots of the two hills are looked at again, since working out the whole land between takes longer than a frame.
+      if (goal !== was) for (const h of hills) if (h.goal >= 0 && (h.goal === was || h.goal === goal)) h.tops.forEach((_, c) => stands(h, c) && paint(c, rows - Math.floor(top(h, c)), c, rows - land + 2));
+    };
+    /** Follows the pointer from hill to hill. Moving about on one hill, or anywhere else on the page, changes nothing. */
+    let [aim, pointed]: [number | undefined, ReturnType<typeof setTimeout> | undefined] = [-1, undefined];
+    const move = (e: PointerEvent) => {
+      // Over a lamp the words are the lamp's own, set by its button.
+      const lamp = (e.target as Element).closest?.("[data-lamp]");
+      const { goal, c } = under(e);
+      if (cols < 4 || (lamp ? undefined : goal) === aim) return;
+      clearTimeout(pointed);
+      aim = lamp ? undefined : goal;
+      if (!lamp) pointed = setTimeout(light, POINTED_MS, goal, c);
     };
     const press = (e: MouseEvent) => {
-      if (hover >= 0 && free(e) && live.current.goals[hover]) live.current.onPick(live.current.goals[hover].id);
+      const goal = live.current.goals[under(e).goal];
+      if (goal) live.current.onPick(goal.id);
     };
     repaint.current = (lampsOnly) => {
       if (lampsOnly) return beacons.forEach((b) => paint(b - 1, rows - lampAt(b) - 1, b + 1, rows - lampAt(b) + 1));
@@ -276,6 +280,7 @@ export function DayField({ day, goals, waits, more = 0, front, open, low = false
     themed.observe(document.documentElement, { attributeFilter: ["data-theme"] });
     return () => {
       clearInterval(timer);
+      clearTimeout(pointed);
       cancelAnimationFrame(drawing);
       clearTimeout(settling);
       sized?.disconnect();
@@ -293,7 +298,7 @@ export function DayField({ day, goals, waits, more = 0, front, open, low = false
         <button key={w.id} ref={(el) => void (lamps.current[n] = el)} type="button" data-lamp aria-label={`Waits for you: ${w.subject}`} aria-current={w.id === front} className="absolute top-0 left-0 z-10 size-8 rounded-full outline-none focus-visible:ring-2 focus-visible:ring-ring" onClick={() => onFront(w.id)} onKeyDown={(e) => step(e, n)} onPointerEnter={() => peek(n, true)} onPointerLeave={() => peek(n, false)} onFocus={() => peek(n, true)} onBlur={() => peek(n, false)} />
       ))}
       {more > 0 ? <button ref={(el) => void (lamps.current[waits.length] = el)} type="button" data-lamp aria-label={`${more} more wait for you. Open everything`} className="absolute top-0 left-0 z-10 size-8 rounded-full outline-none focus-visible:ring-2 focus-visible:ring-ring" onClick={onMore} onKeyDown={(e) => step(e, waits.length)} onPointerEnter={() => peek(waits.length, true)} onPointerLeave={() => peek(waits.length, false)} onFocus={() => peek(waits.length, true)} onBlur={() => peek(waits.length, false)} /> : null}
-      <p ref={words} aria-hidden="true" className="pointer-events-none absolute top-0 left-0 max-w-[250px] truncate rounded-md bg-background/90 px-2 py-1 text-base text-foreground opacity-0 shadow-sm transition-opacity duration-150" />
+      <p ref={words} aria-hidden="true" className="pointer-events-none absolute top-0 left-0 max-w-[250px] truncate rounded-md bg-background/90 px-2 py-1 text-base text-foreground opacity-0 shadow-sm" />
     </div>
   );
 }
