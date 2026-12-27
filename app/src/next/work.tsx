@@ -38,28 +38,36 @@ function useCalmWork(data: Work | undefined) {
   const [shown, setShown] = useState<Work>();
   // The words in the field are the store's, so a field emptied by sending is empty here too.
   const typing = useAppSelector((s) => Boolean(s.ui.ask[workField(s)]));
-  const [pointing, setPointing] = useState(false);
+  // The hand is followed without a render, and its coming to rest makes one only when something was held back for it.
+  const pointing = useRef(false);
+  const held = useRef(false);
+  const [rests, setRests] = useState(0);
+  const rested = () => {
+    pointing.current = false;
+    if (held.current) setRests((n) => n + 1);
+  };
   const rest = useRef<ReturnType<typeof setTimeout>>(undefined);
   useEffect(() => () => clearTimeout(rest.current), []);
   useEffect(() => {
+    held.current = false;
     if (!data || data === shown) return;
     // A page that shows nothing waiting has nothing a change could disturb, so it never holds anything back.
     const waits = shown?.items.some((i) => i.state === "needs_you");
     const holds = shown?.items.every((i) => i.state !== "needs_you" || data.items.some((d) => d.id === i.id && d.state === i.state && d.question === i.question && d.draft === i.draft));
     // One that comes back after a refused press is shown at once, while a new one waits for the hand to rest.
     const back = data.items.some((d) => d.state === "needs_you" && shown?.items.some((i) => i.id === d.id && i.state !== "needs_you"));
-    if (waits && holds && !back && (typing || pointing)) return;
+    if (waits && holds && !back && (typing || pointing.current)) return void (held.current = true);
     setShown(data);
-  }, [data, shown, typing, pointing]);
+  }, [data, shown, typing, rests]);
   const hand = {
     onPointerMove: (e: React.PointerEvent) => {
       if (!(e.target as Element).closest("button, a, input, textarea")) return;
-      setPointing(true);
+      pointing.current = true;
       clearTimeout(rest.current);
-      rest.current = setTimeout(() => setPointing(false), HAND_RESTS_MS);
+      rest.current = setTimeout(rested, HAND_RESTS_MS);
     },
   };
-  return { shown, hand, letGo: () => setPointing(false) };
+  return { shown, hand, letGo: rested };
 }
 
 /** How many waiting things have a lamp of their own. The rest share one that opens everything. */
