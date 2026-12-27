@@ -31,6 +31,9 @@ type talkWindow struct {
 	}
 }
 
+// screenWide is how wide each of the two screens is, side by side.
+const screenWide = 1600
+
 // talkScreen is the two screens of a talk. The first window starts in front, whichever screen it is on.
 type talkScreen struct {
 	t     *testing.T
@@ -43,19 +46,46 @@ type talkScreen struct {
 }
 
 func (s *talkScreen) Front() (string, string, []act.Node) {
-	w := s.talk.Windows[s.front]
+	app, title, nodes, _ := s.ObserveWindow(int64(s.front))
+	return app, title, nodes
+}
+
+// Open is every window of the talk, the front one first. One that shares its place with the front one is under it.
+func (s *talkScreen) Open() []tracker.OpenWindow {
+	at := func(w talkWindow) image.Rectangle { return image.Rect(w.X, w.Y, w.X+w.W, w.Y+w.H) }
+	front := at(s.talk.Windows[s.front])
+	var out []tracker.OpenWindow
+	for i, w := range s.talk.Windows {
+		over := at(w).Intersect(front)
+		o := tracker.OpenWindow{ID: int64(i), App: w.Class, Title: w.Title, Front: i == s.front, Screen: w.X/screenWide + 1, Seen: 1}
+		if !o.Front {
+			o.Seen = 1 - float64(over.Dx()*over.Dy())/float64(w.W*w.H)
+		}
+		if o.Front {
+			out = slices.Insert(out, 0, o)
+		} else {
+			out = append(out, o)
+		}
+	}
+	return out
+}
+
+func (s *talkScreen) ObserveWindow(id int64) (string, string, []act.Node, error) {
+	w := s.talk.Windows[id]
 	var nodes []act.Node
 	for i, it := range w.Items {
 		if it.Role != "" {
-			nodes = append(nodes, act.Node{Role: it.Role, Label: it.Label, X: w.X + it.X, Y: w.Y + it.Y, W: it.W, H: it.H, Showing: true, Ref: fmt.Sprintf("%d/%d", s.front, i)})
+			nodes = append(nodes, act.Node{Role: it.Role, Label: it.Label, X: w.X + it.X, Y: w.Y + it.Y, W: it.W, H: it.H, Showing: true, Ref: fmt.Sprintf("%d/%d", id, i)})
 		}
 	}
-	return w.App, w.Title, nodes
+	return w.App, w.Title, nodes, nil
 }
 
-func (s *talkScreen) Picture() (tracker.Capture, error) {
-	w := s.talk.Windows[s.front]
-	body, err := os.ReadFile(fmt.Sprintf("%s/%s_%d.png", s.talk.dir, s.talk.Name, s.front))
+func (s *talkScreen) Picture() (tracker.Capture, error) { return s.CaptureWindow(int64(s.front)) }
+
+func (s *talkScreen) CaptureWindow(id int64) (tracker.Capture, error) {
+	w := s.talk.Windows[id]
+	body, err := os.ReadFile(fmt.Sprintf("%s/%s_%d.png", s.talk.dir, s.talk.Name, id))
 	if err != nil {
 		return tracker.Capture{}, err
 	}

@@ -12,20 +12,25 @@ import (
 	"google.golang.org/genai"
 )
 
-// Desktop is an invented screen for the talk evals: the window in front, a picture of it, and the list of windows that can be brought forward.
+// Desktop is an invented screen for the talk evals: its open windows, the top one first, and what each shows and looks like.
 type Desktop interface {
 	WindowRaiser
 	Front() (app, title string, nodes []act.Node)
 	Picture() (tracker.Capture, error)
+	Open() []tracker.OpenWindow
+	ObserveWindow(id int64) (app, title string, nodes []act.Node, err error)
+	CaptureWindow(id int64) (tracker.Capture, error)
 }
 
 // UseDesktop points every tool that reads or acts on the screen at d, starts no application, and turns web search off, so a talk eval never touches the machine it runs on.
 func (a *Agent) UseDesktop(d Desktop) {
 	node := func(ref string) act.Node {
-		_, _, nodes := d.Front()
-		for _, n := range nodes {
-			if n.Ref == ref {
-				return n
+		for _, w := range d.Open() {
+			_, _, nodes, _ := d.ObserveWindow(w.ID)
+			for _, n := range nodes {
+				if n.Ref == ref {
+					return n
+				}
 			}
 		}
 		return act.Node{}
@@ -36,6 +41,9 @@ func (a *Agent) UseDesktop(d Desktop) {
 		return app, title, nodes, nil
 	}
 	a.capture = func(context.Context) (tracker.Capture, error) { return d.Picture() }
+	a.windows = func(context.Context) ([]tracker.OpenWindow, error) { return d.Open(), nil }
+	a.captureWindow = func(_ context.Context, id int64) (tracker.Capture, error) { return d.CaptureWindow(id) }
+	a.observeWindow = func(_ context.Context, id int64) (string, string, []act.Node, error) { return d.ObserveWindow(id) }
 	a.verify = func(_ context.Context, ref, role, label string, _, _, _, _ int) error {
 		n := node(ref)
 		return tracker.VerifyAgainst(n.Role, n.Label, role, label)
