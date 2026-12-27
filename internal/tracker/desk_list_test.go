@@ -140,3 +140,16 @@ func TestCaptureWindow_ReadsTheDeskAgainAfterThePicture(t *testing.T) {
 		}
 	}
 }
+
+// Nothing is read while the screen is locked, even from a window listed before it was.
+func TestObserveWindow_NotWhileLocked(t *testing.T) {
+	fakeWindows(t, deskWindow{id: 1, app: "Browser", name: "Page", rect: image.Rect(0, 0, 300, 300)})
+	open, err := OpenWindows(context.Background())
+	if err != nil {
+		t.Fatal(err)
+	}
+	sessionLocked = func() bool { return true }
+	if _, _, _, err := ObserveWindow(context.Background(), open[0]); err != errLocked {
+		t.Errorf("ObserveWindow while locked: %v, want %v", err, errLocked)
+	}
+}

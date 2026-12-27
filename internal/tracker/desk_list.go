@@ -42,13 +42,15 @@ func OpenWindows(ctx context.Context) ([]OpenWindow, error) {
 	return out, nil
 }
 
+var errLocked = errors.New("the screen is locked")
+
 // readableDesk is deskWindows when June may look at all.
 func readableDesk(ctx context.Context) ([]deskWindow, error) {
 	if Paused() {
 		return nil, ErrPaused
 	}
 	if SessionLocked() {
-		return nil, errors.New("the screen is locked")
+		return nil, errLocked
 	}
 	return deskWindows(ctx)
 }
@@ -91,6 +93,9 @@ func mayPictureOpen(all []deskWindow, i int) (string, image.Rectangle, error) {
 func ObserveWindow(ctx context.Context, w OpenWindow) (app, title string, nodes []act.Node, err error) {
 	if Paused() {
 		return "", "", nil, ErrPaused
+	}
+	if SessionLocked() {
+		return "", "", nil, errLocked
 	}
 	if w.desk == nil || offLimits(w.App, w.Title) != "" {
 		return "", "", nil, errWindowGone
