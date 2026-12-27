@@ -135,13 +135,14 @@ var memoryAnswers = []struct {
 	{"which_rowan", 0, "feeding the cats"},
 }
 
-// placeOf searches as query_memory does and says at which place the row that holds answer comes, "-" when it is not among the ten. A star says what query_memory shows June holds the answer too.
+// placeOf says at which place of June's search for the question the row that holds answer comes, "-" when it is not among the ten. A star says what query_memory shows June holds the answer.
 func placeOf(t *testing.T, store *db.Store, question, answer string) string {
 	t.Helper()
 	hits, err := store.HybridSearch(context.Background(), question, "", 10)
 	if err != nil {
 		t.Fatal(err)
 	}
+	place := "-"
 	for i, h := range hits {
 		var whole string
 		query := map[string]string{"episode": "SELECT screen_text FROM episodes WHERE id = ?", "note": "SELECT content FROM notes WHERE id = ?"}[h.Source]
@@ -152,14 +153,14 @@ func placeOf(t *testing.T, store *db.Store, question, answer string) string {
 			t.Fatal(err)
 		}
 		if strings.Contains(whole, answer) {
-			shown := agent.NewAgent(nil, nil, store, nil, "").ExecuteTool(context.Background(), "query_memory", map[string]any{"query": question})
-			if strings.Contains(shown, answer) {
-				return fmt.Sprint(i+1, "*")
-			}
-			return fmt.Sprint(i + 1)
+			place = fmt.Sprint(i + 1)
+			break
 		}
 	}
-	return "-"
+	if strings.Contains(agent.NewAgent(nil, nil, store, nil, "").ExecuteTool(context.Background(), "query_memory", map[string]any{"query": question}), answer) {
+		place += "*"
+	}
+	return place
 }
 
 // TestTalkMemory asks the memory of each talk the person's own words, without the voice model, and tables where the answer comes by words alone and with meaning, for as many seeds as -repeats says. Run: TASKEVAL_LIVE=1 go test -tags taskeval ./taskeval -run TestTalkMemory -count 1 -timeout 60m -v -repeats 3
