@@ -167,7 +167,12 @@ func TestAContinuedTurnTellsHowItEnded(t *testing.T) {
 
 // A folder is continued in only when the owner has accepted it, or one above it in the same repository, or the repository it is a worktree of. A folder that only claims to be a worktree is not.
 func TestOnlyATrustedFolderIsContinued(t *testing.T) {
-	p, root := &panes{}, t.TempDir()
+	p := &panes{}
+	// Windows can give a temporary folder by its short name, and the config holds full ones.
+	root, err := filepath.EvalSymlinks(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
 	at := func(name string) string { return filepath.Join(root, name) }
 	config := at("config.json")
 	p.put(t, config, fmt.Sprintf(`{"projects":{%q:{"hasTrustDialogAccepted":true},%q:{"hasTrustDialogAccepted":false}}}`, at("repo"), at("no")))
