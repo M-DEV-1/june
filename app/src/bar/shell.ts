@@ -142,7 +142,7 @@ export function wireWindow(store: HoverStore, shell: Shell): () => void {
   Object.assign(desk, {
     raise: async () => {
       await showing;
-      await shell.raise();
+      await shell.raise().catch(failed("could not take the keyboard"));
     },
     release: () => void shell.release?.().catch(failed("could not give the keyboard back")),
     remember: async () => (await shell.remember?.()) === true,

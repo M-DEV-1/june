@@ -1512,6 +1512,18 @@ describe("a bar the owner has turned away from", () => {
     }
   });
 
+  it("is not held by a keyboard the desktop never gave it", async () => {
+    for (const given of [true, false]) {
+      const { store, hotkey } = await bar({ shell: { raise: async () => { if (!given) throw new Error("no"); } } });
+      vi.spyOn(document, "hasFocus").mockReturnValue(given);
+      await hotkey();
+      expect(isOpen()).toBe(true);
+      await go(1500);
+      expect([isOpen(), store.getState().held]).toEqual([given, given]);
+      end();
+    }
+  });
+
   it("stays while the pointer is still on it", async () => {
     await bar();
     pointer("pointerenter");
