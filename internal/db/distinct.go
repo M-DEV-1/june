@@ -9,9 +9,9 @@ import (
 	"june/internal/util"
 )
 
-// sameWindow reports whether two candidates come from one source, app and title. Numbers in a title are ignored, since a window counts things there.
-func sameWindow(a, b rrfCandidate) bool {
-	return a.source == b.source && a.app == b.app && slices.Equal(titleWords(a.title), titleWords(b.title))
+// windowOf names the window a row is from: its source, app and title. Numbers in a title are left out, since a window counts things there.
+func windowOf(source, app, title string) string {
+	return strings.Join(append([]string{source, app}, titleWords(title)...), "\x00")
 }
 
 func titleWords(title string) []string {
@@ -21,7 +21,7 @@ func titleWords(title string) []string {
 
 // holds reports whether showing a makes showing b pointless: a is a newer sight of the same window, and every line of b is a line of a, in the same order. A title number the query asks for keeps b.
 func holds(a, b rrfCandidate, terms []string) bool {
-	if a.createdAt.Before(b.createdAt) || a.createdAt.Equal(b.createdAt) && a.refID <= b.refID || !sameWindow(a, b) {
+	if a.createdAt.Before(b.createdAt) || a.createdAt.Equal(b.createdAt) && a.refID <= b.refID || a.window != b.window {
 		return false
 	}
 	titleA, titleB := tokenizeQuery(a.title), tokenizeQuery(b.title)
@@ -68,11 +68,41 @@ func addDistinct(kept []rrfCandidate, c rrfCandidate, terms []string) []rrfCandi
 	return append(kept[:place+1], slices.DeleteFunc(kept[place+1:], held)...)
 }
 
-// distinctFirst joins lists, each best first, into their first limit different candidates.
-func distinctFirst(limit int, terms []string, lists ...[]rrfCandidate) []rrfCandidate {
+// distinctFirst returns the first limit different candidates of a list that is best first, taking windows in turn.
+func distinctFirst(limit int, terms []string, cands []rrfCandidate) []rrfCandidate {
 	var kept []rrfCandidate
-	for _, c := range slices.Concat(lists...) {
+	for _, c := range cands {
 		kept = addDistinct(kept, c, terms)
 	}
-	return kept[:min(limit, len(kept))]
+	return spreadWindows(kept)[:min(limit, len(kept))]
+}
+
+// spreadWindows makes room for other windows when many captures of one match. Input: candidates best first. Output: the same ones, with the captures reordered among their own places: each window's best, then each one's second, and so on, and the weak ones last.
+func spreadWindows(cands []rrfCandidate) []rrfCandidate {
+	type capture struct {
+		rrfCandidate
+		better int
+	}
+	var captures []capture
+	var places []int
+	seen := map[string]int{}
+	for i, c := range cands {
+		if memory.KindOf(c.source) == memory.KindMoment {
+			captures, places = append(captures, capture{c, seen[c.window]}), append(places, i)
+			seen[c.window]++
+		}
+	}
+	slices.SortStableFunc(captures, func(a, b capture) int {
+		if a.weak != b.weak {
+			if b.weak {
+				return -1
+			}
+			return 1
+		}
+		return a.better - b.better
+	})
+	for i, place := range places {
+		cands[place] = captures[i].rrfCandidate
+	}
+	return cands
 }

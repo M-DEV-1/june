@@ -92,7 +92,7 @@ func TestDistinctFirst_KeepsWhatDiffers(t *testing.T) {
 		{"equal summaries", sight{"summary", "", "", "alpha"}, sight{"summary", "", "", "alpha"}, []int64{2}},
 	} {
 		c := func(id int64, s sight, age time.Duration) rrfCandidate {
-			return rrfCandidate{passage: passage{source: s.source, refID: id}, app: s.app, title: s.title, content: s.text, whole: s.text, createdAt: now.Add(-age)}
+			return rrfCandidate{passage: passage{source: s.source, refID: id}, app: s.app, title: s.title, window: windowOf(s.source, s.app, s.title), content: s.text, whole: s.text, createdAt: now.Add(-age)}
 		}
 		older, newer := c(1, tc.older, time.Hour), c(2, tc.newer, 0)
 		for _, order := range [][]rrfCandidate{{older, newer}, {newer, older}, {older, newer, older}} {
@@ -111,9 +111,9 @@ func TestDistinctFirst_KeepsWhatDiffers(t *testing.T) {
 	// One newer sight takes the places of all the older ones it holds.
 	var many []rrfCandidate
 	for i := range 5 {
-		many = append(many, rrfCandidate{passage: passage{source: "episode", refID: int64(i)}, title: "Chat", whole: strings.Repeat(fmt.Sprintf("line%d\n", i), 1), createdAt: now})
+		many = append(many, rrfCandidate{passage: passage{source: "episode", refID: int64(i)}, title: "Chat", window: "Chat", whole: strings.Repeat(fmt.Sprintf("line%d\n", i), 1), createdAt: now})
 	}
-	many = append(many, rrfCandidate{passage: passage{source: "episode", refID: 9}, title: "Chat", whole: "line0\nline1\nline2\nline3\nline4", createdAt: now})
+	many = append(many, rrfCandidate{passage: passage{source: "episode", refID: 9}, title: "Chat", window: "Chat", whole: "line0\nline1\nline2\nline3\nline4", createdAt: now})
 	if got := distinctFirst(10, nil, many); len(got) != 1 || got[0].refID != 9 {
 		t.Errorf("kept %d of the sights one newer one holds", len(got))
 	}
@@ -170,6 +170,94 @@ func TestSearch_MatchesOnItsWordsBestFirst(t *testing.T) {
 		if got := search([]string{"lone" + name, "absent1", "absent2"}); len(got) != 0 {
 			t.Errorf("one word of a text found %v", got)
 		}
+	}
+}
+
+// However many scrolled captures of one chat match, the one page that has the answer is found, and so is an answer in the second or third best capture of the chat while few windows match.
+func TestSearch_OneWindowDoesNotCrowdOutTheRest(t *testing.T) {
+	ctx := context.Background()
+	r := rand.New(rand.NewSource(7))
+	for _, scrolled := range []int{3, 12, 60, 150} {
+		for _, windows := range []int{0, 1, 4} {
+			s := newStore(t)
+			log := func(title, text string) int64 {
+				id, err := s.LogEpisode(ctx, "Browser", title, text)
+				if err != nil {
+					t.Fatal(err)
+				}
+				return id
+			}
+			// Full-text rank puts the shorter of two texts with the same matches first.
+			var chat []int64
+			for i := range scrolled {
+				chat = append(chat, log("Mirelle Quade", "kiln glaze "+prose(r, 20+20*i)))
+			}
+			want := chat[:3]
+			for i := range windows {
+				want = append(want, log(fmt.Sprintf("Mail %c", 'a'+i), "kiln glaze "+prose(r, 4000)))
+			}
+			for range 30 {
+				if _, err := s.LogNote(ctx, "kiln glaze "+prose(r, 5), "fact"); err != nil {
+					t.Fatal(err)
+				}
+			}
+			hits, err := s.HybridSearchWindow(ctx, "kiln glaze", "", time.Time{}, time.Time{}, 20)
+			if err != nil {
+				t.Fatal(err)
+			}
+			for i, id := range want {
+				if !slices.ContainsFunc(hits, func(h MemoryHit) bool { return h.Source == "episode" && h.RefID == id }) {
+					t.Errorf("%d scrolled captures, %d other windows: capture %d of %d is missing", scrolled, windows, i+1, len(want))
+				}
+			}
+		}
+	}
+}
+
+// Captures change places only with captures: windows take turns, weak matches come last, and notes stay where they were.
+func TestSpreadWindows(t *testing.T) {
+	c := func(source string, id int64, window string, weak bool) rrfCandidate {
+		return rrfCandidate{passage: passage{source: source, refID: id}, window: window, weak: weak}
+	}
+	var got []int64
+	for _, k := range spreadWindows([]rrfCandidate{
+		c("episode", 1, "chat", false), c("episode", 2, "chat", false), c("note", 3, "", false), c("episode", 4, "code", true),
+		c("note", 5, "", false), c("episode", 6, "chat", false), c("episode", 7, "mail", false), c("episode", 8, "mail", false),
+	}) {
+		got = append(got, k.refID)
+	}
+	if want := []int64{1, 7, 3, 2, 5, 8, 6, 4}; !slices.Equal(got, want) {
+		t.Errorf("got %v, want %v", got, want)
+	}
+}
+
+// One word of a longer query finds a title only as a whole word, the rarest word first, and a title also found by its meaning is no weak match.
+func TestSearch_TitleWords(t *testing.T) {
+	ctx := context.Background()
+	s := newStore(t)
+	for i := range 30 {
+		if _, err := s.LogEpisode(ctx, "Editor", fmt.Sprintf("file%c Visual Studio Code Start", 'a'+i%26), ""); err != nil {
+			t.Fatal(err)
+		}
+	}
+	id, err := s.LogEpisode(ctx, "Browser", "Tobias Wrenfield", "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if hits, err := s.HybridSearch(ctx, "tobias code absent1 absent2", "", 10); err != nil || len(hits) == 0 || hits[0].RefID != id {
+		t.Errorf("the rare word is not first: %+v, %v", hits, err)
+	}
+	if _, err := s.LogEpisode(ctx, "Browser", "Gallery", "an art show"); err != nil {
+		t.Fatal(err)
+	}
+	if hits, err := s.HybridSearch(ctx, "art absent1 absent2", "", 10); err != nil || len(hits) != 0 {
+		t.Errorf("art inside another word found %+v, %v", hits, err)
+	}
+	weak := rrfCandidate{passage: passage{source: "episode", refID: 1}, weak: true}
+	found := weak
+	found.weak = false
+	if out := reciprocalRankFusion(rrfK, []rrfCandidate{weak}, []rrfCandidate{found}); out[0].weak {
+		t.Error("a capture found by its meaning is still a weak match")
 	}
 }
 

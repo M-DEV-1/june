@@ -37,6 +37,8 @@ type rrfCandidate struct {
 	app, title string
 	createdAt  time.Time
 	whole      string  // the row's whole text, of which content may be one passage
+	window     string  // see windowOf
+	weak       bool    // only one word of a longer query matched, in the title
 	score      float64 // set by reciprocalRankFusion
 }
 
@@ -54,6 +56,7 @@ func reciprocalRankFusion(k int, lists ...[]rrfCandidate) []rrfCandidate {
 				out = append(out, c)
 			}
 			out[j].score += 1.0 / float64(k+i+1)
+			out[j].weak = out[j].weak && c.weak
 		}
 	}
 	sortByScore(out)
@@ -204,6 +207,7 @@ func (s *Store) hybridSearch(ctx context.Context, query, domainFilter string, si
 			passage:   passage{source: h.Source, refID: h.RefID},
 			content:   h.Content,
 			whole:     h.Content,
+			window:    windowOf(h.Source, "", ""),
 			domain:    domain,
 			createdAt: h.CreatedAt,
 		})
@@ -216,42 +220,52 @@ func (s *Store) hybridSearch(ctx context.Context, query, domainFilter string, si
 	strong := func(c rrfCandidate) bool {
 		return len(queryTerms) < 3 || lexicalTermOverlap(c.title+" "+c.content, queryTerms) >= 2
 	}
-	unrelated := func(c rrfCandidate) bool {
-		return otherDomain(c) || lexicalTermOverlap(c.title, queryTerms) == 0 && !strong(c)
-	}
-	lexical = slices.DeleteFunc(lexical, unrelated)
+	lexical = slices.DeleteFunc(lexical, func(c rrfCandidate) bool { return otherDomain(c) || !strong(c) })
+	lexical = distinctFirst(lexicalListSize, queryTerms, lexical)
 
-	// Full-text rank favours a short title over a long capture that holds more of the query, so the weak hits come after the strong ones, and reading stops once the strong ones fill the list.
-	var episodes, weak []rrfCandidate
+	// Full-text rank favours a short title over a long capture that holds more of the query, and many captures of one window over the one of another. So reading goes on until enough windows have a strong match, keeping no more of each window than the list has places.
+	var episodes []rrfCandidate
+	strongWindows := map[string]bool{}
 	err = s.eachEpisode(ctx, query, since, until, pool, func(h MemoryHit) bool {
 		c := rrfCandidate{
 			passage:   passage{source: h.Source, refID: h.RefID},
 			content:   h.Content,
 			whole:     h.Content,
+			window:    windowOf(h.Source, h.App, h.Title),
 			domain:    h.Domain,
 			app:       h.App,
 			title:     h.Title,
 			createdAt: h.CreatedAt,
 		}
-		switch {
-		case unrelated(c):
-		case strong(c):
-			episodes = addDistinct(episodes, c, queryTerms)
-		case len(weak) < lexicalListSize:
-			weak = addDistinct(weak, c, queryTerms)
+		c.weak = !strong(c)
+		if otherDomain(c) || c.weak && !slices.ContainsFunc(tokenizeQuery(c.title), func(word string) bool { return slices.Contains(queryTerms, word) }) {
+			return true
 		}
-		return len(episodes) < lexicalListSize
+		if !c.weak {
+			strongWindows[c.window] = true
+		}
+		alike := 0
+		episodes = addDistinct(episodes, c, queryTerms)
+		for _, e := range episodes {
+			if e.window == c.window {
+				alike++
+			}
+		}
+		if alike > lexicalListSize {
+			episodes = episodes[:len(episodes)-1]
+		}
+		return len(strongWindows) < lexicalListSize
 	})
 	if err != nil {
 		return nil, err
 	}
-	lexical, episodes = distinctFirst(lexicalListSize, queryTerms, lexical), distinctFirst(lexicalListSize, queryTerms, episodes, weak)
+	episodes = distinctFirst(lexicalListSize, queryTerms, episodes)
 
 	vector, err := s.vectorCandidates(ctx, query, since, until)
 	if err != nil {
 		slog.Warn("hybrid search: vector search failed, degrading to lexical-only", "error", err)
 	}
-	vector = slices.DeleteFunc(vector, otherDomain)
+	vector = spreadWindows(slices.DeleteFunc(vector, otherDomain))
 
 	// One hit per row, so a screen matching in three passages takes one of the ten places.
 	fused := bestPassagePerRow(reciprocalRankFusion(rrfK, lexical, episodes, vector))
@@ -327,6 +341,7 @@ func (s *Store) vectorCandidates(ctx context.Context, query string, since, until
 			title:     row.title,
 			createdAt: row.created,
 			whole:     row.whole(),
+			window:    windowOf(row.source, row.app, row.title),
 		})
 	}
 	return out, nil
