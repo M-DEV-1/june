@@ -481,7 +481,7 @@ func TestSearch_ComparesWholeCapturesAcrossSearches(t *testing.T) {
 			t.Errorf("tail %q: %d hits, want %d", tail, len(hits), want)
 		}
 		for _, h := range hits {
-			if h.RefID == 1 && h.Content != older+tail {
+			if h.RefID == 1 && h.Content != strings.ReplaceAll(older+tail, "\n", " ") {
 				t.Errorf("the older capture is not whole: %d of %d", len(h.Content), len(older+tail))
 			}
 		}

@@ -34,18 +34,23 @@ type sourceRow struct {
 
 // passages is the text to embed for r, one string per vector. A search cuts the row again to show the passage it found.
 func (r sourceRow) passages() []string {
-	switch r.source {
-	case "episode":
-		doc := memory.NormalizeFull(r.app, r.title, r.text).Document()
-		if strings.TrimSpace(doc) == "" {
-			doc = r.text
+	_, texts := r.cut()
+	return texts
+}
+
+// cut returns r's text without line breaks and junk, and the passages cut from it, the first of which opens with the name of its window.
+func (r sourceRow) cut() (clean string, passages []string) {
+	if r.source == "episode" {
+		seen := memory.NormalizeFull(r.app, r.title, r.text)
+		if doc := seen.Document(); strings.TrimSpace(doc) != "" {
+			return seen.Content, chunkText(doc, chunkRunes, chunkOverlap)
 		}
-		return chunkText(doc, chunkRunes, chunkOverlap)
+		return r.text, chunkText(r.text, chunkRunes, chunkOverlap)
 	}
 	if strings.TrimSpace(r.whole()) == "" {
-		return nil
+		return "", nil
 	}
-	return []string{r.whole()}
+	return r.whole(), []string{r.whole()}
 }
 
 // whole is all of r's text as it is shown.

@@ -37,7 +37,8 @@ type rrfCandidate struct {
 	domain     string // "" if untagged
 	app, title string
 	createdAt  time.Time
-	near       []string // the passages of content close to the query in meaning, the closest first
+	clean      string   // the text its passages were cut from, "" when it was not found by its meaning
+	near       []string // the passages of clean close to the query in meaning, the closest first
 	window     string   // see windowOf
 	missing    int      // how many of the query's words it lacks, 0 when it was found by its meaning
 	score      float64  // set by reciprocalRankFusion
@@ -58,6 +59,7 @@ func reciprocalRankFusion(k int, lists ...[]rrfCandidate) []rrfCandidate {
 			} else {
 				out[j].missing = min(out[j].missing, c.missing)
 				out[j].near = append(out[j].near, c.near...)
+				out[j].clean = cmp.Or(out[j].clean, c.clean)
 			}
 			out[j].score += 1.0 / float64(k+i+1)
 		}
@@ -308,6 +310,10 @@ func (s *Store) hybridSearch(ctx context.Context, query, domainFilter string, si
 
 	out := make([]MemoryHit, len(fused))
 	for i, c := range fused {
+		// Older versions stored a capture as it was read, and its passages are found only in the text without its line breaks and junk.
+		if slices.ContainsFunc(c.near, func(near string) bool { return !strings.Contains(c.content, near) }) {
+			c.content = c.clean
+		}
 		out[i] = MemoryHit{
 			Content:   c.content,
 			Source:    c.source,
@@ -344,6 +350,7 @@ func (s *Store) vectorCandidates(ctx context.Context, query string, since, until
 	var out []rrfCandidate
 	type found struct {
 		row   sourceRow
+		clean string
 		texts []string
 		at    int
 	}
@@ -364,7 +371,8 @@ func (s *Store) vectorCandidates(ctx context.Context, query string, since, until
 			if err != nil {
 				return nil, err
 			}
-			f = found{row, row.passages(), -1}
+			clean, texts := row.cut()
+			f = found{row, clean, texts, -1}
 		}
 		// A row edited or deleted since the scan no longer has this passage.
 		if m.chunk < len(f.texts) {
@@ -373,6 +381,7 @@ func (s *Store) vectorCandidates(ctx context.Context, query string, since, until
 				out = append(out, rrfCandidate{
 					passage:   id,
 					content:   f.row.whole(),
+					clean:     f.clean,
 					window:    windowOf(f.row.source, f.row.app, f.row.title),
 					domain:    f.row.domain,
 					app:       f.row.app,
@@ -380,9 +389,9 @@ func (s *Store) vectorCandidates(ctx context.Context, query string, since, until
 					createdAt: f.row.created,
 				})
 			}
-			// A passage opens with lines that name its window, which the row's text does not have.
+			// A passage opens with lines that name its window, which the text it was cut from does not have.
 			near, more := f.texts[m.chunk], true
-			for more && !strings.Contains(out[f.at].content, near) {
+			for more && !strings.Contains(f.clean, near) {
 				_, near, more = strings.Cut(near, "\n")
 			}
 			out[f.at].near = append(out[f.at].near, near)

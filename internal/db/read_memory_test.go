@@ -167,6 +167,39 @@ func TestExcerpt_ShowsThePassageFoundByMeaning(t *testing.T) {
 	}
 }
 
+// A capture an older version stored with its lines and junk still shows the passage found by meaning.
+func TestSearch_ShowsThePassageOfAnUncleanedCapture(t *testing.T) {
+	r := rand.New(rand.NewSource(15))
+	for _, brk := range []string{"\n", "\r\n", "\n  \n", "\nSkip to content\n", "\n\uFFFC\n", "  "} {
+		for _, word := range []string{"", "kiln"} {
+			s := newStore(t)
+			lines := []string{word}
+			for i := range 120 {
+				if i == 90 {
+					lines = append(lines, "the side"+brk+"door at nine")
+				}
+				lines = append(lines, prose(r, 10))
+			}
+			if _, err := s.db.Exec(`INSERT INTO episodes (app, title, screen_text) VALUES ('Browser', 'Chat', ?)`, strings.Join(lines, brk)); err != nil {
+				t.Fatal(err)
+			}
+			useVectors(t, s, embedFunc(func(text string) []float32 {
+				if text == "kiln" || strings.Contains(text, "the side door at nine") {
+					return []float32{1, 0, 0}
+				}
+				return []float32{0, 1, 0}
+			}))
+			hits, err := s.HybridSearchWindow(context.Background(), "kiln", "", time.Time{}, time.Time{}, 10)
+			if err != nil || len(hits) != 1 {
+				t.Fatalf("%q: %d hits, %v", brk, len(hits), err)
+			}
+			if got := hits[0].Excerpt(3200); !strings.Contains(got, "the side door at nine") {
+				t.Errorf("lines parted by %q, word %q: the passage is missing", brk, word)
+			}
+		}
+	}
+}
+
 // Whatever its kind and age, a hit says the weekday, date and clock time it was seen.
 func TestFormatHits_SayWhenTheyWereSeen(t *testing.T) {
 	for _, source := range []string{"episode", "note", "summary", "digest", "thread", "diary"} {
