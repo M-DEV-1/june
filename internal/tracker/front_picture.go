@@ -24,6 +24,9 @@ type deskWindow struct {
 	parts  []image.Rectangle
 	// above is whether it is kept on top of the others, and helper whether it is a window the taskbar leaves out and that belongs to no other.
 	above, helper bool
+	// pid is the process it belongs to, front whether it is the one in use, and hidden whether it is minimised or on another workspace. Only deskWindows fills these.
+	pid           uint32
+	front, hidden bool
 }
 
 // withParent joins a dialog and the window it belongs to into one: the parent's application, both titles, or a private parent's alone so that it is still known as private, and the rectangle around both. A blocked dialog keeps its own application, so it is still refused.
@@ -97,15 +100,18 @@ type frontPicture struct {
 	whole  bool
 }
 
-// pictureFront takes the only picture of the screen June uses, for a look and for OCR. Input: a context, which bounds the screenshot. Output: the picture of the window in front, or an error in June's words when she is paused, the screen is locked, the window may not be pictured (see mayPicture), or it changed while the picture was taken.
-func pictureFront(ctx context.Context) (frontPicture, error) {
+// pictureFront takes the picture of the window in front, for a look and for OCR. Input: a context, which bounds the screenshot. Output: the picture of the window in front, or an error in June's words when she is paused, the screen is locked, the window may not be pictured (see mayPicture), or it changed while the picture was taken.
+func pictureFront(ctx context.Context) (frontPicture, error) { return pictureAt(ctx, frontOnScreen) }
+
+// pictureAt takes the picture for pictureFront and CaptureWindow. Input: a context, and what finds the window and says whether it may be pictured, which is asked before and after.
+func pictureAt(ctx context.Context, find func(context.Context) (string, image.Rectangle, error)) (frontPicture, error) {
 	if Paused() {
 		return frontPicture{}, ErrPaused
 	}
 	if SessionLocked() {
 		return frontPicture{}, errors.New("the screen is locked, so I took no picture")
 	}
-	app, rect, err := frontOnScreen(ctx)
+	app, rect, err := find(ctx)
 	if err != nil {
 		return frontPicture{}, err
 	}
@@ -113,26 +119,29 @@ func pictureFront(ctx context.Context) (frontPicture, error) {
 	if err != nil {
 		return frontPicture{}, err
 	}
-	nowApp, nowRect, err := frontOnScreen(ctx)
+	nowApp, nowRect, err := find(ctx)
 	if err != nil {
 		return frontPicture{}, err
 	}
 	if nowApp != app || nowRect != rect {
-		return frontPicture{}, errors.New("the window in front changed while I took the picture, so I dropped it")
+		return frontPicture{}, errors.New("the window changed while I took the picture, so I dropped it")
 	}
 	p := frontPicture{app: app, img: img, region: img.Bounds(), origin: origin, ratio: ratio, whole: rect.Empty()}
 	if !p.whole {
 		p.region = atShotScale(rect.Sub(origin), ratio).Intersect(img.Bounds())
 	}
 	if p.region.Empty() {
-		return frontPicture{}, errors.New("the window in front is not on the screen, so I took no picture")
+		return frontPicture{}, errors.New("the window is not on the screen, so I took no picture")
 	}
 	return p, nil
 }
 
 // CaptureFront returns the picture of the window in front (see pictureFront), scaled and encoded for a model to look at, with the origin and scale that map a point in it back to a point on the screen, in the pixels the pointer takes.
-func CaptureFront(ctx context.Context) (Capture, error) {
-	p, err := pictureFront(ctx)
+func CaptureFront(ctx context.Context) (Capture, error) { return captureAt(ctx, frontOnScreen) }
+
+// captureAt is CaptureFront for whichever window find names (see pictureAt).
+func captureAt(ctx context.Context, find func(context.Context) (string, image.Rectangle, error)) (Capture, error) {
+	p, err := pictureAt(ctx, find)
 	if err != nil {
 		return Capture{}, err
 	}

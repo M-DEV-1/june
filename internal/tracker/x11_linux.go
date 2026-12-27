@@ -263,10 +263,9 @@ func readXWindow(conn *xgb.Conn, root, win xproto.Window) deskWindow {
 	if parts := splitNull(x11RawProp(conn, win, "WM_CLASS", "STRING")); len(parts) > 0 {
 		w.app = parts[min(1, len(parts)-1)]
 	}
-	if chromiumApp.MatchString(w.app) {
-		pid, _ := xNumbers(conn, win, "_NET_WM_PID")
-		w.name = privateLooks.title(w.app, windowID{append(pid, 0)[0], win}, w.name, readName)
-	}
+	pid, _ := xNumbers(conn, win, "_NET_WM_PID")
+	w.pid = append(pid, 0)[0]
+	w.name = privateLooks.title(w.app, windowID{w.pid, win}, w.name, readName)
 	// Only a dialog names a parent. The root window stands for "every window of the program", which is no parent to picture.
 	if parent, _ := xNumbers(conn, win, "WM_TRANSIENT_FOR"); len(parent) > 0 && parent[0] != uint32(root) && parent[0] != uint32(win) {
 		w.parent = uintptr(parent[0])

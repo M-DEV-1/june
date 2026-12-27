@@ -217,7 +217,7 @@ var focusReader func(ctx context.Context) (pid uint32, title string, ok bool)
 // UseFocusReader wires in the reader of the compositor's focused window. Input: a function answering that window's pid and title, false when there is none or nothing can say. Output: none.
 func UseFocusReader(f func(ctx context.Context) (pid uint32, title string, ok bool)) { focusReader = f }
 
-// compositorFront finds, on the accessibility bus, the window the compositor says is in front. Input: a context and the bus connection. Output: that window's ref and its application's name, and true; false when no reader is wired, it has no answer, or no accessible window belongs to that process with that title. The process is matched through the bus's own record of which connection belongs to which pid, and the window by title among that process's windows, exact first and then by containment, since Chromium titles its window after the active tab and the shell reports the same string.
+// compositorFront finds, on the accessibility bus, the window the compositor says is in front. Input: a context and the bus connection. Output: that window's ref and its application's name, and true; false when no reader is wired, it has no answer, or no accessible window belongs to that process with that title.
 func compositorFront(ctx context.Context, conn *dbus.Conn) (aref, string, bool) {
 	if focusReader == nil {
 		return aref{}, "", false
@@ -226,6 +226,11 @@ func compositorFront(ctx context.Context, conn *dbus.Conn) (aref, string, bool) 
 	if !ok || title == "" {
 		return aref{}, "", false
 	}
+	return onBus(ctx, conn, pid, title)
+}
+
+// onBus finds a window on the accessibility bus. Input: a context, the bus connection, and the window's process and title. Output: its ref and its application's name, and false when no accessible window fits. The process is matched through the bus's own record of which connection belongs to which pid, and the window by title among that process's windows, exact first and then by containment, since Chromium titles its window after the active tab and the shell reports the same string.
+func onBus(ctx context.Context, conn *dbus.Conn, pid uint32, title string) (aref, string, bool) {
 	apps, err := getChildren(ctx, conn, registryRoot)
 	if err != nil {
 		return aref{}, "", false

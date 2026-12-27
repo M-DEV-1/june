@@ -768,6 +768,7 @@ func startDaemonServices(ctx context.Context, listener net.Listener) (stop func(
 	askAgent.UseWindowRaiser(windowRaiser)
 	// The same extension is the only thing on a Wayland desk that knows where a window is, so the tracker's listings are placed from its frame rectangles; until it answers, or on a desk without it, the tracker falls back to guessing from window size.
 	// The same list says which window the compositor has in front, which is the window observe_screen reads: the accessibility bus's own idea of focus drifts between two windows of one application.
+	tracker.UseWindowList(windowRaiser.List)
 	tracker.UseFocusReader(func(ctx context.Context) (pid uint32, title string, ok bool) {
 		windows, err := windowRaiser.List(ctx)
 		if err != nil {
