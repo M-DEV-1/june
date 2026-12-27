@@ -62,7 +62,11 @@ export function DayField({ day, goals, waits, more = 0, front, open, low = false
   };
   useEffect(() => {
     const cv = picture;
-    if (cv.parentElement !== place.current) place.current!.prepend(cv);
+    if (cv.parentElement !== place.current) {
+      place.current!.prepend(cv);
+      // WebKit shows a canvas that was put back only once something is drawn on it, so a dot's room outside it is cleared.
+      cv.getContext("2d")?.clearRect(-9, -9, 1, 1);
+    }
     let [cols, rows, land, nowCol, first, each, far] = [0, 0, 0, 0, 0, 1, ""];
     let hills: Hill[] = [];
     let beacons: number[] = [];
