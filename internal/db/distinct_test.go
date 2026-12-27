@@ -315,7 +315,7 @@ func TestSearch_ACloseNoteDoesNotHideCaptures(t *testing.T) {
 			}
 			return []float32{1, 0, 0}
 		}))
-		hits, err := s.HybridSearch(ctx, "question", "", 10)
+		hits, err := s.HybridSearchWindow(ctx, "question", "", time.Time{}, time.Time{}, 10)
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -324,6 +324,60 @@ func TestSearch_ACloseNoteDoesNotHideCaptures(t *testing.T) {
 			t.Errorf("a capture scoring %.1f is not among %d hits", score, len(hits))
 		} else if got := hits[at].Excerpt(4000); !strings.Contains(got, "first door") || !strings.Contains(got, "second door") {
 			t.Errorf("a capture scoring %.1f does not show both passages", score)
+		}
+	}
+}
+
+// A note that answers the question brings at most the nearest row of each other source with it, and a caller that did not ask for a deep search gets none of them.
+func TestSearch_ANoteBringsNoCrowd(t *testing.T) {
+	ctx := context.Background()
+	r := rand.New(rand.NewSource(14))
+	for _, rows := range []int{1, 5, 30} {
+		s := newStore(t)
+		scores := fakeHybridEmbedder{"question": {1, 0, 0}}
+		scored := func(text string, score float64) string {
+			scores[text] = []float32{float32(score), float32(math.Sqrt(1 - score*score)), 0}
+			return text
+		}
+		if _, err := s.LogNote(ctx, scored("the answer", 0.84), "fact"); err != nil {
+			t.Fatal(err)
+		}
+		for i := range rows {
+			if _, err := s.db.Exec(`INSERT INTO nodes (type, content) VALUES ('summary', ?), ('digest', ?)`, scored(prose(r, 8), 0.56+r.Float64()/20), scored(prose(r, 8), 0.56+r.Float64()/20)); err != nil {
+				t.Fatal(err)
+			}
+			if _, err := s.db.Exec(`INSERT INTO threads (kind, subject) VALUES ('project', ?)`, scored(prose(r, 8), 0.56+r.Float64()/20)); err != nil {
+				t.Fatal(err)
+			}
+			title, text := fmt.Sprintf("page%c", 'a'+i), prose(r, 8)
+			if _, err := s.LogEpisode(ctx, "Browser", title, text); err != nil {
+				t.Fatal(err)
+			}
+			scored(sourceRow{source: "episode", app: "Browser", title: title, text: text}.passages()[0], 0.56+r.Float64()/20)
+		}
+		useVectors(t, s, scores)
+		for name, search := range map[string]func() ([]MemoryHit, error){
+			"tool": func() ([]MemoryHit, error) {
+				return s.HybridSearchWindow(ctx, "question", "", time.Time{}, time.Time{}, 0)
+			},
+			"others": func() ([]MemoryHit, error) { return s.HybridSearch(ctx, "question", "", 0) },
+		} {
+			hits, err := search()
+			if err != nil {
+				t.Fatal(err)
+			}
+			count := map[string]int{}
+			for _, h := range hits {
+				count[h.Source]++
+			}
+			if hits[0].Content != "the answer" || count["note"] != 1 {
+				t.Errorf("%s: the note is not first of %d hits", name, len(hits))
+			}
+			for _, source := range []string{"episode", "summary", "digest", "thread"} {
+				if want := map[string]int{"tool": 1}[name]; count[source] != want {
+					t.Errorf("%s, %d rows of each source: %d of %s beside the note, want %d", name, rows, count[source], source, want)
+				}
+			}
 		}
 	}
 }

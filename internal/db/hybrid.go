@@ -96,7 +96,7 @@ const (
 	lexicalListSize = 10
 )
 
-// vectorSimilarityBand is how far below the cosine similarity of the best hit of its source a vector hit may sit and still enter fusion. Real similarities on this store span roughly 0.58-0.69, so the index's absolute floor alone drops nothing and junk rides in alongside genuine matches. Tune against real queries.
+// vectorSimilarityBand is how far below the best hit's cosine similarity a vector hit may sit and still enter fusion. Captures that answer a question score 0.54-0.64 and captures that do not 0.51-0.61, so no floor tells them apart. Tune against real queries.
 const vectorSimilarityBand = 0.06
 
 // inPlaceholders renders the "?, ?, ?" list and the matching argument slice for an IN clause over n ids. Input: the ids. Output: the placeholder text and the ids as query arguments, so one query can replace a lookup run once per candidate.
@@ -176,7 +176,7 @@ func domainMatches(source, domain, filter string) bool {
 // If domainFilter is "work" or "personal", results are hard-filtered to that domain (both the lexical SQL query and the vector search's `where` clause). If domainFilter is "", no hard filter is applied, but candidates matching the store's inferred current domain (see currentDomain) get domainBoostFactor applied to their fused score before the final sort.
 // If the Store has no embedder/vector index configured (both nil — the default for a bare db.New(":memory:")), HybridSearch degrades gracefully to lexical-only fusion rather than erroring.
 func (s *Store) HybridSearch(ctx context.Context, query, domainFilter string, limit int) ([]MemoryHit, error) {
-	return s.hybridSearch(ctx, query, domainFilter, time.Time{}, time.Time{}, limit, lexicalListSize)
+	return s.hybridSearch(ctx, query, domainFilter, time.Time{}, time.Time{}, limit, false)
 }
 
 // HybridSearchWindow is HybridSearch constrained to items whose timestamp falls in [since, until]; a zero bound is open on that side.
@@ -184,16 +184,21 @@ func (s *Store) HybridSearch(ctx context.Context, query, domainFilter string, li
 // Under a window, a vector candidate with no readable created_at is dropped.
 // It backs June's memory tools and reads deeper than HybridSearch, past the near-copies of one window.
 func (s *Store) HybridSearchWindow(ctx context.Context, query, domainFilter string, since, until time.Time, limit int) ([]MemoryHit, error) {
-	return s.hybridSearch(ctx, query, domainFilter, since, until, limit, lexicalPoolSize)
+	return s.hybridSearch(ctx, query, domainFilter, since, until, limit, true)
 }
 
-// hybridSearch is HybridSearchWindow over the best pool rows of each full-text search.
-func (s *Store) hybridSearch(ctx context.Context, query, domainFilter string, since, until time.Time, limit, pool int) ([]MemoryHit, error) {
+// hybridSearch is HybridSearchWindow when deep, and otherwise reads only the best few rows of each full-text index and keeps by meaning only what is close to the best hit.
+func (s *Store) hybridSearch(ctx context.Context, query, domainFilter string, since, until time.Time, limit int, deep bool) ([]MemoryHit, error) {
 	ctx, span := obs.StartSpan(ctx, "DB.HybridSearchWindow")
 	defer span.End()
 	query = strings.TrimSpace(query)
 	if query == "" {
 		return nil, nil
+	}
+
+	pool := lexicalListSize
+	if deep {
+		pool = lexicalPoolSize
 	}
 
 	// The search by meaning takes the longest, so it runs beside the full-text ones, and stops when this function returns without it.
@@ -204,7 +209,7 @@ func (s *Store) hybridSearch(ctx context.Context, query, domainFilter string, si
 	vectorDone := make(chan struct{})
 	go func() {
 		defer close(vectorDone)
-		vector, vectorErr = s.vectorCandidates(ctx, query, since, until)
+		vector, vectorErr = s.vectorCandidates(ctx, query, since, until, deep)
 	}()
 
 	// lexical candidates: reuse the existing FTS5 paths, don't reimplement.
@@ -241,10 +246,9 @@ func (s *Store) hybridSearch(ctx context.Context, query, domainFilter string, si
 	}
 	// buildFTSMatch ORs the query's terms, so once the query has three or more, a hit holding only one of them is a coincidence unless that one is in its title, which says what the capture is of.
 	queryTerms := tokenizeQuery(query)
-	coincidence := func(c rrfCandidate) bool { return len(queryTerms) >= 3 && len(queryTerms)-c.missing < 2 }
+	coincidence := func(held int) bool { return len(queryTerms) >= 3 && held < 2 }
 	lexical = slices.DeleteFunc(lexical, func(c rrfCandidate) bool {
-		c.missing = len(queryTerms) - lexicalTermOverlap(c.content, queryTerms)
-		return otherDomain(c) || coincidence(c)
+		return otherDomain(c) || coincidence(lexicalTermOverlap(c.content, queryTerms))
 	})
 	lexical = distinctFirst(lexicalListSize, queryTerms, lexical)
 
@@ -261,8 +265,9 @@ func (s *Store) hybridSearch(ctx context.Context, query, domainFilter string, si
 			title:     h.Title,
 			createdAt: h.CreatedAt,
 		}
-		c.missing = len(queryTerms) - lexicalTermOverlap(c.title+" "+c.content, queryTerms)
-		if otherDomain(c) || coincidence(c) && lexicalTermOverlap(c.title, queryTerms) == 0 {
+		held := lexicalTermOverlap(c.title+" "+c.content, queryTerms)
+		c.missing = len(queryTerms) - held
+		if otherDomain(c) || coincidence(held) && lexicalTermOverlap(c.title, queryTerms) == 0 {
 			return true
 		}
 		if c.missing <= 0 {
@@ -329,8 +334,8 @@ func (s *Store) hybridSearch(ctx context.Context, query, domainFilter string, si
 	return out, nil
 }
 
-// vectorCandidates returns the rows with the passages closest in meaning to query, nearest first, with what they say now. Output: nothing when the Store has no embedder or vector index.
-func (s *Store) vectorCandidates(ctx context.Context, query string, since, until time.Time) ([]rrfCandidate, error) {
+// vectorCandidates returns the rows with the passages closest in meaning to query, nearest first, with what they say now. A deep search has the nearest row of every source among them, however much closer another source is. Output: nothing when the Store has no embedder or vector index.
+func (s *Store) vectorCandidates(ctx context.Context, query string, since, until time.Time, deep bool) ([]rrfCandidate, error) {
 	s.mu.RLock()
 	emb, dim, floor := s.embedder, s.vectorDim, s.vectorFloor
 	s.mu.RUnlock()
@@ -355,13 +360,17 @@ func (s *Store) vectorCandidates(ctx context.Context, query string, since, until
 		at    int
 	}
 	seen := map[passage]found{}
-	best := map[string]float64{}
+	nearestOf := map[string]match{}
 	for _, m := range matches {
-		// A short note scores far above any long capture, so a hit is held against the best of its own source.
-		if _, ok := best[m.source]; !ok {
-			best[m.source] = m.score
+		if _, ok := nearestOf[m.source]; !ok {
+			nearestOf[m.source] = m
 		}
-		if m.score < max(floor, best[m.source]-vectorSimilarityBand) {
+		// A short note scores far above any long capture, so the nearest row of a source is held against itself.
+		best := matches[0].score
+		if own := nearestOf[m.source]; deep && own.refID == m.refID {
+			best = own.score
+		}
+		if m.score < max(floor, best-vectorSimilarityBand) {
 			continue
 		}
 		id := passage{source: m.source, refID: m.refID}
