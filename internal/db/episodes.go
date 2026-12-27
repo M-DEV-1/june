@@ -15,40 +15,6 @@ import (
 	"unicode"
 )
 
-// richnessWordCap is the word count at which screen_text richness saturates to 1.0 in computeImportance — beyond this point more words don't add signal.
-const richnessWordCap = 150
-
-// revisitLookbackWindow bounds how far back computeImportance looks for prior visits to the same app+title when scoring revisitation.
-const revisitLookbackWindow = 7 * 24 * time.Hour
-
-// revisitSaturationCount is the number of recent same-app+title episodes at which the revisitation term saturates to 1.0.
-const revisitSaturationCount = 5
-
-// computeImportance scores a new episode in [0,1] from two cheap, write-time signals, weighted equally (0.5 each):
-//   - richness: word count of screen_text, normalized against richnessWordCap (capped at 1.0) — a fuller capture carries more information than a near-empty one.
-//   - revisitation: how many of the last revisitSaturationCount episodes with the same app+title already exist within revisitLookbackWindow, normalized against revisitSaturationCount (capped at 1.0) — a place the user keeps coming back to is more likely to matter later.
-func (s *Store) computeImportance(ctx context.Context, app, title, screenText string) (float64, error) {
-	richness := float64(memory.CountWords(screenText)) / float64(richnessWordCap)
-	if richness > 1 {
-		richness = 1
-	}
-
-	var priorVisits int
-	secs := int64(revisitLookbackWindow.Seconds())
-	err := s.db.QueryRowContext(ctx,
-		`SELECT COUNT(*) FROM episodes WHERE app = ? AND title = ? AND created_at >= datetime('now', '-' || ? || ' seconds')`,
-		app, title, secs).Scan(&priorVisits)
-	if err != nil {
-		return 0, fmt.Errorf("count prior visits: %w", err)
-	}
-	revisitation := float64(priorVisits) / float64(revisitSaturationCount)
-	if revisitation > 1 {
-		revisitation = 1
-	}
-
-	return 0.5*richness + 0.5*revisitation, nil
-}
-
 // maxCaptureRunes is the most text one capture may store, a guard against a window that reads out a whole document.
 const maxCaptureRunes = 12000
 
@@ -104,17 +70,11 @@ func (s *Store) WriteEpisode(ctx context.Context, w EpisodeWrite) (int64, error)
 		attribute.String("db.signal_kind", string(obs.Context.SignalKind)),
 	)
 
-	importance, err := s.computeImportance(ctx, obs.Context.App, obs.Context.Title, content)
-	if err != nil {
-		span.RecordError(err)
-		return 0, fmt.Errorf("compute importance: %w", err)
-	}
-
 	domain := obs.Context.Domain
 
 	res, err := s.db.ExecContext(ctx,
-		`INSERT INTO episodes (app, title, screen_text, importance, domain, url) VALUES (?, ?, ?, ?, ?, ?)`,
-		obs.Context.App, obs.Context.Title, content, importance, string(domain), strings.TrimSpace(w.URL))
+		`INSERT INTO episodes (app, title, screen_text, domain, url) VALUES (?, ?, ?, ?, ?)`,
+		obs.Context.App, obs.Context.Title, content, string(domain), strings.TrimSpace(w.URL))
 	if err != nil {
 		span.RecordError(err)
 		return 0, fmt.Errorf("insert episode: %w", err)
@@ -127,7 +87,6 @@ func (s *Store) WriteEpisode(ctx context.Context, w EpisodeWrite) (int64, error)
 	}
 	span.SetAttributes(
 		attribute.Int64("db.episode_id", id),
-		attribute.Float64("db.episode_importance", importance),
 		attribute.String("db.episode_domain", string(domain)),
 	)
 
@@ -141,7 +100,6 @@ type Episode struct {
 	App          string
 	Title        string
 	ScreenText   string
-	Importance   float64
 	Domain       string
 	UserActivity string
 	VisibleText  string
@@ -202,7 +160,7 @@ func (s *Store) ListEpisodes(ctx context.Context, q EpisodeQuery) ([]Episode, er
 	args = append(args, q.Limit)
 
 	rows, err := s.db.QueryContext(ctx, `
-		SELECT id, created_at, app, title, screen_text, importance, domain,
+		SELECT id, created_at, app, title, screen_text, domain,
 		       user_activity, visible_text, image_path, url
 		FROM episodes
 		`+where+`
@@ -217,7 +175,7 @@ func (s *Store) ListEpisodes(ctx context.Context, q EpisodeQuery) ([]Episode, er
 	var out []Episode
 	for rows.Next() {
 		var e Episode
-		if err := rows.Scan(&e.ID, &e.CreatedAt, &e.App, &e.Title, &e.ScreenText, &e.Importance, &e.Domain, &e.UserActivity, &e.VisibleText, &e.ImagePath, &e.URL); err != nil {
+		if err := rows.Scan(&e.ID, &e.CreatedAt, &e.App, &e.Title, &e.ScreenText, &e.Domain, &e.UserActivity, &e.VisibleText, &e.ImagePath, &e.URL); err != nil {
 			span.RecordError(err)
 			return nil, fmt.Errorf("scan episode: %w", err)
 		}

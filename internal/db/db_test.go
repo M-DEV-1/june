@@ -368,10 +368,6 @@ func TestStore_ReplaceSummariesWithDigest_ResumesADayWithAnExistingDigestAndLoos
 
 // ─── Episode tests (Cycle 2: retrieval surfaces episodes) ────────────────────
 
-// ─── Episode tests (Cycle 3: importance heuristic) ────────────────────────────
-
-// ─── Episode tests (Cycle 4: ranking) ─────────────────────────────────────────
-
 // ─── Consolidation retrieval (Cycle 1: temporal walk) ─────────────────────────
 
 // TestStore_EpisodesInWindow_ChronologicalAndBounded seeds episodes at controlled timestamps spanning a day, plus one episode clearly outside the window, and verifies EpisodesInWindow returns only the in-window rows, ordered oldest-first (the "day arc"), and honors limit.

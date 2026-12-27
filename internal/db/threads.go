@@ -186,7 +186,7 @@ func (s *Store) EpisodesForThread(ctx context.Context, threadID int64, limit int
 		return nil, nil
 	}
 	rows, err := s.db.QueryContext(ctx, `
-		SELECT e.id, e.created_at, e.app, e.title, e.screen_text, e.importance, e.domain,
+		SELECT e.id, e.created_at, e.app, e.title, e.screen_text, e.domain,
 		       e.user_activity, e.visible_text, e.image_path, e.url
 		FROM episodes e
 		JOIN episode_threads et ON et.episode_id = e.id
@@ -201,7 +201,7 @@ func (s *Store) EpisodesForThread(ctx context.Context, threadID int64, limit int
 	var out []Episode
 	for rows.Next() {
 		var e Episode
-		if err := rows.Scan(&e.ID, &e.CreatedAt, &e.App, &e.Title, &e.ScreenText, &e.Importance,
+		if err := rows.Scan(&e.ID, &e.CreatedAt, &e.App, &e.Title, &e.ScreenText,
 			&e.Domain, &e.UserActivity, &e.VisibleText, &e.ImagePath, &e.URL); err != nil {
 			return nil, fmt.Errorf("scan episode for thread: %w", err)
 		}
