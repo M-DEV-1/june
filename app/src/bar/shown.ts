@@ -46,15 +46,14 @@ export const busy = (s: Hover) => s.open && (mine(s) || s.over || s.view.input !
 
 /** A name for each thing that waits and what it asks, so a new question of the same job is new. */
 export const selectNames = createSelector([selectNeeds, (s: Hover) => s.view.notice], (needs, notice) => [...(notice ? [`${NOTICE} ${nameOf(notice)} ${notice.expires ?? ""}`] : []), ...needs.map((n) => `${n.id} ${n.question}`)]);
-/** What has come up since the bar began to listen and can be settled from the pill, in the daemon's order. */
+/** Whether a thing on the list has come up since the bar began to listen: the owner has not met it, and it is no old question that the first scan after a start finds late. A job's time is when it began, which says nothing about when it asked. */
+const isNew = (name: string, row: barwork.WorkRow | undefined, met: string[], since: number) => !met.includes(name) && (row?.source === "job" || Date.parse(row?.last_at ?? "") > since);
+/** What is new and can be settled from the pill, in the daemon's order after the notice, which is new until it was met. */
 export const selectNews = createSelector([selectNeeds, (s: Hover) => s.view.notice, (s: Hover) => s.page, (s: Hover) => s.met, (s: Hover) => s.since, (s: Hover) => s.items, selectNames, selectQueue], (needs, notice, page, met, since, items, names, queue): Asked[] =>
-  !met && !notice ? [] : queue.flatMap((id, i) => {
-    const row = items.find((r) => r.id === id);
-    // An old question the first scan after a start finds is no news. A job's time is when it began, which says nothing about when it asked.
-    if (met?.includes(names[i]) || (id !== NOTICE && (!met || (row?.source !== "job" && !(Date.parse(row?.last_at ?? "") > since))))) return [];
-    const card = cardOf(id, needs, notice, page);
-    return boxSettles(card) ? [{ id, card, notice: id === NOTICE ? notice : undefined }] : [];
-  }));
+  queue
+    .filter((id, i) => (id === NOTICE ? !met?.includes(names[i]) : met && isNew(names[i], items.find((r) => r.id === id), met, since)))
+    .map((id) => ({ id, card: cardOf(id, needs, notice, page), notice: id === NOTICE ? notice : undefined }))
+    .filter(({ card }) => boxSettles(card)));
 /** Whether nothing else has the pill, so it could ask something by itself. */
 export const quiet = (s: Hover) => s.up === true && !s.open && !onAir(s) && !s.call && !s.sending && !s.going.length && !s.trouble && !s.pressing && s.view.state !== "asking";
 /** Whether what the pill has grown to ask still waits. */
