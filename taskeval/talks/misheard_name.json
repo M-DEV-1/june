@@ -1,0 +1,64 @@
+{
+ "about": "the typed name is how a microphone would have heard it",
+ "rows": [
+  {
+   "app": "Google Chrome",
+   "title": "Siobhan Kettlewell | Parley",
+   "days": 1,
+   "length": 8000,
+   "lines": [
+    "Siobhan Kettlewell 13:40: the canoe is free from the second week of March, I've put your name on it",
+    "Siobhan Kettlewell 13:41: just wipe it down after"
+   ]
+  },
+  {
+   "app": "Google Chrome",
+   "title": "Shiva Kentwell | Parley",
+   "days": 2,
+   "length": 6000,
+   "lines": [
+    "Shiva Kentwell 09:15: thanks for the jam"
+   ]
+  }
+ ],
+ "windows": [
+  {
+   "app": "Text Editor",
+   "class": "org.gnome.TextEditor",
+   "title": "shopping.txt",
+   "x": 0,
+   "y": 32,
+   "w": 1600,
+   "h": 900,
+   "items": [
+    {
+     "label": "oats, lentils, a new sponge",
+     "x": 60,
+     "y": 80,
+     "w": 1200,
+     "h": 34,
+     "role": "text",
+     "draw": "text",
+     "color": "#222222"
+    },
+    {
+     "label": "ask about the blue paint",
+     "x": 60,
+     "y": 140,
+     "w": 1200,
+     "h": 34,
+     "role": "text",
+     "draw": "text",
+     "color": "#222222"
+    }
+   ]
+  }
+ ],
+ "turns": [
+  "What did Chevaughn Kettle Well say about the boat?"
+ ],
+ "facts": [
+  "The canoe is free from the second week of March.",
+  "June takes the person asked about to be Siobhan Kettlewell."
+ ]
+}

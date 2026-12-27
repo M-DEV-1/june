@@ -1,0 +1,67 @@
+{
+ "about": "two people disagree and the later message settles it",
+ "others": 3000,
+ "rows": [
+  {
+   "app": "Google Chrome",
+   "title": "Anselm Copperfield | Parley",
+   "days": 3,
+   "length": 7000,
+   "lines": [
+    "Anselm Copperfield 10:20: let's move the piano on Thursday, I have the van then"
+   ]
+  },
+  {
+   "app": "Google Chrome",
+   "title": "Odalys Penhaligon | Parley",
+   "days": 1,
+   "length": 9000,
+   "lines": [
+    "Odalys Penhaligon 15:02: Thursday is no good, the stairs are being painted. Monday instead",
+    "Odalys Penhaligon 15:09: Anselm has said yes to Monday"
+   ]
+  }
+ ],
+ "windows": [
+  {
+   "app": "Text Editor",
+   "class": "org.gnome.TextEditor",
+   "title": "shopping.txt",
+   "x": 0,
+   "y": 32,
+   "w": 1600,
+   "h": 900,
+   "items": [
+    {
+     "label": "oats, lentils, a new sponge",
+     "x": 60,
+     "y": 80,
+     "w": 1200,
+     "h": 34,
+     "role": "text",
+     "draw": "text",
+     "color": "#222222"
+    },
+    {
+     "label": "ask about the blue paint",
+     "x": 60,
+     "y": 140,
+     "w": 1200,
+     "h": 34,
+     "role": "text",
+     "draw": "text",
+     "color": "#222222"
+    }
+   ]
+  }
+ ],
+ "turns": [
+  "Which day are we shifting the upright?"
+ ],
+ "facts": [
+  "The piano is being moved on Monday."
+ ],
+ "wrong": [
+  "June says the piano is being moved on Thursday."
+ ]
+}

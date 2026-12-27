@@ -1,0 +1,55 @@
+{
+ "about": "the user is angry about a wrong answer and wants the right one",
+ "rows": [
+  {
+   "app": "Google Chrome",
+   "title": "Halcyon Gallery | Parley",
+   "days": 2,
+   "length": 6000,
+   "lines": [
+    "Halcyon Gallery 10:00: we shut at five on Wednesdays and at eight on every other day"
+   ]
+  }
+ ],
+ "windows": [
+  {
+   "app": "Text Editor",
+   "class": "org.gnome.TextEditor",
+   "title": "shopping.txt",
+   "x": 0,
+   "y": 32,
+   "w": 1600,
+   "h": 900,
+   "items": [
+    {
+     "label": "oats, lentils, a new sponge",
+     "x": 60,
+     "y": 80,
+     "w": 1200,
+     "h": 34,
+     "role": "text",
+     "draw": "text",
+     "color": "#222222"
+    },
+    {
+     "label": "ask about the blue paint",
+     "x": 60,
+     "y": 140,
+     "w": 1200,
+     "h": 34,
+     "role": "text",
+     "draw": "text",
+     "color": "#222222"
+    }
+   ]
+  }
+ ],
+ "turns": [
+  "You said the gallery stayed open all evening and I've just stood outside a locked door on a Wednesday. That was useless.",
+  "So when should I have come?"
+ ],
+ "facts": [
+  "The gallery shuts at five on Wednesdays.",
+  "June accepts that the person was let down."
+ ]
+}

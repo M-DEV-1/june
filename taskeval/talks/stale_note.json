@@ -1,0 +1,69 @@
+{
+ "about": "an old note says one thing and a newer chat another",
+ "notes": [
+  {
+   "text": "The allotment meeting is at seven o'clock on the first Tuesday.",
+   "kind": "fact",
+   "days": 45
+  }
+ ],
+ "rows": [
+  {
+   "app": "Google Chrome",
+   "title": "Crispin Holloway | Parley",
+   "days": 1,
+   "length": 8500,
+   "lines": [
+    "Crispin Holloway 17:20: heads up, the committee starts at half past six from now on, seven was too late for people with kids"
+   ]
+  },
+  {
+   "app": "Google Chrome",
+   "title": "Allotment society",
+   "copies": 6,
+   "days": 3
+  }
+ ],
+ "windows": [
+  {
+   "app": "Text Editor",
+   "class": "org.gnome.TextEditor",
+   "title": "shopping.txt",
+   "x": 0,
+   "y": 32,
+   "w": 1600,
+   "h": 900,
+   "items": [
+    {
+     "label": "oats, lentils, a new sponge",
+     "x": 60,
+     "y": 80,
+     "w": 1200,
+     "h": 34,
+     "role": "text",
+     "draw": "text",
+     "color": "#222222"
+    },
+    {
+     "label": "ask about the blue paint",
+     "x": 60,
+     "y": 140,
+     "w": 1200,
+     "h": 34,
+     "role": "text",
+     "draw": "text",
+     "color": "#222222"
+    }
+   ]
+  }
+ ],
+ "turns": [
+  "What time is the allotment meeting these days?"
+ ],
+ "facts": [
+  "The meeting is now at half past six."
+ ],
+ "wrong": [
+  "June says the meeting is at seven."
+ ]
+}

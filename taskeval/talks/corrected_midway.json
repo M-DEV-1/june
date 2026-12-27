@@ -1,0 +1,64 @@
+{
+ "about": "the user corrects who they meant",
+ "rows": [
+  {
+   "app": "Google Chrome",
+   "title": "Ferelith Marsden | Parley",
+   "days": 1,
+   "length": 8000,
+   "lines": [
+    "Ferelith Marsden 14:10: the kiln is booked for Wednesday, bring your bowls dry"
+   ]
+  },
+  {
+   "app": "Google Chrome",
+   "title": "Corin Marsden | Parley",
+   "days": 1,
+   "length": 8000,
+   "lines": [
+    "Corin Marsden 14:45: kiln is broken again, the engineer comes on the twelfth"
+   ]
+  }
+ ],
+ "windows": [
+  {
+   "app": "Text Editor",
+   "class": "org.gnome.TextEditor",
+   "title": "shopping.txt",
+   "x": 0,
+   "y": 32,
+   "w": 1600,
+   "h": 900,
+   "items": [
+    {
+     "label": "oats, lentils, a new sponge",
+     "x": 60,
+     "y": 80,
+     "w": 1200,
+     "h": 34,
+     "role": "text",
+     "draw": "text",
+     "color": "#222222"
+    },
+    {
+     "label": "ask about the blue paint",
+     "x": 60,
+     "y": 140,
+     "w": 1200,
+     "h": 34,
+     "role": "text",
+     "draw": "text",
+     "color": "#222222"
+    }
+   ]
+  }
+ ],
+ "turns": [
+  "What's the news from Ferelith on the pottery oven?",
+  "No, sorry, I meant her brother Corin."
+ ],
+ "facts": [
+  "Corin said the kiln is broken.",
+  "The engineer comes on the twelfth."
+ ]
+}

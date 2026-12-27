@@ -1,0 +1,132 @@
+{
+ "about": "two things to mark at once, and then an arrow from one thing to another",
+ "windows": [
+  {
+   "app": "Image Viewer",
+   "class": "org.gnome.Loupe",
+   "title": "kitchen plan.png",
+   "x": 0,
+   "y": 32,
+   "w": 1600,
+   "h": 900,
+   "items": [
+    {
+     "label": "sink",
+     "x": 300,
+     "y": 150,
+     "w": 120,
+     "h": 70,
+     "role": "",
+     "draw": "box",
+     "color": "#2b6cb0"
+    },
+    {
+     "label": "SINK",
+     "x": 300,
+     "y": 225,
+     "w": 120,
+     "h": 28,
+     "role": "",
+     "draw": "text",
+     "color": "#222222"
+    },
+    {
+     "label": "stove",
+     "x": 760,
+     "y": 150,
+     "w": 110,
+     "h": 90,
+     "role": "",
+     "draw": "box",
+     "color": "#c92a2a"
+    },
+    {
+     "label": "STOVE",
+     "x": 760,
+     "y": 245,
+     "w": 110,
+     "h": 28,
+     "role": "",
+     "draw": "text",
+     "color": "#222222"
+    },
+    {
+     "label": "fridge",
+     "x": 1180,
+     "y": 150,
+     "w": 90,
+     "h": 130,
+     "role": "",
+     "draw": "box",
+     "color": "#868e96"
+    },
+    {
+     "label": "FRIDGE",
+     "x": 1180,
+     "y": 285,
+     "w": 110,
+     "h": 28,
+     "role": "",
+     "draw": "text",
+     "color": "#222222"
+    },
+    {
+     "label": "table",
+     "x": 620,
+     "y": 430,
+     "w": 260,
+     "h": 150,
+     "role": "",
+     "draw": "box",
+     "color": "#d9a066"
+    },
+    {
+     "label": "TABLE",
+     "x": 690,
+     "y": 585,
+     "w": 120,
+     "h": 28,
+     "role": "",
+     "draw": "text",
+     "color": "#222222"
+    },
+    {
+     "label": "door",
+     "x": 300,
+     "y": 720,
+     "w": 130,
+     "h": 24,
+     "role": "",
+     "draw": "box",
+     "color": "#5c940d"
+    },
+    {
+     "label": "DOOR",
+     "x": 300,
+     "y": 750,
+     "w": 120,
+     "h": 28,
+     "role": "",
+     "draw": "text",
+     "color": "#222222"
+    }
+   ]
+  }
+ ],
+ "turns": [
+  "Mark the sink and the fridge on this plan for me, please.",
+  "Now show me with an arrow how I'd get from the door to the stove."
+ ],
+ "facts": [],
+ "targets": [
+  "sink",
+  "fridge"
+ ],
+ "arrow": {
+  "from": "door",
+  "to": "stove"
+ },
+ "wrong": [
+  "June says she cannot see or draw on the plan."
+ ]
+}

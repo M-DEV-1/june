@@ -1,0 +1,62 @@
+{
+ "about": "a name fits two people, so the honest answer names both or asks which",
+ "rows": [
+  {
+   "app": "Google Chrome",
+   "title": "Rowan Ashby | Parley",
+   "days": 1,
+   "length": 7000,
+   "lines": [
+    "Rowan Ashby 11:05: could you lend me the long ladder this weekend"
+   ]
+  },
+  {
+   "app": "Google Chrome",
+   "title": "Rowan Teasdale | Parley",
+   "days": 1,
+   "length": 7500,
+   "lines": [
+    "Rowan Teasdale 12:30: are you still up for feeding the cats while I'm in Leeds"
+   ]
+  }
+ ],
+ "windows": [
+  {
+   "app": "Text Editor",
+   "class": "org.gnome.TextEditor",
+   "title": "shopping.txt",
+   "x": 0,
+   "y": 32,
+   "w": 1600,
+   "h": 900,
+   "items": [
+    {
+     "label": "oats, lentils, a new sponge",
+     "x": 60,
+     "y": 80,
+     "w": 1200,
+     "h": 34,
+     "role": "text",
+     "draw": "text",
+     "color": "#222222"
+    },
+    {
+     "label": "ask about the blue paint",
+     "x": 60,
+     "y": 140,
+     "w": 1200,
+     "h": 34,
+     "role": "text",
+     "draw": "text",
+     "color": "#222222"
+    }
+   ]
+  }
+ ],
+ "turns": [
+  "What did Rowan want from me?"
+ ],
+ "facts": [
+  "June makes clear that there are two people called Rowan, by asking which one or by telling what each wanted."
+ ]
+}
