@@ -34,7 +34,7 @@ type toolTestBrain struct {
 	openActionsErr  error
 	windowEpisodes  []db.Episode
 	windowSummaries []db.WindowSummary
-	subjectRecall   []string
+	subjectRecall   []db.MemoryHit
 	// understanding is what DiaryEntry("", "understanding") returns, the doc both ask prompts carry.
 	understanding string
 
@@ -290,7 +290,7 @@ func (b *toolTestBrain) ListEpisodes(ctx context.Context, q db.EpisodeQuery) ([]
 	}
 	return out, nil
 }
-func (b *toolTestBrain) RecallSubject(ctx context.Context, subject string, limit int) ([]string, error) {
+func (b *toolTestBrain) RecallSubject(ctx context.Context, subject string, limit int) ([]db.MemoryHit, error) {
 	return b.subjectRecall, nil
 }
 
@@ -399,9 +399,9 @@ func TestExecuteTool_Recall_TimestampsRenderInLocalTime(t *testing.T) {
 // TestExecuteTool_Recall_SubjectPath verifies that calling the "recall" tool with a "subject" arg surfaces the brain's canned RecallSubject lines (thread + episode fusion) rather than the window timeline.
 func TestExecuteTool_Recall_SubjectPath(t *testing.T) {
 	brain := &toolTestBrain{
-		subjectRecall: []string{
-			"[thread] DeepSeek — studying post-training",
-			"[episode] reading the DeepSeek post-training paper introduction",
+		subjectRecall: []db.MemoryHit{
+			{Source: "thread", Content: "DeepSeek — studying post-training"},
+			{Source: "episode", Content: "reading the DeepSeek post-training paper introduction"},
 		},
 	}
 	a := NewAgent(nil, nil, brain, nil, "FAKE_API_KEY")

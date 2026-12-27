@@ -158,7 +158,7 @@ func optionalWindow(args map[string]any, now time.Time) (time.Time, time.Time, b
 // queryMemoryHits is how many hits query_memory shows the model. The since/until window is enforced inside HybridSearchWindow (SQL-side, before top-k), so a windowed call asks for the same limit as a plain one.
 const queryMemoryHits = 10
 
-// queryMemoryRunes is how much stored text one query_memory result shows, shared by its hits.
+// queryMemoryRunes is how much stored text one query_memory or recall-by-subject result shows, shared by its hits.
 const queryMemoryRunes = 8000
 
 // sensitivePathSubstrings/sensitivePathSuffixes are the paths read_file refuses — credentials, SSH/GPG/cloud keys, and june's own IPC token, all of which the model could otherwise read and ship to the Gemini API with zero user involvement. Matched against the path as given plus its absolute form, so both a relative "id_rsa" and "~/.ssh/id_rsa" (which filepath.Abs can't expand "~" in, but still contains the ".ssh/" substring literally) get caught.
@@ -768,14 +768,15 @@ func (a *Agent) runTool(ctx context.Context, name string, args map[string]any) s
 		}
 		if subject, ok := args["subject"].(string); ok && strings.TrimSpace(subject) != "" {
 			slog.Info("recalling subject", "subject", subject)
-			lines, err := a.brain.RecallSubject(ctx, subject, recallSubjectLimit)
+			hits, err := a.brain.RecallSubject(ctx, subject, recallSubjectLimit)
 			if err != nil {
 				slog.Error("recall: subject lookup failed", "subject", subject, "error", err)
 				return toolError(storeUnavailable)
 			}
-			if len(lines) == 0 {
+			if len(hits) == 0 {
 				return "no memory of that subject"
 			}
+			lines := db.FormatHits(hits, queryMemoryRunes)
 			// RecallSubject takes only a subject and a limit — it has no app filter and no date window — so combining subject with either can't be honored. Erroring taught the model nothing (it made the same call twice in one session) and cost the turn; the answer plus a line saying which filter was dropped is what it was after.
 			var ignored []string
 			if hasArg(args, "since") || hasArg(args, "until") {

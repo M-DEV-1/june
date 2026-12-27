@@ -8,6 +8,8 @@ import (
 	"strings"
 	"testing"
 	"time"
+
+	"june/internal/memory"
 )
 
 // prose is n invented words that no query uses.
@@ -136,6 +138,35 @@ func TestSearch_MatchesOnItsWordsBestFirst(t *testing.T) {
 		if got := search([]string{"lone" + name, "absent1", "absent2"}); len(got) != 0 {
 			t.Errorf("one word of a text found %v", got)
 		}
+	}
+}
+
+// recall by subject shows the captures query_memory shows, after the subject's threads.
+func TestRecallSubject_ReadsCapturesAsSearchDoes(t *testing.T) {
+	ctx := context.Background()
+	s, err := New(":memory:")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer s.Close()
+	r := rand.New(rand.NewSource(5))
+	if _, err := s.UpsertThread(ctx, memory.ThreadUpdate{Subject: "Mirelle Quade", Kind: "project", State: "building a kiln"}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := s.LogEpisode(ctx, "Browser", "Mirelle Quade", prose(r, 1200)+" the kiln opens at six "+prose(r, 100)); err != nil {
+		t.Fatal(err)
+	}
+	for i := range 40 {
+		if _, err := s.LogEpisode(ctx, "Browser", fmt.Sprintf("(%d) Mirelle Quade", i), ""); err != nil {
+			t.Fatal(err)
+		}
+	}
+	hits, err := s.RecallSubject(ctx, "Mirelle Quade kiln", 6)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(hits) != 2 || hits[0].Source != "thread" || !strings.Contains(FormatHits(hits, 8000)[1], "the kiln opens at six") {
+		t.Errorf("got %d hits: %.300q", len(hits), FormatHits(hits, 8000))
 	}
 }
 

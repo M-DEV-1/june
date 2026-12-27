@@ -37,15 +37,3 @@ func BenchmarkHybridSearchWindow_Lexical(b *testing.B) {
 		}
 	}
 }
-
-// BenchmarkDiverseEpisodes measures the MMR path recall_subject runs, whose candidate pool is thirty episodes wide.
-func BenchmarkDiverseEpisodes(b *testing.B) {
-	store := benchStore(b, 200)
-	ctx := context.Background()
-	b.ResetTimer()
-	for i := 0; i < b.N; i++ {
-		if _, err := store.DiverseEpisodes(ctx, "cuda memory toolkit", 10); err != nil {
-			b.Fatalf("DiverseEpisodes: %v", err)
-		}
-	}
-}

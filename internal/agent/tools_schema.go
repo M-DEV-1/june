@@ -294,11 +294,11 @@ func toolDefinitions() []*genai.Tool {
 				Description: "Timeline or subject recall. Use since/until for chronological periods (yesterday, last Tuesday). " +
 					"A part of a day gets timestamp bounds rather than the whole day, morning roughly 06:00-12:00, afternoon 12:00-18:00, evening and night after that. " +
 					"Use subject for an ongoing arc. Use app to keep only that application's moments. " +
-					"Returns short content+context lines, not raw screen dumps.",
+					"Each line says when it was seen and where.",
 				Parameters: &genai.Schema{
 					Type: genai.TypeObject,
 					Properties: map[string]*genai.Schema{
-						"subject": {Type: genai.TypeString, Description: "Optional. A subject/topic to recall (fuses the matching thread's arc with diverse episode specifics). Cannot be combined with app, since, or until, use one or the other."},
+						"subject": {Type: genai.TypeString, Description: "Optional. A subject/topic to recall (the matching threads, then captures). Cannot be combined with app, since, or until, use one or the other."},
 						"since":   {Type: genai.TypeString, Description: "Optional. Start of the timeline window: 'today', 'yesterday', a bare date (2026-07-05), or a timestamp (2026-07-05T00:00:00). You know the current date/time, convert other phrases like 'July 5th' or 'last week' into a concrete date yourself. Defaults to the start of today."},
 						"until":   {Type: genai.TypeString, Description: "Optional. End of the timeline window (same formats as 'since'). A bare date covers the whole day. Defaults to now. For a single day, set since and until to that same date."},
 						"app":     {Type: genai.TypeString, Description: "Optional. Restrict moments to this application name (case-insensitive substring)."},
