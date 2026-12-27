@@ -41,14 +41,14 @@ export const open = (keys: boolean, summoned = false): Run => (dispatch, get) =>
 export const takeKeys = (): Run<Promise<void>> => async (dispatch, get) => {
   if (get().keys) return;
   dispatch(h.keyed());
+  const heard = new AbortController();
+  // One that comes after the bar has closed is given back.
+  const given = new Promise<boolean>((done) => window.addEventListener("focus", () => (get().open || desk.release(), done(true)), { once: true, signal: heard.signal }));
   await desk.raise();
   if (!get().keys) return desk.release();
+  if (document.hasFocus()) return heard.abort();
   // A desktop that does not give the keyboard does not take it away either.
-  const given = document.hasFocus() || (await new Promise<boolean>((done) => {
-    window.addEventListener("focus", () => done(true), { once: true });
-    setTimeout(() => done(false), GIVEN_MS);
-  }));
-  if (!given && get().keys) dispatch(blurred());
+  if (!(await Promise.race([given, new Promise((done) => setTimeout(() => done(false), GIVEN_MS))])) && get().keys) dispatch(blurred());
 };
 /** Closes the bar to its line. `handing` means the main window is about to take the keyboard, so it is not given back to the window that had it before. */
 export const close = (handing = false): Run => (dispatch, get) => {
