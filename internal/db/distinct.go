@@ -6,6 +6,7 @@ import (
 	"unicode"
 
 	"june/internal/memory"
+	"june/internal/util"
 )
 
 // sameWindow reports whether two candidates come from one source, app and title. Numbers in a title are ignored, since a window counts things there.
@@ -18,7 +19,7 @@ func titleWords(title string) []string {
 	return slices.DeleteFunc(words, func(w string) bool { return !strings.ContainsFunc(w, unicode.IsLetter) })
 }
 
-// holds reports whether showing a makes showing b pointless: a is a newer sight of the same window, and every line of b stands in a, whole and in the same order. A title number the query asks for keeps b.
+// holds reports whether showing a makes showing b pointless: a is a newer sight of the same window, and every line of b is a line of a, in the same order. A title number the query asks for keeps b.
 func holds(a, b rrfCandidate, terms []string) bool {
 	if a.createdAt.Before(b.createdAt) || a.createdAt.Equal(b.createdAt) && a.refID <= b.refID || !sameWindow(a, b) {
 		return false
@@ -33,22 +34,17 @@ func holds(a, b rrfCandidate, terms []string) bool {
 			return false
 		}
 	}
-	// Spaces around each line keep a match on whole words.
-	var text strings.Builder
-	for line := range strings.Lines(a.whole) {
-		text.WriteString(" " + strings.Join(strings.Fields(line), " ") + " \n")
-	}
-	left := text.String()
+	left := strings.Split(a.whole, "\n")
 	for line := range strings.Lines(b.whole) {
-		line = strings.Join(strings.Fields(line), " ")
-		if line == "" || line == strings.TrimSpace(b.title) {
+		line = util.OneLine(line)
+		if line == "" || line == util.OneLine(b.title) {
 			continue
 		}
-		at := strings.Index(left, " "+line+" ")
+		at := slices.IndexFunc(left, func(l string) bool { return util.OneLine(l) == line })
 		if at < 0 {
 			return false
 		}
-		left = left[at+len(line)+1:]
+		left = left[at+1:]
 	}
 	return true
 }

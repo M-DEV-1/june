@@ -75,7 +75,10 @@ func TestDistinctFirst_KeepsWhatDiffers(t *testing.T) {
 	}{
 		{"the same again", at(list), at(list), []int64{2}},
 		{"a line added", at(list), at("buy clay\ncall Orla\nbuy glaze\nbuy cones"), []int64{2}},
-		{"text added to a line", at("Orla: ok"), at("Orla: ok then"), []int64{2}},
+		{"words put before a line", at("approved"), at("not approved"), []int64{1, 2}},
+		{"words put after a line", at("Orla: ok\nsee you"), at("Orla: ok unless it rains\nsee you"), []int64{1, 2}},
+		{"other spacing", at("Orla:  ok"), at("Orla: ok \nsee you"), []int64{2}},
+		{"a line said twice", at("ok\nok"), at("ok\nsee you"), []int64{1, 2}},
 		{"an item finished", at(list), at("buy clay\nbuy cones"), []int64{1, 2}},
 		{"other word order", at("Bob owes Alice 20"), at("Alice owes Bob 20"), []int64{1, 2}},
 		{"a word dropped", at("the kiln is not safe"), at("the kiln is safe"), []int64{1, 2}},
@@ -206,11 +209,11 @@ func TestSearch_ComparesWholeCapturesAcrossSearches(t *testing.T) {
 	for _, tail := range []string{"", "\nonly in the older one"} {
 		s := newStore(t)
 		older := prose(rand.New(rand.NewSource(6)), 600)
-		if _, err := s.LogEpisode(ctx, "Browser", "Chat", older+tail); err != nil {
-			t.Fatal(err)
-		}
-		if _, err := s.LogEpisode(ctx, "Browser", "Chat", older+"\nthe kiln is hot"); err != nil {
-			t.Fatal(err)
+		// LogEpisode stores a capture as one line, so rows of several lines are written as older versions left them.
+		for _, text := range []string{older + tail, older + "\nthe kiln is hot"} {
+			if _, err := s.db.Exec(`INSERT INTO episodes (app, title, screen_text) VALUES ('Browser', 'Chat', ?)`, text); err != nil {
+				t.Fatal(err)
+			}
 		}
 		useVectors(t, s, fakeHybridEmbedder{})
 		hits, err := s.HybridSearch(ctx, "kiln", "", 10)
