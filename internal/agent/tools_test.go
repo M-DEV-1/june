@@ -30,6 +30,7 @@ type toolTestBrain struct {
 	addedTasks      []string
 	addTaskErr      error
 	convTitles      []string
+	userTasks       []db.UserTask
 	openActions     []memory.ActionItem
 	openActionsErr  error
 	windowEpisodes  []db.Episode
@@ -239,7 +240,7 @@ func (b *toolTestBrain) OpenActionItems(ctx context.Context) ([]memory.ActionIte
 }
 
 func (b *toolTestBrain) UserTasks(ctx context.Context) ([]db.UserTask, error) {
-	return nil, nil
+	return b.userTasks, nil
 }
 
 func (b *toolTestBrain) ReadMemory(ctx context.Context, source string, id int64, part int) (db.MemoryHit, int, error) {
@@ -753,6 +754,27 @@ func TestExecuteTool_ActionItemsListsAddedTasks(t *testing.T) {
 	}
 	if got := a.executeTool(ctx, "action_items", nil); strings.Contains(got, "clay") {
 		t.Errorf("a done task is still listed: %q", got)
+	}
+}
+
+// However many tasks and meeting items are open, the newest of both are listed and the rest are counted.
+func TestExecuteTool_ActionItemsShowsTheNewestOfBoth(t *testing.T) {
+	now := time.Now()
+	for _, n := range []int{1, 20, 21, 60} {
+		brain := &toolTestBrain{}
+		for i := range n {
+			at := now.Add(-time.Duration(i) * time.Hour)
+			brain.userTasks = append(brain.userTasks, db.UserTask{ID: int64(i), Title: "task", Created: at})
+			brain.openActions = append(brain.openActions, memory.ActionItem{NoteID: int64(i), Text: "item", Created: at})
+		}
+		got := NewAgent(nil, nil, brain, nil, "").executeTool(context.Background(), "action_items", nil)
+		shown := min(2*n, maxToolRows)
+		if tasks, items := strings.Count(got, "[task#"), strings.Count(got, "[note#"); tasks != shown/2 || items != shown/2 {
+			t.Errorf("%d of each: %d tasks and %d items shown", n, tasks, items)
+		}
+		if left := fmt.Sprintf("(%d older", 2*n-shown); strings.Contains(got, left) != (2*n > shown) {
+			t.Errorf("%d of each: the rest is not counted right: %.60q", n, got[max(0, len(got)-60):])
+		}
 	}
 }
 

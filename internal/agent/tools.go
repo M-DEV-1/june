@@ -1069,20 +1069,32 @@ func (a *Agent) runTool(ctx context.Context, name string, args map[string]any) s
 			slog.Error("action_items: read failed", "error", err)
 			return toolError("could not read the tasks")
 		}
-		var lines []string
+		type owed struct {
+			line string
+			at   time.Time
+		}
+		var open []owed
 		for _, t := range tasks {
 			if !t.Done {
-				lines = append(lines, fmt.Sprintf("[task#%d] %s", t.ID, t.Title))
+				open = append(open, owed{fmt.Sprintf("[task#%d] %s", t.ID, t.Title), t.Created})
 			}
 		}
 		for _, it := range items {
-			lines = append(lines, fmt.Sprintf("[note#%d] %s", it.NoteID, it.Note()))
+			open = append(open, owed{fmt.Sprintf("[note#%d] %s", it.NoteID, it.Note()), it.Created})
 		}
-		if len(lines) == 0 {
+		if len(open) == 0 {
 			return "nothing outstanding"
 		}
-		// Open items never expire by design — "an owed task does not stop being owed" — so the list only grows, and it is prompt text like any other tool result.
-		return strings.Join(lines[:min(len(lines), maxToolRows)], "\n")
+		// Open items never expire by design, so the list only grows and the newest of both kinds are shown.
+		slices.SortStableFunc(open, func(a, b owed) int { return b.at.Compare(a.at) })
+		var lines []string
+		for _, o := range open[:min(len(open), maxToolRows)] {
+			lines = append(lines, o.line)
+		}
+		if more := len(open) - maxToolRows; more > 0 {
+			lines = append(lines, fmt.Sprintf("(%d older ones are not shown)", more))
+		}
+		return strings.Join(lines, "\n")
 
 	case "code_job":
 		return a.codeJob(ctx, args)
