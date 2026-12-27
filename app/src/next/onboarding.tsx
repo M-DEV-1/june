@@ -447,7 +447,8 @@ function StepFrame({ face, title, lead, children, footer }: { face?: "watching" 
       </h1>
       {lead ? <p className="mt-2 text-read text-muted-foreground">{lead}</p> : null}
       {children ? <div className="mt-8">{children}</div> : null}
-      <div className="mt-10 flex flex-wrap items-center gap-2">{footer}</div>
+      {/* The way on stays in sight at the foot of the window, however long the screen is. */}
+      <div className="sticky bottom-0 -mx-8 mt-6 flex flex-wrap items-center gap-2 border-t bg-background px-8 py-4">{footer}</div>
     </div>
   );
 }
@@ -990,7 +991,7 @@ export function Onboarding({ setup }: { setup: SetupView }) {
         </div>
       </header>
       <div className="min-h-0 flex-1 overflow-y-auto">
-        <main className="mx-auto w-full max-w-[36rem] px-8 pt-14 pb-20">{body}</main>
+        <main className="mx-auto w-full max-w-[36rem] px-8 pt-14">{body}</main>
       </div>
     </div>
   );
