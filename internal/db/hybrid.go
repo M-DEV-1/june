@@ -221,13 +221,28 @@ func (s *Store) HybridSearchWindow(ctx context.Context, query, domainFilter stri
 	otherDomain := func(c rrfCandidate) bool {
 		return domainFilter != "" && !domainMatches(c.source, c.domain, domainFilter)
 	}
-	// buildFTSMatch ORs the query's terms, so a lexical hit must hold at least two of them once the query has three or more, or it is a one-word coincidence.
+	// buildFTSMatch ORs the query's terms, so once the query has three or more, a hit holding only one of them is a coincidence unless that one is in its title, which says what the capture is of.
 	queryTerms := tokenizeQuery(query)
+	strong := func(c rrfCandidate) bool {
+		return len(queryTerms) < 3 || lexicalTermOverlap(c.title+" "+c.content, queryTerms) >= 2
+	}
 	unrelated := func(c rrfCandidate) bool {
-		return len(queryTerms) >= 3 && lexicalTermOverlap(c.title+" "+c.content, queryTerms) < 2 || otherDomain(c)
+		return otherDomain(c) || !strong(c) && lexicalTermOverlap(c.title, queryTerms) == 0
+	}
+	// Full-text rank favours a short title over a long capture that holds more of the query.
+	strongFirst := func(a, b rrfCandidate) int {
+		switch {
+		case strong(a) == strong(b):
+			return 0
+		case strong(a):
+			return -1
+		}
+		return 1
 	}
 	lexical = distinctMoments(slices.DeleteFunc(lexical, unrelated), queryTerms, lexicalListSize)
-	episodes = distinctMoments(slices.DeleteFunc(episodes, unrelated), queryTerms, lexicalListSize)
+	episodes = slices.DeleteFunc(episodes, unrelated)
+	slices.SortStableFunc(episodes, strongFirst)
+	episodes = distinctMoments(episodes, queryTerms, lexicalListSize)
 
 	vector, err := s.vectorCandidates(ctx, query, since, until)
 	if err != nil {

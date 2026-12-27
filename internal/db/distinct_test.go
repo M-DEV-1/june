@@ -4,6 +4,7 @@ import (
 	"context"
 	"fmt"
 	"math/rand"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -80,6 +81,60 @@ func TestDistinctMoments_KeepsWhatDiffers(t *testing.T) {
 		}
 		if fmt.Sprint(got) != fmt.Sprint(tc.want) {
 			t.Errorf("%s: kept %v, want %v", tc.name, got, tc.want)
+		}
+	}
+}
+
+// A capture is found by one word of its title however many other words the query has, after the captures that hold more of it. One word of a text or a note is still a coincidence.
+func TestSearch_MatchesOnItsWordsBestFirst(t *testing.T) {
+	ctx := context.Background()
+	s, err := New(":memory:")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer s.Close()
+	r := rand.New(rand.NewSource(4))
+	names := []string{"quadrille", "ostler", "vellum", "tansy", "gimlet"}
+	titled, both := map[string]int64{}, map[string]int64{}
+	for i, name := range names {
+		if titled[name], err = s.LogEpisode(ctx, "Browser", name+" window", prose(r, 40)); err != nil {
+			t.Fatal(err)
+		}
+		if both[name], err = s.LogEpisode(ctx, "Browser", fmt.Sprintf("page%c", 'a'+i), prose(r, 900)+" "+name+" topic"+name+" "+prose(r, 900)); err != nil {
+			t.Fatal(err)
+		}
+		if _, err = s.LogEpisode(ctx, "Editor", fmt.Sprintf("draft%c", 'a'+i), prose(r, 20)+" lone"+name); err != nil {
+			t.Fatal(err)
+		}
+		if _, err = s.LogNote(ctx, "a note about lone"+name, "fact"); err != nil {
+			t.Fatal(err)
+		}
+	}
+	for range 60 {
+		name := names[r.Intn(len(names))]
+		words := []string{name}
+		for i := range 2 + r.Intn(5) {
+			words = append(words, fmt.Sprintf("absent%d", i))
+		}
+		search := func(words []string) (ids []int64) {
+			r.Shuffle(len(words), func(i, j int) { words[i], words[j] = words[j], words[i] })
+			hits, err := s.HybridSearch(ctx, strings.Join(words, " "), "", 10)
+			if err != nil {
+				t.Fatal(err)
+			}
+			for _, h := range hits {
+				ids = append(ids, h.RefID)
+			}
+			return ids
+		}
+		if got, want := search(words), []int64{titled[name]}; !slices.Equal(got, want) {
+			t.Errorf("%v: found %v, want %v", words, got, want)
+		}
+		if got, want := search(append(words, "topic"+name)), []int64{both[name], titled[name]}; !slices.Equal(got, want) {
+			t.Errorf("%v with its topic: found %v, want %v", words, got, want)
+		}
+		if got := search([]string{"lone" + name, "absent1", "absent2"}); len(got) != 0 {
+			t.Errorf("one word of a text found %v", got)
 		}
 	}
 }
