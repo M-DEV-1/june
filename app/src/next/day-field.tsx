@@ -66,6 +66,7 @@ export function DayField({ day, goals, waits, more = 0, front, open, low = false
     let [cols, rows, land, nowCol, first, each, far] = [0, 0, 0, 0, 0, 1, ""];
     let hills: Hill[] = [];
     let beacons: number[] = [];
+    let lit: number[] = [];
     let ink: Record<string, string> = {};
     let sun = { c: 0, r: 0, low: 0, night: false };
     let hover = -1;
@@ -155,8 +156,8 @@ export function DayField({ day, goals, waits, more = 0, front, open, low = false
         return [a, "v", 0.34];
       }
       // The lamp of the thing in front is the brightest, the one for the rest is a ring, and amber is only ever a lamp.
-      for (const [n, b] of beacons.entries()) {
-        const d = Math.abs(c - b) + Math.abs(rows - r - lampAt(b));
+      for (let n = 0; n < beacons.length; n++) {
+        const d = Math.abs(c - beacons[n]) + Math.abs(rows - r - lit[n]);
         const first = waits[n]?.id === live.current.front;
         if (d <= 1 && (d || waits[n])) return [(d ? 0.45 : 1) * (first ? 1 : 0.6), "a", first ? 0.4 : 0.34];
       }
@@ -175,6 +176,7 @@ export function DayField({ day, goals, waits, more = 0, front, open, low = false
       [c0, r0, c1, r1] = [Math.max(0, c0), Math.max(0, r0), Math.min(cols - 1, c1), Math.min(rows - 1, r1)];
       const k = devicePixelRatio || 1;
       g.setTransform(k, 0, 0, k, 0, 0);
+      lit = beacons.map(lampAt);
       // One small fill for each dot, since WebKit takes seven times as long over one large path of them all.
       let was = "";
       for (let c = c0; c <= c1; c++)
