@@ -17,7 +17,7 @@ import { stageLacks, stepStage, stepTell, TELL } from "../step";
 import { Face, useJuneState } from "./face";
 import { isJobLive } from "../shared/job";
 import { SidebarNotice } from "./sidebar";
-import { DRAFT_CHAT, ui, useAppDispatch, useAppSelector } from "./store";
+import { ui, useAppDispatch, useAppSelector, workField } from "./store";
 import { Act, folder, MAIN, QUIET, Row, usePosted, useReply, type Hands } from "./work-row";
 import { WorkingDots } from "./working-dots";
 
@@ -37,7 +37,7 @@ const HAND_RESTS_MS = 3000;
 function useCalmWork(data: Work | undefined) {
   const [shown, setShown] = useState<Work>();
   // The words in the field are the store's, so a field emptied by sending is empty here too.
-  const typing = useAppSelector((s) => Boolean(s.ui.ask[DRAFT_CHAT]));
+  const typing = useAppSelector((s) => Boolean(s.ui.ask[workField(s)]));
   const [pointing, setPointing] = useState(false);
   const rest = useRef<ReturnType<typeof setTimeout>>(undefined);
   useEffect(() => () => clearTimeout(rest.current), []);
@@ -343,7 +343,7 @@ export function WorkScreen() {
   const waiting = needing([...items.values()], shown?.page);
   // What was picked in the bar is in front, and otherwise the first that needs the owner.
   // Words being typed stay with the thing they were begun under, unless another is picked.
-  const typed = useAppSelector((s) => Boolean(s.ui.ask[DRAFT_CHAT]));
+  const typed = useAppSelector((s) => Boolean(s.ui.ask[workField(s)]));
   const begun = useRef<{ picked?: string; id?: string; said?: Said }>({});
   const under = typed && begun.current.picked === picked ? begun.current : undefined;
   const need = waiting.find((n) => n.id === (under?.id ?? picked)) ?? waiting[0];
@@ -503,7 +503,7 @@ export function WorkScreen() {
         </div>
       ) : null}
       {/* The same box as a new chat, always there. Its words go to June with what is in front, unless it names somebody else. */}
-      <Composer draftKey={DRAFT_CHAT} fresh wide={false} railed={false} placeholder={to ? (to.lacks ? TELL : YOUR_REPLY) : undefined} said={begun.current.said} instead={to ? given : undefined} to={to} onLeave={() => dispatch(ui.workAimed(undefined))} />
+      <Composer draftKey={useAppSelector(workField)} fresh wide={false} railed={false} placeholder={to ? (to.lacks ? TELL : YOUR_REPLY) : undefined} said={begun.current.said} instead={to ? given : undefined} to={to} onLeave={() => dispatch(ui.workAimed(undefined))} />
     </div>
   );
 }

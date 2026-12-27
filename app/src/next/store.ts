@@ -24,6 +24,9 @@ export type Queries = { chats: string; tasks: string; days: string; meetings: st
 /** An item the owner answers in words. `name` is who gets them, and `lacks` what June's own step on it made when the words are for that. */
 export type WorkTo = { name: string; item: WorkItem; lacks?: Ready };
 
+/** The key in `ask` under which the words for an item, or for June's own step on it, are kept, so they never show in a field that does not say who gets them. */
+const wordsFor = (to: WorkTo): string => `${to.lacks ? "step" : "to"}:${to.item.id}`;
+
 /** What is on screen: the place showing, what is selected in each list, what each search field and each composer holds, which replies have their sources unfolded, whether the jump-to palette is up, the one line saying a write did not go through, and the layout flag. */
 type UiState = {
   place: Place;
@@ -124,7 +127,7 @@ const uiSlice = createSlice({
       const back = s.workUnsent.shift();
       if (!back) return;
       s.workTo = back.to;
-      s.ask[DRAFT_CHAT] = back.words;
+      s.ask[wordsFor(back.to)] = back.words;
     },
     /** Selects one task, which is the one the composer at the foot of the page talks to. */
     taskOpened(s, a: PayloadAction<string>) {
@@ -889,6 +892,9 @@ export const store = makeStore();
 export type AppStore = ReturnType<typeof makeStore>;
 export type RootState = ReturnType<AppStore["getState"]>;
 export type AppDispatch = AppStore["dispatch"];
+
+/** The key of the words the field on the Work page holds. */
+export const workField = (s: RootState): string => (s.ui.workTo ? wordsFor(s.ui.workTo) : DRAFT_CHAT);
 
 /** The typed dispatch, so a component never has to name the store's type itself. */
 export const useAppDispatch = useDispatch.withTypes<AppDispatch>();

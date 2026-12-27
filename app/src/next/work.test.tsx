@@ -315,6 +315,20 @@ test("an answer that did not go comes back with its reason and its words, but ne
   expect(sent).toEqual([{ text: "Yes", question: "Merge it?" }, { text: "Yes", question: "Merge it?" }]);
 });
 
+test("words begun for somebody are not in a new chat, and are there again when that somebody has the field", async () => {
+  const { store, calls } = renderApp({ work: [ask], page: page("", part(ask)) }, { place: "work" });
+  await press("Answer in words");
+  await userEvent.keyboard("Tell Ines yes");
+  act(() => void store.dispatch(ui.chatDraftOpened()));
+  await waitFor(() => expect(screen.queryByText("To Export")).toBeNull());
+  const chat = (await screen.findByRole("textbox", { name: "Ask June" })) as HTMLTextAreaElement;
+  expect(chat.value).toBe("");
+  await userEvent.type(chat, "{Enter}");
+  expect(calls.some((c) => c.path === "/ask")).toBe(false);
+  act(() => void store.dispatch(ui.placeShown("work")));
+  expect(((await screen.findByRole("textbox", { name: "To Export" })) as HTMLTextAreaElement).value).toBe("Tell Ines yes");
+});
+
 test("a refused answer says nothing was sent, beside the question the job asks now", { timeout: 30000 }, async () => {
   renderApp({ work: [ask], page: page("One is stuck", part(ask, { replies: ["Use tabs"] })) }, { place: "work" });
   const daemon = globalThis.fetch;
