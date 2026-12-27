@@ -1503,6 +1503,20 @@ describe("the pill asking by itself", () => {
     expect(grew).toEqual(["Ship job:8?", undefined, "Ship job:10?"]);
   });
 
+  it("looks whether it may at most every two seconds, and only while something new waits", async () => {
+    const { daemon, work } = await bar();
+    await work([]);
+    await go(60_000);
+    expect(daemon.presence).not.toHaveBeenCalled();
+    daemon.presence.mockResolvedValue({ idle_ms: 100, full_screen: false });
+    for (let i = 0; i < 100; i++) {
+      await work([fresh("job:a"), fresh("job:b", { question: `Ship ${i}?` })], ["Ship"]);
+      await go(100);
+    }
+    expect(daemon.presence.mock.calls.length).toBeGreaterThan(3);
+    expect(daemon.presence.mock.calls.length).toBeLessThanOrEqual(6);
+  });
+
   it("asks a notice's own question, and Escape folds it", async () => {
     const { notice, daemon } = await bar();
     notice("Record this call?", { kind: "call", id: "7", actions: [{ key: "record", label: "Record" }], expires: new Date(Date.now() + 60_000).toISOString() });
