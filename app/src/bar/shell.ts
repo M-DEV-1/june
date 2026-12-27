@@ -188,6 +188,7 @@ export function wireWindow(store: HoverStore, shell: Shell): () => void {
   const ready = (async () => {
     if (!shell.bar) return;
     passes = await shell.bar.clickable([0, 0, 1, 1]);
+    document.body.toggleAttribute("data-tall", passes);
     if (!passes) return;
     fit();
     await place(HOVER_WIDTH);

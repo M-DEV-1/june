@@ -461,6 +461,14 @@ describe("the window", () => {
     expect(did.filter((d) => d !== "raise" && d !== "release")).toEqual(once);
   });
 
+  it("limits the bar's height only where the window does not take its size from the bar", async () => {
+    await bar({ passes: true });
+    expect(document.body.hasAttribute("data-tall")).toBe(true);
+    end();
+    await bar({ passes: false });
+    expect(document.body.hasAttribute("data-tall")).toBe(false);
+  });
+
   it("offers the way back after a session was opened, beside what waits, until it is used", async () => {
     const went: string[] = [];
     const { daemon, hotkey, work } = await bar({ list: [row("session:a", "Merge it?", { asks: false, resume: "claude --resume a", dir: "/code/tide" })], shell: { remember: async () => went.push("remember") > 0, back: async () => void went.push("back") } });

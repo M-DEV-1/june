@@ -21,6 +21,8 @@ p, h1, ul { margin: 0; }
 #surface { position: relative; margin: 0 auto; overflow: hidden; border-radius: 18px; background: var(--surface); box-shadow: var(--edge), 0 4px 14px -6px #1a0a0554; }
 #sheet { position: absolute; top: 0; left: 50%; translate: -50% 0; width: max-content; }
 #sheet.wide { width: 468px; }
+/* In a window as tall as the screen a longer bar scrolls. A window sized to the bar must not limit it (see shell.ts). */
+[data-tall] #sheet.wide { max-height: calc(100vh - 20px); overflow-y: auto; }
 @keyframes show { from { opacity: 0; transform: translateY(4px); } }
 .words, .says, .asks > section, .pill .side, #more > div > * { animation: show 220ms 140ms both; }
 
