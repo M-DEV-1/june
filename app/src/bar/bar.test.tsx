@@ -1865,6 +1865,20 @@ describe("the pill asking by itself", () => {
     expect([store.getState().over, most, asked]).toEqual([true, 1, 1]);
   });
 
+  it("folds after a pointer that was on it and left untold", async () => {
+    const { work } = await bar();
+    await work([]);
+    await work([fresh("job:a")], ["Ship"]);
+    await go(2000);
+    expect(asks()).toBe("Ship job:a?");
+    pointer("pointerenter");
+    await go(20_000);
+    expect(asks()).toBe("Ship job:a?");
+    real = AWAY;
+    await go(6000);
+    expect(asks()).toBeUndefined();
+  });
+
   it("folds although the page is told of a pointer that is not there, and stays for one that comes", async () => {
     let at = { x: 960, y: 900 };
     const { work } = await bar({ shell: { pointer: async () => at } });

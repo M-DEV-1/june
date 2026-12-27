@@ -28,7 +28,7 @@ const LOOK_MS = 2000;
 /** How long the pointer rests on the bar before it opens on something that waits, and is away before it closes, in milliseconds. */
 const HOVER_OPEN_MS = 300;
 const HOVER_CLOSE_MS = 320;
-/** How often the desktop is asked whether the pointer is still on a bar that only the pointer keeps open, in milliseconds. */
+/** How often the desktop is asked whether the pointer is still on a bar or a grown pill that only the pointer keeps, in milliseconds. */
 const STILL_OVER_MS = 1000;
 /** How soon after a press outside the bar another window has taken the keyboard if it takes it at all, and how soon the desktop has given it to the bar, in milliseconds. */
 const TAKEN_MS = 200;
@@ -193,8 +193,8 @@ export function createHover() {
       if (api.getState().keys && !document.hasFocus()) api.dispatch(blurred());
     },
   });
-  // The page is not always told that the pointer has left, so the desktop is asked while the pointer alone keeps the bar open. A change meanwhile makes the answer worthless.
-  const byPointer = (s: Hover) => s.over && !s.held && s.open && !stays(s);
+  // The page is not always told that the pointer has left, so the desktop is asked while the pointer alone keeps the bar open or the pill grown. A change meanwhile makes the answer worthless.
+  const byPointer = (s: Hover) => s.over && !s.held && (!!s.grown || (s.open && !stays(s)));
   auto.startListening({
     predicate: (_a, now, was) => byPointer(now) !== byPointer(was),
     effect: async (_a, api: Api) => {
