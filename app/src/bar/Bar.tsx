@@ -69,7 +69,7 @@ export function Bar({ onSize }: { onSize: () => void }) {
   const run = useRun();
   const surface = useRef<HTMLDivElement>(null);
   const sheet = useRef<HTMLDivElement>(null);
-  const { open, away } = useHover((s) => ({ open: s.open, away: selectAway(s) }), shallowEqual);
+  const { open, away, calling } = useHover((s) => ({ open: s.open, away: selectAway(s), calling: s.calling > 0 && !s.view.voice }), shallowEqual);
   const [tall, setTall] = useState(0);
   const inside = useRef((at?: { clientX: number; clientY: number }) => {
     const r = surface.current?.getBoundingClientRect();
@@ -104,7 +104,7 @@ export function Bar({ onSize }: { onSize: () => void }) {
     >
       <div id="sheet" ref={sheet} className={open ? "wide" : ""} style={{ minHeight: open && tall ? tall : undefined }}>
         <Line />
-        {open && <Sheet />}
+        {open && !calling && <Sheet />}
       </div>
     </div>
   );

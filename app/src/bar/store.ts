@@ -110,6 +110,8 @@ export interface Hover {
   actId?: string;
   dictateId?: string;
   dictateStopping: boolean;
+  /** Talking was asked for, and the daemon is still opening the microphone: when that was, or 0. */
+  calling: number;
   /** The voice session folded the bar over half a typed question. */
   resume: boolean;
   seenAt: number;
@@ -119,7 +121,7 @@ const initialState = (): Hover => ({
   view: { matters: [placeholderMatter()], current: 0, input: "", state: "empty", dictating: false, hint: "", voice: "", voiceState: "idle" },
   misses: 0, items: [], page: null, jobs: [], announced: false, summoned: false, open: false, keys: false, held: false, over: false, peek: false, pressing: false, leftPressing: false,
   drafts: {}, steps: 0, talking: false, said: { text: "", item: "", question: "" }, out: [], told: "", refusals: {}, waiting: [], back: false,
-  ask: { n: 0, pending: false, early: [] }, dictateStopping: false, resume: false, seenAt: pageSeen(),
+  ask: { n: 0, pending: false, early: [] }, dictateStopping: false, calling: 0, resume: false, seenAt: pageSeen(),
 });
 
 const headOf = (n: Need): string => (n.review?.verdict as { head?: string } | undefined)?.head ?? "";
@@ -233,6 +235,7 @@ const slice = createSlice({
     backOffered: (s, a: PayloadAction<boolean>) => void (s.back = a.payload),
     dictateNamed: (s, a: PayloadAction<string | undefined>) => void (s.dictateId = a.payload),
     dictateStops: (s, a: PayloadAction<boolean>) => void (s.dictateStopping = a.payload),
+    calls: (s, a: PayloadAction<number>) => void (s.calling = a.payload),
     resumes: (s) => void (s.resume = true),
     pageShown: (s, a: PayloadAction<number>) => void (s.seenAt = a.payload),
   },
@@ -250,8 +253,10 @@ export const answered = (s: Hover) => {
   return s.talking && s.view.state !== "asking" && !!turn?.a && !(turn.job && isJobLive(turn.job.state));
 };
 /** The bar holds something of the owner's own, which stays until they end it. */
-const mine = (s: Hover) => s.talking || !!s.view.voice || !!s.view.dictating;
-export const selectAway = (s: Hover) => !!s.call && s.announced && !s.summoned && !s.sending && !s.view.voice && !s.view.dictating;
+const mine = (s: Hover) => s.talking || onAir(s);
+/** A talk or a dictation has the line. */
+export const onAir = (s: Hover) => s.calling > 0 || !!s.view.voice || !!s.view.dictating;
+export const selectAway = (s: Hover) => !!s.call && s.announced && !s.summoned && !s.sending && !onAir(s);
 
 /** What needs the owner, in the daemon's order, without what they have just dealt with. */
 export const selectNeeds = createSelector([(s: Hover) => s.items, (s: Hover) => s.page, (s: Hover) => s.out, (s: Hover) => s.refusals, (s: Hover) => s.kept], (items, page, out, refusals, kept) => {
@@ -302,7 +307,7 @@ export function selectLine(s: Hover): Line {
   const now = doing ? stepLabel(doing.name, doing.detail) : (turn?.q ?? "");
   const needs = selectNeeds(s);
   if (s.sending) return line("sending", "done", s.sending.says);
-  if (s.view.voice || s.view.dictating) return line("voice", "listening");
+  if (onAir(s)) return line("voice", "listening");
   if (s.trouble) return line("trouble", "refused", s.trouble.says, { lamp: "a" });
   if (s.told) return line("told", "done", s.told);
   if (s.up === false) return line("down", "asleep", "June stopped.", { mute: true });
@@ -598,8 +603,8 @@ export const type = (value: string): Run => (dispatch, get) => {
 };
 /** Escape: the line goes back to June first, then the notice is closed, then the bar. */
 export const escape = (): Run => (dispatch, get) => {
-  const { to, view, front } = get();
-  if (view.voice) return void dispatch(stopVoice());
+  const { to, view, front, calling } = get();
+  if (view.voice || calling) return void dispatch(stopVoice());
   if (to) return void dispatch(h.aimed(undefined));
   if (view.notice && front === NOTICE && !get().talking) dispatch(dropNotice(view.notice));
   dispatch(close());
@@ -806,21 +811,28 @@ export const closedElsewhere = (closed: (n: Notice) => boolean): Run => (dispatc
 
 /** Starts a live voice session, or ends the one that runs. */
 export const toggleVoice = (): Run<Promise<void>> => async (dispatch, get) => {
-  if (get().view.voice) return dispatch(stopVoice());
+  if (get().view.voice || get().calling) return dispatch(stopVoice());
   if (!get().up) return;
+  const at = Date.now();
+  dispatch(h.calls(at));
   try {
     const id = await daemon.voiceStart();
-    if (!id) return;
+    if (!id || get().calling !== at) return;
     dispatch(send({ kind: "voiceOn", id }));
     // What the session said before its id came is read once.
     await dispatch(syncVoice());
   } catch (e) {
+    // Stopping it before it had begun is also told as an error.
+    if (get().calling !== at) return;
     dispatch(h.troubled({ says: e instanceof Error ? e.message : String(e) }));
     if (!get().open) dispatch(open(false));
+  } finally {
+    if (get().calling === at) dispatch(h.calls(0));
   }
 };
 /** A June that cannot be reached is not listening either. */
 export const stopVoice = (): Run<Promise<void>> => async (dispatch) => {
+  dispatch(h.calls(0));
   await daemon.voiceStop().catch(() => {});
   dispatch(send({ kind: "voiceOff" }));
 };

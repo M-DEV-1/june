@@ -132,6 +132,7 @@ function Talks() {
   const run = useRun();
   const talking = useHover((s) => {
     const { voice, voiceState = "idle", voiceLine: line, voiceLineLate: lineLate, voiceBack: back, voiceMic: mic, voiceNothingHeard: nothingHeard } = s.view;
+    if (s.calling && !voice) return { state: "listening" as const, line: "connecting" as const, heard: "", said: "" };
     if (!voice) return { state: s.dictateStopping ? ("writing" as const) : ("dictating" as const), heard: "", said: "" };
     const turn = lastTurn(s);
     return { state: voiceState === "idle" ? ("listening" as const) : voiceState, line, lineLate, back, mic, nothingHeard, heard: turn?.q ?? "", said: turn?.a ?? "" };

@@ -927,6 +927,21 @@ describe("talking", () => {
     expect(JSON.parse(localStorage.getItem("june-open-at")!).place).toBe("settings");
   });
 
+  it("shows the stage at the press, while the microphone is still being opened, and can be stopped there", async () => {
+    const { daemon, hotkey } = await bar({ list: [row("job:a", "Ship it?")] });
+    let refuse = (_: Error) => {};
+    daemon.voiceStart.mockImplementationOnce(() => new Promise((_, no) => (refuse = no)));
+    await hotkey();
+    type("half a question");
+    flushSync(() => fireEvent.keyDown(field(), { code: "Space", key: " ", shiftKey: true }));
+    expect([line(), words(), head()]).toEqual(["voice", "Connecting…", undefined]);
+    fireEvent.keyDown(document.body, { key: "Escape" });
+    refuse(new Error("voice session was stopped while starting"));
+    await go();
+    expect(daemon.voiceStop).toHaveBeenCalledTimes(1);
+    expect([field().value, document.activeElement === field(), more().includes("stopped while")]).toEqual(["half a question", true, false]);
+  });
+
   it("types what is dictated: Space on an empty line starts it, a second one ends it, and in an answer to somebody it is a space", async () => {
     const { daemon, hotkey, listed } = await bar();
     listed([row("job:a", "Ship it?")]);
