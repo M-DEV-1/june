@@ -647,6 +647,7 @@ describe("what goes to somebody", () => {
     press("Send");
     await go();
     expect([reply().value, more().includes("Read it once more")]).toEqual(["Yes, at two.", true]);
+    await go(SETTLED);
     press("Send");
     await go(2900);
     expect([isOpen(), words(), daemon.draftPress.mock.calls.length]).toEqual([false, "Sent to Asha: Yes, at two.", 1]);
@@ -674,6 +675,33 @@ describe("what goes to somebody", () => {
     expect(daemon.draftPress).toHaveBeenCalledTimes(3);
   });
 
+  it("is never something the daemon has just put in the place of what the owner saw", async () => {
+    const review = (verdict: string, over = {}) => row("review:1", "Retry", { review: { id: 1, number: 7, url: "u", verdict: { verdict, why: "it is small", note: "Lock the row.", ...over } }, asks: false });
+    const draft = (text: string) => row("draft:1", "Lunch?", { title: "Asha", draft: text, asks: false });
+    const session = (question: string, over = {}) => row("session:s", question, { say: true, asks: false, ...over });
+    const { daemon, hotkey, work } = await bar();
+    await hotkey();
+    // Each pair is what was there and what a list brought in its place, with the button a press then lands on.
+    for (const [was, is, name, says] of [
+      [review("not_ready"), review("ready"), "Approve #7"],
+      [review("ready"), review("ready", { why: "it is large" }), "Approve #7"],
+      [draft("Yes."), draft("No."), "Send"],
+      [session("Merge it?"), session("Merge it?", { allow: true }), "Allow"],
+      [session("Merge it?"), session("Merge it?"), "Not yet", ["Not yet"]],
+    ] as [WorkRow, WorkRow, string, string[]?][]) {
+      await work([was], ["Yes"]);
+      await go(SETTLED);
+      await work([is], says ?? ["Yes"]);
+      await go(10);
+      press(name);
+      await go();
+      expect([name, isOpen(), button("Undo")]).toEqual([name, true, undefined]);
+    }
+    await go(4000);
+    expect(daemon.post.mock.calls.filter(([p]) => /approve|say|allow/.test(p))).toEqual([]);
+    expect(daemon.draftPress).not.toHaveBeenCalled();
+  });
+
   it("is an approval that waits like a reply, and one the daemon refused is not offered again", async () => {
     const review = { id: 1, number: 7, url: "https://example.test/pull/7", verdict: { verdict: "ready", why: "it is small", head: "c1" } };
     const { daemon, hotkey, listed } = await bar({ list: [row("review:1", "Retry", { review, asks: false })] });
@@ -696,6 +724,7 @@ describe("what goes to somebody", () => {
     daemon.post.mockResolvedValue(new Response(null, { status: 204 }));
     await hotkey();
     await hotkey();
+    await go(SETTLED);
     press("Approve #7");
     await go(3100);
     expect([approved(), line(), words()]).toEqual([2, "told", "Approved #7"]);

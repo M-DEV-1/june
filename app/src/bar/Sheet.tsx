@@ -12,12 +12,17 @@ import { stepLabel } from "../state";
 import { AT_WORK, type Stage } from "../step";
 import { useHover, useRun } from "./hooks";
 import { Held } from "./Line";
-import { again, answerInWords, answersTo, askJune, doneTalking, h, lastTurn, next, pauseJob, pressNeed, pressNotice, pressStep, selectCard, selectFront, selectPlace, stopCall, stopJob, type Hover } from "./store";
+import { again, answerInWords, answersTo, askJune, doneTalking, h, lastTurn, next, NOTICE, pauseJob, pressNeed, pressNotice, pressStep, selectCard, selectFront, selectPlace, stopCall, stopJob, type Hover } from "./store";
 
-/** Lets no press through for a moment after another thing took the place of the one that stood here. Input: what stands here, "" for nothing. */
-function Deaf({ id, children }: { id: string; children: ReactNode }) {
-  const now = useRef({ id, since: 0 });
-  if (now.current.id !== id) now.current = { id, since: now.current.id ? Date.now() : 0 };
+/** Lets no press through for a moment after what stood here has changed. Input: everything a press here acts on, as the owner sees it, or nothing while there is nothing to press. */
+function Deaf({ on, children }: { on: unknown; children: ReactNode }) {
+  const id = on ? JSON.stringify(on) : "";
+  // `gone` is when something last stood here, since what comes right after it takes its place too.
+  const now = useRef({ id, since: 0, gone: 0 });
+  if (now.current.id !== id) {
+    const { id: was, gone } = now.current;
+    now.current = { id, since: was || Date.now() - gone < DEAF_MS ? Date.now() : 0, gone: was ? Date.now() : gone };
+  }
   return <div onClickCapture={(e) => Date.now() - now.current.since < DEAF_MS && (e.preventDefault(), e.stopPropagation())}>{children}</div>;
 }
 
@@ -157,7 +162,7 @@ function useShown() {
   const now = useHover((s) => {
     const talk = s.talking || s.view.voice ? lastTurn(s) : undefined;
     const aimed = !talk && s.to && "need" in s.to ? s.to.need.id : undefined;
-    return { talk, voice: !!s.view.voice, asking: s.view.state === "asking", card: selectCard(s), front: selectFront(s), others: selectPlace(s).of, to: s.to, aimed, trouble: s.trouble, sending: s.sending, told: s.told, jobs: s.jobs, call: !!s.call };
+    return { notice: s.view.notice, talk, voice: !!s.view.voice, asking: s.view.state === "asking", card: selectCard(s), front: selectFront(s), others: selectPlace(s).of, to: s.to, aimed, trouble: s.trouble, sending: s.sending, told: s.told, jobs: s.jobs, call: !!s.call };
   }, shallowEqual);
   // Nothing changes between a button going down and coming up, or the press would have nothing to land on.
   const pressing = useHover((s) => s.pressing);
@@ -168,7 +173,7 @@ function useShown() {
 
 export function Sheet() {
   const run = useRun();
-  const { talk, voice, asking, card, front, others, to, aimed, trouble, sending, told, jobs, call } = useShown();
+  const { notice, talk, voice, asking, card, front, others, to, aimed, trouble, sending, told, jobs, call } = useShown();
   const keys = useHover((s) => s.keys);
   // A pressed button may go with what it stood on; the line takes the keyboard the bar has, so typed words and Escape still reach it.
   useEffect(() => {
@@ -176,19 +181,20 @@ export function Sheet() {
   });
   const running = talk ? [] : jobs.filter((j) => j.state === "running" && j.title);
   const mine = to && "need" in to ? to.need : undefined;
-  const id = talk ? `talk ${talk.at} ${asking}` : card && front ? [front, card.question?.need?.question, card.step?.stage.at].join() : "";
+  // All that is shown and sent counts, so nothing the daemon has changed takes a press meant for what stood here before.
+  const on = talk ? [talk.at, asking, talk.failed, talk.job?.id, talk.job?.state] : card && [front, card, front === NOTICE && notice];
   if (voice && talk && !talk.q && !talk.a) return null;
   if (!talk && !card && !trouble && !sending && !told && !call && running.length === 0) return null;
   return (
     <div id="more" role="dialog" aria-label="June" aria-live="polite">
       {sending && <p className="told"><span dir="auto">{sending.says}</span><Held /></p>}
-      <Deaf id={id}>
+      <Deaf on={on}>
         {voice && talk ? <><p className="q" dir="auto">{talk.q}</p><div className="ans" dir="auto" dangerouslySetInnerHTML={{ __html: markdown(talk.a) }} /></>
           : talk ? <Answer turn={talk} asking={asking} others={others} />
           : mine && mine.id !== front ? <section className="card"><h1 dir="auto">{mine.line}</h1><p className="asked" dir="auto">{mine.question}</p></section>
-          : card && front && <Card key={id} card={card} id={front} aimed={aimed === front || (!!to && "step" in to && to.step.item === front)} />}
+          : card && front && <Card key={[front, card.question?.need?.question, card.step?.stage.at].join()} card={card} id={front} aimed={aimed === front || (!!to && "step" in to && to.step.item === front)} />}
       </Deaf>
-      <Deaf id={[id, trouble?.says, ...running.map((j) => j.id)].join()}>
+      <Deaf on={[on, trouble, running.map((j) => j.id)]}>
         {trouble && (
           <div className="trouble" role="alert">
             <p dir="auto">{trouble.says}</p>
