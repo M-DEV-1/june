@@ -187,7 +187,7 @@ func herdrSay(ctx context.Context, p pane, session, text string) error {
 	return nil
 }
 
-// sayable sets Say on each session that waits for the owner at its prompt, or that has ended and can be continued. Each multiplexer server is asked once in promptsFor, whatever the number of items, and all of them together have paneTimeout.
+// sayable sets Say on each session that waits for the owner at its prompt, or that has ended and can be continued, and SayLater on one that can be continued once it has ended. Each multiplexer server is asked once in promptsFor, whatever the number of items, and all of them together have paneTimeout.
 func (s *Service) sayable(ctx context.Context, items []Item) {
 	ctx, cancel := context.WithTimeout(ctx, paneTimeout)
 	defer cancel()
@@ -212,6 +212,7 @@ func (s *Service) sayable(ctx context.Context, items []Item) {
 		} else if p, ok := claimed(pid); ok && p.say != nil {
 			it.Say = slices.Contains(s.atPrompt(ctx, p), uuid)
 		}
+		it.SayLater = pid != 0 && !it.Say && r.canGoOn(dir)
 	}
 }
 

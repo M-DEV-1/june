@@ -6,8 +6,8 @@ export type MustFix = { breaks: string; where?: string; fix?: string; checked?: 
 /** A finished review of a pull request, as GET /work gives it on a "review" item. */
 export type Review = { id: number; number: number; url: string; author?: string; verdict: { verdict: string; why: string; must_fix?: MustFix[] | null; note?: string } };
 
-/** The part of an item that decides what can be pressed on it. `say` means an answer can be sent into the session from here, `allow` that its question is something it was refused, which a press can allow once, and `resume` with `dir` that June can open it. A list of only what needs the owner gives no `state`. */
-export type Actable = { id: string; title?: string; source?: string; question?: string; asks?: boolean; say?: boolean; allow?: boolean; state?: string; resume?: string; dir?: string; review?: Review | null; /** The daemon refused to approve this review as it stands, so approving is not offered. */ refused?: boolean };
+/** The part of an item that decides what can be pressed on it. `say` means an answer can be sent into the session from here, `say_later` that it can be once the session has ended, `allow` that its question is something it was refused, which a press can allow once, and `resume` with `dir` that June can open it. A list of only what needs the owner gives no `state`. */
+export type Actable = { id: string; title?: string; source?: string; question?: string; asks?: boolean; say?: boolean; say_later?: boolean; allow?: boolean; state?: string; resume?: string; dir?: string; review?: Review | null; /** The daemon refused to approve this review as it stands, so approving is not offered. */ refused?: boolean };
 
 /** One button: the key its press carries, its words, and whether it is the filled one, a plain one, or the quiet way to put the item off. */
 export type Action = { key: string; label: string; look: "yes" | "" | "later" };
@@ -26,7 +26,7 @@ const REPLY = "reply:";
 export const replyOf = (key: string): string | undefined => (key.startsWith(REPLY) ? key.slice(REPLY.length) : undefined);
 
 /** What a surface says, where the answer field would be, for a session June cannot send an answer into. */
-export const CANNOT_REACH = "June cannot reach this session.";
+export const cannotReach = (item: Actable): string => `June cannot reach this session.${item.say_later ? " You can answer from here once it ends." : ""}`;
 
 /** What can be pressed on an item. Input: the item and the answers June suggests for it. Output: its buttons in order with the first one filled, then "Not now", then the quiet way to open it elsewhere where there is one, whether the field under it is the answer, and the note to show and change before it is copied, "" when there is none. */
 export function actionsFor(item: Actable, replies: string[] = []): { actions: Action[]; answers: boolean; note: string } {

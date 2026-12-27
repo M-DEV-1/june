@@ -90,6 +90,8 @@ type Item struct {
 	Asks  bool   `json:"asks"`
 	// Say means the owner's words can be given to the session from here (see Service.Say).
 	Say bool `json:"say"`
+	// SayLater means they cannot yet, since the session is still open somewhere June cannot type into, but can once it has ended.
+	SayLater bool `json:"say_later"`
 	// Allow means Question is something the session was refused, which a press can allow it for one turn (see Service.Allow).
 	Allow   bool      `json:"allow"`
 	Running bool      `json:"running"`

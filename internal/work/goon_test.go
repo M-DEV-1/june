@@ -244,6 +244,10 @@ func TestOnlyAnEndedSessionIsContinued(t *testing.T) {
 		if err != nil || list.Items[0].Say {
 			t.Errorf("%s: offered (%v)", name, err)
 		}
+		// Only one that is open now can be answered once it ends.
+		if open := strings.Contains(name, "open in") || strings.Contains(name, "runs in"); list.Items[0].SayLater != open {
+			t.Errorf("%s: offered for later: %v", name, list.Items[0].SayLater)
+		}
 		if err := p.Say(t.Context(), "session:"+paneSession, "yes", "Merge it?"); !errors.Is(err, ErrSay) || strings.Contains(p.calls(), "claude") {
 			t.Errorf("%s: %v, ran %q", name, err, p.calls())
 		}

@@ -438,6 +438,10 @@ describe("the window", () => {
     const { daemon, hotkey, work } = await bar({ list: [row("session:a", "Merge it?", { asks: false, resume: "claude --resume a", dir: "/code/tide" })], shell: { remember: async () => went.push("remember") > 0, back: async () => void went.push("back") } });
     await hotkey();
     expect(more()).toContain("June cannot reach this session.");
+    expect(more()).not.toContain("once it ends");
+    await work([row("session:a", "Merge it?", { asks: false, say_later: true, resume: "claude --resume a", dir: "/code/tide" })]);
+    await go(SETTLED);
+    expect(more()).toContain("June cannot reach this session. You can answer from here once it ends.");
     press("Open it");
     daemon.workList.mockResolvedValue(paged([]) as never);
     await go();

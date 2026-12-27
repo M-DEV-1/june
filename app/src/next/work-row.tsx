@@ -1,6 +1,6 @@
 /** One item on the Work page: the line that names it, what can be done about it, and what is behind it. */
 
-import { actionsFor, allow, CANNOT_REACH, approve, approving, replyOf, say, sentTo } from "../actions";
+import { actionsFor, allow, cannotReach, approve, approving, replyOf, say, sentTo } from "../actions";
 import { useState, type ReactNode } from "react";
 import { ChevronRight } from "lucide-react";
 
@@ -66,7 +66,7 @@ function Pressed({ item, replies, hands, field }: { item: WorkItem; replies: str
   return (
     <div className="flex flex-col gap-3 py-1">
       {note ? <Textarea value={text} onChange={(e) => (setText(e.target.value), setCopied(false))} aria-label="The note" className="max-h-64 px-3 text-base md:text-base" /> : null}
-      {item.source === "session" && !item.say && item.state === "needs_you" ? <p className="text-base text-muted-foreground">{CANNOT_REACH}</p> : null}
+      {item.source === "session" && !item.say && item.state === "needs_you" ? <p className="text-base text-muted-foreground">{cannotReach(item)}</p> : null}
       <div className="flex flex-wrap items-center gap-2">
         {actions
           .filter((a) => a.key !== "" || item.state === "needs_you")

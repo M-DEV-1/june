@@ -3,7 +3,7 @@
 import { useEffect, useRef, type ReactNode } from "react";
 import { shallowEqual } from "react-redux";
 
-import { CANNOT_REACH, replyOf } from "../actions";
+import { cannotReach, replyOf } from "../actions";
 import type { Box } from "../box";
 import { markdown } from "../markdown";
 import { isJobLive } from "../shared/job";
@@ -124,7 +124,7 @@ function Card({ card: { lead, question, step }, id, aimed }: { card: Box; id: st
       {question?.rest && <Fold line={question.points ? "Where and how to fix them" : "The rest of what it asked"}><p dir="auto">{question.rest}</p></Fold>}
       {question && !need && question.where && <p className="about" dir="auto">{question.where}</p>}
       {question?.draft && <Draft id={id} text={draft} label={need?.review ? "The note" : "The reply"} />}
-      {need?.source === "session" && !need.say && <p className="about">{CANNOT_REACH}</p>}
+      {need?.source === "session" && !need.say && <p className="about">{cannotReach(need)}</p>}
       {step && !aimed && <StepPart item={step.item} stage={step.stage} />}
       {!aimed && question && question.replies.length > 0 && !step && (
         <div className="row">
