@@ -30,8 +30,8 @@ function Clock({ since }: { since: number }) {
   return <span className="clock">{elapsed(now - since)}</span>;
 }
 
-/** How long after the pill has grown by itself it takes no press, in milliseconds, since the owner may have been about to press what is under it. */
-const GREW_DEAF_MS = 500;
+/** How long the pill that has grown by itself takes no press, in milliseconds, since the owner may have been about to press what is under it: the 360 until its words stand (see `show` in styles.css), and 500 to see them. */
+const GREW_DEAF_MS = 360 + 500;
 /** Lets no press through for a moment after what stood here has changed. Input: everything a press here acts on, as the owner sees it, or nothing while there is nothing to press, and whether it has come up by itself. */
 export function Deaf({ on, uncalled = false, children }: { on: unknown; uncalled?: boolean; children: ReactNode }) {
   const id = on ? JSON.stringify(on) : "";

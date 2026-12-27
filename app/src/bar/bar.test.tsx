@@ -1622,7 +1622,7 @@ describe("a second click", () => {
     const { daemon, hotkey, work } = await bar();
     await work([]);
     await work([row("job:a", "Ship it?")], ["Ship"]);
-    await go(600);
+    await go(1000);
     click(button("Ship")!);
     // Whatever has come up under the pointer: the way to take it back, or the pill itself.
     for (const el of [button("Undo")!, one("#line")!, button("Undo")!]) {
@@ -1654,7 +1654,7 @@ describe("a second click", () => {
     const looks = vi.spyOn(HTMLElement.prototype, "getBoundingClientRect").mockImplementation(() => seen as DOMRect);
     await work([]);
     await work([row("job:a", "Ship it?")], ["Ship"]);
-    await go(600);
+    await go(1000);
     expect([line(), rects.pop()]).toEqual(["asks", "141,8,438,108"]);
     click(button("Ship")!);
     seen = { left: 182, top: 8, width: 356, height: 46 };
