@@ -312,6 +312,7 @@ func (a *Agent) Connect(ctx context.Context, micChan <-chan []byte, opened func(
 	defer cancelGather()
 	gatherCtx, gatherSpan := tracer.Start(gatherCtx, "Agent.GatherContext")
 
+	windows := a.openAtStart(gatherCtx)
 	_, ctxSpan := tracer.Start(gatherCtx, "Agent.GetImplicitContext")
 	resp, err := a.brain.GetImplicitContext(gatherCtx)
 	if err != nil {
@@ -327,7 +328,7 @@ func (a *Agent) Connect(ctx context.Context, micChan <-chan []byte, opened func(
 	}
 	contextParts = append(contextParts, a.surfacePendingFolds(gatherCtx)...)
 
-	contextParts = a.buildHandshakeContext(gatherCtx, contextParts)
+	contextParts = append(a.buildHandshakeContext(gatherCtx, contextParts), windows()...)
 
 	contextStr := strings.Join(contextParts, "\n")
 

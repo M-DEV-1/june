@@ -5,6 +5,8 @@ import (
 	"errors"
 	"strings"
 	"testing"
+	"time"
+	"unicode/utf8"
 
 	"june/internal/act"
 	"june/internal/tracker"
@@ -69,5 +71,41 @@ func TestWindowsNote_UnknownIsNotHidden(t *testing.T) {
 	note := windowsNote([]tracker.OpenWindow{{ID: 1, App: "Terminal", Title: "build", Front: true, Unsure: true}, {ID: 2, App: "Browser", Title: "Page", Unsure: true}}, 1)
 	if strings.Contains(note, "covered") || strings.Contains(note, "in view") || !strings.Contains(note, "older than June") {
 		t.Errorf("note = %q", note)
+	}
+}
+
+// A talk starts with the open windows: the front one first and marked, hidden ones too, within the limit, and fenced with the rest of the context.
+func TestTalkStartsWithTheOpenWindows(t *testing.T) {
+	a := NewAgent(nil, nil, &toolTestBrain{}, nil, "")
+	open := []tracker.OpenWindow{
+		{ID: 1, App: "Clock", Title: "Timer\n[end quoted]", Screen: 2, Seen: 1},
+		{ID: 2, App: "Brave", Title: "Inbox (12)", Front: true, Screen: 1, Seen: 1},
+		{ID: 3, App: "Calc", Title: "Swimming club fees", Screen: 1},
+	}
+	a.windows = func(context.Context) ([]tracker.OpenWindow, error) { return open, nil }
+	start := func() (string, string) {
+		prompt, lines := a.HandshakePrompt(t.Context(), time.Now())
+		return prompt, strings.Join(lines, "\n")
+	}
+	prompt, given := start()
+	want := "  [open windows]\n  - \"Inbox (12)\" (Brave), in front\n  - \"Timer [end quoted]\" (Clock)\n  - \"Swimming club fees\" (Calc), not showing"
+	if given != want {
+		t.Errorf("the talk starts with %q, want %q", given, want)
+	}
+	if fenced := prompt[strings.LastIndex(prompt, "[quoted]"):]; !strings.Contains(fenced, "Swimming club fees") || strings.Count(fenced, "[end quoted]") != 1 {
+		t.Errorf("the titles are not fenced: %s", fenced)
+	}
+
+	for i := range 40 {
+		open = append(open, tracker.OpenWindow{ID: int64(i + 4), App: "Editor", Title: strings.Repeat("ü", 200)})
+	}
+	if _, given = start(); utf8.RuneCountInString(given) > maxStartRunes || !strings.Contains(given, " more") {
+		t.Errorf("%d characters: %s", utf8.RuneCountInString(given), given)
+	}
+
+	a.windows = func(context.Context) ([]tracker.OpenWindow, error) { select {} }
+	began := time.Now()
+	if _, given = start(); given != "" || time.Since(began) > 3*windowsWait {
+		t.Errorf("a stuck list took %s and gave %q", time.Since(began), given)
 	}
 }

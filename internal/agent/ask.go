@@ -264,6 +264,7 @@ func evidenceFromToolHops(hops []ToolHop) []Evidence {
 
 // HandshakePrompt builds the exact frozen system instruction Connect() sends at Live handshake, plus the raw context lines it was assembled from. Input: ctx for GetImplicitContext / focus lookup; now is the date anchor. Output: full system-instruction string, and the indented memory lines that went into it.
 func (a *Agent) HandshakePrompt(ctx context.Context, now time.Time) (instruction string, contextLines []string) {
+	windows := a.openAtStart(ctx)
 	resp, err := a.brain.GetImplicitContext(ctx)
 	if err != nil {
 		slog.Warn("handshake context fetch failed, continuing without history", "error", err)
@@ -273,7 +274,7 @@ func (a *Agent) HandshakePrompt(ctx context.Context, now time.Time) (instruction
 		contextParts = append(contextParts, "  "+node)
 	}
 	contextParts = append(contextParts, a.surfacePendingFolds(ctx)...)
-	contextParts = a.buildHandshakeContext(ctx, contextParts)
+	contextParts = append(a.buildHandshakeContext(ctx, contextParts), windows()...)
 
 	tools := liveTools()
 	toolsCount := 0
