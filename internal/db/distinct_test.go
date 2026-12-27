@@ -261,7 +261,7 @@ func TestSearch_TitleWords(t *testing.T) {
 	}
 }
 
-// recall by subject shows the captures query_memory shows, after the subject's threads.
+// recall by subject shows what query_memory shows, notes included, after the subject's threads.
 func TestRecallSubject_ReadsCapturesAsSearchDoes(t *testing.T) {
 	ctx := context.Background()
 	s, err := New(":memory:")
@@ -282,12 +282,18 @@ func TestRecallSubject_ReadsCapturesAsSearchDoes(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
+	if _, err := s.LogNote(ctx, "Mirelle Quade is a potter", "fact"); err != nil {
+		t.Fatal(err)
+	}
 	hits, err := s.RecallSubject(ctx, "Mirelle Quade", 6)
 	if err != nil {
 		t.Fatal(err)
 	}
-	if len(hits) != 3 || hits[0].Source != "thread" || !slices.ContainsFunc(hits, func(h MemoryHit) bool { return h.Source == "episode" && h.RefID == id }) {
-		t.Errorf("got %.300q, want the thread, the capture and one title", FormatHits(hits, 8000))
+	has := func(source string) bool {
+		return slices.ContainsFunc(hits[1:], func(h MemoryHit) bool { return h.Source == source })
+	}
+	if len(hits) != 4 || has("thread") || !has("note") || hits[0].Source != "thread" || !slices.ContainsFunc(hits, func(h MemoryHit) bool { return h.Source == "episode" && h.RefID == id }) {
+		t.Errorf("got %.300q, want the thread, the note, the capture and one title", FormatHits(hits, 8000))
 	}
 }
 

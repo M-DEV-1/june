@@ -189,7 +189,7 @@ func (s *Store) ListEpisodes(ctx context.Context, q EpisodeQuery) ([]Episode, er
 	return out, nil
 }
 
-// RecallSubject answers "what do you know about X". Input: the subject and the most of each kind to return. Output: the matching threads, then the captures HybridSearchWindow finds for the subject.
+// RecallSubject answers "what do you know about X". Input: the subject, and the most threads and the most other hits to return. Output: the matching threads, then the captures, notes and summaries HybridSearchWindow finds, best first.
 func (s *Store) RecallSubject(ctx context.Context, subject string, limit int) ([]MemoryHit, error) {
 	ctx, span := obs.StartSpan(ctx, "DB.RecallSubject")
 	defer span.End()
@@ -206,7 +206,7 @@ func (s *Store) RecallSubject(ctx context.Context, subject string, limit int) ([
 	if err != nil {
 		return nil, err
 	}
-	hits = slices.DeleteFunc(hits, func(h MemoryHit) bool { return h.Source != "episode" })
+	hits = slices.DeleteFunc(hits, func(h MemoryHit) bool { return h.Source == "thread" })
 	out = append(out, hits[:min(len(hits), limit)]...)
 	span.SetAttributes(attribute.Int("db.recall_subject_lines", len(out)))
 	return out, nil
