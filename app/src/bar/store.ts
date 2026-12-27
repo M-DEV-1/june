@@ -238,7 +238,7 @@ const slice = createSlice({
     fronted: (s, a: PayloadAction<string | undefined>) => void (s.front = a.payload),
     drafted(s, { payload: p }: PayloadAction<{ id: string; text: string }>) {
       s.drafts[p.id] = p.text;
-      s.held = true;
+      s.held = s.open;
       if (s.kept?.id === p.id && s.kept.draft === p.text) s.kept = undefined;
     },
     copied: (s, a: PayloadAction<string | undefined>) => void (s.copied = a.payload),

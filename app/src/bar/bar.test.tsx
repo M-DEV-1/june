@@ -1524,6 +1524,20 @@ describe("a bar the owner has turned away from", () => {
     }
   });
 
+  it("is not held by a reply that comes back changed after it was closed", async () => {
+    const { daemon, hotkey, store } = await bar({ list: [row("draft:1", "Lunch?", { title: "Asha", draft: "Yes.", asks: false })] });
+    let stored = () => {};
+    daemon.draftPress.mockImplementation(() => new Promise((r) => (stored = () => r("Yes, at two."))));
+    await hotkey();
+    fireEvent.input(one("#more textarea")!, { target: { value: "Yes,\nat two." } });
+    press("Send");
+    await hotkey();
+    expect(isOpen()).toBe(false);
+    stored();
+    await go();
+    expect(store.getState().held).toBe(false);
+  });
+
   it("stays while the pointer is still on it", async () => {
     await bar();
     pointer("pointerenter");
