@@ -10,6 +10,7 @@ import (
 	"os/exec"
 	"path/filepath"
 	"runtime"
+	"strconv"
 	"strings"
 	"time"
 
@@ -162,6 +163,7 @@ func superviseWindow(ctx context.Context, path string, start func(context.Contex
 		slog.Info("desktop window started", "path", path, "pid", cmd.Process.Pid)
 
 		waitErr := cmd.Wait()
+		forgetWindowPid(config.DataDir(), cmd.Process.Pid)
 		if ctx.Err() != nil {
 			slog.Info("desktop window stopped with the daemon")
 			return
@@ -185,6 +187,14 @@ func superviseWindow(ctx context.Context, path string, start func(context.Contex
 		case <-ctx.Done():
 			return
 		}
+	}
+}
+
+// forgetWindowPid removes window.pid, which the desktop's shortcut signals, once the window it names has ended however it ended. Input: June's data directory and the ended window's process id. A file that names another window is left.
+func forgetWindowPid(dir string, pid int) {
+	path := filepath.Join(dir, "window.pid")
+	if b, err := os.ReadFile(path); err == nil && strings.TrimSpace(string(b)) == strconv.Itoa(pid) {
+		_ = os.Remove(path)
 	}
 }
 
