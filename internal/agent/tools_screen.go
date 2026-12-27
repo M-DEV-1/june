@@ -505,13 +505,13 @@ func lookTokensSpent(ctx context.Context) int {
 }
 
 // needLookFirst is what draw says when it is given coordinates with no picture behind them. It names the tool to call, because the refusal is only useful if the model's next move is the look it should have made.
-const needLookFirst = "I need to look at the screen first, call look, then give me points in that picture's own coordinates"
+const needLookFirst = "I need to look at the screen first, call look, then give me points in that picture"
 
 // cannotSeePictures is what draw says when the picture was taken but this session had no way to show it. No further look will change that: telling it to look again sends it round the same loop until it gives up and reports that its screen tools are broken, which is what happened on 2026-09-07 against an Electron window. The refusal therefore names the path that does work — the numbered list — and says plainly that this one never will.
 const cannotSeePictures = "I took the picture but this session cannot show it to me, so I have no coordinates to work from and looking again will not help. Use observe_screen and act on an item by its number instead; if observe_screen lists nothing, this window does not expose its contents and I should say so rather than keep trying."
 
-// toScreen turns a point the model read off the last look into the point on the screen it names. Input: the point in the picture's own pixels. Output: the screen point, or a tool error when this ask has not looked or the point is outside the picture, which is the shape a guessed coordinate takes.
-func (a *Agent) toScreen(ctx context.Context, x, y int) (int, int, string) {
+// toScreen turns a point the model read off the last look into the point on the screen it names. Input: the point on the picture's scale (see tracker.PlaceScale). Output: the screen point, or a tool error when this ask has not looked or the point is outside the picture, which is the shape a guessed coordinate takes.
+func (a *Agent) toScreen(ctx context.Context, x, y float64) (int, int, string) {
 	if inJob(ctx) {
 		return 0, 0, toolError(jobSeesNoPictures)
 	}
@@ -523,28 +523,28 @@ func (a *Agent) toScreen(ctx context.Context, x, y int) (int, int, string) {
 		return 0, 0, toolError(needLookFirst)
 	}
 	if !c.Holds(x, y) {
-		return 0, 0, toolError(fmt.Sprintf("%d,%d is not inside the picture the last look took, which is %d wide and %d high, give me a point in it", x, y, c.W, c.H))
+		return 0, 0, toolError(fmt.Sprintf("%g,%g is not inside the picture the last look took, whose places run from 0 to %d both ways, give me a point in it", x, y, tracker.PlaceScale))
 	}
 	sx, sy := c.ToScreen(x, y)
 	return sx, sy, ""
 }
 
-// toScreenForDraw turns a point the model worked out from the last look into the point on the screen it names, for drawing only. Input: the call's context and the point in the picture's own pixels. Output: the screen point, or a tool error when no look has been taken or the point is outside the picture.
-// It differs from toScreen in one way: it maps the point even when the picture was never delivered to the model. A session that cannot show pictures is still told the frame in words ("here is the picture, 1280 wide and 698 high … one of its pixels is 1.50 screen pixels"), which is everything needed to place a shape. The rule toScreen enforces, that a point read off a picture nobody saw is a guess, is right for clicking and wrong for drawing: a guessed click presses the wrong control, where a guessed line lands in the wrong place and nothing happens. Refusing both is why a session asked to draw an octopus on 2026-09-07 sent a nine-point path, was refused, and told the user it could not draw at all.
-func (a *Agent) toScreenForDraw(ctx context.Context, x, y int) (int, int, string) {
+// toScreenForDraw turns a point the model worked out from the last look into the point on the screen it names, for drawing only. Input: the call's context and the point on the picture's scale. Output: the screen point, or a tool error when no look has been taken or the point is outside the picture.
+// It differs from toScreen in one way: it maps the point even when the picture was never delivered to the model. A session that cannot show pictures is still told the scale in words, which is everything needed to place a shape. The rule toScreen enforces, that a point read off a picture nobody saw is a guess, is right for clicking and wrong for drawing: a guessed click presses the wrong control, where a guessed line lands in the wrong place and nothing happens. Refusing both is why a session asked to draw an octopus on 2026-09-07 sent a nine-point path, was refused, and told the user it could not draw at all.
+func (a *Agent) toScreenForDraw(ctx context.Context, x, y float64) (int, int, string) {
 	c, ok := lookFrame(ctx)
 	if !ok {
 		return 0, 0, toolError(needLookFirst)
 	}
 	if !c.Holds(x, y) {
-		return 0, 0, toolError(fmt.Sprintf("%d,%d is not inside the picture the last look took, which is %d wide and %d high, give me a point in it", x, y, c.W, c.H))
+		return 0, 0, toolError(fmt.Sprintf("%g,%g is not inside the picture the last look took, whose places run from 0 to %d both ways, give me a point in it", x, y, tracker.PlaceScale))
 	}
 	sx, sy := c.ToScreen(x, y)
 	return sx, sy, ""
 }
 
 // lookFrame returns the newest picture this session took, whether or not the model was ever shown it. Output: the capture and true when a look has been taken, the zero value and false when none has.
-// Only the frame is used — the size, the origin and the scale — so a session that cannot be shown images can still place a shape by the description it was given in words.
+// Only the size, the origin and the scale are used, so a session that cannot be shown images can still place a shape.
 func lookFrame(ctx context.Context) (tracker.Capture, bool) {
 	s := lookStateFrom(ctx)
 	s.mu.Lock()
@@ -754,7 +754,7 @@ func (a *Agent) picturePoint(ctx context.Context, args map[string]any) (int, int
 	if !xOK || !yOK {
 		return 0, 0, toolError("this tool needs x and y, read off the picture the last look took")
 	}
-	return a.toScreen(ctx, int(x), int(y))
+	return a.toScreen(ctx, x, y)
 }
 
 // frontWindow names the window in front right now, read fresh rather than from the last observe_screen answer, because a click at a coordinate is checked against the window's own title and looks and clicks can have moved the front window on since that list was made. Output: the "app · title" form currentWindow uses, falling back to the last observed window when the walk fails.
@@ -908,7 +908,7 @@ func (a *Agent) drawPoints(ctx context.Context, args map[string]any, allowFromTo
 			if !xOK || !yOK {
 				return nil, toolError("each point must be [x, y]")
 			}
-			sx, sy, errText := a.toScreenForDraw(ctx, int(x), int(y))
+			sx, sy, errText := a.toScreenForDraw(ctx, x, y)
 			if errText != "" {
 				return nil, errText
 			}
@@ -984,12 +984,12 @@ func (a *Agent) drawRect(ctx context.Context, args map[string]any) (x, y, w, h i
 	if !xOK || !yOK || !wOK || !hOK {
 		return 0, 0, 0, 0, nil, toolError("rect needs x, y, w and h")
 	}
-	farX, farY, errText := a.toScreenForDraw(ctx, int(rx)+int(rw), int(ry)+int(rh))
+	farX, farY, errText := a.toScreenForDraw(ctx, rx+rw, ry+rh)
 	if errText != "" {
 		return 0, 0, 0, 0, nil, errText
 	}
 	// Both corners are mapped, so a rectangle that starts inside the picture and runs off its edge is refused rather than drawn half over something the model never saw.
-	x, y, errText = a.toScreenForDraw(ctx, int(rx), int(ry))
+	x, y, errText = a.toScreenForDraw(ctx, rx, ry)
 	if errText != "" {
 		return 0, 0, 0, 0, nil, errText
 	}

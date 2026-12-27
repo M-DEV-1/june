@@ -19,7 +19,7 @@ const maxLookBytes = 400 * 1024
 var lookQualities = []int{80, 60, 40}
 
 // Capture is one screenshot handed to a model: the encoded image, its media type, where the region's top-left corner sits in screen coordinates, the image's own size in pixels, and how many screen pixels one captured pixel is worth.
-// The last three are what make a point the model reads off the picture usable: without them a coordinate in the image is a coordinate in nothing.
+// The last three are what make a place the model reads off the picture usable: without them it is a place in nothing.
 type Capture struct {
 	Data  []byte
 	Mime  string
@@ -28,14 +28,17 @@ type Capture struct {
 	Scale float64
 }
 
-// ToScreen turns a point in the captured image into the point on the screen it names. Input: the point in image pixels, with 0,0 at the image's top-left. Output: the screen coordinates.
-func (c Capture) ToScreen(x, y int) (int, int) {
-	return c.X + int(float64(x)*c.Scale), c.Y + int(float64(y)*c.Scale)
+// PlaceScale is what places in a picture run to, across and down, whatever its size and shape. Gemini is trained to name places this way (ai.google.dev/gemini-api/docs/image-understanding).
+const PlaceScale = 1000
+
+// ToScreen turns a place in the captured image into the point on the screen it names. Input: the place, from 0,0 at the image's top-left to PlaceScale,PlaceScale at its bottom-right. Output: the screen coordinates.
+func (c Capture) ToScreen(x, y float64) (int, int) {
+	return c.X + int(x/PlaceScale*float64(c.W)*c.Scale), c.Y + int(y/PlaceScale*float64(c.H)*c.Scale)
 }
 
-// Holds reports whether a point in image pixels is inside this capture, so a caller can refuse a coordinate that was guessed rather than read off the picture.
-func (c Capture) Holds(x, y int) bool {
-	return x >= 0 && y >= 0 && x < c.W && y < c.H
+// Holds reports whether a place is inside this capture, so a caller can refuse one that was guessed rather than read off the picture.
+func (c Capture) Holds(x, y float64) bool {
+	return x >= 0 && y >= 0 && x <= PlaceScale && y <= PlaceScale
 }
 
 // encodeCapture crops img to region, scales it so its longer side is at most maxLookSide, and encodes it as a JPEG under maxLookBytes. Input: a decoded screenshot and the region of it to send, in the screenshot's own coordinates, which are screen coordinates. Output: the capture, or an error for an empty region or an image that will not encode.

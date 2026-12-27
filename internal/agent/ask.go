@@ -970,7 +970,7 @@ const voiceQuiet = 8 * time.Second
 func (a *Agent) askVoice(ctx context.Context, model string, history []*genai.Content, question string) (TurnTrace, error) {
 	start := time.Now()
 	now := start
-	// See the matching line in askText. A voice turn never delivers the picture itself (see lookSeen), but draw still needs the state a look leaves behind to map a point back onto the screen.
+	// See the matching line in askText. The state a look leaves behind is what maps a point in its picture back onto the screen.
 	ctx = withAsk(ctx, question)
 	instruction, handshake := a.HandshakePrompt(ctx, now)
 

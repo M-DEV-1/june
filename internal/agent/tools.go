@@ -364,7 +364,7 @@ func (a *Agent) runTool(ctx context.Context, name string, args map[string]any) s
 		if !recordLook(ctx, shot) {
 			return unchangedLookMarker + ", so the picture you already have is what is showing; act on it, or wait_for a change" + note
 		}
-		return fmt.Sprintf("here is the picture, %d wide and %d high. Its top-left corner is %d,%d on the screen and one of its pixels is %.2f screen pixels, so point at things in it with its own coordinates and draw will put them back on the screen for you.", shot.W, shot.H, shot.X, shot.Y, shot.Scale) + note
+		return fmt.Sprintf("here is the picture, %d wide and %d high. Places in it run from 0 to %d across and from 0 to %d down, whatever its shape.", shot.W, shot.H, tracker.PlaceScale, tracker.PlaceScale) + note
 
 	case "point_at":
 		it, errText := a.seenItem(ctx, args)

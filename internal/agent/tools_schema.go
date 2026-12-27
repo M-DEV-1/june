@@ -17,12 +17,12 @@ func drawShapeProperties() map[string]*genai.Schema {
 		"on":    {Type: genai.TypeNumber, Description: "element to surround (box, circle)"},
 		"points": {
 			Type:        genai.TypeArray,
-			Description: "[[x,y],...] in look coordinates; two, three for path. Not box or circle.",
+			Description: "[[x,y],...], 0-1000 across and down the look's picture; two, three for path. Not box or circle.",
 			Items:       &genai.Schema{Type: genai.TypeArray, Items: &genai.Schema{Type: genai.TypeNumber}},
 		},
 		"rect": {
 			Type:        genai.TypeObject,
-			Description: "{x,y,w,h} in look coordinates (box, circle), instead of on",
+			Description: "{x,y,w,h}, 0-1000 likewise (box, circle), instead of on",
 			Properties: map[string]*genai.Schema{
 				"x": {Type: genai.TypeNumber}, "y": {Type: genai.TypeNumber},
 				"w": {Type: genai.TypeNumber}, "h": {Type: genai.TypeNumber},
@@ -93,7 +93,7 @@ func toolDefinitions() []*genai.Tool {
 			{
 				Behavior:    genai.BehaviorNonBlocking,
 				Name:        "look",
-				Description: "See a window as a picture, for what observe_screen cannot list: video, photos, drawings, maps, charts, or a frame-only window. The result names the other open windows. Points in it use its own coordinates.",
+				Description: "See a window as a picture, for what observe_screen cannot list: video, photos, drawings, maps, charts, or a frame-only window. The result names the other open windows.",
 				Parameters: &genai.Schema{
 					Type: genai.TypeObject,
 					Properties: map[string]*genai.Schema{
@@ -135,8 +135,8 @@ func toolDefinitions() []*genai.Tool {
 					Type: genai.TypeObject,
 					Properties: map[string]*genai.Schema{
 						"n":       {Type: genai.TypeNumber, Description: "Element number"},
-						"x":       {Type: genai.TypeNumber, Description: "x in the look's picture"},
-						"y":       {Type: genai.TypeNumber, Description: "y in the look's picture"},
+						"x":       {Type: genai.TypeNumber, Description: "0-1000 across the look's picture"},
+						"y":       {Type: genai.TypeNumber, Description: "0-1000 down the look's picture"},
 						"button":  {Type: genai.TypeString, Description: "right for the context menu; left by default"},
 						"commits": {Type: genai.TypeString, Description: commitsDescription},
 						"then": {
@@ -216,8 +216,8 @@ func toolDefinitions() []*genai.Tool {
 				Parameters: &genai.Schema{
 					Type: genai.TypeObject,
 					Properties: map[string]*genai.Schema{
-						"x":  {Type: genai.TypeNumber, Description: "x in the look's picture"},
-						"y":  {Type: genai.TypeNumber, Description: "y in the look's picture"},
+						"x":  {Type: genai.TypeNumber, Description: "0-1000 across the look's picture"},
+						"y":  {Type: genai.TypeNumber, Description: "0-1000 down the look's picture"},
 						"dy": {Type: genai.TypeNumber, Description: "steps to scroll, positive is down"},
 					},
 					Required: []string{"x", "y", "dy"},

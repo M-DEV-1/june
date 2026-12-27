@@ -965,18 +965,18 @@ func TestExecuteTool_Draw_RefusesRawCoordinatesWithoutALook(t *testing.T) {
 	}
 }
 
-// A point the model reads off the picture is in the picture's own pixels; the screen is somewhere else entirely, and draw is what maps one to the other.
+// A point the model reads off the picture runs from 0 to 1000 across and down; the screen is somewhere else entirely, and draw is what maps one to the other.
 func TestExecuteTool_Draw_MapsPicturePointsToTheScreen(t *testing.T) {
 	a, drawn, _ := lookingAgent(t)
 	ctx := lookedAt(t, a)
 	a.executeTool(ctx, "draw", map[string]any{"shape": "arrow", "points": []any{[]any{100.0, 100.0}, []any{200.0, 300.0}}, "label": "Stewie"})
-	want := `arrow [[200 232] [400 632]] 0,0,0,0 "Stewie"`
+	want := `arrow [[256 172] [512 454]] 0,0,0,0 "Stewie"`
 	if len(*drawn) != 1 || (*drawn)[0] != want {
-		t.Errorf("drawn = %v, want %q: 2 screen pixels to a picture pixel, from 0,32 down", *drawn, want)
+		t.Errorf("drawn = %v, want %q: the picture shows 2560 by 1408 screen pixels, from 0,32 down", *drawn, want)
 	}
 	*drawn = nil
 	a.executeTool(ctx, "draw", map[string]any{"shape": "box", "rect": map[string]any{"commits": "nothing", "x": 100.0, "y": 100.0, "w": 50.0, "h": 25.0}})
-	if len(*drawn) != 1 || !strings.Contains((*drawn)[0], "200,232,100,50") {
+	if len(*drawn) != 1 || !strings.Contains((*drawn)[0], "256,172,128,36") {
 		t.Errorf("drawn = %v, want the rectangle scaled and moved onto the screen too", *drawn)
 	}
 }
@@ -1042,10 +1042,10 @@ func TestExecuteTool_ClickAt_MapsThePictureCoordinatesOntoTheScreen(t *testing.T
 	a, in := typingAgent(t)
 	ctx := lookedAt(t, a)
 	got := a.executeTool(WithGo(ctx), "click_at", map[string]any{"commits": "nothing", "x": 10.0, "y": 20.0})
-	if len(in.calls) != 1 || in.calls[0] != "click 20,72" {
+	if len(in.calls) != 1 || in.calls[0] != "click 25,60" {
 		t.Errorf("pointer = %v, want the picture point mapped onto the screen", in.calls)
 	}
-	if !strings.Contains(got, "20,72") {
+	if !strings.Contains(got, "25,60") {
 		t.Errorf("result = %q, want it to say where it clicked", got)
 	}
 }
@@ -1110,15 +1110,15 @@ func TestExecuteTool_ClickAt_ChecksTheItemUnderThePoint(t *testing.T) {
 	a, in := typingAgent(t)
 	ctx := lookedAt(t, a)
 	a.executeTool(ctx, "observe_screen", map[string]any{})
-	// The picture's top-left is 0,32 and one of its pixels is two screen pixels, so 100,134 in it is 200,300 on the screen — the Send button's own corner.
-	got := a.executeTool(ctx, "click_at", map[string]any{"commits": "nothing", "x": 100.0, "y": 134.0})
+	// The picture shows 2560 by 1408 screen pixels from 0,32 down, so 78.2,190.4 in it is 200,300 on the screen, the Send button's own corner.
+	got := a.executeTool(ctx, "click_at", map[string]any{"commits": "nothing", "x": 78.2, "y": 190.4})
 	if len(in.calls) != 0 {
 		t.Errorf("pointer = %v, want nothing clicked", in.calls)
 	}
 	if !strings.HasPrefix(got, "Stopped before ") || !strings.Contains(got, "Send") || !strings.Contains(got, "yes, send it") {
 		t.Errorf("result = %q, want a stop naming the item the point lands on", got)
 	}
-	got = a.executeTool(ctx, "click_at", map[string]any{"commits": "nothing", "x": 25.0, "y": 4.0})
+	got = a.executeTool(ctx, "click_at", map[string]any{"commits": "nothing", "x": 19.6, "y": 5.7})
 	if len(in.calls) != 1 || in.calls[0] != "click 50,40" {
 		t.Errorf("pointer = %v, want the harmless point clicked", in.calls)
 	}
