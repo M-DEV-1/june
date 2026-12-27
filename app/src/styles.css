@@ -23,9 +23,10 @@ p, h1, ul { margin: 0; }
 #sheet.wide:has(#talk) { width: max-content; }
 #talk + #more { width: 0; min-width: max(100%, 560px); }
 @keyframes show { from { opacity: 0; } }
-#line > *, #more > div > * { animation: show 90ms cubic-bezier(0, 0, 0.2, 1); }
+#line > *, #line > div > *, #more > div > * { animation: show 90ms cubic-bezier(0, 0, 0.2, 1); }
 
 /* One line: the face, a lamp when something waits or failed, the words, and what can be pressed at the end. */
+#line > div { display: contents; }
 #line, .june { display: flex; align-items: center; gap: 10px; white-space: nowrap; }
 #line { height: 26px; padding: 0 10px; }
 #line[data-state="open"] { height: 32px; padding: 0 12px; }
@@ -103,4 +104,4 @@ details > :not(summary) { max-height: 160px; margin-top: 6px; overflow: auto; co
 .told { display: flex; align-items: center; gap: 10px; color: var(--mute); }
 .job { display: flex; align-items: center; justify-content: space-between; gap: 12px; }
 .job small { display: block; color: var(--mute); font-size: 13px; }
-@media (prefers-reduced-motion: reduce) { #line > *, #more > div > *, .jobs .running { animation: none; } .dim .face { transition: none; } }
+@media (prefers-reduced-motion: reduce) { #line > *, #line > div > *, #more > div > *, .jobs .running { animation: none; } .dim .face { transition: none; } }

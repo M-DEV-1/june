@@ -4,27 +4,15 @@ import { useEffect, useRef, type ReactNode } from "react";
 import { shallowEqual } from "react-redux";
 
 import { CANNOT_REACH, replyOf } from "../actions";
-import { DEAF_MS, type Box } from "../box";
+import type { Box } from "../box";
 import { markdown } from "../markdown";
 import { isJobLive } from "../shared/job";
 import { costLine } from "../next/format";
 import { stepLabel } from "../state";
 import { AT_WORK, type Stage } from "../step";
 import { useHover, useRun } from "./hooks";
-import { Held } from "./Line";
+import { Deaf, Held } from "./Line";
 import { again, answerInWords, answersTo, askJune, doneTalking, h, lastTurn, next, NOTICE, pauseJob, pressNeed, pressNotice, pressStep, selectCard, selectFront, selectPlace, stopCall, stopJob, type Hover } from "./store";
-
-/** Lets no press through for a moment after what stood here has changed. Input: everything a press here acts on, as the owner sees it, or nothing while there is nothing to press. */
-function Deaf({ on, children }: { on: unknown; children: ReactNode }) {
-  const id = on ? JSON.stringify(on) : "";
-  // `gone` is when something last stood here, since what comes right after it takes its place too.
-  const now = useRef({ id, since: 0, gone: 0 });
-  if (now.current.id !== id) {
-    const { id: was, gone } = now.current;
-    now.current = { id, since: was || Date.now() - gone < DEAF_MS ? Date.now() : 0, gone: was ? Date.now() : gone };
-  }
-  return <div onClickCapture={(e) => Date.now() - now.current.since < DEAF_MS && (e.preventDefault(), e.stopPropagation())}>{children}</div>;
-}
 
 /** Text as it was written, with nothing in it read as markup but what markdown.ts lets through. */
 const Fold = ({ line, children }: { line: string; children: ReactNode }) => <details><summary dir="auto">{line}</summary>{children}</details>;

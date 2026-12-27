@@ -202,6 +202,38 @@ describe("who gets the words", () => {
     expect([isOpen(), field().value, one(".to")?.textContent, head()]).toEqual([true, "yes", "To login:", "Ship it?"]);
   });
 
+  it("is taken back from the moment Undo is pressed down, however and wherever that press ends", async () => {
+    const { daemon, hotkey } = await bar({ list: [row("job:a", "Ship it?")], replies: ["Ship"] });
+    const undo = () => button("Undo")!;
+    const mouse = (over: () => void) => [() => fireEvent.pointerDown(undo(), { button: 0 }), over] as const;
+    for (const [down, up] of [
+      mouse(() => (fireEvent.pointerUp(undo(), { button: 0 }), fireEvent.click(undo()))),
+      mouse(() => fireEvent.pointerUp(document.body, { button: 0 })),
+      mouse(() => fireEvent.pointerCancel(document.body)),
+      mouse(() => fireEvent.blur(window)),
+      [() => fireEvent.keyDown(undo(), { key: " " }), () => fireEvent.click(undo())],
+      [() => fireEvent.keyDown(undo(), { key: " " }), () => fireEvent.focusOut(undo())],
+    ] as const) {
+      if (!isOpen()) await hotkey();
+      await go(SETTLED);
+      if (!one(".to")) press("Answer in words");
+      type("yes");
+      enter();
+      await go(2900);
+      down();
+      await go(5000);
+      expect(line()).toBe("sending");
+      up();
+      await go(100);
+      if (!isOpen()) await hotkey();
+      expect([field().value, one(".to")?.textContent]).toEqual(["yes", "To a:"]);
+      // An Enter still held down from the button does not send it again.
+      enter({ repeat: true });
+      await go(4000);
+      expect([line(), daemon.jobAnswer.mock.calls.length]).toEqual(["open", 0]);
+    }
+  });
+
   it("sends nothing when what it was for has gone, and the words stay on the line", async () => {
     const { daemon, hotkey, work } = await bar({ list: [row("job:a", "Ship A?"), row("job:b", "Ship B?")] });
     await hotkey();

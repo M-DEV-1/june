@@ -1,12 +1,13 @@
 /** June's one line at the top of the screen: her face and what is going on while it is closed, the line to type on while it is open, and the talk while she listens. */
 
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useRef, useState, type ReactNode } from "react";
 import { shallowEqual } from "react-redux";
 
+import { DEAF_MS } from "../box";
 import { face, type JuneState } from "../shared/faces";
 import { TELL } from "../step";
 import { still, useHover, useRun } from "./hooks";
-import { again, answered, continueInJune, endDictation, goBack, h, lastTurn, open, selectLine, selectPlace, setUpTalking, sound, stopCall, stopJob, stopVoice, submit, takeKeys, toggleVoice, type, undo, type Line as Says } from "./store";
+import { again, answered, continueInJune, endDictation, goBack, h, lastTurn, letGo, open, selectLine, selectPlace, setUpTalking, sound, stopCall, stopJob, stopVoice, submit, takeKeys, toggleVoice, type, undo, type Line as Says } from "./store";
 import { Talk } from "./talk";
 
 /** The shortest and longest time between two blinks of a June at rest, and how long one takes, in milliseconds. */
@@ -39,13 +40,35 @@ function Clock({ since }: { since: number }) {
   return <span className="clock">{elapsed(now - since)}</span>;
 }
 
+/** Lets no press through for a moment after what stood here has changed. Input: everything a press here acts on, as the owner sees it, or nothing while there is nothing to press. */
+export function Deaf({ on, children }: { on: unknown; children: ReactNode }) {
+  const id = on ? JSON.stringify(on) : "";
+  // `gone` is when something last stood here, since what comes right after it takes its place too.
+  const now = useRef({ id, since: 0, gone: 0 });
+  if (now.current.id !== id) {
+    const { id: was, gone } = now.current;
+    now.current = { id, since: was || Date.now() - gone < DEAF_MS ? Date.now() : 0, gone: was ? Date.now() : gone };
+  }
+  return <div onClickCapture={(e) => Date.now() - now.current.since < DEAF_MS && (e.preventDefault(), e.stopPropagation())}>{children}</div>;
+}
+
 /** What waits to go, with the way to take it back and one dot for each second left. */
 export function Held() {
   const run = useRun();
   return (
     <>
       <span className="count" aria-hidden="true"><i /><i /><i /></span>
-      <button type="button" className="well" onClick={(e) => (e.stopPropagation(), run(undo()))}>Undo</button>
+      <button
+        type="button"
+        className="well"
+        // It is taken back from the moment it is pressed down, however long the button is held.
+        onPointerDown={(e) => e.button === 0 && run(h.grasped())}
+        onKeyDown={(e) => e.key === " " && run(h.grasped())}
+        onBlur={() => run(letGo())}
+        onClick={(e) => (e.stopPropagation(), run(undo()))}
+      >
+        Undo
+      </button>
     </>
   );
 }
@@ -61,9 +84,12 @@ function Closed({ line }: { line: Says }) {
   const call = useHover((s) => s.call);
   const job = useHover((s) => lastTurn(s)?.job);
   const back = useHover((s) => s.back);
-  const tryable = useHover((s) => s.trouble?.again);
+  const trouble = useHover((s) => s.trouble);
+  const sending = useHover((s) => s.sending?.at);
   const { id, words } = line;
   const press = (label: string, look: string, does: () => unknown, name = label) => <button type="button" className={look} aria-label={name} onClick={(e) => (e.stopPropagation(), does())}>{label}</button>;
+  const stops = (id === "acting" || id === "thinking") && job;
+  const wayBack = back && id !== "sending";
   return (
     <>
       <button type="button" className="june" aria-label={words ? `Open June. ${words}` : "Open June"}>
@@ -74,12 +100,14 @@ function Closed({ line }: { line: Says }) {
         {line.more > 0 && <span className="mute">+{line.more}</span>}
       </button>
       <span className="sr" role="status">{words}</span>
-      {id === "sending" && <Held />}
       {id === "record" && call && <Clock since={call.startedAt} />}
-      {id === "record" && press("Stop", "quiet", () => run(stopCall()), "Stop recording")}
-      {(id === "acting" || id === "thinking") && job && press("Stop", "quiet", () => run(stopJob(job.id)), "Stop what June is doing")}
-      {id === "trouble" && tryable && press("Try again", "well", () => run(again()))}
-      {back && id !== "sending" && press("Back", "well", () => run(goBack()), "Back to the window before")}
+      <Deaf on={(id === "sending" && [sending]) || (id === "record" && [id]) || (stops && [stops.id]) || (id === "trouble" && [trouble]) || (wayBack && [back])}>
+        {id === "sending" && <Held />}
+        {id === "record" && press("Stop", "quiet", () => run(stopCall()), "Stop recording")}
+        {stops && press("Stop", "quiet", () => run(stopJob(stops.id)), "Stop what June is doing")}
+        {id === "trouble" && trouble?.again && press("Try again", "well", () => run(again()))}
+        {wayBack && press("Back", "well", () => run(goBack()), "Back to the window before")}
+      </Deaf>
     </>
   );
 }
@@ -114,7 +142,8 @@ function Field() {
         onPointerDown={() => void run(takeKeys())}
         onChange={(e) => run(type(e.target.value))}
         onKeyDown={(e) => {
-          if (e.nativeEvent.isComposing) return;
+          // A key still held down from the button that gave the words back sends nothing.
+          if (e.nativeEvent.isComposing || (e.key === "Enter" && e.repeat)) return;
           // Ctrl+Enter asks June in a fresh conversation, whoever the line is for.
           if (e.key === "Enter") run(submit(e.ctrlKey));
           else if (e.key === "Backspace" && !input && to) run(h.aimed(undefined));

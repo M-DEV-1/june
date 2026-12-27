@@ -46,6 +46,8 @@ export interface Sending {
   typed?: boolean;
   says: string;
   at: number;
+  /** Undo is being pressed, so it does not go any more. */
+  grasped?: boolean;
 }
 
 /** What could not be done, and what it was about when it can be tried again or its words must not be lost. */
@@ -214,6 +216,7 @@ const slice = createSlice({
       s.trouble = s.to = undefined;
       s.told = "";
     },
+    grasped: (s) => void (s.sending && (s.sending.grasped = true)),
     undone(s) {
       if (s.sending) s.out = without(s.out, s.sending.need.id);
       s.sending = undefined;
@@ -370,6 +373,7 @@ export const blurred = (): Run => (dispatch, get) => {
 };
 /** The mouse button came up, or the press ended without saying so. Input: whether the pointer is over the bar then. */
 export const released = (inside: boolean): Run => (dispatch, get) => {
+  dispatch(letGo());
   const { pressing, leftPressing } = get();
   if (!pressing) return;
   dispatch(h.released());
@@ -627,13 +631,14 @@ export const next = (): Run => (dispatch, get) => {
 /** Holds something for HOLD_MS on the line, where it can be taken back; one press sends once. One already held is not held any longer. */
 const holdSend = (need: Need, text: string, by: Sending["by"], typed = false): Run => (dispatch, get) => {
   if (get().out.includes(need.id)) return;
+  dispatch(letGo());
   if (get().sending) void dispatch(sendNow());
   const at = Date.now();
   const says = by === "approve" ? approving(need.review!) : by === "allow" ? `Allowing it for ${called(need)}` : sentTo(need, text);
   dispatch(h.holding({ need, text, by, typed, says, at }));
   dispatch(close());
   // The page may go away meanwhile, and then nothing is sent.
-  setTimeout(() => get().sending?.at === at && get().sending?.need.id === need.id && void dispatch(sendNow()), HOLD_MS);
+  setTimeout(() => get().sending?.at === at && get().sending?.need.id === need.id && !get().sending?.grasped && void dispatch(sendNow()), HOLD_MS);
 };
 
 /** Takes it back: nothing went, and the bar shows it again as it was. */
@@ -650,6 +655,9 @@ export const undo = (): Run => (dispatch, get) => {
   dispatch(h.fronted(sending.need.id));
   dispatch(open(true));
 };
+
+/** A press on Undo is over, wherever it ended, and nothing of what it was on goes. */
+export const letGo = (): Run => (dispatch, get) => void (get().sending?.grasped && dispatch(undo()));
 
 /** Gives it to the daemon. Output: whether it went, the sentence to say, and whether it may be tried again as it was. */
 async function deliver({ need, text, by }: Sending): Promise<{ done: boolean; says: string; back?: boolean; refused?: boolean }> {
