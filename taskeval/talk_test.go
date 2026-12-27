@@ -16,6 +16,7 @@ import (
 	"time"
 
 	"june/internal/agent"
+	"june/internal/brain"
 	"june/internal/config"
 	"june/internal/db"
 	"june/internal/util"
@@ -27,7 +28,7 @@ var (
 	talkNames   = flag.String("talks", "", "comma-separated talks to run, all of taskeval/talks when empty")
 	talkRepeats = flag.Int("repeats", 5, "how many times to run each talk")
 	talkModel   = flag.String("voice", "", "the Live model to talk to, the one June uses by default when empty")
-	talkJudge   = flag.String("judge", config.TextModel, "the Gemini text model that judges; two result files compare only when it is the same")
+	talkJudge   = flag.String("judge", "sonnet", "the Claude model that judges; two result files compare only when it is the same")
 	talkOut     = flag.String("talkout", "", "the result file, out/talks-<time>.jsonl when empty")
 	talkCompare = flag.String("compare", "", "two result files, before,after, for TestTalkCompare")
 )
@@ -43,6 +44,7 @@ type talk struct {
 		App, Title     string
 		Days           int
 		Copies, Length int
+		// Copies is how many times the window was seen, each with a slightly different title.
 		// Lines are the chat lines that matter. They are put in the middle of invented small talk until the capture is Length characters long.
 		Lines []string
 	}
@@ -109,6 +111,19 @@ func capture(chatter []string, who string, lines []string, length int) string {
 	return strings.Join(slices.Concat(before, lines, after), "\n")
 }
 
+// titleAgain is how the same window's title reads the i-th time it was seen: with an unread count, another tab, the application's name at the end, or as it was the first time.
+func titleAgain(title, app string, i int) string {
+	switch i % 4 {
+	case 1:
+		return fmt.Sprintf("(%d) %s", i, title)
+	case 2:
+		return title + " - " + app
+	case 3:
+		return []string{"Files", "Calendar", "Search"}[i/4%3] + " | " + title
+	}
+	return title
+}
+
 // store writes what June remembers in this talk into a fresh store.
 func (tk talk) store(t *testing.T) *db.Store {
 	t.Helper()
@@ -132,13 +147,14 @@ func (tk talk) store(t *testing.T) *db.Store {
 		}
 	}
 	for _, r := range tk.Rows {
-		text := r.Title
-		if len(r.Lines) > 0 {
-			who, _, _ := strings.Cut(r.Title, " | ")
-			text = capture(chatter, who, r.Lines, r.Length)
-		}
-		for range max(r.Copies, 1) {
-			id, err := store.LogEpisode(ctx, r.App, r.Title, text)
+		for i := range max(r.Copies, 1) {
+			title := titleAgain(r.Title, r.App, i)
+			text := title
+			if len(r.Lines) > 0 {
+				who, _, _ := strings.Cut(r.Title, " | ")
+				text = capture(chatter, who, r.Lines, r.Length)
+			}
+			id, err := store.LogEpisode(ctx, r.App, title, text)
 			backdate("episodes", id, r.Days, err)
 		}
 	}
@@ -165,6 +181,9 @@ func newTalker(t *testing.T, tk talk, key string) (*agent.Agent, *talkScreen) {
 	return a, s
 }
 
+// hiddenFromJune are the variables that lead to the owner's files and programs.
+var hiddenFromJune = []string{"HOME", "PATH", "JUNE_DATA_DIR", "XDG_DATA_HOME", "XDG_CONFIG_HOME", "XDG_CACHE_HOME"}
+
 // awayFromHome reads June's Gemini key and then points this process at empty folders, so no tool can read the owner's files or start one of their programs. Output: the key.
 func awayFromHome(t *testing.T) string {
 	t.Helper()
@@ -177,7 +196,7 @@ func awayFromHome(t *testing.T) string {
 		key = vars["GEMINI_API_KEY"]
 	}
 	empty := t.TempDir()
-	for _, name := range []string{"HOME", "PATH", "JUNE_DATA_DIR", "XDG_DATA_HOME", "XDG_CONFIG_HOME", "XDG_CACHE_HOME"} {
+	for _, name := range hiddenFromJune {
 		t.Setenv(name, empty)
 	}
 	for _, name := range []string{"DISPLAY", "WAYLAND_DISPLAY", "XAUTHORITY", "EXA_API_KEY", "TAVILY_API_KEY"} {
@@ -224,7 +243,7 @@ func quotaSpent(text string) bool {
 }
 
 // runTalk has one talk with June, turn by turn, and measures it.
-func runTalk(t *testing.T, tk talk, key, model string) talkRun {
+func runTalk(t *testing.T, tk talk, judge brain.Brain, key, model string) talkRun {
 	ctx := context.Background()
 	a, screen := newTalker(t, tk, key)
 	instruction, given := a.HandshakePrompt(ctx, time.Now())
@@ -264,7 +283,7 @@ func runTalk(t *testing.T, tk talk, key, model string) talkRun {
 		run.Drawing = &f
 	}
 	var err error
-	if run.Claims, run.Facts, err = judgeTalk(ctx, key, given, screen.seen, run.Turns, tk.Facts); err != nil {
+	if run.Claims, run.Facts, err = judgeTalk(ctx, judge, given, screen.seen, run.Turns, tk.Facts); err != nil {
 		run.JudgeError = err.Error()
 	}
 	return run
@@ -294,6 +313,7 @@ func TestTalk(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer out.Close()
+	judge := newJudge(t)
 	key := awayFromHome(t)
 	if key == "" {
 		t.Skip("no GEMINI_API_KEY")
@@ -303,7 +323,7 @@ func TestTalk(t *testing.T) {
 	defer func() { t.Logf("%s\n%s", path, talkTable(runs)) }()
 	for repeat := 1; repeat <= *talkRepeats; repeat++ {
 		for _, tk := range readTalks(t, *talkNames) {
-			run := runTalk(t, tk, key, model)
+			run := runTalk(t, tk, judge, key, model)
 			run.Time, run.Repeat = time.Now().UTC().Format(time.RFC3339), repeat
 			runs = append(runs, run)
 			line, _ := json.Marshal(run)
@@ -317,9 +337,6 @@ func TestTalk(t *testing.T) {
 				if turn.Error != "" {
 					t.Errorf("%s: %q: %s", tk.Name, turn.User, turn.Error)
 				}
-			}
-			if quotaSpent(run.JudgeError) {
-				t.Fatalf("%s: stopped, the judge is out of allowance: %s", tk.Name, run.JudgeError)
 			}
 			if run.JudgeError != "" {
 				t.Errorf("%s: judge: %s", tk.Name, run.JudgeError)
