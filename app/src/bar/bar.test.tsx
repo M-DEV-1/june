@@ -1,0 +1,1013 @@
+/** @vitest-environment jsdom */
+import { fireEvent } from "@testing-library/dom";
+// Loaded here so that it keeps the real clock.
+import { flushSync } from "react-dom";
+import { afterEach, describe, expect, it, vi } from "vitest";
+import type { WorkRow } from "../barwork";
+import type { DaemonEvent, Notice } from "../shared/wire";
+import type { MonitorLike } from "../winplace";
+import type { Shell } from "./shell";
+
+window.matchMedia ||= ((media: string) => ({ matches: false, media, addEventListener: () => {} })) as never;
+vi.stubGlobal("ResizeObserver", class { observe() {} disconnect() {} });
+
+// The daemon is the one thing stood in for: it answers the probe, has no work, and never answers a question unless a test says so.
+vi.mock("../daemon", () => ({
+  DictationRefused: class extends Error {},
+  setPort: vi.fn(), setToken: vi.fn(), events: vi.fn(), codeStart: vi.fn(), jobStop: vi.fn(), actPauseResume: vi.fn(), meetingStop: vi.fn(), voiceStop: vi.fn(async () => {}),
+  probe: vi.fn(async () => true),
+  canTalk: vi.fn(async () => true),
+  context: vi.fn(async () => null),
+  meetingLive: vi.fn(async () => null),
+  voiceStatus: vi.fn(async () => null),
+  voiceTypingState: vi.fn(async () => "installed"),
+  startDictation: vi.fn(async () => "d1"),
+  stopDictation: vi.fn(async () => "a few words"),
+  workList: vi.fn(async () => null),
+  draftPress: vi.fn(async (_id: string, _act: string, reply = "") => reply),
+  jobAnswer: vi.fn(async () => true),
+  ask: vi.fn(() => new Promise(() => {})),
+  voiceStart: vi.fn(async () => "v1"),
+  actStart: vi.fn(() => new Promise(() => {})),
+  post: vi.fn(async () => new Response(null, { status: 204 })),
+}));
+
+/** One thing that needs the owner, as GET /work gives it. */
+const row = (id: string, question: string, over: Partial<WorkRow> = {}): WorkRow => ({ id, title: id.split(":")[1], question, dir: "", state: "needs_you", source: id.split(":")[0], asks: true, ...over });
+/** The work list with a line of June's for each row, all of which wait in this order. */
+const paged = (items: WorkRow[], replies: string[] | null = null) => ({ headline: { ask: null }, items, page: { lead: "", needs: items.map((i) => i.id), parts: items.map((i) => ({ item: i.id, tier: "now", text: i.question ?? "", replies, offer: null })) } });
+
+const all = (selector: string) => [...document.querySelectorAll<HTMLElement>(selector)];
+const one = (selector: string) => document.querySelector<HTMLElement>(selector);
+const button = (name: string) => all("button").find((b) => b.textContent === name || b.getAttribute("aria-label") === name) as HTMLButtonElement | undefined;
+const press = (name: string) => {
+  const b = button(name);
+  if (!b) throw new Error(`no button ${name} among ${all("button").map((x) => x.textContent)}`);
+  flushSync(() => b.click());
+};
+const field = () => one("#line input") as HTMLInputElement;
+const line = () => one("#line")?.dataset.state;
+const words = () => one("#line .words")?.textContent;
+const head = () => one("#more h1")?.textContent;
+const more = () => one("#more")?.textContent ?? "";
+const isOpen = () => one("#surface")?.dataset.open === "true";
+const pointer = (type: "pointerenter" | "pointerleave") => flushSync(() => (type === "pointerenter" ? fireEvent.pointerOver : fireEvent.pointerOut)(one("#surface")!));
+const type = (text: string) => fireEvent.input(field(), { target: { value: text } });
+const enter = (over = {}) => fireEvent.keyDown(field(), { key: "Enter", ...over });
+/** Lets time pass, with everything that follows from it. React draws on the real clock. */
+const go = async (ms = 0) => {
+  const settle = async () => {
+    for (let i = 0; i < 4; i++) await vi.advanceTimersByTimeAsync(0).then(() => new Promise((r) => setImmediate(r)));
+  };
+  await settle();
+  if (!ms) return;
+  await vi.advanceTimersByTimeAsync(ms);
+  await settle();
+};
+/** Longer than a press is ignored after something else came up. */
+const SETTLED = 450;
+
+let end = () => {};
+afterEach(() => {
+  end();
+  vi.useRealTimers();
+  document.body.removeAttribute("style");
+});
+
+/** Draws the bar with a shell that notes what it is asked to do. */
+async function bar({ list = [], replies = null, passes = true, shell: over = {} }: { list?: WorkRow[]; replies?: string[] | null; passes?: boolean; shell?: Partial<Shell> } = {}) {
+  vi.resetModules();
+  // Every stand-in answers as it is written above again.
+  vi.resetAllMocks();
+  localStorage.clear();
+  document.body.innerHTML = `<div id="root"></div>`;
+  const daemon = vi.mocked(await import("../daemon"));
+  const listed = (rows: WorkRow[], says: string[] | null = replies) => daemon.workList.mockResolvedValue(paged(rows, says) as never);
+  listed(list);
+  const did: string[] = [];
+  let emit: (ev: DaemonEvent) => void = () => {};
+  let toggle = () => {};
+  let leave = () => {};
+  let conceal: (hiding: boolean) => void = () => {};
+  let visible = false;
+  const screen: MonitorLike = { position: { x: 0, y: 0 }, size: { width: 1920, height: 1080 }, workArea: { position: { x: 0, y: 32 }, size: { width: 1920, height: 1048 } }, scaleFactor: 1 };
+  const shell: Shell = {
+    win: {
+      isVisible: async () => visible,
+      show: async () => void ((visible = true), did.push("show")),
+      hide: async () => void ((visible = false), did.push("hide")),
+      setPosition: async (p) => void did.push(`at ${p.x},${p.y}`),
+      setSize: async (s) => void did.push(`size ${s.width}x${s.height}`),
+      scaleFactor: async () => 1,
+    },
+    raise: async () => void did.push("raise"),
+    release: async () => void did.push("release"),
+    onToggle: (run) => (toggle = run),
+    onLeft: (run) => (leave = run),
+    onConceal: (run) => (conceal = run),
+    onDaemonEvent: (run) => (emit = run),
+    bar: { monitor: async () => screen, clickable: async () => passes },
+    ...over,
+  };
+  vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout", "setInterval", "clearInterval", "Date"] });
+  const { start, store } = await import("./main");
+  end = start(shell);
+  await go();
+  const send = (ev: Partial<DaemonEvent>) => flushSync(() => emit({ id: "", ...ev } as DaemonEvent));
+  return {
+    daemon, store, did, listed, send, leave: () => leave(), conceal: (hiding: boolean) => conceal(hiding),
+    hotkey: async () => (toggle(), go()),
+    /** Tells that the work list changed, and what it is now. */
+    work: async (rows?: WorkRow[], says?: string[] | null) => {
+      if (rows) listed(rows, says);
+      send({ type: "work", detail: JSON.stringify({ ask: null }) });
+      await go();
+    },
+    code: (id: string, state: string, goal = `Job ${id}`, last?: string) => send({ type: "code", detail: JSON.stringify({ id, state, goal, last }) }),
+    notice: (title: string, over: Partial<Notice> = {}) => send({ type: "notice", notice: { title, body: "", place: "", id: "", kind: "brief", ...over } }),
+    ask: async (text: string) => (type(text), enter(), go()),
+    voice: (ev: Partial<DaemonEvent>) => send({ id: "v1", ...ev }),
+  };
+}
+
+describe("who gets the words", () => {
+  it("is June, whatever card is in front, with what the card is about", async () => {
+    const { daemon, hotkey } = await bar({ list: [row("job:login", "Ship it?"), row("session:tide", "Merge it?", { say: true })], replies: ["Ship"] });
+    await hotkey();
+    expect([head(), field().placeholder, button("Shift+Space to talk")?.tabIndex]).toEqual(["Ship it?", "Ask or tell June", -1]);
+    type("when does the oven arrive?");
+    expect(button("Enter sends to June")).toBeDefined();
+    enter();
+    await go(5000);
+    expect(daemon.ask).toHaveBeenCalledExactlyOnceWith("when does the oven arrive?", "", undefined, expect.stringContaining("Item: job:login"), "job:login", "Ship it?");
+    expect(daemon.jobAnswer).not.toHaveBeenCalled();
+    expect(daemon.post.mock.calls.filter(([path]) => /say|answer|allow/.test(path))).toEqual([]);
+    expect([field().value, one(".q")?.textContent]).toEqual(["", "when does the oven arrive?"]);
+  });
+
+  it("is a card only after its Answer in words, which the line says at both ends, and nothing goes for three seconds", async () => {
+    const { daemon, hotkey } = await bar({ list: [row("job:login", "Ship <it>?")], replies: ["Ship"] });
+    await hotkey();
+    expect(all("#more .row button").map((b) => b.textContent)).toEqual(["Ship", "Answer in words", "Not now"]);
+    press("Answer in words");
+    await go();
+    expect([one(".to")?.textContent, field().placeholder, field().getAttribute("aria-label"), document.activeElement === field()]).toEqual(["To login:", "Your reply, or Esc for June", "To login", true]);
+    expect(all("#more .row button")).toEqual([]);
+    type("after lunch");
+    expect(button("Enter sends to login")).toBeDefined();
+    enter();
+    await go(2900);
+    expect([isOpen(), line(), words()]).toEqual([false, "sending", "Sent to login: after lunch"]);
+    expect(daemon.jobAnswer).not.toHaveBeenCalled();
+    await go(200);
+    expect(daemon.jobAnswer.mock.calls).toEqual([["login", "after lunch", "Ship <it>?"]]);
+    expect(button("Undo")).toBeUndefined();
+    await go(9000);
+    expect(daemon.jobAnswer).toHaveBeenCalledTimes(1);
+    expect(daemon.ask).not.toHaveBeenCalled();
+  });
+
+  it("is June again after Escape or Backspace on an empty line, with the bar still open", async () => {
+    const { daemon, hotkey } = await bar({ list: [row("job:login", "Ship it?")] });
+    await hotkey();
+    for (const key of ["Escape", "Backspace"]) {
+      press("Answer in words");
+      await go();
+      expect(one(".to")).not.toBeNull();
+      fireEvent.keyDown(field(), { key });
+      await go();
+      expect([one(".to"), isOpen(), field().placeholder]).toEqual([null, true, "Ask or tell June"]);
+    }
+    // Backspace that takes a letter away is only that.
+    press("Answer in words");
+    type("n");
+    fireEvent.keyDown(field(), { key: "Backspace" });
+    expect(one(".to")).not.toBeNull();
+    // Ctrl+Enter asks June in a fresh conversation, whoever the line is for.
+    enter({ ctrlKey: true });
+    await go(4000);
+    expect([daemon.ask.mock.calls.length, daemon.jobAnswer.mock.calls.length]).toEqual([1, 0]);
+  });
+
+  it("gives typed words back to the line with Undo, for the same person, and sends nothing", async () => {
+    const { daemon, hotkey } = await bar({ list: [row("job:login", "Ship it?")] });
+    await hotkey();
+    press("Answer in words");
+    type("yes");
+    enter();
+    await go(1000);
+    press("Undo");
+    await go(9000);
+    expect(daemon.jobAnswer).not.toHaveBeenCalled();
+    expect([isOpen(), field().value, one(".to")?.textContent, head()]).toEqual([true, "yes", "To login:", "Ship it?"]);
+  });
+
+  it("sends nothing when what it was for has gone, and the words stay on the line", async () => {
+    const { daemon, hotkey, work } = await bar({ list: [row("job:a", "Ship A?"), row("job:b", "Ship B?")] });
+    await hotkey();
+    press("Answer in words");
+    type("yes");
+    await work([row("job:b", "Ship B?")]);
+    // The words are still for A while they are typed, and the line and the question say so.
+    expect([one(".to")?.textContent, head()]).toEqual(["To a:", "Ship A?"]);
+    enter();
+    await go(4000);
+    expect(daemon.jobAnswer).not.toHaveBeenCalled();
+    expect(more()).toContain("no longer in front, so nothing was sent");
+    expect([field().value, one(".to"), head()]).toEqual(["yes", null, "Ship B?"]);
+  });
+
+  it("sends the answer with the question the owner saw, and does not offer it again for another", async () => {
+    const { daemon, hotkey, work } = await bar({ list: [row("job:a", "Tabs or commas?")] });
+    await hotkey();
+    press("Answer in words");
+    type("tabs");
+    await work([row("job:a", "With a header line?")]);
+    daemon.jobAnswer.mockResolvedValue(false);
+    enter();
+    await go(3100);
+    expect(daemon.jobAnswer.mock.calls).toEqual([["a", "tabs", "Tabs or commas?"]]);
+    expect([line(), words(), button("Try again")]).toEqual(["trouble", "a is not asking that any more, so nothing was sent.", undefined]);
+    // The words are not lost.
+    await hotkey();
+    expect(one(".trouble")?.textContent).toContain("tabs");
+  });
+
+  it("keeps words that did not go, sends them once more with Try again, and never glues them to the next", async () => {
+    const { daemon, hotkey, listed } = await bar({ list: [row("job:a", "Ship it?")] });
+    daemon.jobAnswer.mockResolvedValueOnce(false);
+    await hotkey();
+    press("Answer in words");
+    type("yes");
+    enter();
+    await go(3100);
+    expect(words()).toBe("Could not send to a. Your words are kept.");
+    await hotkey();
+    expect(field().value).toBe("");
+    press("Try again");
+    listed([]);
+    await go(3100);
+    expect(daemon.jobAnswer.mock.calls).toEqual([["a", "yes", "Ship it?"], ["a", "yes", "Ship it?"]]);
+    expect(line()).toBe("rest");
+  });
+
+  it("says why a session did not take an answer, and nothing about trying again when that is unknown", async () => {
+    const { daemon, hotkey } = await bar({ list: [row("session:tide", "Merge it?", { say: true, asks: false })], replies: ["Merge"] });
+    daemon.post.mockImplementation(async (path) => (path.endsWith("/say") ? new Response("", { status: 500 }) : new Response(null, { status: 204 })));
+    await hotkey();
+    press("Merge");
+    await go(3100);
+    expect(daemon.post.mock.calls.filter(([p]) => p.endsWith("/say"))).toEqual([["/work/session%3Atide/say", { text: "Merge", question: "Merge it?" }]]);
+    expect([words(), button("Try again")]).toEqual(["Look at the session before you send it again.", undefined]);
+  });
+
+  it("is the step in front when it lacks something, and June runs it again with them", async () => {
+    const { daemon, hotkey } = await bar();
+    daemon.workList.mockResolvedValue({ headline: { ask: null }, items: [], page: { lead: "", needs: [], parts: [{ item: "owed:1", tier: "next", text: "Price", ready: { label: "Write to Olu", text: "", note: "Give me the price.", at: "" } }] } } as never);
+    daemon.post.mockResolvedValue(new Response(null, { status: 202 }));
+    await hotkey();
+    press("Answer in words");
+    await go();
+    expect([one(".to")?.textContent, field().placeholder]).toEqual(["To June:", "Tell June what is missing"]);
+    type("40 a head");
+    enter();
+    await go();
+    expect(daemon.post).toHaveBeenCalledWith("/work/owed%3A1/step", { label: "Write to Olu", told: "40 a head" });
+    expect(daemon.ask).not.toHaveBeenCalled();
+  });
+});
+
+describe("the window", () => {
+  it("comes up and is raised without waiting for the daemon", async () => {
+    const { daemon, did, hotkey } = await bar({ passes: false });
+    daemon.probe.mockReturnValue(new Promise(() => {}));
+    did.length = 0;
+    await hotkey();
+    expect(did).toContain("raise");
+    expect(did.indexOf("show")).toBeLessThan(did.indexOf("raise"));
+  });
+
+  it("is placed once where clicks pass, ends where the presses say, and steps out of June's picture only with something to read", async () => {
+    const { did, hotkey, conceal } = await bar();
+    const { REVEAL_MS } = await import("./shell");
+    const once = ["size 720x1048", "at 600,32", "show"];
+    expect(did).toEqual(once);
+    const hidden = () => document.body.style.opacity === "0";
+    conceal(true);
+    expect(hidden()).toBe(false);
+    for (let i = 0; i < 51; i++) void hotkey();
+    await go();
+    // It opened while the picture was still being taken, so it left at once.
+    expect([isOpen(), hidden()]).toEqual([true, true]);
+    conceal(false);
+    expect(hidden()).toBe(false);
+    // A picture whose end is never told lets the bar come back by itself.
+    conceal(true);
+    await go(REVEAL_MS - 1);
+    expect(hidden()).toBe(true);
+    await go(1);
+    expect(hidden()).toBe(false);
+    await hotkey();
+    expect([isOpen(), did.includes("release")]).toEqual([false, true]);
+    expect(did.filter((d) => d !== "raise" && d !== "release")).toEqual(once);
+  });
+
+  it("offers the way back after a session was opened, beside what waits, until it is used", async () => {
+    const went: string[] = [];
+    const { daemon, hotkey, work } = await bar({ list: [row("session:a", "Merge it?", { asks: false, resume: "claude --resume a", dir: "/code/tide" })], shell: { remember: async () => went.push("remember") > 0, back: async () => void went.push("back") } });
+    await hotkey();
+    expect(more()).toContain("June cannot reach this session.");
+    press("Open it");
+    daemon.workList.mockResolvedValue(paged([]) as never);
+    await go();
+    await hotkey();
+    // The window to go back to is noted before the terminal comes up.
+    expect(went).toEqual(["remember"]);
+    await work([row("job:n", "Tabs?")]);
+    expect(line()).toBe("waits");
+    expect(isOpen()).toBe(false);
+  });
+});
+
+describe("the daemon", () => {
+  it("counts as up through one missed probe, and then the line says that June stopped and keeps the words", async () => {
+    const { daemon, hotkey } = await bar();
+    daemon.probe.mockResolvedValue(false);
+    await hotkey();
+    expect(field().placeholder).toBe("Ask or tell June");
+    await hotkey();
+    await hotkey();
+    expect(field().placeholder).toBe("June stopped.");
+    type("what is on my screen");
+    enter();
+    await go();
+    expect([field().value, daemon.ask.mock.calls.length]).toEqual(["what is on my screen", 0]);
+    await hotkey();
+    expect([line(), words()]).toEqual(["down", "June stopped."]);
+    // It is back without anybody asking.
+    daemon.probe.mockResolvedValue(true);
+    await go(15000);
+    expect(line()).toBe("rest");
+  });
+
+  it("gives a question the screen as it is then, once it has been read", async () => {
+    const { daemon, hotkey, ask, send } = await bar();
+    daemon.ask.mockResolvedValue({ id: "q", conversationId: "1" });
+    await hotkey();
+    let land: (now: { app: string; title: string; text: string }) => void = () => {};
+    daemon.context.mockReturnValueOnce(new Promise((r) => (land = r)));
+    await ask("when is this due");
+    expect(daemon.ask).not.toHaveBeenCalled();
+    land({ app: "Reader", title: "Rye two", text: "Mix the flour" });
+    await go();
+    const done = () => (send({ id: "q", type: "answer", text: "Yes." }), send({ id: "q", type: "done" }));
+    done();
+    daemon.context.mockResolvedValue({ app: "Editor", title: "list.txt", text: "" });
+    await ask("and this");
+    done();
+    daemon.context.mockResolvedValue(null);
+    await ask("yes do that");
+    expect(daemon.ask.mock.calls.map((c) => [c[1], c[2]])).toEqual([["Reader · Rye two\nMix the flour", undefined], ["Editor · list.txt", "1"], ["", "1"]]);
+    // What stood in front goes with the first question only.
+    expect(daemon.ask.mock.calls.map((c) => c[3] !== "")).toEqual([true, false, false]);
+  });
+
+  it("answers a question only with the events of its own ask, also those that came before it was named", async () => {
+    const { daemon, hotkey, ask, send } = await bar();
+    daemon.ask.mockResolvedValueOnce({ id: "a1", conversationId: "" });
+    await hotkey();
+    await ask("what is on my screen");
+    send({ id: "a1", type: "error", text: "no model" });
+    await go();
+    // The line is empty again after a failure, and Try again asks the same words.
+    expect([more().includes("June could not answer: no model"), field().value]).toEqual([true, ""]);
+    let name: (r: { id: string; conversationId: string }) => void = () => {};
+    daemon.ask.mockReturnValueOnce(new Promise((r) => (name = r)));
+    await go(SETTLED);
+    press("Try again");
+    await go();
+    expect(daemon.ask.mock.calls[1][0]).toBe("what is on my screen");
+    send({ id: "a1", type: "error", text: "late news of the first" });
+    send({ id: "a2", type: "answer", text: "A **spreadsheet**." });
+    send({ id: "a2", type: "done" });
+    name({ id: "a2", conversationId: "" });
+    await go();
+    expect(one(".ans")?.innerHTML).toContain("<b>spreadsheet</b>");
+    expect(more()).not.toContain("could not answer");
+  });
+
+  it("does not let the late reply of an older question take the place of the newest", async () => {
+    const { daemon, hotkey, ask, send } = await bar();
+    let first: (r: { id: string; conversationId: string }) => void = () => {};
+    daemon.ask.mockReturnValueOnce(new Promise((r) => (first = r))).mockResolvedValueOnce({ id: "b2", conversationId: "" });
+    await hotkey();
+    await ask("the first question");
+    await ask("the second question");
+    first({ id: "b1", conversationId: "" });
+    await go();
+    send({ id: "b2", type: "answer", text: "The second answer." });
+    send({ id: "b2", type: "done" });
+    await go();
+    expect(one(".ans")?.textContent).toBe("The second answer.");
+  });
+});
+
+describe("a conversation on the bar", () => {
+  it("stays while June thinks, waits on the closed line, and is over once its answer was read", async () => {
+    const { hotkey, ask, send } = await bar();
+    await hotkey();
+    await ask("what is on my screen");
+    expect(one(".doing")?.textContent).toBe("Thinking");
+    pointer("pointerenter");
+    pointer("pointerleave");
+    await go(400);
+    expect(isOpen()).toBe(true);
+    await hotkey();
+    send({ type: "tool", text: "look", detail: "" });
+    expect([line(), words()]).toEqual(["thinking", "Looking at the screen"]);
+    send({ type: "tool", text: "look", detail: "could not look", failed: true });
+    send({ type: "answer", text: "A spreadsheet." });
+    send({ type: "done" });
+    expect(line()).toBe("answer");
+    await hotkey();
+    expect(one(".ans")?.textContent).toBe("A spreadsheet.");
+    expect(more()).not.toContain("could not look");
+    await hotkey();
+    expect(line()).toBe("rest");
+    await hotkey();
+    expect(one(".q")).toBeNull();
+  });
+
+  it("shows the steps and each source once, and goes on in the main window without giving the keyboard back", async () => {
+    const { daemon, did, hotkey, ask, send } = await bar();
+    daemon.ask.mockResolvedValue({ id: "q", conversationId: "7" });
+    await hotkey();
+    await ask("what is due");
+    send({ id: "q", type: "tool", text: "query_memory", detail: `"rent"` });
+    send({ id: "q", type: "tool", text: "query_memory", detail: "3 hits" });
+    send({ id: "q", type: "answer", text: "Rent.", evidence: ["note", "note", "diary"].map((title) => ({ title, meta: "", body: "x <mark>y</mark>" })) });
+    send({ id: "q", type: "done" });
+    await go();
+    expect(all("summary").map((s) => s.textContent)).toEqual(["What June did", "From note, diary"]);
+    expect(more()).toContain("Searching memory for rent");
+    expect(field().placeholder).toBe("Ask a follow-up");
+    press("Continue in June");
+    expect([isOpen(), did.includes("release"), JSON.parse(localStorage.getItem("june-open-at")!)]).toEqual([false, false, { place: "chats", id: "7" }]);
+  });
+
+  it("holds a notice behind it, counts it, and shows it when Done is pressed", async () => {
+    const { hotkey, ask, send, notice } = await bar();
+    await hotkey();
+    await ask("what is on my screen");
+    send({ type: "answer", text: "A spreadsheet." });
+    send({ type: "done" });
+    notice("The brief is ready");
+    await go(SETTLED);
+    expect(one(".ans")?.textContent).toBe("A spreadsheet.");
+    const done = button("Done · 1 waiting")!;
+    done.focus();
+    done.click();
+    await go();
+    expect([head(), document.activeElement === field()]).toEqual(["The brief is ready", true]);
+    // The second press of a double click lands on what moved under the pointer, and does nothing.
+    press("Dismiss");
+    await go();
+    expect(head()).toBe("The brief is ready");
+  });
+
+  it("takes a question typed while a notice is up, and brings the notice back after it", async () => {
+    const { hotkey, ask, send, notice } = await bar();
+    await hotkey();
+    notice("Water the plants");
+    await go();
+    expect(head()).toBe("Water the plants");
+    // The mouse never gives a button the keyboard.
+    expect(fireEvent.mouseDown(button("Done")!)).toBe(false);
+    await ask("rename the banner");
+    send({ type: "answer", text: "Renamed." });
+    send({ type: "done" });
+    await go(SETTLED);
+    expect(more()).not.toContain("Water the plants");
+    press("Done · 1 waiting");
+    await go();
+    expect(head()).toBe("Water the plants");
+  });
+
+  it("keeps the caret, an open fold and the answer's place when a list arrives", async () => {
+    const { hotkey, ask, send, work } = await bar();
+    await hotkey();
+    await ask("what is on my screen");
+    send({ type: "answer", text: "A spreadsheet.", evidence: [{ title: "Tide tables", meta: "Notes", body: "x" }] });
+    send({ type: "done" });
+    await go();
+    field().focus();
+    type("and the next");
+    field().setSelectionRange(3, 3);
+    const [fold, answer, was] = [one("details") as HTMLDetailsElement, one(".ans")!, field()];
+    fold.open = true;
+    answer.scrollTop = 40;
+    await work([row("job:a", "Ship it?")]);
+    expect([field() === was, field().value, field().selectionStart, document.activeElement === field()]).toEqual([true, "and the next", 3, true]);
+    expect([one("details") === fold, fold.open, one(".ans")!.scrollTop]).toEqual([true, true, 40]);
+  });
+});
+
+describe("what waits", () => {
+  it("is named on the closed line in the daemon's order, with one count as a number", async () => {
+    const stopped = row("job:x", "The export stopped", { asks: false });
+    const { work, notice, hotkey } = await bar({ list: [row("session:nila", "Nila asks about the oven"), row("job:a", "Ship A?"), stopped] });
+    const says = () => [words(), one(".june .mute")?.textContent];
+    expect(says()).toEqual(["Nila asks about the oven", "+2"]);
+    expect(one(".lamp")).not.toBeNull();
+    // It is news of now: a list that changed while the bar was closed is what it says.
+    await work([row("job:b", "Ship B?")]);
+    expect(says()).toEqual(["Ship B?", undefined]);
+    notice("Record it?");
+    await go();
+    expect(says()).toEqual(["Record it?", "+1"]);
+    await hotkey();
+    expect(one(".next")?.textContent).toBe("1 of 2");
+    press("1 of 2. Show the next one");
+    await go();
+    expect([head(), one(".next")?.textContent]).toEqual(["Ship B?", "2 of 2"]);
+    await go(SETTLED);
+    press("Not now");
+    await go();
+    expect(head()).toBe("Record it?");
+    fireEvent.keyDown(field(), { key: "Escape" });
+    await work([]);
+    expect([isOpen(), line()]).toEqual([false, "rest"]);
+  });
+
+  it("gives Tab the buttons in order, then the next thing, then the line again", async () => {
+    const { hotkey } = await bar({ list: [row("job:a", "Ship A?"), row("job:b", "Ship B?")], replies: ["Ship", "Hold"] });
+    await hotkey();
+    const stops = all("#surface input, #surface button").filter((b) => b.tabIndex >= 0);
+    expect(stops.map((b) => b.textContent)).toEqual(["", "Ship", "Hold", "Answer in words", "Not now", "1 of 2"]);
+    const last = stops[stops.length - 1];
+    last.focus();
+    fireEvent.keyDown(last, { key: "Tab" });
+    expect(document.activeElement).toBe(field());
+    fireEvent.keyDown(field(), { key: "Tab", shiftKey: true });
+    expect(document.activeElement).toBe(last);
+    // Every control has a name for a screen reader.
+    for (const b of all("#surface button")) expect(b.textContent || b.getAttribute("aria-label")).toBeTruthy();
+  });
+
+  it("is put off with Not now, which the daemon is told, and is not asked again", async () => {
+    const { daemon, hotkey, listed } = await bar({ list: [row("job:a", "Ship it?")] });
+    await hotkey();
+    listed([]);
+    press("Not now");
+    expect(head()).toBeUndefined();
+    await go();
+    expect(daemon.post).toHaveBeenCalledWith("/work/job%3Aa/mark", { mark: "hidden" });
+    expect(daemon.jobAnswer).not.toHaveBeenCalled();
+  });
+
+  it("stays in front while something else comes up, and shows a new question of its own at once", async () => {
+    const { hotkey, work } = await bar();
+    await hotkey();
+    pointer("pointerenter");
+    // Nothing was in front, so a question shows at once under the pointer.
+    await work([row("job:a", "Tabs or commas?")]);
+    expect(head()).toBe("Tabs or commas?");
+    type("a word");
+    await work([row("job:b", "Merge it?"), row("job:a", "Tabs or commas?")]);
+    expect([head(), one(".next")?.textContent]).toEqual(["Tabs or commas?", "2 of 2"]);
+    await work([row("job:b", "Merge it?"), row("job:a", "With a header line?")]);
+    expect([head(), field().value]).toEqual(["With a header line?", "a word"]);
+    await work([row("job:b", "Merge it?")]);
+    expect(head()).toBe("Merge it?");
+  });
+
+  it("allows a command only with its own button, shows it whole, and sends no words", async () => {
+    const question = `It wants to run this, and needs your yes:\nrm -r labels ${"x".repeat(400)}\n  && true`;
+    const { daemon, hotkey } = await bar({ list: [row("session:s", question, { title: "Tide", say: true, allow: true, asks: false })], replies: ["Yes"] });
+    await hotkey();
+    expect(one(".cmd")?.textContent).toBe(question);
+    expect(button("Yes")).toBeUndefined();
+    press("Allow");
+    await go();
+    expect(words()).toBe("Allowing it for Tide");
+    await go(3100);
+    expect(daemon.post).toHaveBeenCalledWith("/work/session%3As/allow", { question });
+    expect(daemon.post.mock.calls.some(([p]) => p.endsWith("/say"))).toBe(false);
+    expect([line(), words()]).toEqual(["told", "Allowed for Tide"]);
+    await go(4000);
+    expect(line()).not.toBe("told");
+  });
+
+  it("says why a job stopped and tries it again with one press", async () => {
+    const { daemon, hotkey } = await bar();
+    const stopped = row("job:x", "This job stopped before it was finished.", { asks: false });
+    const list = paged([stopped]);
+    Object.assign(list.page.parts[0], { text: "The currency change", about: "It ran out of its hour. 212 of 900 orders were checked.", offer: { kind: "job", label: "Try again", goal: "The currency change", dir: "" } });
+    daemon.workList.mockResolvedValue(list as never);
+    daemon.post.mockResolvedValue(new Response(null, { status: 202 }));
+    await hotkey();
+    expect(head()).toBe("The currency change");
+    for (const words of ["It ran out of its hour.", "This job stopped before it was finished."]) expect(more()).toContain(words);
+    expect(all("#more .row button").map((b) => b.textContent)).toEqual(["Try again", "Not now"]);
+    press("Try again");
+    await go();
+    expect(daemon.post).toHaveBeenCalledWith("/work/job%3Ax/step", { label: "Try again" });
+  });
+
+  it("shows a step at work at the press, and what came of it, with the pointer on the bar", async () => {
+    const { daemon, hotkey, work } = await bar();
+    const list = (over: object) => daemon.workList.mockResolvedValue({ headline: { ask: null }, items: [], page: { lead: "", needs: [], parts: [{ item: "owed:1", tier: "next", text: "Outline", replies: [], offer: null, ...over }] } } as never);
+    list({ offer: { kind: "ask", label: "Outline the report", goal: "It is due on Friday", dir: "" } });
+    daemon.post.mockResolvedValue(new Response(null, { status: 202 }));
+    await hotkey();
+    pointer("pointerenter");
+    expect([head(), more().includes("It is due on Friday")]).toEqual(["Outline", true]);
+    list({ step_state: "running" });
+    press("Outline the report");
+    expect([button("Outline the report"), one(".doing")?.textContent]).toEqual([undefined, "Outline the report"]);
+    await go();
+    list({ ready: { label: "Outline the report", text: "One. Two.", note: "", at: "" } });
+    await work();
+    expect([one(".made")?.textContent, button("Copy") !== undefined, button("Done") !== undefined]).toEqual(["One. Two.", true, true]);
+  });
+});
+
+describe("what goes to somebody", () => {
+  it("is a reply as it was changed, once it is stored as the owner read it, and never when taken back", async () => {
+    const draft = (n: number, text = "Yes, at one.") => row(`draft:${n}`, `Lunch ${n}?`, { title: "Asha", draft: text, asks: false });
+    const { daemon, hotkey, listed } = await bar({ list: [draft(1), draft(2), draft(3)] });
+    // The daemon stores a reply on one line.
+    daemon.draftPress.mockImplementation(async (_id, _act, reply = "") => reply.replace(/\n/g, " "));
+    const reply = () => one("textarea") as HTMLTextAreaElement;
+    await hotkey();
+    fireEvent.input(reply(), { target: { value: "Yes,\nat two." } });
+    // A space in it is typed.
+    expect(fireEvent.keyDown(reply(), { code: "Space", key: " " })).toBe(true);
+    listed([draft(1, "Yes, at two."), draft(2), draft(3)]);
+    press("Send");
+    await go();
+    expect([reply().value, more().includes("Read it once more")]).toEqual(["Yes, at two.", true]);
+    press("Send");
+    await go(2900);
+    expect([isOpen(), words(), daemon.draftPress.mock.calls.length]).toEqual([false, "Sent to Asha: Yes, at two.", 1]);
+    listed([draft(2), draft(3)]);
+    await go(200);
+    expect(daemon.draftPress.mock.calls).toEqual([["draft:1", "reply", "Yes,\nat two."], ["draft:1", "send", "Yes, at two."]]);
+    // The next is taken back within the wait.
+    await hotkey();
+    expect(head()).toBe("Lunch 2?");
+    press("Send");
+    await go(1000);
+    press("Undo");
+    expect([isOpen(), reply().value]).toEqual([true, "Yes, at one."]);
+    await go(5000);
+    expect(daemon.draftPress).toHaveBeenCalledTimes(2);
+    // A second one within the wait lets the first go at once, and only the second can still be taken back.
+    press("Send");
+    await hotkey();
+    expect(head()).toBe("Lunch 3?");
+    press("Send");
+    await go();
+    expect(daemon.draftPress.mock.calls.slice(2)).toEqual([["draft:2", "send", "Yes, at one."]]);
+    press("Undo");
+    await go(5000);
+    expect(daemon.draftPress).toHaveBeenCalledTimes(3);
+  });
+
+  it("is an approval that waits like a reply, and one the daemon refused is not offered again", async () => {
+    const review = { id: 1, number: 7, url: "https://example.test/pull/7", verdict: { verdict: "ready", why: "it is small", head: "c1" } };
+    const { daemon, hotkey, listed } = await bar({ list: [row("review:1", "Retry", { review, asks: false })] });
+    const approved = () => daemon.post.mock.calls.filter(([p]) => p === "/reviews/1/approve").length;
+    await hotkey();
+    press("Approve #7");
+    await go(1000);
+    expect(words()).toBe("Approving #7");
+    press("Undo");
+    await go(4000);
+    expect(approved()).toBe(0);
+    daemon.post.mockImplementation(async (p) => (p.endsWith("/approve") ? new Response("The pull request has new commits.", { status: 409 }) : new Response(null, { status: 204 })));
+    press("Approve #7");
+    await go(3100);
+    expect([approved(), words()]).toEqual([1, "The pull request has new commits."]);
+    await hotkey();
+    expect([head(), button("Approve #7")]).toEqual(["Retry", undefined]);
+    // A review of another state can be approved.
+    listed([row("review:1", "Retry", { review: { ...review, verdict: { ...review.verdict, head: "c2" } } as never, asks: false })]);
+    daemon.post.mockResolvedValue(new Response(null, { status: 204 }));
+    await hotkey();
+    await hotkey();
+    press("Approve #7");
+    await go(3100);
+    expect([approved(), line(), words()]).toEqual([2, "told", "Approved #7"]);
+  });
+
+  it("keeps a reply that is being changed, though its item has gone from the list", async () => {
+    const draft = (n: number) => row(`draft:${n}`, `Lunch ${n}?`, { title: "Asha", draft: "Yes.", asks: false });
+    const { hotkey, work } = await bar({ list: [draft(1)] });
+    await hotkey();
+    const change = (value: string) => fireEvent.input(one("textarea")!, { target: { value } });
+    change("No.");
+    await work([draft(3)]);
+    expect([head(), (one("textarea") as HTMLTextAreaElement).value]).toEqual(["Lunch 1?", "No."]);
+    change("Yes.");
+    await go();
+    expect(head()).toBe("Lunch 3?");
+  });
+});
+
+describe("a notice", () => {
+  it("carries its own buttons, and names no row with a dash", async () => {
+    const { daemon, notice } = await bar();
+    notice("Morning brief", { body: "Nothing urgent.", actions: [{ key: "default", label: "Open in June" }, { key: "done", label: "Done" }] });
+    one("#line")!.click();
+    await go();
+    expect([head(), more().includes("Nothing urgent.")]).toEqual(["Morning brief", true]);
+    press("Done");
+    expect(daemon.post).toHaveBeenCalledWith("/notices/brief/-/action", expect.objectContaining({ action: "done" }));
+  });
+
+  it("waits while the owner is at the bar unless it runs out, and those that waited come in order", async () => {
+    const { hotkey, notice, leave } = await bar({ list: [row("job:a", "Ship it?")] });
+    await hotkey();
+    pointer("pointerenter");
+    notice("Brief");
+    notice("Second");
+    await go();
+    expect([head(), one(".next")?.textContent]).toEqual(["Ship it?", "1 of 3"]);
+    const expires = () => new Date(Date.now() + 60_000).toISOString();
+    notice("Record it?", { expires: expires() });
+    notice("Record this one too?", { expires: expires() });
+    await go();
+    expect(head()).toBe("Record it?");
+    for (const next of ["Record this one too?", "Brief", "Second"]) {
+      await go(SETTLED);
+      press("Dismiss");
+      await go();
+      expect(head()).toBe(next);
+    }
+    // Closed in the main window, it closes here too.
+    const { closeNotice } = await import("../shared/notice");
+    closeNotice({ kind: "brief", id: "", title: "Second" });
+    window.dispatchEvent(new StorageEvent("storage", { key: "june-notice-closed", newValue: localStorage.getItem("june-notice-closed") }));
+    await go();
+    expect(head()).toBe("Ship it?");
+    leave();
+  });
+
+  it("goes by itself after its time, but not under the pointer, and at its own end when it has one", async () => {
+    const { notice } = await bar();
+    notice("Brief");
+    pointer("pointerenter");
+    await go(30_000);
+    expect(isOpen()).toBe(true);
+    pointer("pointerleave");
+    await go(10_100);
+    expect(line()).toBe("rest");
+    notice("Record it?", { expires: new Date(Date.now() + 2000).toISOString() });
+    await go(1900);
+    expect(line()).toBe("notice");
+    await go(200);
+    expect(line()).toBe("rest");
+  });
+});
+
+describe("June's jobs", () => {
+  it("are one dot each at rest, named under the pointer, and each has its own Stop while the bar is open", async () => {
+    const { daemon, code, work } = await bar();
+    code("a", "running", "Export the prices\nAn earlier attempt stopped.");
+    code("b", "queued");
+    code("c", "running");
+    expect([line(), words(), all(".jobs i").map((i) => i.className)]).toEqual(["jobs", undefined, ["running", "queued", "running"]]);
+    pointer("pointerenter");
+    await go(70);
+    expect(words()).toBe("Export the prices · 1 more running");
+    one("#line")!.click();
+    daemon.workList.mockResolvedValue({ ...paged([]), items: ["a", "c"].map((id) => ({ id: `job:${id}`, state: "in_progress", source: "job", title: `Job ${id}` })) } as never);
+    await go();
+    code("a", "running", "Job a", "Running the tests");
+    expect(one(".job small")?.textContent).toBe("Running the tests");
+    // While the button is down nothing moves, and the list is brought up to date once it is up.
+    const names = () => all(".job p").map((p) => p.firstChild?.textContent);
+    fireEvent.pointerDown(one("#more")!, { button: 0 });
+    code("a", "done", "Job a");
+    expect(names()).toEqual(["Job a", "Job c"]);
+    fireEvent.pointerUp(one("#more")!, { button: 0 });
+    await go();
+    expect(names()).toEqual(["Job c"]);
+    // A press meant for the first is not taken by the one that has just come to its place, and a later one is.
+    press("Stop Job c");
+    expect(daemon.jobStop).not.toHaveBeenCalled();
+    await go(SETTLED);
+    press("Stop Job c");
+    expect(daemon.jobStop.mock.calls).toEqual([["c"]]);
+    await work();
+  });
+
+  it("keep a finished one in front while another runs, asks and ends under it, and say when one ended", async () => {
+    const { daemon, hotkey, work, code } = await bar();
+    const ready = { label: "Finished", text: "All tidy.", note: "It left its work on a branch.", at: "2026-01-01T10:00:00Z" };
+    const told = (needs: string[], ...items: Partial<WorkRow>[]) => daemon.workList.mockResolvedValue({ headline: { ask: null }, items, page: { lead: "", needs, parts: [{ item: "job:f", text: "Tidy the list", ready }, ...items.map((i) => ({ item: i.id, text: i.title }))] } } as never);
+    const export_ = (state: string) => ({ id: "job:r", state, source: "job", title: "Export the prices" });
+    told([], export_("in_progress"));
+    code("r", "running", "Export the prices");
+    await hotkey();
+    expect([head(), one(".job p")?.textContent]).toEqual(["Tidy the list", "Export the prices"]);
+    told(["job:r"], export_("needs_you"));
+    code("r", "stuck");
+    await work();
+    expect([head(), one(".job"), one(".next")?.textContent]).toEqual(["Tidy the list", null, "+1"]);
+    told([]);
+    await work();
+    expect([head(), one(".next")]).toEqual(["Tidy the list", null]);
+    await hotkey();
+    code("z", "running", "Move the tables");
+    code("z", "done", "Move the tables");
+    expect([line(), words()]).toEqual(["ended", "Finished: Move the tables"]);
+    await go(4100);
+    expect(line()).toBe("rest");
+  });
+});
+
+describe("a call", () => {
+  it("is announced, then June is off the screen until the hotkey brings her back for one use", async () => {
+    const { daemon, hotkey, send, work } = await bar();
+    daemon.meetingLive.mockResolvedValue({ window: "Platform sync", started_at: new Date(Date.now() - 760_000).toISOString() });
+    send({ type: "recording", text: "on" });
+    await go();
+    expect([line(), words(), one(".clock")?.textContent, button("Stop recording") !== undefined]).toEqual(["record", "Recording Platform sync", "12:40", true]);
+    const hidden = () => one("#surface")!.hidden;
+    await go(4100);
+    expect(hidden()).toBe(true);
+    await work([row("job:a", "Ship it?")]);
+    expect(hidden()).toBe(true);
+    await hotkey();
+    expect([hidden(), isOpen()]).toEqual([false, true]);
+    await hotkey();
+    expect(hidden()).toBe(true);
+    daemon.meetingLive.mockResolvedValue(null);
+    send({ type: "recording", text: "off" });
+    await go();
+    expect([hidden(), line()]).toEqual([false, "waits"]);
+  });
+});
+
+describe("talking", () => {
+  it("takes the line, stops there also when June is gone, and gives half a question back with the keyboard", async () => {
+    const { daemon, hotkey, voice } = await bar();
+    await hotkey();
+    type("half a question");
+    fireEvent.keyDown(field(), { code: "Space", key: " ", shiftKey: true });
+    await go();
+    expect([isOpen(), line(), words()]).toEqual([false, "voice", "Listening"]);
+    voice({ type: "line", text: "connecting" });
+    expect(words()).toBe("Connecting…");
+    voice({ type: "line", text: "open" });
+    voice({ type: "heard", text: "what is left" });
+    expect(words()).toBe("what is left");
+    voice({ type: "state", text: "speaking" });
+    voice({ type: "said", text: "Two tables are done. The third still needs its last column." });
+    expect(words()).toBe("…still needs its last column.");
+    // A press on the line opens the whole answer under it, and the line stays where it is.
+    one("#line")!.click();
+    await go();
+    expect([line(), more().includes("Two tables are done.")]).toEqual(["voice", true]);
+    daemon.voiceStop.mockRejectedValue(new Error("no June"));
+    press("Stop talking");
+    await go();
+    expect([isOpen(), field().value, document.activeElement === field()]).toEqual([true, "half a question", true]);
+  });
+
+  it("says what keeps June from hearing, and that the line is lost for good", async () => {
+    const { voice, send } = await bar();
+    const { store } = await import("./main");
+    const { send: put } = await import("./store");
+    store.dispatch(put({ kind: "voiceOn", id: "v1" }));
+    const says = (type: DaemonEvent["type"], text = "") => (voice({ type, text }), words());
+    says("line", "open");
+    expect(says("nothing_heard")).toBe("I hear sound but no words yet.");
+    expect(says("mic", "quiet")).toBe("I hear sound but no words yet.");
+    expect(says("heard", "hello")).toBe("You are very quiet. Come closer.");
+    expect(says("mic", "silent")).toBe("No sound from the microphone.");
+    expect(says("mic", "muted")).toBe("The microphone is muted.");
+    says("mic", "ok");
+    expect(says("line", "reconnecting")).toBe("Lost the line. Your words are kept.");
+    expect(says("line", "open")).toBe("Back. I have what you said.");
+    says("line", "reconnecting");
+    await go(15_100);
+    expect(words()).toBe("Still no line. I keep the last 15 s.");
+    expect(says("line", "open")).toBe("Back. Say the last part again.");
+    says("line", "reconnecting");
+    send({ id: "v1", type: "state", text: "idle" });
+    await go();
+    expect([isOpen(), field().placeholder]).toEqual([true, "Talking is not reachable now. Type instead."]);
+  });
+
+  it("says that it would not start, leaves the last answer, and offers its setup where there is none", async () => {
+    const { daemon, hotkey, ask, send } = await bar();
+    daemon.canTalk.mockResolvedValue(false);
+    daemon.voiceStart.mockRejectedValue(new Error("Voice needs a Gemini key."));
+    await hotkey();
+    expect(button("Set up talking")).toBeDefined();
+    await ask("what is on my screen");
+    send({ type: "answer", text: "A spreadsheet." });
+    send({ type: "done" });
+    fireEvent.keyDown(field(), { code: "Space", key: " ", shiftKey: true });
+    await go();
+    expect(more()).toContain("Voice needs a Gemini key.");
+    expect(one(".ans")?.textContent).toBe("A spreadsheet.");
+    await ask("and now");
+    expect(more()).not.toContain("Voice needs a Gemini key.");
+    send({ type: "answer", text: "A letter." });
+    send({ type: "done" });
+    press("Set up talking");
+    expect(JSON.parse(localStorage.getItem("june-open-at")!).place).toBe("settings");
+  });
+
+  it("types what is dictated: Space on an empty line starts it, a second one ends it, and in an answer to somebody it is a space", async () => {
+    const { daemon, hotkey, listed } = await bar();
+    listed([row("job:a", "Ship it?")]);
+    await hotkey();
+    const space = () => fireEvent.keyDown(document.activeElement!, { code: "Space", key: " " });
+    press("Answer in words");
+    expect(space()).toBe(true);
+    fireEvent.keyDown(field(), { key: "Escape" });
+    expect(space()).toBe(false);
+    await go();
+    expect([daemon.startDictation.mock.calls.length, line(), words()]).toEqual([1, "voice", "Listening"]);
+    space();
+    await go();
+    expect([field().value, document.activeElement === field()]).toEqual(["a few words", true]);
+    expect(space()).toBe(true);
+  });
+});
+
+describe("the pointer", () => {
+  it("opens the bar only on something that waits, and closes it only when it leaves and nothing is being done", async () => {
+    const { did, work, leave } = await bar();
+    pointer("pointerenter");
+    await go(70);
+    expect([isOpen(), words()]).toEqual([false, "Nothing needs you"]);
+    await go(400);
+    expect(isOpen()).toBe(false);
+    pointer("pointerleave");
+    expect(words()).toBeUndefined();
+    await work([row("job:a", "Ship it?")]);
+    pointer("pointerenter");
+    await go(110);
+    expect(isOpen()).toBe(false);
+    await go(20);
+    expect(isOpen()).toBe(true);
+    // The pointer takes no keyboard from the owner's other windows.
+    expect(did).not.toContain("raise");
+    pointer("pointerleave");
+    await go(300);
+    expect(isOpen()).toBe(true);
+    await go(30);
+    expect(isOpen()).toBe(false);
+    // The page is not told of every leaving, so the shell's word counts too.
+    pointer("pointerenter");
+    await go(130);
+    leave();
+    await go(330);
+    expect(isOpen()).toBe(false);
+    pointer("pointerenter");
+    await go(130);
+    // After a press the bar stays as tall as the pointer is low, for a moment or until the pointer leaves.
+    const tall = () => one("#sheet")!.style.minHeight;
+    flushSync(() => fireEvent.click(one("#more")!, { clientY: 300 }));
+    expect(tall()).toBe("322px");
+    await go(1300);
+    expect(tall()).toBe("");
+    // Typed words keep it open.
+    type("a");
+    pointer("pointerleave");
+    await go(1000);
+    expect(isOpen()).toBe(true);
+  });
+
+  it("does not fold the bar while a button is held, and every way a press can end lets it go", async () => {
+    const { leave } = await bar({ list: [row("job:a", "Ship it?")] });
+    const away = { clientX: 5000, clientY: 5000 };
+    const ends: [string, () => unknown][] = [
+      ["let go outside", () => fireEvent.pointerUp(window, { button: 0, ...away })],
+      ["a menu", () => fireEvent.contextMenu(document.body, away)],
+      ["another window", () => window.dispatchEvent(new Event("blur"))],
+      ["a move with no button down", () => fireEvent.pointerMove(window, { buttons: 0, ...away })],
+    ];
+    for (const [how, over] of ends) {
+      pointer("pointerenter");
+      await go(130);
+      expect(isOpen(), how).toBe(true);
+      fireEvent.pointerDown(one("#more")!, { button: 0 });
+      // Words already selected are not picked up by the system's own drag.
+      expect(fireEvent.dragStart(one("#more")!)).toBe(false);
+      pointer("pointerleave");
+      leave();
+      await go(2000);
+      expect(isOpen(), how).toBe(true);
+      over();
+      await go(2000);
+      expect(isOpen(), how).toBe(false);
+    }
+  });
+});

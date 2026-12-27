@@ -1,4 +1,4 @@
-/** Pure state model for the window. No DOM here — main.ts renders View, this file only computes it. */
+/** Pure state model for the window. No DOM here: bar/store.ts keeps the View and runs the effects. */
 
 import { truncateAtWord } from "./shared/errorline";
 import { nameOf, noticeActionSuffix } from "./shared/notice";
@@ -54,12 +54,6 @@ type ViewState = "empty" | "asking" | "answered";
 
 /** What a live voice session is doing right now, straight from the daemon's "state" events. */
 export type VoiceState = "idle" | "listening" | "speaking" | "thinking";
-
-/** What the input says when nothing is being dictated, no hint is up and no voice session is running. */
-export const ASK_PLACEHOLDER = "Ask about this window, or anything.";
-
-/** What the input says when it is empty and nothing at all is running. It carries the two keys because nothing else on the hover does: there is no microphone button and no menu, so a user who has not been told about Space and Shift+Space has no way to find out that dictation and live voice exist. */
-export const RESTING_PLACEHOLDER = `${ASK_PLACEHOLDER} Space to dictate · Shift+Space for voice`;
 
 /** Whether the daemon has the voice model on the line. */
 export type VoiceLine = "connecting" | "open" | "reconnecting";
@@ -136,10 +130,10 @@ export type Event =
   | { kind: "noticeGone" }
   | { kind: "noticeClick" };
 
-/** How long a notice stays on screen before it goes by itself, in milliseconds. Long enough to read three lines, short enough that a card the user is not interested in is gone before it becomes something to dismiss. The timer itself runs in main.ts; the pointer being over the card pauses it (see noticeHeld). */
+/** How long a notice stays on screen before it goes by itself, in milliseconds. Long enough to read three lines, short enough that a card the user is not interested in is gone before it becomes something to dismiss. The timer itself runs in bar/store.ts; the pointer being over the card pauses it (see noticeHeld). */
 export const NOTICE_MS = 10000;
 
-/** The one-line text a notice whose action is set shows instead of its usual title and body: "Snoozed until 18:00" for one snoozed from its own desktop notification's buttons, "Snoozed until tomorrow 09:00" once the snooze crosses midnight, or "Done" for one dismissed outright. Input: the notice, and the current moment, used only to tell whether until falls on today. Output: the line, or undefined for a notice with no action, which draws exactly as it always has (see renderNotice in main.ts). */
+/** The one-line text a notice whose action is set shows instead of its usual title and body: "Snoozed until 18:00" for one snoozed from its own desktop notification's buttons, "Snoozed until tomorrow 09:00" once the snooze crosses midnight, or "Done" for one dismissed outright. Input: the notice, and the current moment, used only to tell whether until falls on today. Output: the line, or undefined for a notice with no action, which draws exactly as it always has . */
 export function noticeActionLine(n: Notice, now: Date): string | undefined {
   return noticeActionSuffix(n, now);
 }
@@ -208,23 +202,6 @@ function patchPendingTurn(view: View, patch: Partial<Turn>): Matter[] {
 export function errorLine(text: string): { line: string; detail?: string } {
   const { line, more } = truncateAtWord(text);
   return more ? { line, detail: text } : { line };
-}
-
-/** What the input's placeholder should say. Input: the view. Output: the listening line while a dictation is open, the one-second hint after a dictation gave nothing back (or after a live voice session's first start), the way out of a live voice session while one runs, the resting line naming both voice keys when the input is empty and nothing is happening, and otherwise the standing invitation to ask. Space alone starts dictation and Shift+Space starts a live voice session — a slipped modifier opens the wrong one silently — so the live line is worded to say plainly that voice is on and how to stop it, not just that something is on. */
-export function placeholder(v: View): string {
-  if (v.dictating) return "Listening… Space or Enter to stop";
-  if (v.hint) return v.hint;
-  if (v.voice) return "Live voice on · Shift+Space to stop";
-  // Only at rest: with half a question typed Space is a space rather than a dictation, and mid-ask the keys are not what the line should be spending its width on.
-  if (v.input === "" && v.state === "empty") return RESTING_PLACEHOLDER;
-  return ASK_PLACEHOLDER;
-}
-
-/** The word for what a live voice session is doing right now, straight off the daemon's "state" events (see internal/ipc/voice.go's setState: "listening", "thinking" or "speaking" while a session runs, "idle" only once it has ended, at which point voiceOff has already taken the whole surface down). Shown above the voice-mode grid and returned by dotLabel for the same session, so the surface and the dot never name the same state two different ways. Input: the view's voiceState. Output: the word, defaulting to "Listening" for "idle" or anything unrecognised — a session with nothing to show yet is still just waiting to hear something. */
-export function voiceStateWord(state: VoiceState | undefined): string {
-  if (state === "thinking") return "Thinking";
-  if (state === "speaking") return "Speaking";
-  return "Listening";
 }
 
 /** Folds one "tool" daemon event into a turn's step list. The daemon reports each tool call as two events carrying the same Text (its name): the first as the call starts, its Detail the argument summary; the second as it finishes, its Detail just a generic result word ("done", "3 hits"). Nothing on the event says which is which, so this closes the most recently opened step if one is still running (leaving its label alone — only the finish time is worth keeping from that second event) and opens a new one otherwise. Input: the steps so far, the event, and the current time. Output: the updated steps. */
@@ -383,7 +360,7 @@ export function stepLabel(name: string, detail: string): string {
   return meta.template?.(unquote(detail)) || meta.verb;
 }
 
-// now defaults to the real clock so every existing call site (main.ts's dispatch) needs no change; tests pass it explicitly so a step's elapsed time is deterministic instead of racing the test's own wall clock.
+// now defaults to the real clock so every existing call site (send in bar/store.ts) needs no change; tests pass it explicitly so a step's elapsed time is deterministic instead of racing the test's own wall clock.
 export function step(
   view: View,
   event: Event,
@@ -587,7 +564,7 @@ export function step(
             case "done":
               job.question = undefined;
               job.spend = d.spend;
-              // The closing text and the finished look are one event, same as an ask's own "done": justFinished in main.ts's dispatch is what stops the elapsed-time ticker and collapses the step list, keyed off this same state transition.
+              // The closing text and the finished look are one event, same as an ask's own "done": the state transition is what ends the question on the bar.
               return {
                 view: {
                   ...view,

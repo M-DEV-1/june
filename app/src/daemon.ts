@@ -16,7 +16,7 @@ export function setPort(port: string): void {
   if (/^\d{1,5}$/.test(port)) base = `http://127.0.0.1:${port}`;
 }
 
-/** The shared IPC secret read from the daemon's token file (see main.ts). Unset in a plain browser, where the mock path runs instead. */
+/** The shared IPC secret read from the daemon's token file (see bar/main.tsx). Unset in a plain browser, where ?token= can give it. */
 let token: string | undefined;
 export function setToken(t: string | undefined): void {
   token = t;
@@ -92,7 +92,7 @@ export async function stopDictation(id: string): Promise<string> {
   return (body.text ?? "").trim();
 }
 
-/** How long one read of the card may take before it is given up on, in milliseconds. /context reads the focused window through AT-SPI and can block for seconds; the window is already on screen by the time these run (see connect in main.ts), so giving up costs a question without its screen rather than a hover that never appears. */
+/** How long one read of the card may take before it is given up on, in milliseconds. /context reads the focused window through AT-SPI and can block for seconds; the window is already on screen by the time these run (see open in bar/store.ts), so giving up costs a question without its screen rather than a hover that never appears. */
 const READ_TIMEOUT_MS = 3000;
 
 /** Reads a JSON body from the daemon under READ_TIMEOUT_MS. Input: the path to GET. Output: the parsed body, or null when the daemon answered with an error, could not be reached, or did not answer in time. */

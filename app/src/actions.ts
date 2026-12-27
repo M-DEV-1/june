@@ -70,7 +70,7 @@ export const HOLD_MS = 3000;
 /** What waits to go, by key. */
 const held = new Set<string>();
 
-/** Holds something others would see at once for HOLD_MS, on the pill and on the page alike. Input: a key for what is held, and what sends it. Output: the way to take it back, or undefined when that key already waits, so a second press cannot send twice. The wait lives here and not in a view, so what is held still goes when the view has gone, and nothing has been sent before it does. */
+/** Holds something others would see at once for HOLD_MS, on the main page. Input: a key for what is held, and what sends it. Output: the way to take it back, or undefined when that key already waits, so a second press cannot send twice. The wait lives here and not in a view, so what is held still goes when the view has gone, and nothing has been sent before it does. */
 export function hold(key: string, go: () => void): (() => void) | undefined {
   if (held.has(key)) return undefined;
   held.add(key);

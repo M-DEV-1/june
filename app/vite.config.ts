@@ -8,7 +8,7 @@ const host = process.env.TAURI_DEV_HOST;
 
 // https://vite.dev/config/
 export default defineConfig(async () => ({
-  // React and Tailwind are only used by the next.html entry; the other three pages are plain TypeScript and are untouched by either plugin.
+  // The bar (index.html) and the main window (next.html) are React; Tailwind is only used by next.html, and the overlay is plain TypeScript.
   plugins: [react(), tailwindcss()],
 
   // "@" is the import alias shadcn/ui generates its components against, and it points at src/ exactly as app/components.json and tsconfig.json say.

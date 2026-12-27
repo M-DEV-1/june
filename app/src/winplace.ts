@@ -10,7 +10,7 @@ export interface WinLike {
   hide(): Promise<void>;
   setPosition(pos: PhysicalPosition): Promise<void>;
   setSize(size: LogicalSize | PhysicalSize): Promise<void>;
-  /** The window's own scale factor, which is what one of its CSS pixels is worth. Not the same number as the pointer monitor's scale on a mixed-DPI desk (see threadMaxHeight). */
+  /** The window's own scale factor, which is what one of its CSS pixels is worth. */
   scaleFactor(): Promise<number>;
 }
 
@@ -47,13 +47,4 @@ export function barPlacement(monitor: MonitorLike, logical: { width: number; hei
   const area = usableArea(monitor);
   const scale = monitor.scaleFactor || 1;
   return { x: Math.round(area.x + (area.width - logical.width * scale) / 2), y: Math.round(area.y + BAR_GAP * scale) };
-}
-
-/** How much of the work area the card's thread may take. */
-const THREAD_SHARE = 0.6;
-
-/** The tallest the card's thread may grow before it scrolls inside itself, so an answer that keeps coming grows the card to this and no further. The cap is written into the page as CSS pixels, and a CSS pixel is worth the window's own scale factor, not the pointer monitor's — so the scale passed in is win.scaleFactor(), which is the same number on a single-DPI desk and a factor of two out on a mixed one. Input: the monitor's usable area in physical pixels and the window's scale factor. Output: the cap in CSS pixels, six tenths of the usable height. */
-export function threadMaxHeight(work: Rect, scale: number): number {
-  const s = scale > 0 ? scale : 1;
-  return Math.floor((work.height / s) * THREAD_SHARE);
 }

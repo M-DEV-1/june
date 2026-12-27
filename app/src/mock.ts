@@ -1,155 +1,30 @@
-/** Seed data for the window: the venue matter's script, the CI-red matter already answered, and the lease stub. Also owns the ?mock=1&voice=1 switch, which fakes a live-voice session (see startMockVoice) so the voice-mode surface can be exercised and screenshotted with no daemon and no microphone. */
-import type { Matter, View } from "./state";
-import type { Evidence } from "./shared/wire";
+/** ?mock=voice on the dev server: a talk with made-up sound and nobody at the other end, so the talking line can be looked at with no daemon and no microphone. */
 
-/** The one email both venue turns read from. Turn one leaves it collapsed; turn two is the same source, expanded. */
-const venueEvidence: Evidence = {
-  title: "Re: venue for the 12th",
-  meta: "Vexil Zelbrak · 08:40",
-  body:
-    "Hi, Tuesday works for us. <mark>Could you send the invoice across first?</mark> Once it's in I'll confirm the room with the building. <mark>Parking is tight after 6</mark>, just so you know. Vexil",
-};
+import { send, type HoverStore } from "./bar/store";
+import type { DaemonEvent } from "./shared/wire";
 
-/** The answer and evidence for each successive question asked in the venue matter. */
-export const venueScript: { a: string; evidence?: Evidence[] }[] = [
-  {
-    a: "Nearly. Vexil said <b>yes for Tuesday</b>, but she wants the invoice before she confirms the room. I have it drafted from last month's.",
-    evidence: [venueEvidence],
-  },
-  {
-    a: 'Only that <b>parking is tight after 6</b>. Nothing to act on.',
-    evidence: [venueEvidence],
-  },
+/** What happens, and when, in milliseconds: the line opens, is lost and comes back, June answers and is talked over, and the microphone falls silent. */
+const SCRIPT: [number, DaemonEvent["type"], string][] = [
+  [0, "line", "connecting"], [700, "line", "open"], [2600, "heard", "what is left on the tide tables"], [3400, "line", "reconnecting"], [5600, "line", "open"], [7200, "heard", "for the harbour"], [8200, "state", "thinking"],
+  [9400, "state", "speaking"], ...["Two tables ", "are done. ", "The third ", "still needs ", "its last ", "column."].map((words, i): [number, "said", string] => [9400 + i * 400, "said", words]), [12000, "state", "listening"],
+  [13000, "nothing_heard", ""], [15000, "heard", "thanks"], [16000, "mic", "quiet"], [18000, "mic", "silent"], [20000, "mic", "muted"], [22000, "mic", "ok"],
 ];
-
-function initialMatters(): Matter[] {
-  return [
-    { id: "venue", title: "venue", turns: [] },
-    {
-      id: "ci",
-      title: "CI red",
-      turns: [
-        {
-          q: "CI red on main",
-          a: "<b>test_upload</b> fails on the new size check: it expects 10 MB and the constant now says 8. Emzor lowered it in #412 yesterday.",
-          evidence: [{ title: "CI run 4471", meta: "GitHub · 08:12", body: "" }],
-        },
-      ],
-    },
-    { id: "lease", title: "lease", turns: [] },
-  ];
-}
-
-/** The window as it looks the moment it opens: nothing asked yet, three matters held. */
-export function initialView(): View {
-  return {
-    matters: initialMatters(),
-    current: 0,
-    input: "",
-    state: "empty",
-  };
-}
-
-/** The fake voice session's id fed to main.ts's dispatch, standing in for the id a real POST /voice/start would return. */
-const MOCK_VOICE_ID = "mock-voice";
-
-/** How often a "level" event ticks, matching the daemon's real cadence (see internal/ipc/voice.go's levels) so the mock exercises the same 20-times-a-second repaint path a live session does. */
 const TICK_MS = 50;
+const ID = "mock";
 
-/** How long each envelope cycle runs: a second of speech, then half a second of near-quiet, then the next cycle starts. */
-const BURST_MS = 1000;
-const CYCLE_MS = 1500;
+/** A made-up voice: syllables inside phrases, with gaps between them. Input: seconds. Output: a level from 0 to 1. */
+const speech = (t: number) => (t % 2.8 < 2 ? 0.06 + 0.8 * Math.abs(Math.sin(t * 7.3)) ** 1.6 * (0.55 + 0.45 * Math.sin(t * 2.1 + 1)) : 0.006);
 
-/** The mic/speaker reading a fake level event carries this many milliseconds into the session. Deterministic (a sine wave, not Math.random) so the same elapsed time always renders the same frame, which is what makes a headless screenshot at a given moment repeatable. Input: milliseconds since the fake session started. Output: {mic, speaker}, each 0-1 — the mic bursts between 0.3 and 0.9 for the first second of every 1.5s cycle and drops to near-silence for the half second after; the speaker rides its own 0.3-0.9 burst only on every other (odd-numbered) cycle, silent the rest of the time, so both rows get a turn on screen. */
-export function fakeLevelAt(ms: number): { mic: number; speaker: number } {
-  const cycle = Math.floor(ms / CYCLE_MS);
-  const within = ((ms % CYCLE_MS) + CYCLE_MS) % CYCLE_MS;
-  const inBurst = within < BURST_MS;
-  const tick = Math.floor(within / TICK_MS);
-  const burst = (phase: number) => 0.6 + 0.3 * Math.sin(tick * 0.9 + phase);
-  return {
-    mic: inBurst ? burst(0) : 0.03,
-    speaker: inBurst && cycle % 2 === 1 ? burst(1.5) : 0,
-  };
+export function playVoice(store: HoverStore): void {
+  const say = (type: DaemonEvent["type"], text = "", detail?: string) => store.dispatch(send({ kind: "voiceEvent", ev: { id: ID, type, text, detail } }));
+  store.dispatch(send({ kind: "voiceOn", id: ID }));
+  let at = 0;
+  const timer = setInterval(() => {
+    const { voice, voiceState } = store.getState().view;
+    if (voice !== ID) return clearInterval(timer);
+    SCRIPT.filter(([ms]) => ms >= at && ms < at + TICK_MS).forEach(([, type, text]) => say(type, text));
+    at += TICK_MS;
+    const now = speech(at / 1000);
+    say("level", "", JSON.stringify(voiceState === "speaking" ? { mic: 0, speaker: now } : { mic: voiceState === "listening" ? now : 0, speaker: 0 }));
+  }, TICK_MS);
 }
-
-/** Wires ?mock=1&voice=1: starts a fake live-voice session so the hover's voice-mode surface can be driven and screenshotted without a daemon or a microphone. Input: the page's query params. Output: a function that ends the fake session, since otherwise its 50ms tick runs for the life of the page; it dispatches "voiceOn" and then, straight into main.ts's real dispatch, a "level" event every 50ms (see fakeLevelAt for the envelope) plus a fixed one-off script — a "heard" transcript line, then "thinking", then "speaking" with a "said" reply — timed against that same envelope so a capture at 1300ms (still in the first, speaker-silent cycle) shows the surface listening with a silent wave, and one at 2000ms (the second cycle's speaker burst, cycle 1 of fakeLevelAt) shows it mid-reply with the wave driven by the real reading. main.ts imports this module (for initialView/venueScript), so importing dispatch back from "./main" at the top of this file would be a circular static import — main.ts would still be mid-load, before its own view/root locals exist, the moment this file's top level ran. A dynamic import() instead resolves once main.ts has actually finished loading (immediately, since by then it already has), sidestepping that. */
-export function startMockVoice(params: URLSearchParams): () => void {
-  let timer: ReturnType<typeof setInterval> | undefined;
-  let stopped = false;
-  /** Ends the fake session's ticking. Input: none. Output: nothing; safe to call before the dynamic import below has resolved, and safe to call twice. */
-  const stop = (): void => {
-    stopped = true;
-    clearInterval(timer);
-    timer = undefined;
-  };
-  if (!params.has("mock") || params.get("voice") !== "1") return stop;
-  void import("./main").then(({ dispatch }) => {
-    if (stopped) return;
-    dispatch({ kind: "voiceOn", id: MOCK_VOICE_ID });
-    let elapsed = 0;
-    let heard = false;
-    let thinking = false;
-    let speaking = false;
-    timer = setInterval(() => {
-      elapsed += TICK_MS;
-      const { mic, speaker } = fakeLevelAt(elapsed);
-      dispatch({
-        kind: "voiceEvent",
-        ev: {
-          id: MOCK_VOICE_ID,
-          type: "level",
-          detail: JSON.stringify({ mic, speaker }),
-        },
-      });
-      if (!heard && elapsed >= 400) {
-        heard = true;
-        dispatch({
-          kind: "voiceEvent",
-          ev: { id: MOCK_VOICE_ID, type: "heard", text: "what's the weather" },
-        });
-      }
-      if (!thinking && elapsed >= 1600) {
-        thinking = true;
-        dispatch({
-          kind: "voiceEvent",
-          ev: { id: MOCK_VOICE_ID, type: "state", text: "thinking" },
-        });
-      }
-      if (!speaking && elapsed >= 1800) {
-        speaking = true;
-        dispatch({
-          kind: "voiceEvent",
-          ev: { id: MOCK_VOICE_ID, type: "state", text: "speaking" },
-        });
-        dispatch({
-          kind: "voiceEvent",
-          ev: {
-            id: MOCK_VOICE_ID,
-            type: "said",
-            text: "Sunny and 24 degrees.",
-          },
-        });
-      }
-    }, TICK_MS);
-  });
-  return stop;
-}
-
-// The fake session ticks for the life of the page unless it is stopped, so it is stopped with the page.
-const stopMockVoice = startMockVoice(new URLSearchParams(location.search));
-window.addEventListener("pagehide", stopMockVoice);
-
-/** Wires ?mock=1&notice=1 (a notice on its own, the card underneath hidden) and ?mock=1&notice=stack (a notice above an open card), so the notice card can be looked at and screenshotted with no daemon. Input: the page's query params. Output: nothing; one "notice" event goes into main.ts's real dispatch once it has loaded, for the same reason startMockVoice imports it dynamically. */
-export function startMockNotice(params: URLSearchParams): void {
-  const mode = params.get("notice");
-  if (!params.has("mock") || (mode !== "1" && mode !== "stack")) return;
-  void import("./main").then(({ dispatch }) => {
-    dispatch({
-      kind: "notice",
-      notice: { title: "New task from Daily standup", body: "Carry on with the Meridian formatting work and bring a first draft on Monday.", place: "tasks", id: "42", kind: "task" },
-    });
-  });
-}
-
-startMockNotice(new URLSearchParams(location.search));

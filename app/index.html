@@ -4,23 +4,12 @@
     <meta charset="UTF-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1.0" />
     <title>June</title>
-    <!-- Geist Variable is bundled with the app (see styles.css's @import) rather than fetched, the same as the main window, so nothing here depends on the network. -->
+    <!-- The packaged window's Content-Security-Policy (tauri.conf.json) lets inline styles through and locks scripts, images and connections to this page, the daemon on 127.0.0.1:6942 and Tauri's own IPC. -->
     <link rel="stylesheet" href="/src/styles.css" />
-    <!-- The packaged window's Content-Security-Policy (tauri.conf.json) lets inline styles through and stops Tauri adding a style nonce, which would switch 'unsafe-inline' off: main.ts writes style="" attributes into this card's innerHTML, and the React window's dialogs inject a style element of their own. Scripts, images and connections stay locked to this page, the daemon on 127.0.0.1:6942 and Tauri's own IPC. -->
-    <script type="module" src="/src/main.ts" defer></script>
+    <script type="module" src="/src/bar/main.tsx"></script>
   </head>
 
   <body>
-    <!-- The dark surface springs to the size of the sheet on it (see surface.ts). -->
-    <div id="surface">
-      <div id="sheet">
-        <!-- June's pill (see bar.ts), and the box it opens into (see box.ts). -->
-        <div id="bar">
-          <button class="open-june" type="button" aria-label="Open June"><canvas aria-hidden="true"></canvas></button>
-          <div class="say"></div>
-        </div>
-        <div id="box" role="dialog" aria-label="June" aria-live="polite"></div>
-      </div>
-    </div>
+    <div id="root"></div>
   </body>
 </html>

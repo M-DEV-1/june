@@ -69,7 +69,7 @@ describe("token", () => {
   });
 });
 
-// /context reads the focused window through AT-SPI, which is the one daemon route that routinely blocks for seconds. The hover shows before these three land (see connect in main.ts), so a wedged read costs a stale chip rather than a window that never appears — but only if the read is actually given up on.
+// /context reads the focused window through AT-SPI, which is the one daemon route that routinely blocks for seconds. The hover shows before these three land (see open in bar/store.ts), so a wedged read costs a stale chip rather than a window that never appears — but only if the read is actually given up on.
 describe("the card's screen read has a deadline", () => {
   /** A fetch that never answers unless its abort signal fires, which is what a wedged AT-SPI read looks like from here. Input: none. Output: the fake. */
   const wedged = () =>

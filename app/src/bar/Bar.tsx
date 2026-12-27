@@ -1,0 +1,111 @@
+/** The one surface June's bar is drawn on. It grows and shrinks with what is laid out on it, and hears the pointer and the keys. */
+
+import { useEffect, useRef, useState } from "react";
+import { shallowEqual, useStore } from "react-redux";
+
+import { dictationKey } from "../dictate";
+import { createSurface } from "../surface";
+import { still, useHover, useRun } from "./hooks";
+import { Line } from "./Line";
+import { Sheet } from "./Sheet";
+import { blurred, dictate, endDictation, escape, h, released, selectAway, toggleVoice, type Hover } from "./store";
+
+/** How long the bar stays as tall as it was under the pointer after a press, in milliseconds. */
+const TALL_MS = 1200;
+
+/** The keys that are heard wherever the focus is: Shift+Space talks, Space on an empty line for June dictates, Escape goes one step back. */
+function useKeys() {
+  const run = useRun();
+  const { getState } = useStore<Hover>();
+  useEffect(() => {
+    // Heard first, since the hotkey can bring the window up and the next key land before the line has the focus.
+    const heard = (e: KeyboardEvent) => {
+      const on = e.target as HTMLElement;
+      if (e.key === "Escape" && !getState().view.dictating) return void (e.preventDefault(), run(escape()));
+      // A key typed into a reply belongs to it.
+      if (on.matches?.("textarea")) return;
+      if (e.code === "Space" && e.shiftKey) return void (e.preventDefault(), run(toggleVoice()));
+      const { view, to, dictateStopping } = getState();
+      // A button is pressed with Space, and a space in an answer to somebody is typed.
+      if (on.closest?.("button, summary") || to) return;
+      const act = dictationKey(e, view.input.trim() === "", !!view.dictating, dictateStopping);
+      if (!act) return;
+      e.preventDefault();
+      e.stopPropagation();
+      void run(act === "start" ? dictate() : endDictation());
+    };
+    document.addEventListener("keydown", heard, true);
+    return () => document.removeEventListener("keydown", heard, true);
+  }, [run, getState]);
+}
+
+/** Follows the main mouse button. A press can end without its release being told here, so everything that shows it is over ends it. */
+function usePress(over: (at?: { clientX: number; clientY: number }) => boolean) {
+  const run = useRun();
+  useEffect(() => {
+    const stop = new AbortController();
+    const on = <K extends keyof WindowEventMap>(type: K, heard: (e: WindowEventMap[K]) => void) => window.addEventListener(type, heard, { capture: true, signal: stop.signal });
+    let seen: { clientX: number; clientY: number } | undefined;
+    // What came during the press shows once its click has been handled.
+    const end = (e?: Partial<MouseEvent>) => {
+      const at = typeof e?.clientX === "number" ? { clientX: e.clientX, clientY: e.clientY! } : seen;
+      setTimeout(() => run(released(over(at))));
+    };
+    on("pointerdown", (e) => void (e.button === 0 && run(h.pressed())));
+    on("pointerup", (e) => void (e.button === 0 && end(e)));
+    on("pointermove", (e) => void ((seen = e), e.buttons === 0 && end(e)));
+    on("pointercancel", end);
+    // Without capture only the window's own blur is heard, and none of a field's.
+    window.addEventListener("blur", () => run(blurred()), { signal: stop.signal });
+    // Dragging words already selected would become the system's own drag, which ends the press without saying so.
+    on("dragstart", (e) => e.preventDefault());
+    // A right click brings the browser's own menu only on a text field.
+    on("contextmenu", (e) => ((e.target as HTMLElement).closest?.("input, textarea") || e.preventDefault(), end(e)));
+    return () => stop.abort();
+  }, [run, over]);
+}
+
+export function Bar({ onSize }: { onSize: () => void }) {
+  const run = useRun();
+  const surface = useRef<HTMLDivElement>(null);
+  const sheet = useRef<HTMLDivElement>(null);
+  const { open, away, voice } = useHover((s) => ({ open: s.open, away: selectAway(s), voice: !!s.view.voice || !!s.view.dictating }), shallowEqual);
+  const [tall, setTall] = useState(0);
+  const inside = useRef((at?: { clientX: number; clientY: number }) => {
+    const r = surface.current?.getBoundingClientRect();
+    return !!at && !!r && at.clientX >= r.left && at.clientX <= r.right && at.clientY >= r.top && at.clientY <= r.bottom;
+  });
+  useKeys();
+  usePress(inside.current);
+  useEffect(() => createSurface(surface.current!, sheet.current!, still, onSize), [onSize]);
+  useEffect(() => {
+    if (!tall) return;
+    const timer = setTimeout(() => setTall(0), TALL_MS);
+    return () => clearTimeout(timer);
+  }, [tall]);
+  return (
+    <div
+      id="surface"
+      ref={surface}
+      data-open={open}
+      hidden={away}
+      onPointerEnter={() => run(h.entered())}
+      onPointerLeave={() => (setTall(0), run(h.left()))}
+      // The mouse never gives a button the keyboard, so a space typed after a press cannot press what has come up in its place.
+      onMouseDown={(e) => (e.target as HTMLElement).closest("button, summary") && e.preventDefault()}
+      onKeyDown={(e) => {
+        // Tab goes from the last button back to the line.
+        const stops = [...e.currentTarget.querySelectorAll<HTMLElement>("input, textarea, summary, button:not([tabindex='-1'])")];
+        const [first, last] = e.shiftKey ? [stops[stops.length - 1], stops[0]] : [stops[0], stops[stops.length - 1]];
+        if (e.key === "Tab" && document.activeElement === last) (e.preventDefault(), first.focus());
+      }}
+      // While a press changes what is on the bar it keeps its height under the pointer.
+      onClickCapture={(e) => open && setTall(e.clientY - e.currentTarget.getBoundingClientRect().top + 22)}
+    >
+      <div id="sheet" ref={sheet} className={open || voice ? "wide" : ""} style={{ minHeight: open && tall ? tall : undefined }}>
+        <Line />
+        {open && <Sheet />}
+      </div>
+    </div>
+  );
+}

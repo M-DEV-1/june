@@ -1,4 +1,4 @@
-/** What the box says, worked out from the notice, June's page and the work list, and drawn by box-view.ts. */
+/** What a card on the bar and on the main page says, worked out from the notice, June's page and the work list. */
 
 import { actionsFor, verdictOf } from "./actions";
 import type { Need } from "./barwork";
@@ -19,54 +19,6 @@ export interface Facts {
   /** What needs the owner, the one to show first. */
   needs: Need[];
   page?: Page | null;
-  running: number;
-  /** The coding jobs, for the running ones to be shown by name. */
-  jobs?: { id: string; state: string; title?: string; doing?: string }[];
-  /** A call is being recorded. */
-  recording?: boolean;
-  talk?: Talk;
-  voice?: Voice;
-  /** What the field says while it is listening or has something to report. */
-  hint?: string;
-  /** Why June could not do what was just asked of her, when no question is waiting for it. */
-  refused?: string;
-  /** That the owner's typed answer was sent, in the words to say. */
-  sent?: string;
-  /** How many notices wait behind the conversation. */
-  held?: number;
-  /** June is not running. */
-  down?: boolean;
-  /** Voice can be started, so the box offers it. */
-  canTalk?: boolean;
-}
-
-/** A live voice session: the wave, the state word, and the last thing heard and said. */
-export interface Voice {
-  state: string;
-  speaking: boolean;
-  you: string;
-  june: string;
-}
-
-/** The question the owner asked in the box and how far June is with it. */
-export interface Talk {
-  /** The conversation has more than one question, so it can be taken to the main window. */
-  long?: boolean;
-  q: string;
-  /** What June is doing now, while there is no answer. */
-  doing: string;
-  /** The answer as markdown, or the reason when the question failed. */
-  a: string;
-  failed: boolean;
-  /** The failed question was typed as an answer to a waiting job, so one button can send it there. */
-  direct?: boolean;
-  /** The whole of a long reason, behind a fold. */
-  detail: string;
-  sources: { title: string; meta: string; body: string }[];
-  /** What a finished job cost. */
-  spend: string;
-  /** A running job can be stopped and paused, and may ask a question. */
-  job?: { paused: boolean; question: string };
 }
 
 export interface Reply {
@@ -83,19 +35,8 @@ export interface Box {
   question?: { need?: Need; text: string; about?: string; /** What a review says must be fixed, one line each. */ points?: string[]; asked?: string; rest?: string; where: string; replies: Reply[]; draft?: string };
   /** The first step on the page, with its item and where it stands. */
   step?: { item: string; stage: Stage };
-  quiet: string;
-  /** Up to JOBS_NAMED running jobs by name, with what each does now, each with its own Stop. */
-  jobs?: { id: string; title: string; doing: string }[];
-  recording?: boolean;
-  /** The field is the answer to the question shown. */
+  /** The question shown can be answered in the owner's own words. */
   answers: boolean;
-  /** The owner's own question takes the box, and what needs them waits behind one line. */
-  talk?: Talk;
-  waiting: string;
-  /** A live voice session takes the whole box. */
-  voice?: Voice;
-  hint: string;
-  canTalk: boolean;
 }
 
 /** How long a press is ignored after another thing took the place of the one shown, in milliseconds. */
@@ -131,29 +72,16 @@ export function whereOf(dir = "", pr = ""): string {
 
 const COUNTED = ["Nothing needs you", "One needs you", "Two need you", "Three need you"];
 
-/** How many need the owner, in the same words in the bar and the app. Input: the length of the list barwork.needs gives, and the notices held back. */
-export function needsYou(waiting: number, held = 0): string {
-  return COUNTED[waiting + held] ?? `${waiting + held} need you`;
+/** How many need the owner, in words. Input: the length of the list barwork.needs gives. */
+export function needsYou(waiting: number): string {
+  return COUNTED[waiting] ?? `${waiting} need you`;
 }
 
-/** How many running jobs the box shows by name before it only counts them. */
-const JOBS_NAMED = 3;
-
-export function boxModel({ notice, pressed, needs, page, running, jobs = [], recording, talk, voice, hint = "", canTalk = false, down = false, refused = "", sent = "", held = 0 }: Facts): Box {
+export function boxModel({ notice, pressed, needs, page }: Facts): Box {
   const need = needs[0];
   const about = need && page?.parts?.find((p) => p.item === need.id);
   // One thing that needs the owner is named by its own subject, so only a count of more than one stands over it.
-  const counted = needs.length === 1 ? "" : `${needsYou(needs.length)}.`;
-  // What could not be done stands in the head row when that is free, and otherwise under what is shown.
-  const under = notice || pressed || need;
-  // A running job is shown by its name where that is known, and the rest are counted.
-  const named = jobs.filter((j) => j.state === "running" && j.title).slice(0, JOBS_NAMED).map((j) => ({ id: j.id, title: j.title ?? "", doing: j.doing ?? "" }));
-  const rest = running - named.length;
-  const box: Box = { lead: notice || pressed ? "" : refused && !under ? refused : down ? "June is not running. Start June, then ask again." : counted, quiet: refused && under ? refused : sent ? sent : rest > 0 ? `${rest} ${named.length ? "more " : ""}${rest === 1 ? "job is" : "jobs are"} running.` : "", jobs: named, answers: false, recording, waiting: "", hint, canTalk };
-  if (voice) return { ...box, lead: "", quiet: "", voice };
-  // A notice still to be answered comes first; anything else waits behind the conversation.
-  // A refusal is said under the answer, and the Done line counts the notices that wait with what needs the owner.
-  if (talk && (pressed || !notice)) return { ...box, lead: "", quiet: refused, talk, waiting: held || need ? needsYou(needs.length, held) : "" };
+  const box: Box = { lead: notice || pressed || needs.length === 1 ? "" : `${needsYou(needs.length)}.`, answers: false };
   if (pressed) box.question = { text: pressed, where: "", replies: [] };
   else if (notice) {
     const own = notice.actions?.length ? notice.actions : [{ key: "done", label: "Done" }];
@@ -177,8 +105,8 @@ export function boxModel({ notice, pressed, needs, page, running, jobs = [], rec
   } else {
     for (const p of page?.parts ?? []) {
       const stage = stepStage(p);
-      // The head names the item the step is for; what could not be done goes under it.
-      if (stage) return { ...box, lead: p.text || box.lead, quiet: refused || box.quiet, step: { item: p.item, stage } };
+      // The head names the item the step is for.
+      if (stage) return { ...box, lead: p.text || box.lead, step: { item: p.item, stage } };
     }
   }
   return box;
@@ -191,7 +119,7 @@ export interface Said {
   question: string;
 }
 
-/** Whether the box shows one of the things the pill's lit dot is for: a step's result, a prepared reply or a finished review. Opening it for anything else leaves the dot lit. */
+/** Whether the card is one of the things June's face says are new to read: a step's result, a prepared reply or a finished review. */
 export const boxShowsToRead = (box: Box): boolean => box.step?.stage.at === "ready" || !!box.question?.draft || box.question?.need?.source === "review";
 
 export const boxSaid = (box: Box): Said => ({ text: boxText(box), item: box.question?.need?.id ?? box.step?.item ?? "", question: box.question?.need?.question ?? "" });
@@ -202,9 +130,8 @@ const SHOWN_QUESTION = "Question: ";
 /** The question in what the box said, which is all of it a reader of the chat is shown. Input: the text boxText made. Output: the question, or "" when it had none. */
 export const shownQuestion = (said: string): string => said.split("\n").find((line) => line.startsWith(SHOWN_QUESTION))?.slice(SHOWN_QUESTION.length) ?? "";
 
-/** What the box says in plain text, sent with what the owner types so June knows what they answer. Input: the box. Output: its sentence, question with where it is from and its item, choices, draft and offer, or "" while it holds a conversation or voice. */
-export function boxText({ lead, question, step, talk, voice }: Box): string {
-  if (talk || voice) return "";
+/** What the box says in plain text, sent with what the owner types so June knows what they answer. Input: the box. Output: its sentence, question with where it is from and its item, choices, draft and offer. */
+export function boxText({ lead, question, step }: Box): string {
   const q = question && [`${SHOWN_QUESTION}${question.text}`, question.where && `From: ${question.where}`, question.need && `Item: ${question.need.id}`, question.about && `About: ${question.about}`, question.points?.length && `Must fix: ${question.points.join("; ")}`, question.replies.length && `Choices: ${question.replies.map((r) => r.label).join(" / ")}`, question.draft && `${question.need?.review ? "Note" : "Draft reply"}: ${question.draft}`];
   return [lead, ...(q || []), step && (step.stage.at === "ready" ? [`Step: ${step.stage.ready.label}`, step.stage.ready.note && `June said: ${step.stage.ready.note}`, step.stage.ready.text && `Made: ${step.stage.ready.text}`].filter(Boolean).join("\n") : `Offer: ${step.stage.label}`)].filter(Boolean).join("\n");
 }

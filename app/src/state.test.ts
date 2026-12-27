@@ -182,7 +182,7 @@ describe("daemonEvent", () => {
 });
 
 describe("jobStarted and act daemon events", () => {
-  /** A view holding one turn a "do:" question opened, its job id already attached — the shape the reducer is in once main.ts's POST /act reply lands. */
+  /** A view holding one turn a "do:" question opened, its job id already attached — the shape the reducer is in once the POST /act reply lands. */
   function jobView(job: Partial<JobMeta> = {}): View {
     return view({
       state: "asking",
@@ -534,7 +534,7 @@ describe("notice", () => {
     expect(step(next, { kind: "notice", notice: { ...close, action: "open" } }).view.notice).toBeUndefined();
   });
 
-  // The time is counted in main.ts, but a timer that fires while the pointer is over the card must not be what takes it away: reading it is the reason it is being held.
+  // The time is counted in bar/store.ts, but a timer that fires while the pointer is over the card must not be what takes it away: reading it is the reason it is being held.
   it("noticeGone leaves a held card up", () => {
     let v = step(view(), {
       kind: "notice",

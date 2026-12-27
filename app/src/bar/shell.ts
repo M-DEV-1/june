@@ -1,0 +1,152 @@
+/** The desktop side of the bar: where its window stands, where it takes clicks, when it steps out of June's own picture of the screen, and who has the keyboard. */
+
+import { PhysicalPosition, PhysicalSize } from "@tauri-apps/api/dpi";
+
+import type { DaemonEvent } from "../shared/wire";
+import { barPlacement, usableArea, type MonitorLike, type WinLike } from "../winplace";
+import { desk, h, hotkey, onEvent, refresh, selectAway, selectLine, type HoverStore } from "./store";
+
+/** How wide the window is where clicks pass through it, in logical pixels, which has room for the widest line and its shadow. */
+const HOVER_WIDTH = 720;
+/** The room the window keeps around the bar for its shadow, beside it and above and below it, both sides together. */
+const GUTTER = 36;
+const MARGIN = 20;
+/** How long after being told to leave a picture the bar comes back by itself, in milliseconds, when it is never told the picture is done. */
+export const REVEAL_MS = 3000;
+
+/** What the Tauri shell hands this module. Passed in rather than reached for, so all of it can be driven from a fake. */
+export interface Shell {
+  win: WinLike;
+  raise: () => Promise<void>;
+  /** Gives the keyboard back to the window that had it before `raise`. */
+  release?: () => Promise<void>;
+  /** Notes the window that has the keyboard and says whether there is one, and brings it to the front again. */
+  remember?: () => Promise<boolean>;
+  back?: () => Promise<void>;
+  onToggle: (run: () => void) => void;
+  /** Called when the pointer leaves the window, which the page itself is not always told. */
+  onLeft?: (run: () => void) => void;
+  /** Called with true when the daemon is about to photograph the screen and false once it has. */
+  onConceal?: (run: (hiding: boolean) => void) => void;
+  /** Hands over each event the shell reads off the daemon's stream. Without it this page reads the stream itself. */
+  onDaemonEvent?: (run: (ev: DaemonEvent) => void) => void;
+  /** Keeps the bar on screen while it is closed. */
+  bar?: {
+    monitor: () => Promise<MonitorLike | null>;
+    /** Lets only this rectangle take clicks. False means this system cannot. */
+    clickable: (rect: [number, number, number, number]) => Promise<boolean>;
+  };
+}
+
+/** Whether the bar has to leave the screen before June takes a picture of it: her face and dots hold nothing a picture could read, so only words, buttons or the open bar leave. */
+export const leavesPicture = (open: boolean, line: { words: string }, buttons: boolean): boolean => open || line.words !== "" || buttons;
+
+/** Joins the store to the desktop. Output: who is told that the bar on the page has changed size. */
+export function wireWindow(store: HoverStore, shell: Shell): () => void {
+  const { win } = shell;
+  const failed = (what: string) => (e: unknown) => console.error(`june: ${what}`, e);
+  /** Whether this system can pass clicks through part of a window. If it can, one window is placed once and never hidden, moved or resized. If it cannot, the window is only as big as the bar, and hidden while there is nothing to show. */
+  let passes = false;
+  let placed = "";
+  /** The window being sized and shown where it is not always up, which a raise waits for. */
+  let showing: Promise<unknown> = Promise.resolve();
+  /** Sizes the window and centres it under the main monitor's top bar, as tall as the work area when no height is given. */
+  const place = async (width: number, height?: number): Promise<void> => {
+    const monitor = await shell.bar?.monitor();
+    if (!monitor) return;
+    const area = usableArea(monitor);
+    const scale = monitor.scaleFactor || 1;
+    const key = JSON.stringify([area, scale, width, height]);
+    if (key === placed) return;
+    placed = key;
+    await win.setSize(new PhysicalSize(Math.round(width * scale), height ? Math.round(height * scale) : area.height));
+    const at = barPlacement(monitor, { width, height: height ?? 0 });
+    await win.setPosition(new PhysicalPosition(at.x, at.y));
+  };
+  const fit = (): void => {
+    const s = store.getState();
+    const away = selectAway(s);
+    const sheet = document.getElementById("sheet");
+    const [width, height] = [sheet?.offsetWidth ?? 0, sheet?.offsetHeight ?? 0];
+    if (passes) {
+      const top = document.getElementById("surface")?.getBoundingClientRect().top ?? 0;
+      return void shell.bar?.clickable(away ? [0, 0, 0, 0] : [Math.round((HOVER_WIDTH - width) / 2), Math.round(top), width, height]);
+    }
+    showing = (async () => {
+      if (away || (!s.open && selectLine(s).id === "rest")) return win.hide();
+      await place(width + GUTTER, height + MARGIN);
+      await win.show();
+    })().catch(failed("showing the bar failed"));
+  };
+
+  let concealed = false;
+  let picturing = false;
+  let overdue: ReturnType<typeof setTimeout> | undefined;
+  const reads = () => leavesPicture(store.getState().open, selectLine(store.getState()), document.querySelector("#line button:not(.june)") !== null);
+  const stepOut = (hiding: boolean): void => {
+    // Where clicks pass the window stays mapped and only goes transparent. It is gone at once and comes back softly.
+    if (passes) {
+      document.body.style.transition = hiding ? "" : "opacity 150ms";
+      document.body.style.opacity = hiding && reads() ? "0" : "";
+      return;
+    }
+    void (async () => {
+      if (hiding ? !reads() || concealed || !(await win.isVisible()) : !concealed) return;
+      concealed = hiding;
+      await (hiding ? win.hide() : win.show());
+    })().catch(failed("could not step out of the picture"));
+  };
+  const pictured = (hiding: boolean): void => {
+    clearTimeout(overdue);
+    picturing = hiding;
+    stepOut(hiding);
+    // A picture whose end is never told must not keep the bar away.
+    if (hiding) overdue = setTimeout(() => pictured(false), REVEAL_MS);
+  };
+  shell.onConceal?.(pictured);
+
+  Object.assign(desk, {
+    raise: async () => {
+      await showing;
+      await shell.raise();
+    },
+    release: () => void shell.release?.().catch(failed("could not give the keyboard back")),
+    remember: async () => (await shell.remember?.()) === true,
+    back: () => void shell.back?.(),
+  });
+  if (shell.onDaemonEvent) {
+    desk.events = () => {};
+    shell.onDaemonEvent((ev) => void store.dispatch(onEvent(ev)));
+  }
+  shell.onLeft?.(() => store.getState().over && store.dispatch(h.left()));
+
+  let was = "";
+  store.subscribe(() => {
+    const s = store.getState();
+    const now = [s.open, selectAway(s), selectLine(s).id].join();
+    if (now === was) return;
+    // Connects again as it opens, and the monitor may have changed since.
+    if (passes && s.open) void place(HOVER_WIDTH);
+    was = now;
+    fit();
+    // Words or an open bar that appear while June takes her picture leave at once.
+    if (picturing) stepOut(true);
+  });
+  // GTK can hand the whole window back to the pointer on a resize, so the clickable area is sent again.
+  window.addEventListener("resize", () => {
+    if (passes) void place(HOVER_WIDTH);
+    fit();
+  });
+
+  const ready = (async () => {
+    if (!shell.bar) return;
+    passes = await shell.bar.clickable([0, 0, 1, 1]);
+    if (!passes) return;
+    await place(HOVER_WIDTH);
+    fit();
+    await win.show();
+  })().catch(failed("showing the bar failed"));
+  shell.onToggle(() => void ready.then(() => store.dispatch(hotkey())));
+  void store.dispatch(refresh());
+  return fit;
+}

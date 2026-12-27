@@ -1,8 +1,7 @@
 import { expect, test, vi } from "vitest";
 
-import { CANNOT_REACH, HOLD_MS, actionsFor, approve, approving, hold, replyOf, say, type Posted, type Review, verdictOf } from "./actions";
+import { HOLD_MS, actionsFor, approve, approving, hold, replyOf, say, type Posted, type Review, verdictOf } from "./actions";
 import { boxModel, boxText } from "./box";
-import { boxHtml } from "./box-view";
 
 const review = (verdict: string): Review => ({ id: 4, number: 7, url: "https://example.test/pull/7", author: "ines", verdict: { verdict, why: "the retry can run twice", must_fix: [1, 2, 3, 4].map((n) => ({ breaks: `Point ${n}`, where: `file${n}.go`, fix: `Fix ${n}` })), note: "Two workers can pick up one job." } });
 const session = { id: "session:a", source: "session", question: "Merge it?", resume: "claude --resume a", dir: "/code/a" };
@@ -24,7 +23,7 @@ test("each kind of item has the presses that finish it, the same for the box and
   const bare = review("not_ready");
   expect(labels({ id: "review:4", review: { ...bare, verdict: { ...bare.verdict, note: " " } } })).toEqual([["Not now", "later"], ["Open pull request", "later"]]);
   // June is told what the owner sees of a review: its points and its note by name.
-  const shown = boxText(boxModel({ needs: [{ id: "review:4", source: "review", review: bare, line: "Retry change", about: "", title: "", question: "", dir: "", asks: false }], page: { lead: "", parts: [{ item: "review:4", tier: "now", text: "Retry change" }] }, running: 0 }));
+  const shown = boxText(boxModel({ needs: [{ id: "review:4", source: "review", review: bare, line: "Retry change", about: "", title: "", question: "", dir: "", asks: false }], page: { lead: "", parts: [{ item: "review:4", tier: "now", text: "Retry change" }] } }));
   expect(shown).toContain("Must fix: Point 1; Point 2; Point 3");
   expect(shown).toContain("Note: Two workers can pick up one job.");
   expect(labels({ ...session, say: true }, ["Yes, merge", "Not yet"])).toEqual([["Yes, merge", "yes"], ["Not yet", ""], ["Not now", "later"], ["Open it", "later"]]);
@@ -37,9 +36,8 @@ test("each kind of item has the presses that finish it, the same for the box and
   expect(labels({ ...session, say: false }, ["Yes, merge", "Not yet"])).toEqual([["Not now", "later"], ["Open it", "later"]]);
   expect(actionsFor({ ...session, say: false }, ["Yes, merge"]).answers).toBe(false);
   const needs = [{ ...session, line: "Merge the tide fix", about: "", title: "", asks: false, say: false }];
-  const box = boxModel({ needs, page: { lead: "", parts: [{ item: "session:a", tier: "now", text: "Merge the tide fix", replies: ["Yes, merge"] }] }, running: 0 });
+  const box = boxModel({ needs, page: { lead: "", parts: [{ item: "session:a", tier: "now", text: "Merge the tide fix", replies: ["Yes, merge"] }] } });
   expect([box.answers, box.question?.replies.map((r) => r.label)]).toEqual([false, ["Not now", "Open it"]]);
-  expect(boxHtml(box)).toContain(`<p class="about" dir="auto">${CANNOT_REACH}</p>`);
   // June cannot open a session without the command or the folder, and one that is not waiting takes no suggested answer.
   expect(labels({ ...session, resume: "" })).toEqual([["Not now", "later"]]);
   expect(labels({ ...session, dir: "" })).toEqual([["Not now", "later"]]);

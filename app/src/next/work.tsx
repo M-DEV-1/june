@@ -340,7 +340,7 @@ export function WorkScreen() {
   const part = shown?.page.parts.find((p) => p.item === need?.id);
   const front = part && items.get(part.item);
   // What is in front, as the box would say it, goes with what is typed.
-  const box = shown && boxModel({ needs: front && need ? [need] : [], page: shown.page, running: 0 });
+  const box = shown && boxModel({ needs: front && need ? [need] : [], page: shown.page });
   // A step that came back lacking something, on the thing in front or at rest, takes the words as what was missing and runs again in its place.
   const stepped = front ? part : shown?.page.parts.find((p) => stepStage(p));
   const stage = stepped && stepStage(stepped);
