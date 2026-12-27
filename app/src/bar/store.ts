@@ -225,7 +225,11 @@ const slice = createSlice({
       else s.over = false;
     },
     leftAlone: (s, a: PayloadAction<boolean>) => void (s.alone = a.payload),
-    grew: (s, a: PayloadAction<Asked | undefined>) => void (s.grown = a.payload && { ...a.payload, touched: s.over }),
+    /** It grows by itself only where the pointer was just seen elsewhere, so an earlier leaving that was never told ends here. */
+    grew(s, a: PayloadAction<Asked | undefined>) {
+      s.grown = a.payload && { ...a.payload, touched: false };
+      if (a.payload) s.over = s.leftPressing = false;
+    },
     /** Input: the names of what the owner has had in front of them. */
     metAll: (s, a: PayloadAction<string[]>) => void (s.met = [...new Set([...(s.met ?? []), ...a.payload])]),
     pressed: (s) => void (s.pressing = true),

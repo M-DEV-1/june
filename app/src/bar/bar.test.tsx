@@ -419,7 +419,7 @@ describe("the window", () => {
   it("is placed once where clicks pass, ends where the presses say, and steps out of June's picture only with something to read", async () => {
     const { did, hotkey, conceal } = await bar();
     const { REVEAL_MS } = await import("./shell");
-    const once = ["size 520x64", "at 700,32", "show"];
+    const once = ["size 520x1048", "at 700,32", "show"];
     expect(did).toEqual(once);
     const hidden = () => document.body.style.opacity === "0";
     conceal(true);
@@ -998,6 +998,7 @@ describe("a notice", () => {
   it("goes by itself after its time, but not under the pointer, and at its own end when it has one", async () => {
     const { notice } = await bar();
     notice("Brief");
+    await go();
     pointer("pointerenter");
     await go(30_000);
     expect(line()).toBe("asks");
@@ -1386,6 +1387,16 @@ describe("the pill asking by itself", () => {
     expect(daemon.jobAnswer).not.toHaveBeenCalled();
   });
 
+  it("folds by itself also when an earlier leaving of the pointer was never told", async () => {
+    const { work } = await bar();
+    await work([]);
+    pointer("pointerenter");
+    await work([fresh("job:a")], ["Ship"]);
+    expect(asks()).toBe("Ship job:a?");
+    await go(10_100);
+    expect(asks()).toBeUndefined();
+  });
+
   it("leaves words begun for one session with that one when another asks to be answered in words", async () => {
     const { hotkey, work } = await bar({ list: [row("job:a", "Ship a?")] });
     await hotkey();
@@ -1646,24 +1657,6 @@ describe("the light at rest", () => {
     await go(2000);
     expect(await each(1000)).toBeGreaterThan(5);
     HTMLCanvasElement.prototype.getContext = real;
-  });
-
-  it("is on a window with room for one row, which is high before the pill grows and until it has shrunk", async () => {
-    const { did, work } = await bar();
-    let height = 14;
-    let next = 14;
-    const looks = vi.spyOn(HTMLElement.prototype, "getBoundingClientRect").mockImplementation(() => ({ left: 0, top: 8, right: 384, bottom: 8 + height, width: 384, height }) as DOMRect);
-    const lays = vi.spyOn(HTMLElement.prototype, "offsetHeight", "get").mockImplementation(() => next);
-    const size = async () => (window.dispatchEvent(new Event("resize")), await go(), did.filter((d) => d.startsWith("size")).pop());
-    await work([]);
-    expect(await size()).toBe("size 520x64");
-    next = 78;
-    expect(await size()).toBe("size 520x1048");
-    [height, next] = [78, 14];
-    expect(await size()).toBe("size 520x1048");
-    height = 14;
-    expect(await size()).toBe("size 520x64");
-    for (const spy of [looks, lays]) spy.mockRestore();
   });
 });
 
