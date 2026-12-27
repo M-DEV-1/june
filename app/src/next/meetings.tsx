@@ -34,7 +34,7 @@ function DeleteMeeting({ meeting, next, open, onOpenChange }: { meeting?: Meetin
       <AlertDialogContent>
         <AlertDialogHeader>
           <AlertDialogTitle>Delete “{meeting?.title}”?</AlertDialogTitle>
-          <AlertDialogDescription>This removes the write-up. The recording itself stays on disk, so the minutes can be written again from it.</AlertDialogDescription>
+          <AlertDialogDescription>This removes the minutes and the open tasks that came from them, and June cannot write them again. The sound and what was said stay on this computer.</AlertDialogDescription>
         </AlertDialogHeader>
         <AlertDialogFooter>
           <AlertDialogCancel>Keep it</AlertDialogCancel>
