@@ -95,7 +95,7 @@ export function wireWindow(store: HoverStore, shell: Shell): () => void {
       // What takes presses is what is seen, also while the surface is still growing or shrinking.
       const r = surface?.getBoundingClientRect();
       // Only the height changes, so nothing on the window moves with it. It is high before the surface grows and low once that has shrunk.
-      const fits = Math.max(r?.height ?? 0, document.getElementById("sheet")?.offsetHeight ?? 0) + MARGIN <= LOW;
+      const fits = Math.max(least[1], r?.height ?? 0, document.getElementById("sheet")?.offsetHeight ?? 0) + MARGIN <= LOW;
       if (fits !== low) {
         low = fits;
         void stand();
