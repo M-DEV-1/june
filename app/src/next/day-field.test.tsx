@@ -48,4 +48,12 @@ it("draws nothing for a pointer that moves about, and one hill when the pointer 
   at(9, hill, 0);
   fireEvent.click(field, { clientX: (3 / 18) * 960, clientY: hill });
   expect(onPick).toHaveBeenCalledWith("a");
+  // The ground hours away from a goal's work is not its hill.
+  fireEvent.click(field, { clientX: (15 / 18) * 960, clientY: 440 });
+  expect(onPick).toHaveBeenCalledTimes(1);
+  // A pointer that leaves the window takes the light and the name with it.
+  at(15, hill, 200);
+  expect(words.style.opacity).toBe("1");
+  fireEvent.pointerLeave(document.documentElement);
+  expect(words.style.opacity).toBe("0");
 });

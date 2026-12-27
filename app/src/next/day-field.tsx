@@ -221,14 +221,17 @@ export function DayField({ day, goals, waits, more = 0, front, open, low = false
       paint();
       paintSun();
     };
-    /** The hill a pointer event is on and the column it is at: -2 is the earlier day's, and -1 is none. */
-    const under = (e: MouseEvent) => {
+    /** The hill a pointer event is on and the column it is at: -2 is the earlier day's, and -1 is none, as it is on the flat ground beside a goal's work. */
+    const pointedAt = (e: MouseEvent) => {
       const box = cv.parentElement!.getBoundingClientRect();
       const [c, r] = [Math.floor((e.clientX - box.left) / PITCH), Math.floor((e.clientY - box.top) / PITCH)];
-      return { c, goal: c >= 0 && c < cols && r >= 0 && r < rows && free(e) ? (hillAt(c, r)?.[0].goal ?? -1) : -1 };
+      const hill = c >= 0 && c < cols && r >= 0 && r < rows && free(e) ? hillAt(c, r)?.[0] : undefined;
+      return { c, goal: hill && (hill.goal < 0 || stands(hill, c)) ? hill.goal : -1 };
     };
     /** Lights the hill that is pointed at and says its goal above it, and puts out the one before. */
-    const light = (goal: number, c: number) => {
+    const answer = (goal: number, c: number) => {
+      // The window can have become narrower since.
+      if (c >= cols) return;
       const [was, said] = [hover, words.current!];
       hover = goal;
       said.style.opacity = goal === -1 ? "0" : "1";
@@ -245,14 +248,19 @@ export function DayField({ day, goals, waits, more = 0, front, open, low = false
     const move = (e: PointerEvent) => {
       // Over a lamp the words are the lamp's own, set by its button.
       const lamp = (e.target as Element).closest?.("[data-lamp]");
-      const { goal, c } = under(e);
+      const { goal, c } = pointedAt(e);
       if (cols < 4 || (lamp ? undefined : goal) === aim) return;
       clearTimeout(pointed);
       aim = lamp ? undefined : goal;
-      if (!lamp) pointed = setTimeout(light, POINTED_MS, goal, c);
+      if (!lamp) pointed = setTimeout(answer, POINTED_MS, goal, c);
+    };
+    const leave = () => {
+      clearTimeout(pointed);
+      aim = -1;
+      answer(-1, 0);
     };
     const press = (e: MouseEvent) => {
-      const goal = live.current.goals[under(e).goal];
+      const goal = live.current.goals[pointedAt(e).goal];
       if (goal) live.current.onPick(goal.id);
     };
     repaint.current = (lampsOnly) => {
@@ -267,6 +275,7 @@ export function DayField({ day, goals, waits, more = 0, front, open, low = false
     document.addEventListener("visibilitychange", draw);
     document.addEventListener("pointermove", move);
     document.addEventListener("click", press);
+    document.documentElement.addEventListener("pointerleave", leave);
     // A new size is drawn right after its first frame, and while it goes on changing no oftener than every SETTLED_MS.
     let settling: ReturnType<typeof setTimeout> | undefined;
     const fit = () => {
@@ -289,6 +298,7 @@ export function DayField({ day, goals, waits, more = 0, front, open, low = false
       document.removeEventListener("visibilitychange", draw);
       document.removeEventListener("pointermove", move);
       document.removeEventListener("click", press);
+      document.documentElement.removeEventListener("pointerleave", leave);
     };
   }, [key]);
   return (
