@@ -10,13 +10,15 @@ import { boxStep, posted } from "../box-step";
 import * as daemon from "../daemon";
 import { stageLacks, stepTell, type Stage } from "../step";
 import { askJune, close, connect, desk, open, send, sync, takeKeys } from "./june";
-import { selectNeeds } from "./shown";
+import { selectNeeds, stillWaits } from "./shown";
 import { h, type Run, type Sending, type To, type Unsent } from "./store";
 
 /* The line: who gets the words. */
 
 /** What a person or a job is called on the line. */
 export const called = (need: Need) => need.title || need.line;
+/** Said where another question stands by now. */
+const askedElse = (need: Need) => `${called(need)} is not asking that any more, so nothing was sent.`;
 /** Enter. Words go to June unless "Answer in words" named somebody else, and then only while that still waits. */
 export const submit = (fresh = false): Run => (dispatch, get) => {
   const s = get();
@@ -27,7 +29,7 @@ export const submit = (fresh = false): Run => (dispatch, get) => {
   const { to } = s;
   if (fresh || !to) return dispatch(askJune(text, fresh));
   // The words stay on the line for whom they were typed.
-  if ("need" in to && !selectNeeds(s).some((n) => n.id === to.need.id)) return void dispatch(h.troubled({ says: notWaiting(to.name) }));
+  if ("need" in to && !stillWaits(s, to.need)) return void dispatch(h.troubled({ says: selectNeeds(s).some((n) => n.id === to.need.id) ? askedElse(to.need) : notWaiting(to.name) }));
   dispatch(send({ kind: "type", value: "" }));
   if ("need" in to) return dispatch(holdSend(to.need, text, "words", true));
   dispatch(h.aimed(undefined));
@@ -100,10 +102,10 @@ const sendNow = (): Run<Promise<void>> => async (dispatch, get) => {
   if (r.done) return;
   // An answer to a question that is no longer asked is not offered again.
   const asked = selectNeeds(get()).find((n) => n.id === need.id);
-  const stale = need.source === "job" && sending.by === "words" && asked?.question !== need.question;
+  const stale = need.source === "job" && sending.by === "words" && !stillWaits(get(), need);
   // A reply that is off the list or reads otherwise by now may have gone, or is not what the owner saw.
   const same = sending.by !== "draft" || asked?.draft === sending.text;
-  dispatch(notSent(stale ? `${called(need)} is not asking that any more, so nothing was sent.` : r.says, sending.text, r.back && !stale && same ? sending : undefined));
+  dispatch(notSent(stale ? askedElse(need) : r.says, sending.text, r.back && !stale && same ? sending : undefined));
 };
 
 /** Says why something did not go, and keeps its words. */

@@ -23,6 +23,8 @@ export const selectNeeds = createSelector([(s: Hover) => s.items, (s: Hover) => 
   const listed = barwork.needs(items, page).filter((n) => !out.includes(n.id)).map((n) => (n.review && refusals[n.id] === headOf(n) ? { ...n, refused: true } : n));
   return kept && !listed.some((n) => n.id === kept.id) ? [kept, ...listed] : listed;
 });
+/** Whether what the owner was asked is still what waits there. */
+export const stillWaits = (s: Hover, need: barwork.Need) => selectNeeds(s).some((n) => n.id === need.id && n.question === need.question);
 /** Every thing that waits, the notice first. Its length and `waiting` are the one count. */
 export const selectQueue = createSelector([selectNeeds, (s: Hover) => !!s.view.notice], (needs, notice) => [...(notice ? [NOTICE] : []), ...needs.map((n) => n.id)]);
 /** The steps on the page that something can be done about. */

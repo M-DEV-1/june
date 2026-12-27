@@ -273,20 +273,36 @@ describe("who gets the words", () => {
     expect(after).toEqual([["", "To a:", true], ["", undefined, true], [undefined, undefined, false]]);
   });
 
+  it.each(["job:a", "session:a"])("sends nothing when another question stands there by now, until the words are given to that one (%s)", async (id) => {
+    const { daemon, hotkey, work } = await bar({ list: [row(id, "Tabs or commas?", { say: true })] });
+    const went = () => [daemon.jobAnswer.mock.calls.length, daemon.post.mock.calls.filter(([p]) => p.includes("say")).length];
+    await hotkey();
+    press("Answer in words");
+    type("tabs");
+    await work([row(id, "With a header line?", { say: true })]);
+    enter();
+    await go(4000);
+    expect([went(), isOpen(), field().value, one(".to")?.textContent, one("[role=alert]")?.textContent]).toEqual([[0, 0], true, "tabs", "To a:", "a is not asking that any more, so nothing was sent."]);
+    press("Answer in words");
+    enter();
+    await go(4000);
+    expect(went()).toEqual(id === "job:a" ? [1, 0] : [0, 1]);
+  });
+
   it("sends the answer with the question the owner saw, and does not offer it again for another", async () => {
     const { daemon, hotkey, work } = await bar({ list: [row("job:a", "Tabs or commas?")] });
     await hotkey();
     press("Answer in words");
     type("tabs");
+    enter();
+    await go(1000);
     await work([row("job:a", "With a header line?")]);
     daemon.jobAnswer.mockResolvedValue(false);
-    enter();
-    await go(3100);
+    await go(2100);
     expect(daemon.jobAnswer.mock.calls).toEqual([["a", "tabs", "Tabs or commas?"]]);
-    expect([line(), words(), button("Try again")]).toEqual(["trouble", "a is not asking that any more, so nothing was sent.", undefined]);
     // The words are not lost.
     await hotkey();
-    expect(one(".trouble")?.textContent).toContain("tabs");
+    expect([one(".trouble")?.textContent, button("Try again")]).toEqual(["a is not asking that any more, so nothing was sent.tabsPut away", undefined]);
   });
 
   it("keeps words that did not go, sends them once more with Try again, and never glues them to the next", async () => {
