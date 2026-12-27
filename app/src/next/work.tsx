@@ -22,7 +22,7 @@ import { Act, folder, MAIN, QUIET, Row, useAnswer, type Hands } from "./work-row
 import { WorkingDots } from "./working-dots";
 
 /** How far back the page looks at first and when asked for more, in days. */
-const WEEK = 7;
+export const WEEK = 7;
 const MONTH = 30;
 
 /** How long a line that says what just happened stays on the page, in milliseconds. */
