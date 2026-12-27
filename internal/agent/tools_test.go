@@ -792,12 +792,18 @@ func TestExecuteTool_QueryMemory_OpensWhatASearchShowed(t *testing.T) {
 	if len(refs) != 2 {
 		t.Fatalf("references %v, want two", refs)
 	}
+	if got := resultSummary("query_memory", a.executeTool(ctx, "query_memory", map[string]any{"query": "kiln"})); got != "2 hits" {
+		t.Errorf("a search of two hits is said to have %s", got)
+	}
 	next := regexp.MustCompile(`the next is (\S+)\)`)
 	for _, ref := range refs {
 		var all string
 		for open := ref[1]; open != ""; {
 			got := a.executeTool(ctx, "query_memory", map[string]any{"open": open})
 			all, open = all+got, ""
+			if summary := resultSummary("query_memory", got); summary != "1 hits" {
+				t.Errorf("a part of %s is said to have %s", ref[1], summary)
+			}
 			if m := next.FindStringSubmatch(got); m != nil {
 				open = m[1]
 			}

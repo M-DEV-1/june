@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"log/slog"
+	"regexp"
 	"slices"
 	"strings"
 	"time"
@@ -175,10 +176,11 @@ func markLines(text string) string {
 // UnmarkLines is the text of a hit as it was stored, for showing to a person.
 func UnmarkLines(text string) string { return strings.ReplaceAll(text, "\n"+lineMark, "\n") }
 
-// CountHits is how many hits a rendered result holds.
-func CountHits(result string) int {
-	return strings.Count(result, "\n") - strings.Count(result, "\n"+lineMark) + 1
-}
+// hitStart is the bracket every hit opens its line with. markLines keeps stored text from opening one.
+var hitStart = regexp.MustCompile(`(?m)^\[`)
+
+// CountHits is how many hits a rendered search, recall or opened text holds, leaving out the remarks after them.
+func CountHits(result string) int { return len(hitStart.FindAllString(result, -1)) }
 
 // SeenLayout is how every hit and timeline line writes when it was seen, so that "tomorrow" in an old message can be worked out.
 const SeenLayout = "Mon Jan 2 15:04 2006"
