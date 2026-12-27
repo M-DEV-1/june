@@ -25,8 +25,8 @@ export interface Talking {
 
 interface Sentence {
   words: string;
-  /** Muted for words that are over, "deaf" for what keeps June from hearing, and "wave" for what the dots say alone, so only a screen reader is told. */
-  look?: "mute" | "deaf" | "wave";
+  /** Muted for words that are over, "deaf" for what keeps June from hearing, "step" for what June does now, and "wave" for what the dots say alone, so only a screen reader is told. */
+  look?: "mute" | "deaf" | "step" | "wave";
 }
 type Case = Talking & { /** The owner has been talking and no word was made out. */ wordless: boolean };
 
@@ -37,7 +37,7 @@ const SENTENCES: [(t: Case) => unknown, (t: Case) => Sentence][] = [
   [(t) => t.line === "reconnecting", () => ({ words: "Lost the line. Your words are kept.", look: "deaf" })],
   [(t) => t.state === "writing", () => ({ words: "Writing your words", look: "wave" })],
   [(t) => t.state === "speaking" && t.said, (t) => ({ words: t.said })],
-  [(t) => t.state === "thinking" && t.step, (t) => ({ words: t.step! })],
+  [(t) => t.state === "thinking" && t.step, (t) => ({ words: t.step!, look: "step" })],
   [(t) => (t.state === "speaking" || t.state === "thinking") && t.heard, (t) => ({ words: t.heard, look: "mute" })],
   [(t) => t.state === "thinking", () => ({ words: "Thinking", look: "wave" })],
   [(t) => t.mic === "silent", () => ({ words: "No sound from the microphone.", look: "deaf" })],
@@ -72,7 +72,7 @@ export function Talk({ onStop, ...now }: Talking & { onStop: () => void }) {
   const sentence = says({ ...now, wordless });
   const shown = sentence.look === "wave" ? "" : sentence.words;
   if (shown && !wide) setWide(true);
-  const px: Picture = sentence.look === "deaf" ? "deaf" : state === "thinking" || state === "writing" || line === "connecting" ? "think" : state === "speaking" ? "speak" : wide || shown ? "hear" : "listen";
+  const px: Picture = sentence.look === "deaf" ? "deaf" : state === "thinking" || state === "writing" || line === "connecting" ? "ponder" : state === "speaking" ? "speak" : wide || shown ? "hear" : "listen";
 
   useEffect(() => ear.words(), [ear, heard, said]);
   useEffect(() => {

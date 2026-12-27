@@ -1,7 +1,7 @@
 /** The one surface June's bar is drawn on. It springs to the size of whatever is laid out on it, so every change of state is the same object growing or shrinking. */
 
-/** The spring of the design: it runs a ninth past its size and has settled 350 ms after it starts. */
-const SPRING = { k: 417, d: 23.1 };
+/** The spring of the design: it runs a fiftieth of the change past its size and turns back 250 ms after it starts. */
+const SPRING = { k: 390, d: 30.7 };
 
 /** Input: the surface, the sheet laid out on it, whether motion is reduced, and who is told each time the surface or the sheet has changed size. Output: what ends it. */
 export function createSurface(el: HTMLElement, sheet: HTMLElement, reduce: boolean, sized: () => void): () => void {

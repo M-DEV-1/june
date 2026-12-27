@@ -53,7 +53,7 @@ const pass = (steps: number) => act(() => vi.advanceTimersByTime(steps * STEP_MS
 test("the pill opens as the wave alone, widens once for words, and stays so until the talk ends", () => {
   const { wide, px, shown, now } = talk({ line: "connecting" });
   const seen = () => [px(), wide(), shown()];
-  expect(seen()).toEqual(["think", false, undefined]);
+  expect(seen()).toEqual(["ponder", false, undefined]);
   now({ line: "open" });
   expect(seen()).toEqual(["listen", false, undefined]);
   now({ line: "open", mic: "muted" });
@@ -63,7 +63,7 @@ test("the pill opens as the wave alone, widens once for words, and stays so unti
   now({ line: "open", heard: "what is left" });
   expect(seen()).toEqual(["hear", true, "what is left"]);
   now({ line: "open", state: "thinking", heard: "what is left" });
-  expect(seen()).toEqual(["think", true, "what is left"]);
+  expect(seen()).toEqual(["ponder", true, "what is left"]);
   now({ line: "open", state: "speaking", said: "Two are done." });
   expect(seen()).toEqual(["speak", true, "Two are done."]);
 });
@@ -97,5 +97,5 @@ test.each([{ line: "connecting" }, {}, { heard: "what is left" }, { state: "thin
 
 test("dictated words being written have nothing left to stop", () => {
   const { px } = talk({ line: undefined, state: "writing" });
-  expect([px(), screen.queryByRole("button")]).toEqual(["think", null]);
+  expect([px(), screen.queryByRole("button")]).toEqual(["ponder", null]);
 });

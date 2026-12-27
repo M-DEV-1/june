@@ -12,8 +12,8 @@ import { h } from "./store";
 
 /** How wide the window is where clicks pass through it, in logical pixels, which has room for the widest line and its shadow. */
 const HOVER_WIDTH = 720;
-/** The most room the pill takes when it grows by itself, in logical pixels around the middle of the top edge, with what the spring runs over: 476 wide, and 342 high for the longest draft under a short question, 8 below the edge. */
-const GROWS = { width: 480, height: 350 };
+/** The most room the pill takes when it grows by itself, in logical pixels around the middle of the top edge, with what the spring runs over: 388 wide, and 318 high for the longest draft under a question of three lines, 8 below the edge. */
+const GROWS = { width: 392, height: 330 };
 /** How long the owner's hands have been still before it does, and from when on nobody is taken to be there, in milliseconds. */
 const HANDS_STILL_MS = 2000;
 const NOBODY_THERE_MS = 60_000;

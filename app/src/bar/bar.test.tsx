@@ -1099,13 +1099,13 @@ describe("talking", () => {
     type("half a question");
     fireEvent.keyDown(field(), { code: "Space", key: " ", shiftKey: true });
     await go();
-    expect([isOpen(), line(), words(), pictures()]).toEqual([false, "voice", undefined, ["think"]]);
+    expect([isOpen(), line(), words(), pictures()]).toEqual([false, "voice", undefined, ["ponder"]]);
     voice({ type: "line", text: "open" });
     voice({ type: "heard", text: "what is left" });
     expect(words()).toBe("what is left");
     voice({ type: "state", text: "thinking" });
     voice({ type: "tool", text: "look" });
-    expect([words(), pictures()]).toEqual(["Looking at the screen", ["think"]]);
+    expect([words(), pictures()]).toEqual(["Looking at the screen", ["ponder"]]);
     voice({ type: "state", text: "speaking" });
     voice({ type: "said", text: "Two tables are done. The third still needs its last column." });
     expect(words()).toBe("Two tables are done. The third still needs its last column.");
@@ -1178,7 +1178,7 @@ describe("talking", () => {
     await hotkey();
     type("half a question");
     flushSync(() => fireEvent.keyDown(field(), { code: "Space", key: " ", shiftKey: true }));
-    expect([line(), pictures(), head()]).toEqual(["voice", ["think"], undefined]);
+    expect([line(), pictures(), head()]).toEqual(["voice", ["ponder"], undefined]);
     fireEvent.keyDown(document.body, { key: "Escape" });
     refuse(new Error("voice session was stopped while starting"));
     await go();
@@ -1432,7 +1432,7 @@ describe("the pill asking by itself", () => {
     flushSync(() => store.dispatch(put({ kind: "voiceOff" })));
     // The pointer is where it would grow, a key or a click came within two seconds, or a film fills the screen.
     for (const [over, ms, full] of [[true, 9000, false], [false, 1500, false], [false, 9000, true]] as const) {
-      at = over ? { x: 960 - 238, y: 60 } : { x: 960, y: 700 };
+      at = over ? { x: 960 - 194, y: 60 } : { x: 960, y: 700 };
       owner(ms, full);
       await go(5000);
       expect(line()).toBe("waits");

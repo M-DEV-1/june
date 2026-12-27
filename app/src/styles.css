@@ -1,13 +1,16 @@
-/* June's bar: one opaque surface on a transparent window, which springs between a few sizes: 16 high at rest, 46 with something to show, about 108 when it asks. Light and dark come from the tokens the main window has too. */
+/* June's bar: one opaque surface on a transparent window, which springs between a few sizes: 14 high at rest, 36 with something to show, about 78 when it asks. Light and dark come from the tokens the main window has too. */
 @import "@fontsource-variable/geist";
 @import "./shared/tokens.css";
 :root { --surface: #fdfcff; --edge: 0 0 0 1px #17112b1f inset; --fg: #17112b; --mute: #5a4a9e; --line: #5b42f326; --well: #5b42f31f; --well-fg: #2d1f8f; --stop: #c4281c; --mark: #fde68a; }
 :root[data-theme="dark"] { --surface: #0d0c10; --edge: 0 0 0 1px #ffffff1f inset, 0 1px 0 #ffffff24 inset; --fg: #f5f2f7; --mute: #a9a3b3; --line: #ffffff1f; --well: #ffffff1f; --well-fg: #fff; --stop: #ff8a80; --mark: #5c4a12; }
-* { box-sizing: border-box; }
+* { box-sizing: border-box; scrollbar-width: thin; scrollbar-color: var(--line) transparent; }
 html, body { margin: 0; background: transparent; }
 /* The room the surface's shadow needs. */
-body { padding: 8px 18px 12px; color: var(--fg); font: 14px/1.35 var(--face-sans); overflow: hidden; }
+body { padding: 8px 18px 12px; color: var(--fg); font: 13px/1.25 var(--face-sans); overflow: hidden; }
 button { border: 0; background: none; color: inherit; font: inherit; cursor: pointer; }
+/* What can be pressed is 26 high and takes a press on 32. */
+.side, .quiet, .row button { position: relative; flex: none; min-height: 26px; padding: 0 11px; border-radius: 13px; background: var(--well); color: var(--well-fg); font-size: 12.5px; font-weight: 500; }
+:is(.side, .quiet, .stop, .row button)::after { content: ""; position: absolute; inset: -3px 0; }
 :is(button, summary):focus-visible { outline: 2px solid rgb(var(--px-v)); outline-offset: 2px; }
 p, h1, ul { margin: 0; }
 [hidden] { display: none !important; }
@@ -15,53 +18,56 @@ p, h1, ul { margin: 0; }
 .mute { color: var(--mute); font-weight: 400; }
 
 /* The surface springs to the size of the sheet on it (see surface.ts). Words come up a moment after the change and are gone at once. */
-#surface { position: relative; margin: 0 auto; overflow: hidden; border-radius: 26px; background: var(--surface); box-shadow: var(--edge), 0 10px 22px -10px #1a0a0580; }
+#surface { position: relative; margin: 0 auto; overflow: hidden; border-radius: 18px; background: var(--surface); box-shadow: var(--edge), 0 4px 14px -6px #1a0a0554; }
 #sheet { position: absolute; top: 0; left: 50%; translate: -50% 0; width: max-content; }
-#sheet.wide { width: 560px; }
+#sheet.wide { width: 468px; }
 @keyframes show { from { opacity: 0; transform: translateY(4px); } }
 .words, .says, .asks > section, .pill .side, #more > div > * { animation: show 220ms 140ms both; }
 
 /* The pill: dots at the left, and beside them words of at most two lines and what can be pressed. */
-.pill { display: flex; align-items: center; gap: 12px; width: 356px; height: 46px; padding: 0 16px; cursor: pointer; }
-.pill[data-bare="true"] { justify-content: center; width: 86px; height: 16px; padding: 0; }
+.pill { display: flex; align-items: center; gap: 10px; width: 296px; height: 36px; padding: 0 14px; cursor: pointer; }
+.pill[data-bare="true"] { justify-content: center; width: 68px; height: 14px; padding: 0; }
 .pill > div { display: contents; }
 .pill canvas, #line canvas { flex: none; display: block; }
-.june { flex: 1; min-width: 0; display: flex; align-items: center; gap: 12px; height: 100%; padding: 0; border-radius: 12px; text-align: left; }
+.june { flex: 1; min-width: 0; display: flex; align-items: center; gap: 10px; height: 100%; padding: 0; border-radius: 12px; text-align: left; }
 [data-bare="true"] .june { flex: none; }
 .words { min-width: 0; overflow: hidden; display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; overflow-wrap: anywhere; }
 .words b { font-weight: 600; }
 .words > span { display: block; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--mute); }
 .words:has(> span) b { display: block; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.clock { flex: none; color: var(--mute); font-variant-numeric: tabular-nums; }
-.side { flex: none; min-height: 32px; padding: 0 14px; border-radius: 16px; background: var(--well); color: var(--well-fg); font-size: 13px; font-weight: 500; }
+/* A call's name has its time right after it. */
+[data-state="record"] .june { flex: 0 1 auto; }
+.side { margin-left: auto; }
+.clock { flex: none; margin-left: -5px; color: var(--mute); font-variant-numeric: tabular-nums; }
 .stops { color: var(--stop); }
 
 /* The talk. Two lines fill from the top; when a third comes the lines roll up by one, and since the whole text is laid out no word is cut. Stop stands over the end of the pill while the pointer or the keyboard is on it. */
-.talking { position: relative; justify-content: center; width: 160px; }
-.talking[data-wide="true"] { width: 438px; }
-.says { flex: 1; min-width: 0; display: flex; flex-direction: column; justify-content: flex-end; max-height: 38px; overflow: hidden; overflow-wrap: anywhere; line-height: 19px; }
+.talking { position: relative; justify-content: center; width: 128px; padding: 0; }
+.talking[data-wide="true"] { width: 360px; padding: 0 14px; }
+.says { flex: 1; min-width: 0; display: flex; flex-direction: column; justify-content: flex-end; max-height: 32px; overflow: hidden; overflow-wrap: anywhere; line-height: 16px; }
 .says[data-look="mute"] { color: var(--mute); }
-.stop { position: absolute; right: 7px; top: 7px; min-height: 32px; padding: 0 14px; border-radius: 16px; background: linear-gradient(var(--well), var(--well)), var(--surface); color: var(--stop); font-size: 13px; font-weight: 500; opacity: 0; }
+.says[data-look="step"] { font-weight: 600; }
+.stop { position: absolute; right: 5px; top: 5px; min-height: 26px; padding: 0 11px; border-radius: 13px; background: linear-gradient(var(--well), var(--well)), var(--surface); color: var(--stop); font-size: 12.5px; font-weight: 500; opacity: 0; }
 .talking:hover .stop, .stop:focus-visible { opacity: 1; }
-#talk .told { padding: 0 16px 12px; }
+#talk .told { padding: 0 14px 10px; }
 
 /* The pill grown by itself for one thing. */
-.asks { width: 438px; height: auto; min-height: 108px; padding: 14px 16px; }
+.asks { width: 384px; height: auto; min-height: 78px; padding: 14px; }
 .asks > section { flex: 1; min-width: 0; }
-#sheet .asks .row { margin-top: 9px; }
+#sheet .asks .row { margin-top: 7px; }
 
 /* The line to type on, as high as the pill. At least half of it is for the words, and a longer text takes up to three rows. */
-#line[data-state="open"] { display: flex; align-items: center; gap: 12px; min-height: 46px; padding: 0 16px; }
+#line[data-state="open"] { display: flex; align-items: center; gap: 10px; min-height: 36px; padding: 0 14px; }
 .to { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: rgb(var(--px-a)); font-weight: 500; }
-#line textarea { flex: 1 0 53%; max-height: 72px; margin: 0; padding: 6px 0; border-radius: 0; box-shadow: none; background: none; font: 14px/20px var(--face-sans); }
+#line textarea { flex: 1 0 53%; max-height: 62px; margin: 0; padding: 4px 0; border-radius: 0; box-shadow: none; background: none; font: 13px/18px var(--face-sans); }
 #line textarea::placeholder { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 textarea::placeholder { color: var(--mute); opacity: 1; }
-.quiet { flex: none; height: 24px; padding: 0 8px; border-radius: 12px; color: var(--mute); font-size: 12px; font-weight: 500; }
+.quiet { padding: 0 8px; background: none; color: var(--mute); font-size: 12px; font-weight: 400; }
 .quiet:hover { background: var(--well); color: var(--well-fg); }
 .end { margin-right: -8px; }
 
 /* Under the line. Everything read keeps the caret's left edge, and June's face stands before what she says. */
-#more { padding: 0 16px 14px 64px; overflow-wrap: anywhere; line-height: 1.45; }
+#more { padding: 0 14px 9px 52px; overflow-wrap: anywhere; }
 .hers { display: flex; gap: 8px; align-items: baseline; min-width: 0; }
 .hers > :not(.face) { flex: 1; min-width: 0; }
 .face { flex: none; color: rgb(var(--px-v)); font: 13px/1 var(--face-mono); white-space: nowrap; }
@@ -70,18 +76,19 @@ textarea::placeholder { color: var(--mute); opacity: 1; }
 .earlier { margin-bottom: 10px; }
 .row + .q, .doing + .row:empty + .q { margin-top: 10px; }
 .doing { margin-top: 4px; color: var(--mute); }
-.ans { margin-top: 4px; max-height: 135px; overflow: auto; line-height: 1.5; }
+.ans { margin-top: 4px; max-height: 135px; overflow: auto; line-height: 1.45; }
 .ans > :first-child { margin-top: 0; }
 .ans > :last-child { margin-bottom: 0; }
+.ans ul, .ans ol { margin: 4px 0; padding-left: 18px; }
 .ans pre { margin: 10px 0; padding-left: 10px; border-left: 2px solid var(--line); font: inherit; white-space: pre-wrap; }
 mark { background: var(--mark); color: inherit; border-radius: 3px; }
 /* Where it is from and its place in the row stand at the end of the subject's row. The place comes after the buttons for the Tab key. */
 .card { display: grid; grid-template-columns: 1fr auto auto; align-items: baseline; column-gap: 10px; }
 .card > * { grid-column: 1 / -1; min-width: 0; }
 .card > .hers { grid-column: 1; }
-h1 { font-size: 14px; font-weight: 600; line-height: 1.35; }
+h1 { font-size: 13px; font-weight: 600; line-height: 1.25; }
 .card > small { grid-area: 1 / 2; max-width: 190px; }
-.card > .next { grid-area: 1 / 3; margin-right: -8px; }
+.card > .next { grid-area: 1 / 3; margin: -5px -8px -5px 0; }
 .about, .asked, .cmd, .made, .card ul { margin-top: 4px; }
 .card ul { padding-left: 18px; }
 .about, .asked { max-height: 200px; overflow: auto; white-space: pre-line; }
@@ -91,19 +98,18 @@ h1 { font-size: 14px; font-weight: 600; line-height: 1.35; }
 .cmd { font: 13px/1.5 var(--face-mono); white-space: pre-wrap; }
 textarea { display: block; width: 100%; max-height: 135px; margin-top: 8px; padding: 6px 10px; border: 0; border-radius: 10px; outline: 0; background: var(--well); color: inherit; font: inherit; caret-color: rgb(var(--px-v)); resize: none; }
 textarea:focus { box-shadow: 0 0 0 1px rgb(var(--px-v)); }
-.row { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; margin-top: 10px; }
+.row { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 5px; margin-top: 7px; }
 .row:empty { display: none; }
-.row button { min-height: 32px; padding: 0 14px; border-radius: 16px; background: var(--well); color: var(--well-fg); font-size: 13px; font-weight: 500; }
 .row .yes { background: var(--fg); color: var(--surface); }
-.row .later { padding: 0 6px; background: none; color: var(--mute); }
 small { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--mute); font-size: 13px; }
 .row small { margin-left: auto; }
-details { margin-top: 8px; color: var(--mute); font-size: 14px; }
-summary { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; cursor: pointer; }
-details > :not(summary) { max-height: 160px; margin-top: 6px; overflow: auto; color: var(--fg); white-space: pre-line; }
+details { color: var(--mute); }
+summary { padding: 8px 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; cursor: pointer; }
+details > :not(summary) { max-height: 160px; overflow: auto; color: var(--fg); white-space: pre-line; }
 /* What could not be done, what went, and the running jobs stand under what is in front. */
-.trouble, .job, .told { margin-top: 10px; }
-.unsent { max-height: 240px; overflow: auto; }
+.unsent, .trouble, .job, .told { margin-top: 10px; }
+.unsent > :first-child { margin-top: 0; }
+.unsent { max-height: 240px; padding-bottom: 3px; overflow: auto; }
 .trouble .row { margin-top: 6px; }
 #more > div:first-child:empty + div > :first-child, #more > .told:first-child { margin-top: 0; }
 #more > .told + div:not(:empty) { margin-top: 10px; }
