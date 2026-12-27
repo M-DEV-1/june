@@ -75,7 +75,8 @@ export const onEvent = (ev: DaemonEvent): Run => (dispatch, get) => {
       return void (s.actId && ev.id === s.actId && dispatch(send({ kind: "daemonEvent", ev })));
   }
   const talks = !!s.view.voice && ev.id === s.view.voice;
-  if (ev.type === "level") return void ((talks || s.view.dictating) && sound.tell(renderLevelEvent(ev.detail ?? "")));
+  // The levels of a recorded call have an id of their own (see StreamMeetingLevels in internal/ipc).
+  if (ev.type === "level") return void ((talks || (ev.id === "meeting" ? !s.view.voice && s.call : s.view.dictating)) && sound.tell(renderLevelEvent(ev.detail ?? "")));
   if (talks) return dispatch(send({ kind: "voiceEvent", ev }));
   // Only the question this window waits on is answered here; until the daemon has named it, its events wait.
   if (s.view.state !== "asking") return;

@@ -1068,6 +1068,9 @@ describe("a call", () => {
     send({ type: "recording", text: "on" });
     await go();
     expect([line(), words(), one(".clock")?.textContent, button("Stop recording") !== undefined]).toEqual(["record", "Platform sync", "12:40", true]);
+    const { sound } = await import("./talking");
+    send({ id: "meeting", type: "level", detail: '{"mic":0.2,"speaker":0.6}' });
+    expect(sound.now).toEqual({ mic: 0.2, speaker: 0.6 });
     const hidden = () => one("#surface")!.hidden;
     await go(4100);
     expect(hidden()).toBe(true);
