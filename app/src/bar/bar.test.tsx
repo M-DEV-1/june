@@ -1117,7 +1117,7 @@ describe("talking", () => {
     // A press on the line opens the whole answer under it, and the line stays where it is.
     one("#talk")!.click();
     await go();
-    expect([line(), more().includes("Two tables are done.")]).toEqual(["voice", true]);
+    expect([line(), more().includes("Two tables are done."), words()]).toEqual(["voice", true, ""]);
     daemon.voiceStop.mockRejectedValue(new Error("no June"));
     await go(SETTLED);
     press("Stop talking");

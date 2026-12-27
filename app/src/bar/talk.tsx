@@ -21,6 +21,8 @@ export interface Talking {
   /** The last words June made out, and what she has said to them. */
   heard: string;
   said: string;
+  /** Both stand in full under the pill, which then does not say them too. */
+  below?: boolean;
 }
 
 interface Sentence {
@@ -70,7 +72,7 @@ export function Talk({ onStop, ...now }: Talking & { onStop: () => void }) {
   const [wordless, setWordless] = useState(false);
   const [wide, setWide] = useState(false);
   const sentence = says({ ...now, wordless });
-  const shown = sentence.look === "wave" ? "" : sentence.words;
+  const shown = sentence.look === "wave" || (now.below && [heard, said].includes(sentence.words)) ? "" : sentence.words;
   if (shown && !wide) setWide(true);
   const px: Picture = sentence.look === "deaf" ? "deaf" : state === "thinking" || state === "writing" || line === "connecting" ? "ponder" : state === "speaking" ? "speak" : wide || shown ? "hear" : "listen";
 
