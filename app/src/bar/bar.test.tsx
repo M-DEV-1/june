@@ -890,6 +890,24 @@ describe("what goes to somebody", () => {
     expect(daemon.draftPress).toHaveBeenCalledTimes(3);
   });
 
+  it.each(["put off", "changed", "changed back"])("is never a reply that was %s while it was being stored", async (act) => {
+    const { daemon, hotkey } = await bar({ list: [row("draft:1", "Lunch?", { title: "Asha", draft: "Yes.", asks: false })] });
+    let stored = () => {};
+    daemon.draftPress.mockImplementation((_id, _act, reply = "") => new Promise((r) => (stored = () => r(reply))));
+    const change = (value: string) => fireEvent.input(one("#more textarea")!, { target: { value } });
+    await hotkey();
+    change("Yes, at two.");
+    press("Send");
+    await go(SETTLED);
+    if (act === "put off") press("Not now");
+    else change(act === "changed" ? "No." : "Yes.");
+    await go();
+    stored();
+    await go(5000);
+    expect([daemon.draftPress.mock.calls.map(([, how]) => how), button("Undo")]).toEqual([["reply"], undefined]);
+    if (act !== "put off") expect((one("#more textarea") as HTMLTextAreaElement).value).toBe(act === "changed" ? "No." : "Yes.");
+  });
+
   it("is never something the daemon has just put in the place of what the owner saw", async () => {
     const review = (verdict: string, over = {}) => row("review:1", "Retry", { review: { id: 1, number: 7, url: "u", verdict: { verdict, why: "it is small", note: "Lock the row.", ...over } }, asks: false });
     const draft = (text: string) => row("draft:1", "Lunch?", { title: "Asha", draft: text, asks: false });

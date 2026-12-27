@@ -134,8 +134,10 @@ const notNow = (need: Need): Run => (dispatch) => {
   void daemon.post(`/work/${encodeURIComponent(need.id)}/mark`, { mark: "hidden" }).then(() => dispatch(sync()));
 };
 /** Sends a prepared reply. Send takes the stored reply only, so a changed one is stored first, and one the daemon stored differently is shown and waits for another press. */
-const sendDraft = (need: Need, text: string): Run<Promise<void>> => async (dispatch) => {
+const sendDraft = (need: Need, text: string): Run<Promise<void>> => async (dispatch, get) => {
   const stored = text === need.draft ? text : await daemon.draftPress(need.id, "reply", text);
+  // "Not now" or a further change meanwhile takes the press back.
+  if (text !== need.draft && get().drafts[need.id] !== text) return dispatch(sync());
   if (stored === text) return dispatch(holdSend(need, text, "draft"));
   await dispatch(sync());
   if (stored !== undefined) dispatch(h.drafted({ id: need.id, text: stored }));
