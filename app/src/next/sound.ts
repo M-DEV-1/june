@@ -37,6 +37,11 @@ export function useSound(recording: string): { at?: number; play: (from: number)
       let next = from;
       let ends = 0;
       for (let bytes = await recordingSound(recording, next); on() && bytes; bytes = await recordingSound(recording, next)) {
+        if (typeof bytes === "string") {
+          stop();
+          dispatch(ui.noticed({ text: bytes, kind: "info" }));
+          return;
+        }
         const sound = await out.decodeAudioData(bytes);
         if (!on()) return;
         const starts = Math.max(ends, out.currentTime);

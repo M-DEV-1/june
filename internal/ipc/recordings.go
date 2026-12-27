@@ -21,8 +21,8 @@ type TranscriptLine struct {
 	Text    string `json:"text"`
 }
 
-// RecordingRoutes registers the routes about one recording. ctx is the daemon's own and bounds a write-up asked for here, which outlives the request.
-func RecordingRoutes(ctx context.Context, mux *http.ServeMux, auth func(http.HandlerFunc) http.HandlerFunc, rec *recorder.Recorder) {
+// RecordingRoutes registers the routes about one recording. ctx is the daemon's own and bounds a write-up asked for here, which outlives the request. hasOutput says whether this computer has a sound output.
+func RecordingRoutes(ctx context.Context, mux *http.ServeMux, auth func(http.HandlerFunc) http.HandlerFunc, rec *recorder.Recorder, hasOutput func() bool) {
 	mux.HandleFunc("GET /recordings/{name}/transcript", auth(func(w http.ResponseWriter, r *http.Request) {
 		lines, err := rec.Transcript(r.PathValue("name"))
 		if err != nil {
@@ -35,11 +35,15 @@ func RecordingRoutes(ctx context.Context, mux *http.ServeMux, auth func(http.Han
 		}
 		util.WriteJSON(w, map[string]any{"lines": out})
 	}))
-	// Answers a WAV of recorder.PieceLength from the second ?from names, shorter at the end of the recording and 204 past it.
+	// Answers a WAV of recorder.PieceLength from the second ?from names, shorter at the end of the recording 204 past it, and 503 with the reason when nothing could be heard.
 	mux.HandleFunc("GET /recordings/{name}/sound", auth(func(w http.ResponseWriter, r *http.Request) {
 		from, err := strconv.ParseUint(r.URL.Query().Get("from"), 10, 24)
 		if err != nil {
 			http.Error(w, "from must be a second in the recording", http.StatusBadRequest)
+			return
+		}
+		if !hasOutput() {
+			http.Error(w, "This computer has no sound output, so nothing can be heard.", http.StatusServiceUnavailable)
 			return
 		}
 		piece, err := rec.Sound(r.Context(), r.PathValue("name"), time.Duration(from)*time.Second)

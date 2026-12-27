@@ -62,9 +62,10 @@ export const keyRefused = createAction<boolean>("june/keyRefused");
 /** What keyRefused last said, so it is dispatched on a change rather than after every request. */
 let refusedLast = false;
 
-/** A few seconds of a recording's sound as a WAV. Input: the recording and the second to start from. Output: the bytes, or undefined past its end. It is fetched outside the store, which holds only what can be written as JSON. */
-export async function recordingSound(recording: string, from: number): Promise<ArrayBuffer | undefined> {
+/** A few seconds of a recording's sound as a WAV. Input: the recording and the second to start from. Output: the bytes, or undefined past its end, or the daemon's sentence when this computer has nothing to play it through. It is fetched outside the store, which holds only what can be written as JSON. */
+export async function recordingSound(recording: string, from: number): Promise<ArrayBuffer | string | undefined> {
   const res = await fetch(`${base}/recordings/${recording}/sound?from=${from}`, { headers: { [TOKEN_HEADER]: (await ensureToken()) ?? "" } });
+  if (res.status === 503) return (await res.text()).trim();
   if (!res.ok) throw new Error(`the sound was refused: ${res.status}`);
   return res.status === 204 ? undefined : res.arrayBuffer();
 }

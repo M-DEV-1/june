@@ -69,7 +69,8 @@ func TestRecordingRoutes(t *testing.T) {
 		}
 	}
 	mux := http.NewServeMux()
-	RecordingRoutes(t.Context(), mux, func(h http.HandlerFunc) http.HandlerFunc { return h }, recorder.New(t.Context(), data, dbtest.Open(t), ""))
+	output := true
+	RecordingRoutes(t.Context(), mux, func(h http.HandlerFunc) http.HandlerFunc { return h }, recorder.New(t.Context(), data, dbtest.Open(t), ""), func() bool { return output })
 	srv := httptest.NewServer(mux)
 	defer srv.Close()
 
@@ -97,5 +98,15 @@ func TestRecordingRoutes(t *testing.T) {
 		if resp.StatusCode != c.want {
 			t.Errorf("%s %s answered %d, want %d", c.method, c.path, resp.StatusCode, c.want)
 		}
+	} // With nothing to play through, the window is told so and gets no sound.
+	output = false
+	resp, err := srv.Client().Get(srv.URL + "/recordings/2026-01-02T03-04-05/sound?from=0")
+	if err != nil {
+		t.Fatal(err)
 	}
+	resp.Body.Close()
+	if resp.StatusCode != http.StatusServiceUnavailable {
+		t.Errorf("sound with no output answered %d, want 503", resp.StatusCode)
+	}
+
 }

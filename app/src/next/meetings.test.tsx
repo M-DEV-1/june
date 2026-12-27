@@ -63,6 +63,18 @@ test("the transcript is read when opened, drawn in part, and a pressed line play
   expect(closed).toBe(1);
 });
 
+test("with no sound output a pressed line says so and does not look as if it plays", async () => {
+  renderApp({ meetings: [recording({})], transcripts: { r1: lines.slice(0, 3) } }, { place: "meetings" });
+  const daemon = globalThis.fetch;
+  const why = "This computer has no sound output, so nothing can be heard.";
+  vi.stubGlobal("fetch", (input: Request | string, init?: RequestInit) => (String(input instanceof Request ? input.url : input).includes("/sound") ? Promise.resolve(new Response(why, { status: 503 })) : daemon(input, init)));
+  vi.stubGlobal("AudioContext", class { close = async () => {}; });
+  fireEvent.click(await screen.findByRole("button", { name: "What was said" }));
+  fireEvent.click(await screen.findByText("Words 1."));
+  expect((await screen.findByText(why)).className).not.toContain("destructive");
+  expect(within(screen.getByRole("list", { name: "Transcript" })).queryByRole("button", { pressed: true })).toBeNull();
+});
+
 test("no play control where no sound is kept", async () => {
   renderApp({ meetings: [recording({ has_sound: false })], transcripts: { r1: lines.slice(0, 3) } }, { place: "meetings" });
   fireEvent.click(await screen.findByRole("button", { name: "What was said" }));
