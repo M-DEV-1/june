@@ -78,8 +78,8 @@ textarea::placeholder { color: var(--mute); opacity: 1; }
 .face { flex: none; color: rgb(var(--px-v)); font: 13px/1 var(--face-mono); white-space: nowrap; }
 #more > div:empty { display: none; }
 .q { color: var(--mute); }
-/* A talk's words on the open bar: June's face stands under the dots, and what both say shares one left edge. */
-.both { display: grid; grid-template-columns: auto 1fr; align-items: baseline; gap: 4px 8px; margin-left: -38px; }
+/* A talk's words on the open bar: June's face stands under the dots, and what both say shares one left edge, which her face, 40 wide, does not move when it comes. */
+.both { display: grid; grid-template-columns: minmax(42px, auto) 1fr; align-items: baseline; gap: 4px 8px; margin-left: -38px; }
 .both > .q, .both > .ans { grid-column: 2; margin-top: 0; }
 /* Of the owner's own words the last two lines stay, so what June says is never pushed down by them. */
 .both > .q { display: flex; flex-direction: column; justify-content: flex-end; max-height: 32px; overflow: hidden; line-height: 16px; }
