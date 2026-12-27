@@ -9,6 +9,7 @@ import { isJobLive, parseActDetail } from "../shared/job";
 import { jobStateWord, noticeActionMessage } from "./format";
 import type { Theme } from "../shared/theme";
 import type { Ready } from "../step";
+import { HOLD_MS } from "../actions";
 
 export type { Theme };
 
@@ -26,6 +27,38 @@ export type WorkTo = { name: string; item: WorkItem; lacks?: Ready };
 
 /** The key in `ask` under which the words for an item, or for June's own step on it, are kept, so they never show in a field that does not say who gets them. */
 const wordsFor = (to: WorkTo): string => `${to.lacks ? "step" : "to"}:${to.item.id}`;
+
+/** What came of something sent: whether it went, the sentence to say, and whether typed words may be sent again. */
+export type Went = { done: boolean; says: string; back?: boolean };
+
+/** Something pressed on the Work page that others would see: it is held for HOLD_MS with Undo, then on its way, and once it went its item stays out of the way until the list has changed. `typed` is the owner's own words. */
+export type WorkOut = { item: WorkItem; words: string; typed?: string; stage: "held" | "going" | "went" };
+
+/** Something that did not go: for whom it was, the sentence that says so, and the words that can be put back in the field, "" when there are none. */
+export type WorkUnsent = { to: WorkTo; says: string; words: string };
+
+/** The localStorage key under which what did not go is kept, for a page that is loaded afresh or ends before the owner has seen it. */
+const UNSENT_KEY = "june-work-unsent";
+
+/** Keeps what did not go, and what had not gone yet in the words the owner reads if the page ends now. */
+function keepUnsent({ workUnsent, workOut }: UiState): void {
+  const ended = workOut
+    .filter((o) => o.stage !== "went")
+    .map((o): WorkUnsent => ({ to: { name: o.item.title, item: o.item }, words: o.typed ?? "", says: `${o.item.title}: ${o.stage === "held" ? "The window closed first, so nothing was sent." : "The window closed before June knew whether it went. Look there before you send it again."}` }));
+  try {
+    localStorage.setItem(UNSENT_KEY, JSON.stringify([...workUnsent, ...ended]));
+  } catch {
+    /* storage blocked */
+  }
+}
+function keptUnsent(): WorkUnsent[] {
+  try {
+    const kept: unknown = JSON.parse(localStorage.getItem(UNSENT_KEY) ?? "[]");
+    return Array.isArray(kept) ? kept.filter((u) => u?.to?.item?.id && typeof u.says === "string" && typeof u.words === "string") : [];
+  } catch {
+    return [];
+  }
+}
 
 /** What is on screen: the place showing, what is selected in each list, what each search field and each composer holds, which replies have their sources unfolded, whether the jump-to palette is up, the one line saying a write did not go through, and the layout flag. */
 type UiState = {
@@ -50,8 +83,12 @@ type UiState = {
   workId?: string;
   /** Who gets the words typed on the Work page when it is not June: the item with the question the owner saw, or June's own step on it when that came back lacking something. */
   workTo?: WorkTo;
-  /** Answers that did not go, oldest first, until the field is free for them. */
-  workUnsent: { to: WorkTo; words: string }[];
+  /** What was sent from the Work page and is not settled yet, oldest first. */
+  workOut: WorkOut[];
+  /** What did not go, oldest first, until the owner takes it back or puts it away. */
+  workUnsent: WorkUnsent[];
+  /** What the Work page says has just happened. */
+  workSaid?: string;
   /** The conversation opened for a task that had none of its own, by task id. A task June noticed in a meeting is a note, not a row the daemon can hang a conversation off, and there is no route that ties the two together, so the window remembers the pairing for as long as it is open and reuses it rather than opening a second conversation on the next question. */
   taskChats: Record<string, string>;
   paletteOpen: boolean;
@@ -75,14 +112,22 @@ const initialUi: UiState = {
   ask: {},
   newTask: "",
   taskChats: {},
+  workOut: [],
   workUnsent: [],
   openRails: [],
   paletteOpen: false,
 };
 
+/** Gives the field on the Work page to somebody, with these words before any begun for them since. */
+function fill(s: UiState, to: WorkTo, words: string): void {
+  const key = wordsFor(to);
+  s.workTo = to;
+  s.ask[key] = [words, s.ask[key]].filter(Boolean).join(" ");
+}
+
 const uiSlice = createSlice({
   name: "ui",
-  initialState: initialUi,
+  initialState: (): UiState => ({ ...initialUi, workUnsent: keptUnsent() }),
   reducers: {
     /** Shows one of the places, remembering where to come back to. Leaving a place that is not Settings records it as the one Escape returns to, so Settings never becomes its own back destination. */
     placeShown(s, a: PayloadAction<Place>) {
@@ -120,14 +165,55 @@ const uiSlice = createSlice({
     workAimed(s, a: PayloadAction<WorkTo | undefined>) {
       s.workTo = a.payload;
     },
-    /** An answer did not go, so its words come back to the field. */
-    workReturned: (s, a: PayloadAction<{ to: WorkTo; words: string }>) => void s.workUnsent.push(a.payload),
-    /** Puts the oldest returned answer in the field, for whom it was. */
-    workRetaken(s) {
-      const back = s.workUnsent.shift();
-      if (!back) return;
-      s.workTo = back.to;
-      s.ask[wordsFor(back.to)] = back.words;
+    /** Says what has just happened on the Work page, in place of an older notice, which would read as being about it. */
+    workTold(s, a: PayloadAction<string | undefined>) {
+      s.workSaid = a.payload;
+      s.notice = undefined;
+    },
+    /** Something others would see was pressed, so its item is out of the way and an older refusal of it is over. */
+    workHeld(s, a: PayloadAction<WorkOut>) {
+      const { id } = a.payload.item;
+      s.workOut = [...s.workOut.filter((o) => o.item.id !== id), a.payload];
+      s.workUnsent = s.workUnsent.filter((u) => u.words || u.to.item.id !== id);
+      s.workSaid = s.notice = s.workId = undefined;
+    },
+    /** Undo: nothing goes, the item is in front again, and typed words are in the field for whom they were. */
+    workTakenBack(s, a: PayloadAction<string>) {
+      const out = s.workOut.find((o) => o.item.id === a.payload && o.stage === "held");
+      if (!out) return;
+      s.workOut = s.workOut.filter((o) => o !== out);
+      s.workId = out.item.id;
+      if (out.typed) fill(s, { name: out.item.title, item: out.item }, out.typed);
+    },
+    /** From here it cannot be taken back. */
+    workGoing: (s, a: PayloadAction<string>) => void s.workOut.forEach((o) => o.item.id === a.payload && (o.stage = "going")),
+    /** What was sent has an answer: it went, or it is in front again with the reason. */
+    workAnswered(s, a: PayloadAction<{ id: string; went: Went }>) {
+      const { id, went } = a.payload;
+      const out = s.workOut.find((o) => o.item.id === id);
+      if (!out) return;
+      if (went.done) {
+        out.stage = "went";
+        s.workSaid = went.says;
+        s.notice = undefined;
+        return;
+      }
+      const { item } = out;
+      const says = `${item.review ? `#${item.review.number} ` : ""}${item.title}: ${went.says}`;
+      s.workOut = s.workOut.filter((o) => o !== out);
+      s.workId = id;
+      s.workUnsent.push({ to: { name: item.title, item }, says, words: went.back ? (out.typed ?? "") : "" });
+      // The Work page has a line for it, and any other page says it as a notice.
+      if (s.place !== "work") s.notice = { text: says, kind: "error" };
+    },
+    /** The list has changed, so it says itself what came of what went. */
+    workSettled: (s) => void (s.workOut = s.workOut.filter((o) => o.stage !== "went")),
+    /** Words for somebody did not go. */
+    workReturned: (s, a: PayloadAction<WorkUnsent>) => void s.workUnsent.push(a.payload),
+    /** The owner is done with one thing that did not go: its words go back in the field, or it is only put away. */
+    workUnsentTaken(s, a: PayloadAction<{ at: number; back: boolean }>) {
+      const [unsent] = s.workUnsent.splice(a.payload.at, 1);
+      if (unsent && a.payload.back) fill(s, unsent.to, unsent.words);
     },
     /** Selects one task, which is the one the composer at the foot of the page talks to. */
     taskOpened(s, a: PayloadAction<string>) {
@@ -837,6 +923,10 @@ export function streamMiddleware(open: typeof events = events) {
       if (ev.type === "notice" && ev.notice) reactToNotice(ev.notice, api);
     },
   });
+  startTyped({
+    predicate: (_action, now, was) => now.ui.workOut !== was.ui.workOut || now.ui.workUnsent !== was.ui.workUnsent,
+    effect: (_action, api) => keepUnsent(api.getState().ui),
+  });
   // A question whose "done" arrived before POST /ask answered was left running, because there was no conversation to read it back from yet; this is the moment there is one.
   startTyped({
     actionCreator: progressSlice.actions.askAccepted,
@@ -879,7 +969,7 @@ export function makeStore(preloaded?: { ui?: Partial<UiState>; settings?: Partia
     },
     preloadedState: preloaded
       ? {
-          ui: { ...initialUi, ...preloaded.ui },
+          ui: { ...uiSlice.getInitialState(), ...preloaded.ui },
           settings: { theme: "system" as Theme, resolved: "light" as const, ...preloaded.settings },
         }
       : undefined,
@@ -895,6 +985,22 @@ export type AppDispatch = AppStore["dispatch"];
 
 /** The key of the words the field on the Work page holds. */
 export const workField = (s: RootState): string => (s.ui.workTo ? wordsFor(s.ui.workTo) : DRAFT_CHAT);
+
+/** Sends something others would see, HOLD_MS after the press unless it is taken back. Input: the item, the words to say meanwhile, the owner's own words when they were typed, and what sends it. A second press while the first is not settled does nothing. The wait is here and not in a view, so it goes also when its page has been left. */
+export const sendWork =
+  (out: Omit<WorkOut, "stage">, go: () => Promise<Went>) =>
+  (dispatch: AppDispatch, get: () => RootState): void => {
+    const { id } = out.item;
+    if (get().ui.workOut.some((o) => o.item.id === id && o.stage !== "went")) return;
+    const mine: WorkOut = { ...out, stage: "held" };
+    dispatch(uiSlice.actions.workHeld(mine));
+    setTimeout(async () => {
+      // Taken back, or taken back and pressed again, which has a wait of its own.
+      if (!get().ui.workOut.includes(mine)) return;
+      dispatch(uiSlice.actions.workGoing(id));
+      dispatch(uiSlice.actions.workAnswered({ id, went: await go() }));
+    }, HOLD_MS);
+  };
 
 /** The typed dispatch, so a component never has to name the store's type itself. */
 export const useAppDispatch = useDispatch.withTypes<AppDispatch>();

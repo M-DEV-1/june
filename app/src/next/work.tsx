@@ -1,6 +1,6 @@
 /** The Work page, what the window opens on: the one thing that needs the owner, as the daemon names it (see WorkPage in api.ts), with its answer under it, and everything else behind one press. */
 
-import { actionsFor, hold, holding, notWaiting, verdictOf, YOUR_REPLY } from "../actions";
+import { actionsFor, notWaiting, verdictOf, YOUR_REPLY } from "../actions";
 import { useEffect, useRef, useState } from "react";
 
 import { Button } from "@/components/ui/button";
@@ -17,7 +17,7 @@ import { stageLacks, stepStage, stepTell, TELL } from "../step";
 import { Face, useJuneState } from "./face";
 import { isJobLive } from "../shared/job";
 import { SidebarNotice } from "./sidebar";
-import { ui, useAppDispatch, useAppSelector, workField } from "./store";
+import { sendWork, ui, useAppDispatch, useAppSelector, workField } from "./store";
 import { Act, folder, MAIN, QUIET, Row, usePosted, useReply, type Hands } from "./work-row";
 import { WorkingDots } from "./working-dots";
 
@@ -68,8 +68,8 @@ const LAMPS = 7;
 /** The column the page's words stand in: wide, and from the left, so the day has the rest of the window. */
 const COLUMN = "w-full max-w-[1040px] px-[clamp(24px,6vw,96px)]";
 
-/** Something the owner dealt with here: the item, what to say about it, and the way back where there is one. */
-type Cleared = { item: WorkItem; words: string; undo?: () => void };
+/** Something the owner marked here: the item, and what to say about it. */
+type Marked = { item: WorkItem; words: string };
 
 /** June's sentence with each goal's name in it as something to press, which opens that goal. */
 function Said({ text, goals, open, onOpen }: { text: string; goals: PageGoal[]; open?: string; onOpen: (goal?: string) => void }) {
@@ -245,7 +245,7 @@ export function WorkScreen() {
   const { data, isError: down } = useWorkQuery(days);
   const { shown, hand, letGo } = useCalmWork(data);
   const [markWork] = useMarkWorkMutation();
-  const [cleared, setCleared] = useState<Cleared[]>([]);
+  const [marked, setMarked] = useState<Marked[]>([]);
   const [drafts, setDrafts] = useState<Hands["drafts"]>({});
   // The page in front of the owner has been seen, which puts out the pill's lit dot for what was new on it: when it is drawn in a window in use, and when its window is come back to.
   useEffect(() => {
@@ -278,68 +278,44 @@ export function WorkScreen() {
         dispatch(ui.noticed({ text: "Could not change that item", kind: "error" }));
         return false;
       });
-  const clear = (c: Cleared) => {
-    // What has just been done is the one status: an older refusal beside it would read as being about it.
-    dispatch(ui.noticed(undefined));
-    setTold("");
-    setCleared((all) => [...all.filter((o) => o.item.id !== c.item.id), c]);
-    dispatch(ui.workPicked(undefined));
-  };
-  const restore = (item: WorkItem) => void send(item.id, "").then((ok) => ok && setCleared((all) => all.filter((c) => c.item.id !== item.id)));
-  const [told, setTold] = useState("");
+  const restore = (item: WorkItem) => void send(item.id, "").then((ok) => ok && setMarked((all) => all.filter((m) => m.item.id !== item.id)));
   // One status at a time, and each goes after a few seconds: a refusal or a word from elsewhere takes the place of what was done here, and the other way round.
-  const said = cleared[cleared.length - 1];
+  const told = useAppSelector((s) => s.ui.workSaid);
+  const last = marked[marked.length - 1];
   useEffect(() => {
-    if (!notice && !told && !said) return;
+    if (!notice && !told && !last) return;
     const gone = setTimeout(() => {
-      dispatch(ui.noticed(undefined));
-      setTold("");
-      setCleared([]);
-    }, said?.undo && !notice && !told ? UNDO_MS : STATUS_MS);
+      dispatch(ui.workTold(undefined));
+      setMarked([]);
+    }, last && !notice && !told ? UNDO_MS : STATUS_MS);
     return () => clearTimeout(gone);
-  }, [notice, told, said, dispatch]);
+  }, [notice, told, last, dispatch]);
   // What was sent is out of the way until it comes back, or until the list has changed after it went.
-  const [away, setAway] = useState<{ id: string; went?: boolean }[]>([]);
-  useEffect(() => setAway((all) => (all.some((a) => a.went) ? all.filter((a) => !a.went) : all)), [shown]);
-  // What did not go is in front again, with its words in the field when they were typed.
-  const back = (item: WorkItem, typed?: string) => {
-    setAway((all) => all.filter((a) => a.id !== item.id));
-    setCleared((all) => all.filter((c) => c.item.id !== item.id));
-    dispatch(ui.workPicked(item.id));
-    if (typed) dispatch(ui.workReturned({ to: { name: item.title, item }, words: typed }));
-  };
+  const out = useAppSelector((s) => s.ui.workOut);
+  const unsent = useAppSelector((s) => s.ui.workUnsent);
+  useEffect(() => void dispatch(ui.workSettled()), [shown, dispatch]);
   const hands: Hands = {
-    send: (item, words, go, typed) => {
-      const undo = hold(item.id, () => {
-        // From here it cannot be taken back, so Undo goes before it does.
-        setCleared((all) => all.map((c) => (c.item.id === item.id ? { item, words } : c)));
-        void go().then((r) => {
-          setAway((all) => all.map((a) => (a.id === item.id ? { ...a, went: true } : a)));
-          if (r.done) return hands.answered(item, r.says);
-          back(item, r.back ? typed : undefined);
-          dispatch(ui.noticed({ text: `${item.review ? `#${item.review.number} ` : ""}${item.title}: ${r.says}`, kind: "error" }));
-        });
-      });
-      if (!undo) return;
-      setAway((all) => [...all, { id: item.id }]);
-      clear({ item, words, undo: () => holding(item.id) && (undo(), back(item, typed)) });
-    },
+    // A job that was set aside goes on once it is answered, so its next question should show again.
+    send: (item, words, go, typed) => dispatch(sendWork({ item, words, typed }, () => go().then((went) => (went.done && item.state === "set_aside" && void send(item.id, ""), went)))),
     aim: (item, lacks) => dispatch(ui.workAimed({ name: lacks ? "June" : item.title, item, lacks })),
-    told: (words) => {
-      dispatch(ui.noticed(undefined));
-      setTold(words);
-    },
-    mark: (item, mark) => void send(item.id, mark).then((ok) => ok && clear({ item, words: `${mark === "done" ? "Marked done" : "Not now"}: ${item.title}`, undo: () => restore(item) })),
+    told: (words) => dispatch(ui.workTold(words)),
+    mark: (item, mark) =>
+      void send(item.id, mark).then((ok) => {
+        if (!ok) return;
+        dispatch(ui.workTold(undefined));
+        dispatch(ui.workPicked(undefined));
+        setMarked((all) => [...all.filter((m) => m.item.id !== item.id), { item, words: `${mark === "done" ? "Marked done" : "Not now"}: ${item.title}` }]);
+      }),
     answered: (item, words) => {
-      // The job goes on, so its next question should show again.
       if (item.state === "set_aside") void send(item.id, "");
-      clear({ item, words });
+      dispatch(ui.workTold(words));
+      dispatch(ui.workPicked(undefined));
     },
     drafts,
     draft: (id, text) => setDrafts((d) => ({ ...d, [id]: text })),
   };
 
-  const items = new Map([...(shown?.items ?? []), ...deskJobs].filter((i) => !away.some((a) => a.id === i.id) && !holding(i.id)).map((i) => [i.id, i]));
+  const items = new Map([...(shown?.items ?? []), ...deskJobs].filter((i) => !out.some((o) => o.item.id === i.id)).map((i) => [i.id, i]));
   const waiting = needing([...items.values()], shown?.page);
   // What was picked in the bar is in front, and otherwise the first that needs the owner.
   // Words being typed stay with the thing they were begun under, unless another is picked.
@@ -360,25 +336,17 @@ export function WorkScreen() {
   useEffect(() => {
     if (to && shown && !typed && !stillAsks) dispatch(ui.workAimed(undefined));
   }, [to, shown, typed, stillAsks, dispatch]);
-  // An answer that came back waits for other words to leave the field, so the two are never sent as one.
-  const unsent = useAppSelector((s) => s.ui.workUnsent.length > 0);
-  useEffect(() => {
-    if (unsent && !typed && !to) dispatch(ui.workRetaken());
-  }, [unsent, typed, to, dispatch]);
   const reply = useReply(hands);
   const posted = usePosted(202);
   const given = async (words: string) => {
     if (!to) return;
     dispatch(ui.workAimed(undefined));
     const says = to.lacks ? await stepTell(to.item.id, to.lacks, words, posted) : stillAsks ? reply(to.item, words, true) : notWaiting(to.name);
-    if (!says) return;
-    dispatch(ui.noticed({ text: says, kind: "error" }));
-    dispatch(ui.workReturned({ to, words }));
+    if (says) dispatch(ui.workReturned({ to, says, words }));
   };
   // Another thing that takes the front's place is not pressed by a click meant for the one before.
   const place = useRef<{ id?: string; at: number }>({ at: 0 });
   if (front?.id !== place.current.id) place.current = { id: front?.id, at: place.current.id ? Date.now() : 0 };
-  const last = cleared[cleared.length - 1];
   // The waiting things in the order of their lamps, which the button under the card and the arrow keys step through too.
   const waits = waiting.slice(0, LAMPS).flatMap((n) => (items.get(n.id) ? [{ id: n.id, at: items.get(n.id)!.last_at, subject: shown?.page.parts.find((p) => p.item === n.id)?.text ?? items.get(n.id)!.title }] : [])).sort((a, b) => a.at.localeCompare(b.at));
   // Every waiting thing in one order: those with a lamp as the lamps stand, then the rest.
@@ -404,15 +372,38 @@ export function WorkScreen() {
     return () => window.removeEventListener("keydown", key);
   }, []);
 
-  const status = (
-    <p role="status" className="flex min-h-8 items-center gap-1 text-base text-muted-foreground">
-      {!notice && (told || last) ? <span className="truncate">{told || last?.words}</span> : null}
-      {!notice && last?.undo ? (
-        <Button variant="ghost" className="h-8 shrink-0 px-2 text-base" onClick={last.undo}>
+  const line = (key: string, words?: string, undo?: () => void) => (
+    <p key={key} className="flex min-h-8 items-center gap-1">
+      <span className="truncate">{words}</span>
+      {undo ? (
+        <Button variant="ghost" className="h-8 shrink-0 px-2 text-base" onClick={undo}>
           Undo
         </Button>
       ) : null}
     </p>
+  );
+  const status = (
+    <div role="status" className="min-h-8 max-w-full text-base text-muted-foreground">
+      {/* What did not go stays until the owner has dealt with it, also after the window was closed. */}
+      {unsent.map((u, at) => (
+        <div key={at} className="mb-2 max-w-[640px]">
+          <p className="wrap-anywhere text-foreground">{u.says}</p>
+          {u.words ? <p className="wrap-anywhere whitespace-pre-wrap">{u.words}</p> : null}
+          <div className="-ml-2 flex">
+            {u.words ? (
+              <Button variant="ghost" className={QUIET} onClick={() => dispatch(ui.workUnsentTaken({ at, back: true }))}>
+                Back to the field
+              </Button>
+            ) : null}
+            <Button variant="ghost" className={QUIET} onClick={() => dispatch(ui.workUnsentTaken({ at, back: false }))}>
+              Put away
+            </Button>
+          </div>
+        </div>
+      ))}
+      {out.filter((o) => o.stage !== "went").map((o) => line(o.item.id, o.words, o.stage === "held" ? () => dispatch(ui.workTakenBack(o.item.id)) : undefined))}
+      {notice ? null : told ? line("told", told) : last ? line("marked", last.words, () => restore(last.item)) : null}
+    </div>
   );
 
   return (

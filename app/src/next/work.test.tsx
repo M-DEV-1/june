@@ -1,5 +1,5 @@
 // @vitest-environment jsdom
-import { HOLD_MS, holding } from "../actions";
+import { HOLD_MS } from "../actions";
 import { act, cleanup, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { afterEach, expect, test, vi } from "vitest";
@@ -8,14 +8,22 @@ import { OPEN_AT_KEY } from "../app/state";
 import { DEAF_MS } from "../box";
 import { closeNotice } from "../shared/notice";
 import { juneApi, type PagePart, type WorkItem, type WorkPage } from "./api";
-import { ui } from "./store";
-import { renderApp } from "./testing";
+import { makeStore, ui, type AppStore } from "./store";
+import { renderApp as render } from "./testing";
 import { STATUS_MS } from "./work";
 
-afterEach(async () => {
+const stores: AppStore[] = [];
+const renderApp: typeof render = (...args) => {
+  const app = render(...args);
+  stores.push(app.store);
+  return app;
+};
+
+afterEach(() => {
   cleanup();
-  // What a test left waiting to go is kept outside the page, so it would still be out of the way in the next one.
-  while (["job:j1", "session:s1", "review:1", "draft:7"].some(holding)) await new Promise((r) => setTimeout(r, 50));
+  // What a test left waiting to go would go in a later one, since the wait is the store's.
+  for (const { getState, dispatch } of stores.splice(0)) getState().ui.workOut.forEach((o) => dispatch(ui.workTakenBack(o.item.id)));
+  localStorage.clear();
   vi.unstubAllGlobals();
 });
 
@@ -275,17 +283,21 @@ test("words for an item go with the question they were begun under, and to nothi
   await press("Answer in words");
   await userEvent.keyboard("Yes");
   const field = screen.getByRole("textbox", { name: "To Tide fix" }) as HTMLTextAreaElement;
+  const box = () => field.value;
   change((items) => void (items[0].question = "Delete it?"));
   expect(await screen.findAllByText("Delete it?")).toBeTruthy();
   await userEvent.type(field, "{Enter}");
   expect(await screen.findByText("Tide fix is not waiting for this any more, so nothing was sent.")).toBeTruthy();
-  await waitFor(() => expect(field.value).toBe("Yes"));
-  // Pressed again it is for what is asked now, with the same words.
+  // The words go back into the field only by a press, and pressed again on the item they are for what is asked now.
+  expect(box()).toBe("");
+  await press("Back to the field");
+  expect(box()).toBe("Yes");
   await press("Answer in words");
   change((items) => void items.splice(0, 1));
   await waitFor(() => expect(screen.queryByText("Delete it?")).toBeNull());
   await userEvent.type(field, "{Enter}");
-  await waitFor(() => expect(field.value).toBe("Yes"));
+  await press("Back to the field");
+  expect(box()).toBe("Yes");
   expect(screen.getByText("To Tide fix")).toBeTruthy();
   expect(calls.some((c) => c.method === "POST")).toBe(false);
   // With no words begun the field is June's again by itself.
@@ -305,14 +317,41 @@ test("an answer that did not go comes back with its reason and its words, but ne
   expect(await screen.findByText("Tide fix: June did not send that.", {}, { timeout: HOLD_MS + 2000 })).toBeTruthy();
   expect(field.value).toBe("one more thing");
   expect(screen.queryByText("To Tide fix")).toBeNull();
+  // An empty field stays empty until the owner asks for the words, and what is begun there is still June's afterwards.
   await userEvent.clear(field);
-  await waitFor(() => expect(field.value).toBe("Yes"));
+  expect([field.value, screen.queryByText("To Tide fix")]).toEqual(["", null]);
+  await userEvent.type(field, "for June");
+  await press("Back to the field");
+  expect(field.value).toBe("Yes");
   expect(screen.getByText("To Tide fix")).toBeTruthy();
+  expect(screen.queryByText("Tide fix: June did not send that.")).toBeNull();
   status = 500;
   await userEvent.type(field, "{Enter}");
   expect(await screen.findByText("Tide fix: Look at the session before you send it again.", {}, { timeout: HOLD_MS + 2000 })).toBeTruthy();
-  expect(field.value).toBe("");
+  expect(field.value).toBe("for June");
+  expect(screen.queryByRole("button", { name: "Back to the field" })).toBeNull();
+  await press("Put away");
+  expect(screen.queryByText(/Look at the session/)).toBeNull();
   expect(sent).toEqual([{ text: "Yes", question: "Merge it?" }, { text: "Yes", question: "Merge it?" }]);
+});
+
+test("each of several things that wait can be taken back, also beside a notice and after the page was left", async () => {
+  const other = item("job:j2", { state: "needs_you", source: "job", title: "Parser", question: "Merge?", asks: true });
+  const { store, calls } = renderApp({ work: [ask, other], page: page("", part(ask, { replies: ["Use tabs"] }), part(other, { replies: ["Merge"] })) }, { place: "work" });
+  await press("Use tabs");
+  await new Promise((done) => setTimeout(done, DEAF_MS));
+  await press("Merge");
+  act(() => void store.dispatch(ui.noticed({ text: "Opened in your terminal", kind: "info" })));
+  act(() => void store.dispatch(ui.placeShown("tasks")));
+  await waitFor(() => expect(screen.queryByText("Sending to Export: Use tabs")).toBeNull());
+  act(() => void store.dispatch(ui.placeShown("work")));
+  act(() => void store.dispatch(ui.noticed({ text: "Opened in your terminal", kind: "info" })));
+  const undo = async (words: string) => userEvent.click(within((await screen.findByText(words)).parentElement!).getByRole("button", { name: "Undo" }));
+  await undo("Sending to Export: Use tabs");
+  expect(await screen.findByRole("heading", { name: "About Export" })).toBeTruthy();
+  await undo("Sending to Parser: Merge");
+  await new Promise((r) => setTimeout(r, HOLD_MS + 200));
+  expect(calls.some((c) => c.path.endsWith("/answer"))).toBe(false);
 });
 
 test("words begun for somebody are not in a new chat, and are there again when that somebody has the field", async () => {
@@ -327,6 +366,23 @@ test("words begun for somebody are not in a new chat, and are there again when t
   expect(calls.some((c) => c.path === "/ask")).toBe(false);
   act(() => void store.dispatch(ui.placeShown("work")));
   expect(((await screen.findByRole("textbox", { name: "To Export" })) as HTMLTextAreaElement).value).toBe("Tell Ines yes");
+});
+
+test("what did not go is there after the page was loaded afresh, with its reason and its words, until it is put away", { timeout: 30000 }, async () => {
+  const canned = { work: [session], page: page("", part(session)) };
+  renderApp(canned, { place: "work" });
+  daemonBut((url) => (url.endsWith("/say") ? new Response("The session has moved on.", { status: 409 }) : undefined));
+  await press("Answer in words");
+  await userEvent.keyboard("Yes{Enter}");
+  // A page that ends inside the wait says that nothing went.
+  expect(makeStore().getState().ui.workUnsent.map((u) => [u.says, u.words])).toEqual([["Tide fix: The window closed first, so nothing was sent.", "Yes"]]);
+  await screen.findByText("Tide fix: The session has moved on.", {}, { timeout: HOLD_MS + 2000 });
+  cleanup();
+  renderApp(canned, { place: "work" });
+  expect(await screen.findByText("Tide fix: The session has moved on.")).toBeTruthy();
+  await press("Back to the field");
+  expect((screen.getByRole("textbox", { name: "To Tide fix" }) as HTMLTextAreaElement).value).toBe("Yes");
+  expect(makeStore().getState().ui.workUnsent).toEqual([]);
 });
 
 test("a refused answer says nothing was sent, beside the question the job asks now", { timeout: 30000 }, async () => {

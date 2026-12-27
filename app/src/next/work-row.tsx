@@ -9,18 +9,15 @@ import { Textarea } from "@/components/ui/textarea";
 import { errorStatus, useActDraftMutation, useAnswerCodeMutation, useOpenWorkMutation, useStepWorkMutation, useStopCodeMutation, type WorkItem } from "./api";
 import { waited } from "./format";
 import { useOpenLink } from "./parts";
-import { ui, useAppDispatch } from "./store";
+import { ui, useAppDispatch, type Went } from "./store";
 import type { Ready } from "../step";
 import { WorkingDots } from "./working-dots";
-
-/** What came of something sent: whether it went, the sentence to say, and whether typed words go back to the field. */
-type Went = { done: boolean; says: string; back?: boolean };
 
 /** What an item can do to the page: put a mark on itself, say that it was dealt with, send something to a person or a session, take the field for an answer in the owner's words, say something in the status line, and keep a reply that is being changed. */
 export type Hands = {
   mark: (item: WorkItem, mark: "done" | "hidden") => void;
   answered: (item: WorkItem, words: string) => void;
-  /** Waits HOLD_MS with Undo, with the item out of the way, and then sends. Input: the item, the words to say meanwhile, what sends it, and the words when they were typed, which go back to the field when they do not go. */
+  /** Waits HOLD_MS with Undo, with the item out of the way, and then sends. Input: the item, the words to say meanwhile, what sends it, and the words when they were typed, which can be put back in the field when they do not go. */
   send: (item: WorkItem, words: string, go: () => Promise<Went>, typed?: string) => void;
   /** Gives the field on the page to an item, or to June's own step on it when that lacks something. */
   aim: (item: WorkItem, lacks?: Ready) => void;

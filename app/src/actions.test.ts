@@ -1,6 +1,6 @@
-import { expect, test, vi } from "vitest";
+import { expect, test } from "vitest";
 
-import { HOLD_MS, actionsFor, approve, approving, hold, replyOf, say, type Posted, type Review, verdictOf } from "./actions";
+import { actionsFor, approve, replyOf, say, type Posted, type Review, verdictOf } from "./actions";
 import { boxModel, boxText } from "./box";
 
 const review = (verdict: string): Review => ({ id: 4, number: 7, url: "https://example.test/pull/7", author: "ines", verdict: { verdict, why: "the retry can run twice", must_fix: [1, 2, 3, 4].map((n) => ({ breaks: `Point ${n}`, where: `file${n}.go`, fix: `Fix ${n}` })), note: "Two workers can pick up one job." } });
@@ -72,29 +72,6 @@ test("an answer goes into the session with the question shown, comes back when n
   expect(await say(session, "Yes", posting({ status: 409, text: "The session has moved on, so nothing was sent." }).post)).toEqual({ done: false, says: "The session has moved on, so nothing was sent.", back: true });
   expect(await say(session, "Yes", posting({ status: 500, text: "" }).post)).toEqual({ done: false, says: "Look at the session before you send it again.", back: false });
   expect(await say(session, "Yes", posting({ status: 400, text: "" }).post)).toEqual({ done: false, says: "Nothing was sent.", back: true });
-});
-
-test("what is held goes once after the wait, not at all when it is taken back, and a second press does not hold it twice", () => {
-  vi.useFakeTimers();
-  try {
-    let went = 0;
-    const undo = hold("review:1", () => went++);
-    expect(undo).toBeTypeOf("function");
-    expect(hold("review:1", () => went++)).toBeUndefined();
-    vi.advanceTimersByTime(HOLD_MS - 1);
-    expect(went).toBe(0);
-    undo!();
-    vi.advanceTimersByTime(HOLD_MS * 2);
-    expect(went).toBe(0);
-    // Once it has gone or been taken back, the same thing can be held again.
-    hold("review:1", () => went++);
-    hold("review:1", () => went++);
-    vi.advanceTimersByTime(HOLD_MS);
-    expect(went).toBe(1);
-    expect(approving({ id: 1, number: 7, url: "", verdict: { verdict: "ready", why: "" } })).toBe("Approving #7");
-  } finally {
-    vi.useRealTimers();
-  }
 });
 
 test("no card's filled button opens another app, and opening is never the first thing offered", () => {

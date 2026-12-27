@@ -4,12 +4,36 @@ import { describe, expect, it, vi } from "vitest";
 
 import type { ConversationSummary, DaemonEvent } from "./api";
 import { events, juneApi } from "./api";
-import { DRAFT_CHAT, makeStore, progress, ui } from "./store";
+import { HOLD_MS } from "../actions";
+import { DRAFT_CHAT, makeStore, progress, sendWork, ui } from "./store";
 
 /** One message off the stream, with only the fields a test cares about spelled out. */
 function event(over: Partial<DaemonEvent>): DaemonEvent {
   return { id: "ask-1", type: "status", ...over } as DaemonEvent;
 }
+
+it("sends what waits once after the wait, not at all when it is taken back, and a second press sends nothing more", async () => {
+  vi.useFakeTimers();
+  try {
+    const store = makeStore();
+    let went = 0;
+    const press = () => store.dispatch(sendWork({ item: { id: "job:1", source: "job", title: "Export", state: "needs_you", last_at: "" }, words: "Sending" }, async () => (went++, { done: true, says: "Sent" })));
+    press();
+    press();
+    await vi.advanceTimersByTimeAsync(HOLD_MS - 1);
+    store.dispatch(ui.workTakenBack("job:1"));
+    // Pressed again, it has a wait of its own.
+    press();
+    await vi.advanceTimersByTimeAsync(HOLD_MS - 1);
+    expect(went).toBe(0);
+    await vi.advanceTimersByTimeAsync(1);
+    expect(went).toBe(1);
+    store.dispatch(ui.workTakenBack("job:1"));
+    expect(store.getState().ui.workOut.map((o) => o.stage)).toEqual(["went"]);
+  } finally {
+    vi.useRealTimers();
+  }
+});
 
 describe("the question in flight", () => {
   it("folds the working line, the tools and the answer into the run", () => {
