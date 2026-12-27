@@ -15,6 +15,7 @@ import (
 	"testing"
 	"time"
 
+	"june/internal/agent"
 	"june/internal/config"
 	"june/internal/db"
 	"june/internal/embed"
@@ -134,7 +135,7 @@ var memoryAnswers = []struct {
 	{"which_rowan", 0, "feeding the cats"},
 }
 
-// placeOf searches as query_memory does and says at which place the row that holds answer comes, "-" when it is not among the ten. A star says the part June is shown holds the answer too.
+// placeOf searches as query_memory does and says at which place the row that holds answer comes, "-" when it is not among the ten. A star says what query_memory shows June holds the answer too.
 func placeOf(t *testing.T, store *db.Store, question, answer string) string {
 	t.Helper()
 	hits, err := store.HybridSearch(context.Background(), question, "", 10)
@@ -151,7 +152,8 @@ func placeOf(t *testing.T, store *db.Store, question, answer string) string {
 			t.Fatal(err)
 		}
 		if strings.Contains(whole, answer) {
-			if strings.Contains(db.FormatHitWithSource(h, 0), answer) {
+			shown := agent.NewAgent(nil, nil, store, nil, "").ExecuteTool(context.Background(), "query_memory", map[string]any{"query": question})
+			if strings.Contains(shown, answer) {
 				return fmt.Sprint(i+1, "*")
 			}
 			return fmt.Sprint(i + 1)
