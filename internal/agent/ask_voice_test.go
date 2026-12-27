@@ -69,11 +69,17 @@ func TestAskVoiceAnswersFromTheToolResult(t *testing.T) {
 	}
 }
 
-// A typed voice ask ends with her end_conversation call, spoken goodbye or none, though the model waits for an answer that is not sent.
+// A typed voice ask ends with her end_conversation call, though the model waits for an answer that is not sent. The call is answered when she has not said goodbye yet.
 func TestAskVoiceEndsWithTheConversation(t *testing.T) {
-	defer func(d time.Duration) { voiceQuiet = d }(voiceQuiet)
-	voiceQuiet = 200 * time.Millisecond
-	for _, goodbye := range []string{"Goodbye.", ""} {
+	defer func(d time.Duration) { lastWords = d }(lastWords)
+	lastWords = 200 * time.Millisecond
+	// after is what the server sends behind the call: the end of the turn, a late word, or nothing.
+	for _, c := range []struct{ goodbye, after, want string }{
+		{"Goodbye.", `{"serverContent":{"turnComplete":true}}`, "Goodbye."},
+		{"Goodbye", `{"serverContent":{"outputTranscription":{"text":" now."}}}`, "Goodbye now."},
+		{"Goodbye.", "", "Goodbye."},
+		{"", "", "Goodbye again."},
+	} {
 		srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 			conn, err := (&websocket.Upgrader{}).Upgrade(w, r, nil)
 			if err != nil {
@@ -92,8 +98,11 @@ func TestAskVoiceEndsWithTheConversation(t *testing.T) {
 					msgs = []string{`{"setupComplete":{}}`}
 				case strings.Contains(text, "bye june"):
 					msgs = []string{`{"toolCall":{"functionCalls":[{"id":"1","name":"end_conversation","args":{}}]}}`}
-					if goodbye != "" {
-						msgs = append([]string{`{"serverContent":{"outputTranscription":{"text":"` + goodbye + `"}}}`}, msgs...)
+					if c.goodbye != "" {
+						msgs = append([]string{`{"serverContent":{"outputTranscription":{"text":"` + c.goodbye + `"}}}`}, msgs...)
+					}
+					if c.after != "" {
+						msgs = append(msgs, c.after)
 					}
 				default:
 					msgs = []string{`{"serverContent":{"outputTranscription":{"text":"Goodbye again."}}}`, `{"serverContent":{"turnComplete":true}}`}
@@ -114,8 +123,11 @@ func TestAskVoiceEndsWithTheConversation(t *testing.T) {
 		ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 		defer cancel()
 		tr, err := a.AskWith(ctx, ChannelVoice, config.Live31Model, nil, "bye june")
-		if err != nil || ctx.Err() != nil || tr.Answer != goodbye || len(tr.ToolHops) != 1 {
-			t.Errorf("answer %q, %d calls, error %v; want %q after one call", tr.Answer, len(tr.ToolHops), err, goodbye)
+		if err != nil || ctx.Err() != nil || tr.Answer != c.want || len(tr.ToolHops) != 1 {
+			t.Errorf("answer %q, %d calls, error %v; want %q after one call", tr.Answer, len(tr.ToolHops), err, c.want)
+		}
+		if tr.Duration > time.Second {
+			t.Errorf("the ask took %s after %q", tr.Duration, c.goodbye)
 		}
 	}
 }

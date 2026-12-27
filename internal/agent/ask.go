@@ -965,8 +965,11 @@ func capError(hops []ToolHop) error {
 	return &StepCapError{Msg: where + " Say continue and I will carry on from there."}
 }
 
-// voiceQuiet is how long a voice ask waits for the end of a turn, or for June to add to what she said before a tool call. A variable only so a test can shrink it.
-var voiceQuiet = 8 * time.Second
+// voiceQuiet is how long a voice ask waits for the end of a turn, or for June to add to what she said before a tool call.
+const voiceQuiet = 8 * time.Second
+
+// lastWords is how long a voice ask waits, once June has said goodbye and ended the conversation, for words of hers still on their way. A variable only so a test can shrink it.
+var lastWords = time.Second
 
 func (a *Agent) askVoice(ctx context.Context, model string, history []*genai.Content, question string) (TurnTrace, error) {
 	start := time.Now()
@@ -1037,7 +1040,7 @@ func (a *Agent) askVoice(ctx context.Context, model string, history []*genai.Con
 	toolRounds, spent, screen := 0, 0, ""
 	// heard is how much June had said when the last tool result was sent. quiet hangs up when she adds nothing after it.
 	heard := 0
-	// ended is whether she has ended the conversation. The model then waits for an answer it is not sent, so patience, how long it may stay silent, goes from an hour to voiceQuiet.
+	// ended is whether she has ended the conversation. Patience is how long the model may stay silent: an hour, voiceQuiet once she has ended it, and lastWords when nothing she is waiting for will be sent.
 	ended, patience := false, time.Hour
 	quiet := time.AfterFunc(time.Hour, func() { session.Close() })
 	defer quiet.Stop()
@@ -1102,7 +1105,9 @@ func (a *Agent) askVoice(ctx context.Context, model string, history []*genai.Con
 				tr.ToolHops = append(tr.ToolHops, ToolHop{Name: fc.Name, Args: fc.Args, Result: result})
 				if fc.Name == endConversationTool && !strings.HasPrefix(result, "error") {
 					ended, patience = true, voiceQuiet
-					continue
+					if answer.Len() > 0 {
+						continue
+					}
 				}
 				responses = append(responses, &genai.FunctionResponse{
 					ID:       fc.ID,
@@ -1114,8 +1119,9 @@ func (a *Agent) askVoice(ctx context.Context, model string, history []*genai.Con
 			if round := tr.ToolHops[round:]; !sameScreenAgain(&screen, round) && !onlyAnnotated(round) {
 				spent++
 			}
-			quiet.Reset(patience)
 			if len(responses) == 0 {
+				patience = lastWords
+				quiet.Reset(patience)
 				continue
 			}
 			if err := session.SendToolResponse(genai.LiveSendToolResponseParameters{FunctionResponses: responses}); err != nil {
@@ -1124,17 +1130,18 @@ func (a *Agent) askVoice(ctx context.Context, model string, history []*genai.Con
 				return tr, fmt.Errorf("ask voice: tool response: %w", err)
 			}
 			heard = answer.Len()
+			quiet.Reset(patience)
 			continue
 		}
 		// GenerationComplete comes first and the turn's token count only with the TurnComplete after it.
 		if msg.ServerContent != nil && msg.ServerContent.GenerationComplete && answer.Len() > heard {
-			quiet.Reset(voiceQuiet)
+			quiet.Reset(min(voiceQuiet, patience))
 		}
 		if msg.ServerContent != nil && msg.ServerContent.TurnComplete {
 			// The turn that called a tool ends with its own TurnComplete before June has answered from the result, with or without a "let me check" in it. The turn with the answer comes after it.
 			if toolRounds > 0 && answer.Len() == heard {
 				if heard > 0 {
-					quiet.Reset(voiceQuiet)
+					quiet.Reset(min(voiceQuiet, patience))
 				}
 				continue
 			}
