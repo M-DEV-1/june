@@ -17,8 +17,8 @@ p, h1, ul { margin: 0; }
 /* The surface springs to the size of the sheet on it (see surface.ts). New contents show in 90 ms where they are, and old ones are gone at once. */
 #surface { position: relative; margin: 0 auto; min-height: 26px; overflow: hidden; border-radius: 16px; background: var(--surface); box-shadow: 0 0 0 1px var(--surface-edge) inset, var(--surface-drop); }
 #sheet { position: absolute; top: 0; left: 50%; translate: -50% 0; width: max-content; min-width: 84px; max-width: 640px; }
-#sheet.wide { width: 460px; }
-#sheet.wide:has(#line + #more) { width: 560px; }
+#sheet.wide { width: 500px; }
+#sheet.wide:is(:has(#line + #more), :has(.to)) { width: 560px; }
 /* The talk brings its own size, and what is under it is as wide. */
 #sheet.wide:has(#talk) { width: max-content; }
 /* What waits to go stands under the words of the talk. */
@@ -31,7 +31,7 @@ p, h1, ul { margin: 0; }
 #line > div { display: contents; }
 #line, .june { display: flex; align-items: center; gap: 10px; white-space: nowrap; }
 #line { height: 26px; padding: 0 10px; }
-#line[data-state="open"] { height: 32px; padding: 0 12px; }
+#line[data-state="open"] { height: auto; min-height: 32px; padding: 0 12px; }
 #talk, #line:not([data-state="open"]) { cursor: pointer; }
 .june { height: 26px; padding: 0; border-radius: 12px; }
 .face { flex: none; width: 64px; text-align: center; font: 13px/1 var(--face-mono); }
@@ -46,11 +46,11 @@ p, h1, ul { margin: 0; }
 .quiet { flex: none; height: 22px; padding: 0 8px; border-radius: 12px; color: var(--mute); font-size: 13px; font-weight: 500; }
 .quiet:hover { background: var(--well); color: var(--fg); }
 .well { flex: none; height: 22px; padding: 0 10px; border-radius: 12px; background: var(--well); font-size: 13px; font-weight: 500; }
-.end, .to { max-width: 190px; overflow: hidden; text-overflow: ellipsis; }
-.to { flex: none; color: rgb(var(--px-a)); font-weight: 500; }
-/* The line typed on has no box of its own: it is the surface. */
-#line input { flex: 1; min-width: 0; height: 30px; padding: 0; border: 0; outline: 0; background: none; color: inherit; font: 15px var(--face-sans); caret-color: rgb(var(--px-v)); }
-input::placeholder { color: var(--mute); opacity: 1; }
+.to { min-width: 0; overflow: hidden; text-overflow: ellipsis; color: rgb(var(--px-a)); font-weight: 500; }
+/* The line typed on has no box of its own: it is the surface. At least half of it is for the words, and a longer text takes up to three rows. */
+#line textarea { flex: 1 0 53%; max-height: 72px; margin: 0; padding: 6px 0; border-radius: 0; box-shadow: none; background: none; font: 15px/20px var(--face-sans); }
+#line textarea::placeholder { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+textarea::placeholder { color: var(--mute); opacity: 1; }
 /* One dot for each job: finished is solid, the pulsing one runs, faint is queued, amber waits for the owner. */
 .jobs, .count { flex: none; display: flex; gap: 4px; align-items: center; }
 .jobs i { width: 6px; height: 6px; border-radius: 50%; background: rgb(var(--px-v)); }

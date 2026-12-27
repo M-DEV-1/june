@@ -6,7 +6,7 @@ import { shallowEqual } from "react-redux";
 import { DEAF_MS } from "../box";
 import { face, type JuneState } from "../shared/faces";
 import { TELL } from "../step";
-import { still, useHover, useRun } from "./hooks";
+import { still, useHover, useRun, useTall } from "./hooks";
 import { again, answered, continueInJune, endDictation, goBack, h, lastTurn, letGo, open, selectLine, selectPlace, setUpTalking, sound, stopCall, stopJob, stopVoice, submit, takeKeys, toggleVoice, type, undo, type Line as Says } from "./store";
 import { Talk } from "./talk";
 
@@ -121,25 +121,26 @@ function Closed({ line }: { line: Says }) {
 /** The line to type on. What is typed goes to June unless the line names somebody else. */
 function Field() {
   const run = useRun();
-  const box = useRef<HTMLInputElement>(null);
   const { input, hint, asking, talking, read, failed, question, keys, down, canTalk, thread, waits } = useHover((s) => {
     const turn = lastTurn(s);
     return { input: s.view.input, hint: s.view.hint, asking: s.view.state === "asking", talking: s.talking, read: answered(s), failed: s.talking && turn?.failed, question: s.talking && !!turn?.job?.question, keys: s.keys, down: s.up === false, canTalk: s.canTalk, thread: s.view.conversationId, waits: selectPlace(s).of > 0 };
   }, shallowEqual);
   const to = useHover((s) => s.to);
+  const box = useTall(input);
   useEffect(() => {
     if (keys) box.current?.focus();
-  }, [keys]);
+  }, [keys, box]);
   const name = to?.name ?? "June";
   const says = hint || (down ? "June stopped." : question ? "Your answer" : to ? ("step" in to ? TELL : "Your reply, or Esc for June") : asking ? "Ask something else" : talking ? "Ask a follow-up" : "Ask or tell June");
   // The place at the end of the line says who gets the words, and what else can be done while there are none.
-  const end: [string, () => unknown] | undefined = down ? undefined : input || to ? [`Enter sends to ${name}`, () => run(submit())] : asking ? undefined : read && !failed && thread ? ["Continue in June", () => run(continueInJune())] : canTalk === false ? ["Set up talking", () => run(setUpTalking())] : ["Shift+Space to talk", () => run(toggleVoice())];
+  const end: [string, () => unknown] | undefined = down || hint ? undefined : input || to ? [to ? "Enter sends" : "Enter sends to June", () => run(submit())] : asking ? undefined : read && !failed && thread ? ["Continue in June", () => run(continueInJune())] : canTalk === false ? ["Set up talking", () => run(setUpTalking())] : ["Shift+Space to talk", () => run(toggleVoice())];
   return (
     <>
       <Face state={down ? "asleep" : asking ? "thinking" : failed || hint ? "refused" : read ? "speaking" : waits ? "noticed" : "watching"} />
       {to && <span className="to" dir="auto">To {to.name}:</span>}
-      <input
+      <textarea
         ref={box}
+        rows={1}
         dir="auto"
         autoComplete="off"
         aria-label={`To ${name}`}

@@ -14,7 +14,7 @@ import { blurred, dictate, endDictation, escape, h, released, selectAway, toggle
 const TALL_MS = 1200;
 
 /** Clears a field as if by hand, so Ctrl+Z brings the words back. Output: false where the page cannot do that. */
-const clear = (field: HTMLInputElement): boolean => (field.select(), document.execCommand?.("delete") === true);
+const clear = (field: HTMLTextAreaElement): boolean => (field.select(), document.execCommand?.("delete") === true);
 
 /** The keys that are heard wherever the focus is: Shift+Space talks, Space on an empty line for June dictates, Escape goes one step back. */
 function useKeys() {
@@ -26,11 +26,11 @@ function useKeys() {
       const on = e.target as HTMLElement;
       if (e.key === "Escape" && !getState().view.dictating) {
         e.preventDefault();
-        const field = on.closest?.<HTMLInputElement>("#line input");
+        const field = on.closest?.<HTMLTextAreaElement>("#line textarea");
         return void ((field?.value && clear(field)) || run(escape()));
       }
       // A key typed into a reply belongs to it.
-      if (on.matches?.("textarea")) return;
+      if (on.matches?.("#more textarea")) return;
       if (e.code === "Space" && e.shiftKey) return void (e.preventDefault(), run(toggleVoice()));
       const { view, to, dictateStopping } = getState();
       // A button is pressed with Space, and a space in an answer to somebody is typed.
@@ -67,7 +67,7 @@ function usePress(over: (at?: { clientX: number; clientY: number }) => boolean) 
     // Dragging words already selected would become the system's own drag, which ends the press without saying so.
     on("dragstart", (e) => e.preventDefault());
     // A right click brings the browser's own menu only on a text field.
-    on("contextmenu", (e) => ((e.target as HTMLElement).closest?.("input, textarea") || e.preventDefault(), end(e)));
+    on("contextmenu", (e) => ((e.target as HTMLElement).closest?.("textarea") || e.preventDefault(), end(e)));
     return () => stop.abort();
   }, [run, over]);
 }
@@ -102,7 +102,7 @@ export function Bar({ onSize }: { onSize: () => void }) {
       onMouseDown={(e) => (e.target as HTMLElement).closest("button, summary") && e.preventDefault()}
       onKeyDown={(e) => {
         // Tab goes from the last button back to the line.
-        const stops = [...e.currentTarget.querySelectorAll<HTMLElement>("input, textarea, summary, button:not([tabindex='-1'])")];
+        const stops = [...e.currentTarget.querySelectorAll<HTMLElement>("textarea, summary, button:not([tabindex='-1'])")];
         const [first, last] = e.shiftKey ? [stops[stops.length - 1], stops[0]] : [stops[0], stops[stops.length - 1]];
         if (e.key === "Tab" && document.activeElement === last) (e.preventDefault(), first.focus());
       }}

@@ -45,7 +45,7 @@ const press = (name: string) => {
   if (!b) throw new Error(`no button ${name} among ${all("button").map((x) => x.textContent)}`);
   flushSync(() => b.click());
 };
-const field = () => one("#line input") as HTMLInputElement;
+const field = () => one("#line textarea") as HTMLTextAreaElement;
 const line = () => one("#line, #talk")?.dataset.state;
 const words = () => one("#line .words, #talk .says")?.textContent;
 const head = () => one("#more h1")?.textContent;
@@ -155,7 +155,7 @@ describe("who gets the words", () => {
     expect([one(".to")?.textContent, field().placeholder, field().getAttribute("aria-label"), document.activeElement === field()]).toEqual(["To login:", "Your reply, or Esc for June", "To login", true]);
     expect(all("#more .row button")).toEqual([]);
     type("after lunch");
-    expect(button("Enter sends to login")).toBeDefined();
+    expect(button("Enter sends")).toBeDefined();
     enter();
     await go(2900);
     expect([isOpen(), line(), words()]).toEqual([false, "sending", "Sending to login: after lunch"]);
@@ -663,7 +663,7 @@ describe("what waits", () => {
   it("gives Tab the buttons in order, then the next thing, then the line again", async () => {
     const { hotkey } = await bar({ list: [row("job:a", "Ship A?"), row("job:b", "Ship B?")], replies: ["Ship", "Hold"] });
     await hotkey();
-    const stops = all("#surface input, #surface button").filter((b) => b.tabIndex >= 0);
+    const stops = all("#surface textarea, #surface button").filter((b) => b.tabIndex >= 0);
     expect(stops.map((b) => b.textContent)).toEqual(["", "Ship", "Hold", "Answer in words", "Not now", "1 of 2"]);
     const last = stops[stops.length - 1];
     last.focus();
@@ -759,7 +759,7 @@ describe("what goes to somebody", () => {
     const { daemon, hotkey, listed } = await bar({ list: [draft(1), draft(2), draft(3)] });
     // The daemon stores a reply on one line.
     daemon.draftPress.mockImplementation(async (_id, _act, reply = "") => reply.replace(/\n/g, " "));
-    const reply = () => one("textarea") as HTMLTextAreaElement;
+    const reply = () => one("#more textarea") as HTMLTextAreaElement;
     await hotkey();
     fireEvent.input(reply(), { target: { value: "Yes,\nat two." } });
     // A space in it is typed.
@@ -855,10 +855,10 @@ describe("what goes to somebody", () => {
     const draft = (n: number) => row(`draft:${n}`, `Lunch ${n}?`, { title: "Asha", draft: "Yes.", asks: false });
     const { hotkey, work } = await bar({ list: [draft(1)] });
     await hotkey();
-    const change = (value: string) => fireEvent.input(one("textarea")!, { target: { value } });
+    const change = (value: string) => fireEvent.input(one("#more textarea")!, { target: { value } });
     change("No.");
     await work([draft(3)]);
-    expect([head(), (one("textarea") as HTMLTextAreaElement).value]).toEqual(["Lunch 1?", "No."]);
+    expect([head(), (one("#more textarea") as HTMLTextAreaElement).value]).toEqual(["Lunch 1?", "No."]);
     change("Yes.");
     await go();
     expect(head()).toBe("Lunch 3?");

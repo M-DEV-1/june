@@ -10,7 +10,7 @@ import { isJobLive } from "../shared/job";
 import { costLine } from "../next/format";
 import { stepLabel } from "../state";
 import { AT_WORK, type Stage } from "../step";
-import { useHover, useRun } from "./hooks";
+import { useHover, useRun, useTall } from "./hooks";
 import { Deaf, Going } from "./Line";
 import { again, answerInWords, answersTo, askJune, doneTalking, h, lastTurn, next, NOTICE, pauseJob, pressNeed, pressNotice, pressStep, selectCard, selectFront, selectPlace, stopCall, stopJob, type Hover } from "./store";
 
@@ -56,13 +56,7 @@ function Answer({ turn, asking, others }: { turn: Turn; asking: boolean; others:
 /** A reply or a note the owner can change before it goes, as tall as its text up to six lines. */
 function Draft({ id, text, label }: { id: string; text: string; label: string }) {
   const run = useRun();
-  const field = useRef<HTMLTextAreaElement>(null);
-  useEffect(() => {
-    const el = field.current;
-    if (!el) return;
-    el.style.height = "auto";
-    el.style.height = `${el.scrollHeight}px`;
-  }, [text]);
+  const field = useTall(text);
   return <textarea ref={field} rows={1} dir="auto" aria-label={label} value={text} onPointerDown={() => run(h.keyed())} onChange={(e) => run(h.drafted({ id, text: e.target.value }))} />;
 }
 
@@ -165,7 +159,7 @@ export function Sheet() {
   const keys = useHover((s) => s.keys);
   // A pressed button may go with what it stood on; the line takes the keyboard the bar has, so typed words and Escape still reach it.
   useEffect(() => {
-    if (keys && document.activeElement === document.body && getSelection()?.isCollapsed !== false) document.querySelector<HTMLInputElement>("#line input")?.focus();
+    if (keys && document.activeElement === document.body && getSelection()?.isCollapsed !== false) document.querySelector<HTMLElement>("#line textarea")?.focus();
   });
   const running = talk ? [] : jobs.filter((j) => j.state === "running" && j.title);
   const mine = to && "need" in to ? to.need : undefined;
