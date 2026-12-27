@@ -405,16 +405,16 @@ func (s *Store) RecallSubject(ctx context.Context, subject string, limit int) ([
 
 // SearchEpisodes runs FTS5 MATCH over the window title and screen text in episodes_fts, returning the matching episodes' screen_text as MemoryHit.Content (Source="episode"), ordered by rank. Empty query -> empty result, no error, mirroring SearchMemory.
 func (s *Store) SearchEpisodes(ctx context.Context, query string) ([]MemoryHit, error) {
-	return s.searchEpisodesWindow(ctx, query, time.Time{}, time.Time{})
+	return s.searchEpisodesWindow(ctx, query, time.Time{}, time.Time{}, 10)
 }
 
 // SearchEpisodesSince is SearchEpisodes over the episodes captured at or after since: the screen moments that could show a piece of work being finished after it was asked for.
 func (s *Store) SearchEpisodesSince(ctx context.Context, query string, since time.Time) ([]MemoryHit, error) {
-	return s.searchEpisodesWindow(ctx, query, since, time.Time{})
+	return s.searchEpisodesWindow(ctx, query, since, time.Time{}, 10)
 }
 
-// searchEpisodesWindow is SearchEpisodes constrained to episodes whose created_at falls in [since, until]; a zero bound is open on that side. The window sits in the WHERE clause, before the LIMIT — see searchMemoryWindow for why.
-func (s *Store) searchEpisodesWindow(ctx context.Context, query string, since, until time.Time) ([]MemoryHit, error) {
+// searchEpisodesWindow is SearchEpisodes constrained to episodes whose created_at falls in [since, until]; a zero bound is open on that side, and limit caps the rows returned. The window sits in the WHERE clause, before the LIMIT — see searchMemoryWindow for why.
+func (s *Store) searchEpisodesWindow(ctx context.Context, query string, since, until time.Time, limit int) ([]MemoryHit, error) {
 	tracer := obs.GetTracer(ctx, "june.db")
 	ctx, span := tracer.Start(ctx, "DB.SearchEpisodes")
 	defer span.End()
@@ -444,8 +444,8 @@ func (s *Store) searchEpisodesWindow(ctx context.Context, query string, since, u
 		JOIN episodes ON episodes.id = episodes_fts.rowid
 		WHERE `+where+`
 		ORDER BY rank
-		LIMIT 10
-	`, args...)
+		LIMIT ?
+	`, append(args, limit)...)
 	if err != nil {
 		span.RecordError(err)
 		return nil, fmt.Errorf("fts5 episode search: %w", err)
