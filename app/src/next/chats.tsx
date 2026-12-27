@@ -1,7 +1,5 @@
 /** The Chats screen: the open conversation's turns, the question in flight while it runs, and the composer where the next one is typed. The thread and the composer are exported because the Tasks screen talks to a task through the same two pieces, with the task itself sent along as context. */
 
-import { useDeferredValue } from "react";
-
 import {
   useBrainsQuery,
   useConversationQuery,
@@ -39,12 +37,9 @@ export function ChatsScreen() {
     isLoading: listLoading,
   } = useConversationsQuery();
   // currentData rather than data: RTK Query keeps the previous arg's result in data while a skipped query stays uninitialized, which would leave a draft showing the conversation it was opened over instead of nothing.
-  const { currentData, isLoading } = useConversationQuery(shownId ?? "", {
+  const { currentData: view, isLoading } = useConversationQuery(shownId ?? "", {
     skip: !shownId,
   });
-  // A long chat takes a while to draw, so the press shows first and the chat follows it.
-  const drawnId = useDeferredValue(currentData?.id, "");
-  const view = currentData?.id === drawnId ? currentData : undefined;
   const { data: brainList } = useBrainsQuery();
   const brains = brainList?.brains ?? [];
   // Nothing typed can be answered while no brain is signed in, so the pane says so instead of showing the thread. An empty list is a daemon that said nothing, not one that has no brain: a real one always lists every brain it knows.
@@ -78,7 +73,7 @@ export function ChatsScreen() {
         <Thread
           view={view}
           up={!isError}
-          loading={isLoading || listLoading || view !== currentData}
+          loading={isLoading || listLoading}
           // A chat that exists and is empty says so. A fresh draft is the front door instead: the time of day, one line saying June has been keeping track, and a few things it can do.
           empty={shownId ? "Nothing said in this chat yet." : greeting()}
           hint={

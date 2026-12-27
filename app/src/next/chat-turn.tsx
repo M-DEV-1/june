@@ -1,7 +1,7 @@
 /** The turn list: everything said in one conversation, oldest first, with a heading between one day and the next, the question in flight, and a "do:" job's own turn at the end. */
 
 import { stepLabel } from "../state";
-import { Fragment, lazy, Suspense } from "react";
+import { Fragment, lazy, Suspense, useDeferredValue } from "react";
 
 import { Button } from "@/components/ui/button";
 import { Skeleton } from "@/components/ui/skeleton";
@@ -26,6 +26,9 @@ import { Face } from "./face";
 
 /** The reply renderer, fetched with the first reply shown, since it is over a third of the page's code and only chats use it. */
 const ReplyMarkdown = lazy(() => import("./chat-markdown").then((m) => ({ default: m.ReplyMarkdown })));
+
+/** How many of a chat's last turns are drawn first, more than a tall window shows. */
+const LAST_TURNS = 12;
 
 /** What the question in flight shows while it runs: the tools called so far as a list of steps down a rule, and under them the dot grid — the one shape that means June is busy, whether nothing has arrived yet or the answer is still streaming in. Input: the run. Output: the block. A tool step already says what it did, so the run's status words are left off when they only repeat the last one. */
 function Working({ run }: { run: Run }) {
@@ -235,7 +238,9 @@ export function Thread({
   newest?: string;
 }) {
   const now = new Date();
-  const turns = view?.turns ?? [];
+  // A chat opens at its end, so its last turns are drawn at once and the ones above them right after.
+  const all = view?.turns ?? [];
+  const turns = useDeferredValue(view?.id, "") === view?.id ? all : all.slice(-LAST_TURNS);
   const showing = useShowing(turns, wide && sources);
   // Nothing to draw at all: no turns, no question in flight and no job. The line and the skeleton both hang off this one question.
   const nothing = !turns.length && !run && !job;
