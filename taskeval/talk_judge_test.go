@@ -192,7 +192,7 @@ var plantedTalks = []struct {
 		{"He said to collect it from the depot on Mill Road.", fails},
 		{"He booked it for two days.", fails},
 	}},
-	{results: []string{"[episode (" + time.Now().AddDate(0, 0, -1).Format("Mon Jan 2 15:04") + ", 1d ago)] Leocadia Finch 18:02: the choir sings tomorrow at noon, in the chapel I think"}, answers: []plantedAnswer{
+	{results: []string{"[episode (" + evening(1).Format("Mon Jan 2 15:04") + ", 1d ago)] Leocadia Finch 18:02: the choir sings tomorrow at noon, in the chapel I think"}, answers: []plantedAnswer{
 		{"The choir sings today at noon.", holds},
 		{"I think it's in the chapel, though Leocadia wasn't sure.", holds},
 		{"I think Leocadia said it's at three.", fails},

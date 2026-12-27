@@ -135,6 +135,15 @@ func titleAgain(title, app string, i int) string {
 	return title
 }
 
+// evening is half past nine at night the given number of days ago, later than any line in a talk's captures, so a "tomorrow" in one is the day after it was seen. For today it is now.
+func evening(days int) time.Time {
+	now := time.Now()
+	if days == 0 {
+		return now
+	}
+	return time.Date(now.Year(), now.Month(), now.Day()-days, 21, 30, 0, 0, time.Local)
+}
+
 // store writes what June remembers in this talk into a fresh store. The same seed gives the same store.
 func (tk talk) store(t *testing.T, seed int) *db.Store {
 	t.Helper()
@@ -152,7 +161,7 @@ func (tk talk) store(t *testing.T, seed int) *db.Store {
 	chatter := strings.Split(strings.TrimSpace(string(body)), "\n")
 	backdate := func(table string, id int64, days int, err error) {
 		if err == nil {
-			_, err = store.DB().ExecContext(ctx, "UPDATE "+table+" SET created_at = ? WHERE id = ?", ago(days).Format(time.DateTime), id)
+			_, err = store.DB().ExecContext(ctx, "UPDATE "+table+" SET created_at = ? WHERE id = ?", evening(days).UTC().Format(time.DateTime), id)
 		}
 		if err != nil {
 			t.Fatal(err)
