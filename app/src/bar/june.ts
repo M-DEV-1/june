@@ -86,14 +86,27 @@ export const connect = (): Run<Promise<void>> => (dispatch) =>
     dispatch(h.probed(await daemon.probe()));
   })());
 
-/** Reads the work list and June's page about it. Input: whether the running jobs are read from it too, for a bar that has only just started listening. */
-export const sync = (jobs = false): Run<Promise<void>> => async (dispatch, get) => {
-  const list = await daemon.workList();
-  if (!list) return;
-  // A reply the owner has changed is not taken from under them.
-  const s = get();
-  const edited = s.open ? selectNeeds(s).find((n) => n.id === s.front && n.draft !== undefined && (s.drafts[n.id] ?? n.draft) !== n.draft) : undefined;
-  dispatch(h.listed({ items: list.items, page: list.page ?? null, jobs: jobs ? barwork.jobsOn(list.items) : undefined, kept: edited }));
+/** The read of the work list under way, whether another has been asked for since, and whether the running jobs are still to be read from it. */
+let reading: Promise<void> | undefined;
+let wanted = false;
+let jobsToo = false;
+/** Reads the work list and June's page about it, one read at a time. What changes during a read asks for one more after it, and only the last one counts. Input: whether the running jobs are read from it too, for a bar that has only just started listening. Output: done once the last read is on the bar. */
+export const sync = (jobs = false): Run<Promise<void>> => (dispatch, get) => {
+  wanted = true;
+  jobsToo ||= jobs;
+  return (reading ??= (async () => {
+    while (wanted) {
+      wanted = false;
+      const list = await daemon.workList();
+      if (!list || wanted) continue;
+      // A reply the owner has changed is not taken from under them.
+      const s = get();
+      const edited = s.open ? selectNeeds(s).find((n) => n.id === s.front && n.draft !== undefined && (s.drafts[n.id] ?? n.draft) !== n.draft) : undefined;
+      dispatch(h.listed({ items: list.items, page: list.page ?? null, jobs: jobsToo ? barwork.jobsOn(list.items) : undefined, kept: edited }));
+      jobsToo = false;
+    }
+    reading = undefined;
+  })());
 };
 
 /** Puts one event through the reducer in ../state.ts and does what it asks for. */

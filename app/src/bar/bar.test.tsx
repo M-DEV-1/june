@@ -714,6 +714,33 @@ describe("what waits", () => {
     for (const b of all("#surface button")) expect(b.textContent || b.getAttribute("aria-label")).toBeTruthy();
   });
 
+  it("is what the newest list says, whichever way the answers land when changes come close together", async () => {
+    for (const newestFirst of [true, false]) {
+      const { daemon, send } = await bar({ list: ["a", "b", "c"].map((id) => row(`job:${id}`, `Ship ${id}?`)) });
+      const waits = ["a", "b", "c"];
+      const lists: (() => void)[] = [];
+      // Each answer holds what waited when it was asked for, and lands when the test says so.
+      daemon.workList.mockImplementation(() => {
+        const now = paged(waits.map((id) => row(`job:${id}`, `Ship ${id}?`)));
+        return new Promise((land) => lists.push(() => land(now as never)));
+      });
+      while (waits.length) {
+        waits.shift();
+        send({ type: "work", detail: "{}" });
+        await go();
+      }
+      while (lists.length) {
+        (newestFirst ? lists.pop() : lists.shift())!();
+        await go();
+      }
+      expect([newestFirst, line()]).toEqual([newestFirst, "rest"]);
+      // The three changes took one read, and one more for all that came during it.
+      expect(daemon.workList.mock.calls.length).toBeLessThanOrEqual(3);
+      end();
+      vi.useRealTimers();
+    }
+  });
+
   it("is put off with Not now, which the daemon is told, and is not asked again", async () => {
     const { daemon, hotkey, listed } = await bar({ list: [row("job:a", "Ship it?")] });
     await hotkey();
