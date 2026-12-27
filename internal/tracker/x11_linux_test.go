@@ -111,18 +111,18 @@ func TestBlockedOver(t *testing.T) {
 		name    string
 		front   deskWindow
 		showing []deskWindow
-		want    string
+		want    bool
 	}{
-		{"on top of it", parent, []deskWindow{inside, parent}, "Vault"},
-		{"hidden behind it", parent, []deskWindow{parent, inside}, ""},
-		{"beside it", parent, []deskWindow{beside, parent}, ""},
-		{"whole screen", deskWindow{}, []deskWindow{beside}, "Vault"},
-		{"between a dialog and its parent", both, []deskWindow{dialog, inside, parent}, "Vault"},
-		{"behind both, in the gap between them", both, []deskWindow{dialog, parent, corner}, "Vault"},
-		{"behind both, covered", both, []deskWindow{dialog, parent, inside}, ""},
+		{"on top of it", parent, []deskWindow{inside, parent}, true},
+		{"hidden behind it", parent, []deskWindow{parent, inside}, false},
+		{"beside it", parent, []deskWindow{beside, parent}, false},
+		{"whole screen", deskWindow{}, []deskWindow{beside}, true},
+		{"between a dialog and its parent", both, []deskWindow{dialog, inside, parent}, true},
+		{"behind both, in the gap between them", both, []deskWindow{dialog, parent, corner}, true},
+		{"behind both, covered", both, []deskWindow{dialog, parent, inside}, false},
 	} {
 		if got := blockedOver(c.front, c.showing); got != c.want {
-			t.Errorf("%s: got %q, want %q", c.name, got, c.want)
+			t.Errorf("%s: got %v, want %v", c.name, got, c.want)
 		}
 	}
 }

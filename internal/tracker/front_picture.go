@@ -46,8 +46,8 @@ func withParent(dialog, parent deskWindow) deskWindow {
 	return joined
 }
 
-// blockedOver names what a picture of front would show that is off limits. Input: the window to picture, the zero one for the whole screen, and the windows showing, the top one first. Output: its name from offLimits, or "" when none would be in the picture.
-func blockedOver(front deskWindow, showing []deskWindow) string {
+// blockedOver reports whether a picture of front would show something that is off limits. Input: the window to picture, the zero one for the whole screen, and the windows showing, the top one first. Output: whether any of those would be in the picture.
+func blockedOver(front deskWindow, showing []deskWindow) bool {
 	own := map[uintptr]bool{front.id: true}
 	if front.parent != 0 {
 		own[front.parent] = true
@@ -57,21 +57,20 @@ func blockedOver(front deskWindow, showing []deskWindow) string {
 			delete(own, w.id)
 			continue
 		}
-		off := offLimits(w.app, w.name)
-		if off == "" {
+		if offLimits(w.app, w.name) == "" {
 			continue
 		}
 		if front.id == 0 {
-			return off
+			return true
 		}
 		over := w.rect.Intersect(front.rect)
 		// Below the window, or below both a dialog and its parent, it is hidden wherever one of them covers it.
 		hidden := len(own) == 0 && (over.In(front.rect) && len(front.parts) == 0 || slices.ContainsFunc(front.parts, over.In))
 		if !over.Empty() && !hidden {
-			return off
+			return true
 		}
 	}
-	return ""
+	return false
 }
 
 // errFrontUnknown is the refusal of a picture when nothing can name the window in front.
@@ -82,7 +81,7 @@ func mayPicture(front deskWindow, showing []deskWindow) (string, image.Rectangle
 	if err := blockedErr(front.app, front.name); err != nil {
 		return "", image.Rectangle{}, err
 	}
-	if blockedOver(front, showing) != "" {
+	if blockedOver(front, showing) {
 		return "", image.Rectangle{}, errors.New("something I don't look at is on the screen where the picture would be, so I took no picture")
 	}
 	if front.id != 0 && (front.app == "" || front.rect.Empty()) {
