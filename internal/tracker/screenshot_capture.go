@@ -31,9 +31,13 @@ type Capture struct {
 // PlaceScale is what places in a picture run to, across and down, whatever its size and shape. Gemini is trained to name places this way (ai.google.dev/gemini-api/docs/image-understanding).
 const PlaceScale = 1000
 
-// ToScreen turns a place in the captured image into the point on the screen it names. Input: the place, from 0,0 at the image's top-left to PlaceScale,PlaceScale at its bottom-right. Output: the screen coordinates.
+// ToScreen turns a place in the captured image into the point on the screen it names. Input: the place, from 0,0 at the image's top-left to PlaceScale,PlaceScale at its bottom-right. Output: the screen coordinates, the last point of the picture for its far edges, since the one after belongs to whatever lies beside it.
 func (c Capture) ToScreen(x, y float64) (int, int) {
-	return c.X + int(x/PlaceScale*float64(c.W)*c.Scale), c.Y + int(y/PlaceScale*float64(c.H)*c.Scale)
+	along := func(place float64, pixels int) int {
+		length := float64(pixels) * c.Scale
+		return max(0, min(int(place/PlaceScale*length), int(length)-1))
+	}
+	return c.X + along(x, c.W), c.Y + along(y, c.H)
 }
 
 // Holds reports whether a place is inside this capture, so a caller can refuse one that was guessed rather than read off the picture.
