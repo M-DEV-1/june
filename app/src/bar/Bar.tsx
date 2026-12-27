@@ -1,15 +1,16 @@
 /** The one surface June's bar is drawn on. It grows and shrinks with what is laid out on it, and hears the pointer and the keys. */
 
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useLayoutEffect, useRef, useState, type SyntheticEvent } from "react";
 import { shallowEqual, useStore } from "react-redux";
 
+import { DEAF_MS } from "../box";
 import { dictationKey } from "../dictate";
 import { createSurface } from "../surface";
 import { still, useHover, useRun } from "./hooks";
 import { Line } from "./Line";
 import { Asks, Sheet } from "./Sheet";
 import { blurred, escape, released } from "./events";
-import { selectAway } from "./shown";
+import { selectAway, selectLine } from "./shown";
 import { h, type Hover } from "./store";
 import { dictate, endDictation, toggleVoice } from "./talking";
 
@@ -75,12 +76,45 @@ function usePress(over: (at?: { clientX: number; clientY: number }) => boolean) 
   }, [run, over]);
 }
 
+/** Lets no press through for a moment after a press has put something else on the surface, so a second click does nothing to what has come up under it. Input: what is on the surface, and who is told when the moment is over. Output: whether that moment is now, and what the surface hears presses with. */
+function useSettling(what: string, over: () => void) {
+  const now = useRef({ what, pressed: 0, until: 0, early: false });
+  const [, drawAgain] = useState(0);
+  const s = now.current;
+  if (s.what !== what) {
+    if (Date.now() - s.pressed < DEAF_MS) s.until = Date.now() + DEAF_MS;
+    s.what = what;
+  }
+  const { until } = s;
+  const settling = Date.now() < until;
+  useEffect(() => {
+    if (!settling) return;
+    const timer = setTimeout(() => drawAgain(until), until - Date.now());
+    return () => clearTimeout(timer);
+  }, [settling, until]);
+  useLayoutEffect(() => {
+    if (!settling) over();
+  }, [settling, over]);
+  /** A press that began too early does nothing either when it ends. */
+  const hear = (e: SyntheticEvent, early: boolean) => {
+    if (early) (e.preventDefault(), e.stopPropagation());
+    else s.pressed = Date.now();
+    s.early = early && e.type === "pointerdown";
+  };
+  return {
+    settling,
+    onPointerDownCapture: (e: SyntheticEvent) => hear(e, Date.now() < s.until),
+    onClickCapture: (e: SyntheticEvent) => hear(e, (s.early && (e.nativeEvent as UIEvent).detail > 0) || Date.now() < s.until),
+  };
+}
+
 export function Bar({ onSize }: { onSize: () => void }) {
   const run = useRun();
   const surface = useRef<HTMLDivElement>(null);
   const sheet = useRef<HTMLDivElement>(null);
-  const { open, grown, away, calling } = useHover((s) => ({ open: s.open, grown: s.grown, away: selectAway(s), calling: s.calling > 0 && !s.view.voice }), shallowEqual);
+  const { open, grown, away, what, calling } = useHover((s) => ({ open: s.open, grown: s.grown, away: selectAway(s), what: s.open ? "open" : (s.grown?.id ?? selectLine(s).id), calling: s.calling > 0 && !s.view.voice }), shallowEqual);
   const [tall, setTall] = useState(0);
+  const { settling, onPointerDownCapture, onClickCapture } = useSettling(what, onSize);
   const inside = useRef((at?: { clientX: number; clientY: number }) => {
     const r = surface.current?.getBoundingClientRect();
     return !!at && !!r && at.clientX >= r.left && at.clientX <= r.right && at.clientY >= r.top && at.clientY <= r.bottom;
@@ -98,6 +132,7 @@ export function Bar({ onSize }: { onSize: () => void }) {
       id="surface"
       ref={surface}
       data-open={open}
+      data-settling={settling || undefined}
       hidden={away}
       onPointerEnter={() => run(h.entered())}
       onPointerLeave={() => (setTall(0), run(h.left()))}
@@ -110,7 +145,8 @@ export function Bar({ onSize }: { onSize: () => void }) {
         if (e.key === "Tab" && document.activeElement === last) (e.preventDefault(), first.focus());
       }}
       // While a press changes what is on the bar it keeps its height under the pointer.
-      onClickCapture={(e) => open && setTall(e.clientY - e.currentTarget.getBoundingClientRect().top + 22)}
+      onPointerDownCapture={onPointerDownCapture}
+      onClickCapture={(e) => (onClickCapture(e), open && setTall(e.clientY - e.currentTarget.getBoundingClientRect().top + 22))}
     >
       <div id="sheet" ref={sheet} className={open ? "wide" : ""} style={{ minHeight: open && tall ? tall : undefined }}>
         {grown ? <Asks key={grown.id} asked={grown} /> : <Line />}

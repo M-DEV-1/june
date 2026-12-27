@@ -57,8 +57,9 @@ export function wireWindow(store: HoverStore, shell: Shell): () => void {
   /** Whether this system can pass clicks through part of a window. If it can, one window is placed once and never hidden, moved or resized. If it cannot, the window is only as big as the bar, and hidden while there is nothing to show. */
   let passes = false;
   let placed = "";
-  /** The size or the clickable area last asked for, so an unchanged one is not asked for again. */
+  /** The size or the clickable area last asked for, so an unchanged one is not asked for again, and its width and height. */
   let fitted = "";
+  let taken = [0, 0];
   /** The window being sized and shown where it is not always up, which a raise waits for. */
   let showing: Promise<unknown> = Promise.resolve();
   /** Sizes the window and centres it under the main monitor's top bar, as tall as the work area when no height is given. */
@@ -77,16 +78,22 @@ export function wireWindow(store: HoverStore, shell: Shell): () => void {
   const fit = (): void => {
     const s = store.getState();
     const away = selectAway(s);
+    const surface = document.getElementById("surface");
+    // For a moment after a press nothing gets smaller, so a second click never falls through to the window below.
+    const least = surface?.dataset.settling && !away ? taken : [0, 0];
     if (passes) {
       // What takes presses is what is seen, also while the surface is still growing or shrinking.
-      const r = document.getElementById("surface")?.getBoundingClientRect();
-      const rect: [number, number, number, number] = away || !r ? [0, 0, 0, 0] : [Math.round(r.left), Math.round(r.top), Math.round(r.width), Math.round(r.height)];
+      const r = surface?.getBoundingClientRect();
+      const [width, height] = [Math.max(least[0], Math.round(r?.width ?? 0)), Math.max(least[1], Math.round(r?.height ?? 0))];
+      const rect: [number, number, number, number] = away || !r ? [0, 0, 0, 0] : [Math.round(r.left + (r.width - width) / 2), Math.round(r.top), width, height];
+      taken = [rect[2], rect[3]];
       if (fitted === rect.join()) return;
       fitted = rect.join();
       return void shell.bar?.clickable(rect);
     }
     const sheet = document.getElementById("sheet");
-    const [width, height] = [sheet?.offsetWidth ?? 0, sheet?.offsetHeight ?? 0];
+    const [width, height] = [Math.max(least[0], sheet?.offsetWidth ?? 0), Math.max(least[1], sheet?.offsetHeight ?? 0)];
+    taken = [width, height];
     const now = [away, s.open, selectLine(s).id === "rest", width, height].join();
     if (fitted === now) return;
     fitted = now;

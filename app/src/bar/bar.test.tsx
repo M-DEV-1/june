@@ -869,12 +869,15 @@ describe("what goes to somebody", () => {
     await go(5000);
     expect(daemon.draftPress).toHaveBeenCalledTimes(2);
     // A second one within the wait lets the first go at once, and only the second can still be taken back.
+    await go(SETTLED);
     press("Send");
     await hotkey();
     expect(head()).toBe("Lunch 3?");
+    await go(SETTLED);
     press("Send");
     await go();
     expect(daemon.draftPress.mock.calls.slice(2)).toEqual([["draft:2", "send", "Yes, at one."]]);
+    await go(SETTLED);
     press("Undo");
     await go(5000);
     expect(daemon.draftPress).toHaveBeenCalledTimes(3);
@@ -956,6 +959,7 @@ describe("a notice", () => {
     one("#line")!.click();
     await go();
     expect([head(), more().includes("Nothing urgent.")]).toEqual(["Morning brief", true]);
+    await go(SETTLED);
     press("Done");
     expect(daemon.post).toHaveBeenCalledWith("/notices/brief/-/action", expect.objectContaining({ action: "done" }));
   });
@@ -1109,6 +1113,7 @@ describe("talking", () => {
     await go();
     expect([line(), more().includes("Two tables are done.")]).toEqual(["voice", true]);
     daemon.voiceStop.mockRejectedValue(new Error("no June"));
+    await go(SETTLED);
     press("Stop talking");
     await go();
     expect([isOpen(), field().value, document.activeElement === field()]).toEqual([true, "half a question", true]);
@@ -1191,6 +1196,7 @@ describe("talking", () => {
     await go();
     voice({ type: "line", text: "open" });
     expect(there()).toEqual(["voice", true, true, true]);
+    await go(SETTLED);
     press("Undo");
     await go(4000);
     expect([line(), button("Stop talking") !== undefined, button("Undo"), daemon.jobAnswer.mock.calls.length]).toEqual(["voice", true, undefined, 0]);
@@ -1464,6 +1470,60 @@ describe("where the window takes presses", () => {
       fit();
     }
     expect(rects).toEqual(["260,8,200,60", "120,8,480,115", "141,8,438,108", "210,8,300,50", "317,8,86,16"]);
+    looks.mockRestore();
+  });
+});
+
+describe("a second click", () => {
+  /** A real press at a button: down, up and the click after it. */
+  const click = (el: HTMLElement) => flushSync(() => (fireEvent.pointerDown(el, { button: 0 }), fireEvent.pointerUp(el, { button: 0 }), fireEvent.click(el, { detail: 1 })));
+
+  it("does nothing to what the first put in its place, and Undo works from then on", async () => {
+    const { daemon, hotkey, work } = await bar();
+    await work([]);
+    await work([row("job:a", "Ship it?")], ["Ship"]);
+    await go(600);
+    click(button("Ship")!);
+    // Whatever has come up under the pointer: the way to take it back, or the pill itself.
+    for (const el of [button("Undo")!, one("#line")!, button("Undo")!]) {
+      click(el);
+      await go(120);
+      expect([line(), isOpen()]).toEqual(["sending", false]);
+    }
+    // One that goes down too early does nothing when it comes up later.
+    fireEvent.pointerDown(button("Undo")!, { button: 0 });
+    await go(100);
+    flushSync(() => (fireEvent.pointerUp(button("Undo")!, { button: 0 }), fireEvent.click(button("Undo")!, { detail: 1 })));
+    await go();
+    expect(line()).toBe("sending");
+    fireEvent.pointerDown(button("Undo")!, { button: 0 });
+    await go(3000);
+    expect([line(), daemon.jobAnswer.mock.calls.length]).toEqual(["sending", 0]);
+    flushSync(() => (fireEvent.pointerUp(button("Undo")!, { button: 0 }), fireEvent.click(button("Undo")!, { detail: 1 })));
+    await go();
+    expect([isOpen(), head()]).toEqual([true, "Ship it?"]);
+    await hotkey();
+    await go(4000);
+    expect(daemon.jobAnswer).not.toHaveBeenCalled();
+  });
+
+  it("does not fall through to the window below while the pill shrinks", async () => {
+    const rects: string[] = [];
+    let seen = { left: 141, top: 8, width: 438, height: 108 };
+    const { store, work } = await bar({ shell: { bar: { monitor: async () => null, clickable: async (rect) => rects.push(rect.join()) > 0 } } });
+    const looks = vi.spyOn(HTMLElement.prototype, "getBoundingClientRect").mockImplementation(() => seen as DOMRect);
+    await work([]);
+    await work([row("job:a", "Ship it?")], ["Ship"]);
+    await go(600);
+    expect([line(), rects.pop()]).toEqual(["asks", "141,8,438,108"]);
+    click(button("Ship")!);
+    seen = { left: 182, top: 8, width: 356, height: 46 };
+    // Anything that fits the window again meanwhile keeps the size.
+    flushSync(() => store.dispatch({ type: "none" }));
+    window.dispatchEvent(new Event("resize"));
+    expect(rects.pop()).toBe("141,8,438,108");
+    await go(SETTLED);
+    expect(rects.pop()).toBe("182,8,356,46");
     looks.mockRestore();
   });
 });
