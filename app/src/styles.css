@@ -34,6 +34,8 @@ p, h1, ul { margin: 0; }
 .words { min-width: 0; overflow: hidden; display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; overflow-wrap: anywhere; }
 .words b { font-weight: 600; }
 .words > span { display: block; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--mute); }
+/* Two lines, each cut with dots. WebKit drops those inside the clamp above. */
+.words:has(> span) { display: block; }
 .words:has(> span) b { display: block; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 /* A call's name has its time right after it. */
 [data-state="record"] .june { flex: 0 1 auto; }
