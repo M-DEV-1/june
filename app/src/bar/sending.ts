@@ -157,10 +157,13 @@ export const goBack = (): Run => (dispatch) => {
   dispatch(h.backOffered(false));
   desk.back();
 };
+const idOf = (to: To): string => ("need" in to ? to.need.id : to.step.item);
 export const answerInWords = (to: To): Run => (dispatch, get) => {
   if (!get().open) dispatch(open(true));
   dispatch(h.troubled(undefined));
-  dispatch(h.aimed(to));
+  // Words begun for somebody else stay theirs.
+  const { to: whose, view } = get();
+  if (!whose || !view.input.trim() || idOf(whose) === idOf(to)) dispatch(h.aimed(to));
   void dispatch(takeKeys());
 };
 /** Whom the field would answer for the card in front, or undefined when it takes no words. */

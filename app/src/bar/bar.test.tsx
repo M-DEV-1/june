@@ -1386,6 +1386,21 @@ describe("the pill asking by itself", () => {
     expect(daemon.jobAnswer).not.toHaveBeenCalled();
   });
 
+  it("leaves words begun for one session with that one when another asks to be answered in words", async () => {
+    const { hotkey, work } = await bar({ list: [row("job:a", "Ship a?")] });
+    await hotkey();
+    press("Answer in words");
+    await go();
+    type("after lunch");
+    await hotkey();
+    await work([fresh("job:b"), row("job:a", "Ship a?")]);
+    await go(3000);
+    expect(asks()).toBe("Ship job:b?");
+    press("Answer in words");
+    await go();
+    expect([isOpen(), line(), one(".to")?.textContent, field()?.value]).toEqual([true, "open", "To a:", "after lunch"]);
+  });
+
   it("does what its button says, with the wait in which it can be taken back, and a press beside the buttons opens the bar on it", async () => {
     const { daemon, work } = await bar({ list: [row("job:old", "Old?")] });
     await work([row("job:old", "Old?"), fresh("job:a")], ["Ship"]);
