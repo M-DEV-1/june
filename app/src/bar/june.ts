@@ -7,6 +7,7 @@ import * as daemon from "../daemon";
 import { markPageSeen, pageSeen } from "../shared/seen";
 import type { DaemonEvent, Notice } from "../shared/wire";
 import { step, type Event } from "../state";
+import { blurred } from "./events";
 import { selectCard, selectNeeds } from "./shown";
 import { h, lastTurn, type Run } from "./store";
 
@@ -28,6 +29,9 @@ export const desk = {
 
 /* Opening and closing. */
 
+/** How soon after it was asked for the keyboard the desktop has given it, in milliseconds. */
+const GIVEN_MS = 1000;
+
 export const open = (keys: boolean, summoned = false): Run => (dispatch, get) => {
   dispatch(h.opened(summoned));
   if (keys) void dispatch(takeKeys());
@@ -38,7 +42,13 @@ export const takeKeys = (): Run<Promise<void>> => async (dispatch, get) => {
   if (get().keys) return;
   dispatch(h.keyed());
   await desk.raise();
-  if (!get().keys) desk.release();
+  if (!get().keys) return desk.release();
+  // A desktop that does not give the keyboard does not take it away either.
+  const given = document.hasFocus() || (await new Promise<boolean>((done) => {
+    window.addEventListener("focus", () => done(true), { once: true });
+    setTimeout(() => done(false), GIVEN_MS);
+  }));
+  if (!given && get().keys) dispatch(blurred());
 };
 /** Closes the bar to its line. `handing` means the main window is about to take the keyboard, so it is not given back to the window that had it before. */
 export const close = (handing = false): Run => (dispatch, get) => {

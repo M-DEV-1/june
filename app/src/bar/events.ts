@@ -30,9 +30,8 @@ const HOVER_OPEN_MS = 300;
 const HOVER_CLOSE_MS = 320;
 /** How often the desktop is asked whether the pointer is still on a bar or a grown pill that only the pointer keeps, in milliseconds. */
 const STILL_OVER_MS = 1000;
-/** How soon after a press outside the bar another window has taken the keyboard if it takes it at all, and how soon the desktop has given it to the bar, in milliseconds. */
+/** How soon after a press outside the bar another window has taken the keyboard if it takes it at all, in milliseconds. */
 const TAKEN_MS = 200;
-const GIVEN_MS = 1000;
 
 /* The daemon. */
 
@@ -182,15 +181,6 @@ export function createHover() {
         await api.delay(HOVER_CLOSE_MS);
         if (!get().held && !stays(get())) api.dispatch(close());
       }
-    },
-  });
-  // A desktop that does not give the keyboard does not take it away either.
-  auto.startListening({
-    actionCreator: h.keyed,
-    effect: async (_a, api: Api) => {
-      api.cancelActiveListeners();
-      await api.delay(GIVEN_MS);
-      if (api.getState().keys && !document.hasFocus()) api.dispatch(blurred());
     },
   });
   // The page is not always told that the pointer has left, so the desktop is asked while the pointer alone keeps the bar open or the pill grown, for as long as it can say. A change meanwhile makes the answer worthless.

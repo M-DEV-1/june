@@ -54,6 +54,7 @@ function useKeys() {
 /** Follows the main mouse button. A press can end without its release being told here, so everything that shows it is over ends it. Output: where the pointer was last seen. */
 function usePress(over: (at?: { clientX: number; clientY: number }) => boolean) {
   const run = useRun();
+  const { getState } = useStore<Hover>();
   const seen = useRef<{ clientX: number; clientY: number }>(undefined);
   useEffect(() => {
     const stop = new AbortController();
@@ -69,12 +70,14 @@ function usePress(over: (at?: { clientX: number; clientY: number }) => boolean) 
     on("pointercancel", end);
     // Without capture only the window's own blur is heard, and none of a field's.
     window.addEventListener("blur", () => run(blurred()), { signal: stop.signal });
+    // A keyboard that comes after the bar has closed is given back.
+    window.addEventListener("focus", () => getState().open || desk.release(), { signal: stop.signal });
     // Dragging words already selected would become the system's own drag, which ends the press without saying so.
     on("dragstart", (e) => e.preventDefault());
     // A right click brings the browser's own menu only on a text field.
     on("contextmenu", (e) => ((e.target as HTMLElement).closest?.("textarea") || e.preventDefault(), end(e)));
     return () => stop.abort();
-  }, [run, over]);
+  }, [run, over, getState]);
   return seen;
 }
 

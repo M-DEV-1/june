@@ -1524,6 +1524,23 @@ describe("a bar the owner has turned away from", () => {
     }
   });
 
+  it("waits for a slow desktop to give the keyboard, and gives back one that comes after it was closed", async () => {
+    let raised = () => {};
+    const { did, hotkey } = await bar({ shell: { raise: () => new Promise((r) => (raised = r)) } });
+    vi.spyOn(document, "hasFocus").mockReturnValue(false);
+    await hotkey();
+    await go(3000);
+    raised();
+    await go(500);
+    window.dispatchEvent(new Event("focus"));
+    await go(5000);
+    expect([isOpen(), did.includes("release")]).toEqual([true, false]);
+    await hotkey();
+    did.length = 0;
+    window.dispatchEvent(new Event("focus"));
+    expect([isOpen(), did]).toEqual([false, ["release"]]);
+  });
+
   it("is not held by a reply that comes back changed after it was closed", async () => {
     const { daemon, hotkey, store } = await bar({ list: [row("draft:1", "Lunch?", { title: "Asha", draft: "Yes.", asks: false })] });
     let stored = () => {};
