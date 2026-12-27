@@ -546,7 +546,7 @@ export const juneApi = createApi({
   keepUnusedDataFor: 600,
   refetchOnMountOrArgChange: 60,
   baseQuery: baseQueryWithFreshToken,
-  tagTypes: ["Conversation", "Task", "Day", "Meeting", "Settings", "Brain", "Usage", "Tracker", "Routine", "Job", "Voice", "Setup", "Component", "Update", "Work", "Rules", "Habits"],
+  tagTypes: ["Conversation", "Task", "Day", "Meeting", "Settings", "Brain", "Usage", "Tracker", "Routine", "Job", "Voice", "Setup", "Component", "Update", "Work", "Rules"],
   endpoints: (build) => ({
     /** The 50 most recently touched conversations, newest first. The list is tagged with an id of its own so it can be read again without every open conversation being read again with it: an invalidation naming the type alone still matches this, which is what every mutation below relies on. */
     conversations: build.query<ConversationSummary[], void>({
@@ -790,12 +790,12 @@ export const juneApi = createApi({
     /** What June offers to prepare and what the owner said yes to, newest first. A daemon without the route answers 404 and nothing is drawn. */
     habits: build.query<Habit[], void>({
       query: () => "/habits",
-      providesTags: ["Habits"],
+      providesTags: ["Routine"],
     }),
     /** Answers an offer, or turns a habit off or forgets it; the daemon answers 204, and 404 for an id that is not there. */
     changeHabit: build.mutation<void, { id: number; change: "yes" | "no" | "off" | "forget" }>({
       query: ({ id, change }) => ({ url: `/habits/${id}/${change}`, method: "POST" }),
-      invalidatesTags: ["Habits"],
+      invalidatesTags: ["Routine"],
     }),
     /** Every routine the user has written. */
     routines: build.query<Routine[], void>({
