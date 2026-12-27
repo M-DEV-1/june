@@ -41,7 +41,7 @@ export function Quotes({
           </div>
           <p
             className={
-              compact ? "mt-1 text-meta text-foreground" : "mt-1 text-read"
+              `mt-1 line-clamp-6 whitespace-pre-line ${compact ? "text-meta text-foreground" : "text-read"}`
             }
           >
             {e.body}
