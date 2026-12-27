@@ -259,7 +259,7 @@ func toolDefinitions() []*genai.Tool {
 					Type: genai.TypeObject,
 					Properties: map[string]*genai.Schema{
 						"kind":   {Type: genai.TypeString, Description: "Optional. 'meeting' lists meeting minutes in the window (newest first, query ignored). Omit for a ranked search."},
-						"query":  {Type: genai.TypeString, Description: "What to search for: topic, project, show, person. It matches text, so days and times belong in since/until."},
+						"query":  {Type: genai.TypeString, Description: "What to find: the user's whole question in their own words, without the days, times or app to search in, which have parameters of their own. The search goes by meaning as well as by words, so one or two bare words find less."},
 						"open":   {Type: genai.TypeString, Description: "Optional, instead of query. A reference from a result, to read that item in full; a long one comes in parts, and episode#12/2 is the second."},
 						"domain": {Type: genai.TypeString, Description: "Optional. Restrict to 'work' or 'personal' memories only. Omit to search everything, weighted toward whichever domain you're currently in."},
 						"app":    {Type: genai.TypeString, Description: "Optional. Restrict moments to this application name (case-insensitive substring, e.g. slack, firefox, code)."},
