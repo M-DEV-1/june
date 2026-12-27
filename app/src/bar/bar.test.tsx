@@ -1581,6 +1581,16 @@ describe("the pill asking by itself", () => {
 });
 
 describe("what the pill says", () => {
+  it("says why a job failed when it grows for it", async () => {
+    const { daemon, work } = await bar();
+    await work([]);
+    const list = paged([row("job:x", "It ran out of its hour.", { asks: false })]);
+    Object.assign(list.page.parts[0], { text: "The currency change", offer: { kind: "job", label: "Go on", goal: "The currency change", dir: "" } });
+    daemon.workList.mockResolvedValue(list as never);
+    await work();
+    expect([one(".asks h1")?.textContent, one(".asks .about")?.textContent, button("Go on") !== undefined]).toEqual(["The currency change", "It ran out of its hour.", true]);
+  });
+
   it("offers a prepared reply that did not go once more, but not one that is gone or reads otherwise by now", async () => {
     for (const [now, offered] of [["Yes, at one.", true], ["Yes, at two.", false], ["", false]] as const) {
       const { daemon, listed, work } = await bar();

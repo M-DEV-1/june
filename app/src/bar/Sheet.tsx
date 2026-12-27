@@ -129,9 +129,9 @@ export function Asks({ asked: { id, card, notice } }: { asked: Asked }) {
   const need = question?.need;
   // Going somewhere else is not offered here.
   const replies = question?.replies.filter((r) => !["open", "default", "link"].includes(r.key)) ?? [];
-  // With no answer ready to press, the owner's own words are the answer, and then the question stands in full.
+  // With no answer ready to press, the owner's own words are the answer, and then the question stands in full. Why a job failed stands there too.
   const words = card.answers && !replies.some((r) => r.look !== "later");
-  const seen = need?.allow || words ? question?.asked : (question?.draft ?? (need ? "" : question?.where));
+  const seen = need?.allow || words || (need && step) ? question?.asked : (question?.draft ?? (need ? "" : question?.where));
   return (
     <Deaf on={[id]} uncalled>
       <div id="line" className="pill asks" data-state="asks" onClick={() => run(open(false))}>
