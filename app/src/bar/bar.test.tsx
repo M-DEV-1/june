@@ -58,7 +58,10 @@ const pictures = () => all("canvas").map((c) => c.dataset.px);
 const head = () => one("#more h1")?.textContent;
 const more = () => one("#more")?.textContent ?? "";
 const isOpen = () => one("#surface")?.dataset.open === "true";
-const pointer = (type: "pointerenter" | "pointerleave") => flushSync(() => (type === "pointerenter" ? fireEvent.pointerOver : fireEvent.pointerOut)(one("#surface")!));
+/** Where the desktop says the pointer is: away from the bar, or on it, which has no size here and stands in its window's corner. */
+const [AWAY, ON] = [{ x: 960, y: 900 }, { x: 700, y: 32 }];
+let real = AWAY;
+const pointer = (type: "pointerenter" | "pointerleave") => (real = type === "pointerenter" ? ON : AWAY) && flushSync(() => (type === "pointerenter" ? fireEvent.pointerOver : fireEvent.pointerOut)(one("#surface")!));
 const type = (text: string) => fireEvent.input(field(), { target: { value: text } });
 const enter = (over = {}) => fireEvent.keyDown(field(), { key: "Enter", ...over });
 /** Lets time pass, with everything that follows from it. React draws on the real clock. */
@@ -98,6 +101,7 @@ async function bar({ list = [], replies = null, passes = true, shell: over = {},
   let leave = () => {};
   let conceal: (hiding: boolean) => void = () => {};
   let visible = false;
+  real = AWAY;
   const screen: MonitorLike = { position: { x: 0, y: 0 }, size: { width: 1920, height: 1080 }, workArea: { position: { x: 0, y: 32 }, size: { width: 1920, height: 1048 } }, scaleFactor: 1 };
   const shell: Shell = {
     win: {
@@ -114,7 +118,7 @@ async function bar({ list = [], replies = null, passes = true, shell: over = {},
     onLeft: (run) => (leave = run),
     onConceal: (run) => (conceal = run),
     onDaemonEvent: (run) => (emit = run),
-    pointer: async () => ({ x: 960, y: 900 }),
+    pointer: async () => real,
     bar: { monitor: async () => screen, clickable: async () => passes },
     ...over,
   };
@@ -971,6 +975,7 @@ describe("a notice", () => {
     const { hotkey, notice, leave } = await bar({ list: [row("job:a", "Ship it?")] });
     await hotkey();
     pointer("pointerenter");
+    await go();
     notice("Brief");
     notice("Second");
     await go();
@@ -1562,6 +1567,8 @@ describe("the pill asking by itself", () => {
     await go(1000);
     const ship = button("Ship")!;
     pointer("pointerenter");
+    real = { x: 740, y: 102 };
+    await go();
     // jsdom's own pointer events carry no place.
     for (const type of ["pointermove", "pointerdown", "pointerup", "click"]) flushSync(() => ship.dispatchEvent(new MouseEvent(type, { bubbles: true, clientX: 40, clientY: 70 })));
     await go();
@@ -1570,12 +1577,36 @@ describe("the pill asking by itself", () => {
     height = 36;
     resized();
     expect(store.getState().over).toBe(false);
+    real = AWAY;
     await go(180_000);
     await work([fresh("job:b")], ["Ship"]);
     await go(2000);
     expect(asks()).toBe("Ship job:b?");
     await go(10_000);
     expect(asks()).toBeUndefined();
+    looks.mockRestore();
+  });
+
+  it("folds although the page is told of a pointer that is not there, and stays for one that comes", async () => {
+    let at = { x: 960, y: 900 };
+    const { work } = await bar({ shell: { pointer: async () => at } });
+    const looks = vi.spyOn(HTMLElement.prototype, "getBoundingClientRect").mockImplementation(() => ({ left: 68, top: 8, right: 452, bottom: 86, width: 384, height: 78 }) as DOMRect);
+    await work([]);
+    await work([fresh("job:a")], ["Ship"]);
+    pointer("pointerenter");
+    await go(9000);
+    expect(asks()).toBe("Ship job:a?");
+    await go(1100);
+    expect(asks()).toBeUndefined();
+    await go(180_000);
+    await work([fresh("job:b")], ["Ship"]);
+    await go(2000);
+    pointer("pointerenter");
+    // It comes later, of which the page is told as a move only.
+    at = { x: 960, y: 90 };
+    fireEvent.pointerMove(one("#surface")!);
+    await go(60_000);
+    expect(asks()).toBe("Ship job:b?");
     looks.mockRestore();
   });
 

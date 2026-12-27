@@ -10,6 +10,7 @@ import { still, useHover, useRun } from "./hooks";
 import { Line } from "./Line";
 import { Asks, Sheet } from "./Sheet";
 import { blurred, escape, released } from "./events";
+import { desk } from "./june";
 import { selectAway, selectLine } from "./shown";
 import { h, type Hover } from "./store";
 import { dictate, endDictation, toggleVoice } from "./talking";
@@ -128,6 +129,12 @@ export function Bar({ onSize }: { onSize: () => void }) {
     onSize();
     if (getState().over && !getState().leftPressing && seen.current && !inside.current(seen.current)) run(h.left());
   }), [onSize, run, getState, seen]);
+  // Under a surface that grows, WebKit tells of a pointer where it last saw one, which may have left since. So an arrival counts once the desktop says so too, and each move is looked at until one does.
+  const arrival = useRef(0);
+  const arrive = () => {
+    const mine = ++arrival.current;
+    void desk.over().then((there) => there && mine === arrival.current && run(h.entered()));
+  };
   useEffect(() => {
     if (!tall) return;
     const timer = setTimeout(() => setTall(0), TALL_MS);
@@ -140,8 +147,9 @@ export function Bar({ onSize }: { onSize: () => void }) {
       data-open={open}
       data-settling={settling || undefined}
       hidden={away}
-      onPointerEnter={() => run(h.entered())}
-      onPointerLeave={() => (setTall(0), run(h.left()))}
+      onPointerEnter={arrive}
+      onPointerMove={() => getState().over || arrive()}
+      onPointerLeave={() => (arrival.current++, setTall(0), run(h.left()))}
       // The mouse never gives a button the keyboard, so a space typed after a press cannot press what has come up in its place.
       onMouseDown={(e) => (e.target as HTMLElement).closest("button, summary") && e.preventDefault()}
       onKeyDown={(e) => {

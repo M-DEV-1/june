@@ -17,6 +17,8 @@ export const desk = {
   remember: async (): Promise<boolean> => false,
   back: (): void => {},
   chime: (): void => {},
+  /** Whether the pointer really is on the bar, which the page can be told wrongly. True where that cannot be told. */
+  over: async (): Promise<boolean> => true,
   /** Whether the pill may grow by itself now: the owner is there, their hands are still, and neither the pointer nor a full-screen window is in the way. Undefined where that cannot be told. */
   clear: async (): Promise<boolean | undefined> => true,
   /** The page's own read of the daemon's stream, which the shell takes over. */

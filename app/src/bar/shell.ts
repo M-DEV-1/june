@@ -144,6 +144,14 @@ export function wireWindow(store: HoverStore, shell: Shell): () => void {
     release: () => void shell.release?.().catch(failed("could not give the keyboard back")),
     remember: async () => (await shell.remember?.()) === true,
     back: () => void shell.back?.(),
+    over: async () => {
+      const [at, monitor] = await Promise.all([shell.pointer?.().catch(() => undefined), shell.bar?.monitor()]);
+      const r = document.getElementById("surface")?.getBoundingClientRect();
+      if (!passes || !at || !monitor || !r) return true;
+      const [spot, scale] = [barPlacement(monitor, { width: HOVER_WIDTH, height: 0 }), monitor.scaleFactor || 1];
+      const [x, y] = [(at.x - spot.x) / scale, (at.y - spot.y) / scale];
+      return x >= r.left && x <= r.right && y >= r.top && y <= r.bottom;
+    },
     clear: async () => {
       const [owner, at, monitor] = await Promise.all([daemon.presence(), shell.pointer?.().catch(() => undefined), shell.bar?.monitor()]);
       if (!owner || !at || !monitor) return undefined;
