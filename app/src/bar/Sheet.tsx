@@ -224,7 +224,7 @@ export function Sheet() {
     <div id="more" role="dialog" aria-label="June" aria-live="polite">
       {!voice && <Going />}
       <Deaf on={on}>
-        {voice && talk ? <><p className="q" dir="auto">{talk.q}</p><div className="hers"><Face state="speaking" /><div className="ans" dir="auto" dangerouslySetInnerHTML={{ __html: markdown(talk.a) }} /></div></>
+        {voice && talk ? <div className="both">{talk.q && <p className="q" dir="auto"><span>{talk.q}</span></p>}{talk.a && <><Face state="speaking" /><div className="ans" dir="auto" dangerouslySetInnerHTML={{ __html: markdown(talk.a) }} /></>}</div>
           : talk ? <Answer turn={talk} asking={asking} others={others} />
           : mine && mine.id !== front ? <section className="card"><div className="hers"><Face state="noticed" /><h1 dir="auto">{mine.line}</h1></div><p className="asked" dir="auto">{mine.question}</p></section>
           : card && front && <Card key={[front, card.question?.need?.question, card.step?.stage.at].join()} card={card} id={front} aimed={aimed === front || (!!to && "step" in to && to.step.item === front)} />}

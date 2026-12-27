@@ -52,6 +52,7 @@ p, h1, ul { margin: 0; }
 .stop { position: absolute; right: 5px; top: 5px; min-height: 26px; padding: 0 11px; border-radius: 13px; background: linear-gradient(var(--well), var(--well)), var(--surface); color: var(--stop); font-size: 12.5px; font-weight: 500; opacity: 0; }
 .talking:hover .stop, .stop:focus-visible { opacity: 1; }
 #talk .told { padding: 0 14px 10px; }
+.wide .talking { justify-content: flex-start; width: auto; padding: 0 14px; }
 
 /* The pill grown by itself for one thing. */
 .asks { width: 384px; height: auto; min-height: 78px; padding: 14px; }
@@ -75,6 +76,11 @@ textarea::placeholder { color: var(--mute); opacity: 1; }
 .face { flex: none; color: rgb(var(--px-v)); font: 13px/1 var(--face-mono); white-space: nowrap; }
 #more > div:empty { display: none; }
 .q { color: var(--mute); }
+/* A talk's words on the open bar: June's face stands under the dots, and what both say shares one left edge. */
+.both { display: grid; grid-template-columns: auto 1fr; align-items: baseline; gap: 4px 8px; margin-left: -38px; }
+.both > .q, .both > .ans { grid-column: 2; margin-top: 0; }
+/* Of the owner's own words the last two lines stay, so what June says is never pushed down by them. */
+.both > .q { display: flex; flex-direction: column; justify-content: flex-end; max-height: 32px; overflow: hidden; line-height: 16px; }
 .earlier { margin-bottom: 10px; }
 .row + .q, .doing + .row:empty + .q { margin-top: 10px; }
 .doing { margin-top: 4px; color: var(--mute); }
