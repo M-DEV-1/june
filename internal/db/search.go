@@ -51,6 +51,10 @@ func (h MemoryHit) Excerpt(maxRunes int) string {
 	if len(text) <= maxRunes {
 		return h.Content
 	}
+	// A budget with no room for two passages shows the best place in the closest one, or in the whole text when no passage is known.
+	if len(h.Near) > 0 && maxRunes < 2*passageRunes {
+		return MemoryHit{Content: h.Near[0], Query: h.Query}.Excerpt(maxRunes)
+	}
 	var near []span
 	left := maxRunes
 	for _, passage := range h.Near {
@@ -88,17 +92,40 @@ func (h MemoryHit) Excerpt(maxRunes int) string {
 	if len(spans) == 0 {
 		return string(text[:maxRunes])
 	}
-	slices.SortFunc(spans, func(a, b span) int { return a.start - b.start })
 	var b strings.Builder
 	end := 0
-	for _, s := range spans {
+	for _, s := range fillSpans(spans, len(text), maxRunes) {
 		if s.start > end {
 			b.WriteString("…")
 		}
-		b.WriteString(string(text[max(s.start, end):max(s.end, end)]))
-		end = max(s.end, end)
+		b.WriteString(string(text[s.start:s.end]))
+		end = s.end
 	}
 	return b.String()
+}
+
+// fillSpans cuts the parts of a text where the next one starts, and widens them until they take all the room. Input: the parts, and the runes in the text and in the room, of which the text has more. Output: the parts in text order.
+func fillSpans(spans []span, length, room int) []span {
+	slices.SortFunc(spans, func(a, b span) int { return a.start - b.start })
+	for _, s := range spans {
+		room -= s.end - s.start
+	}
+	for i := range spans {
+		next, before := length, 0
+		if i+1 < len(spans) {
+			next = spans[i+1].start
+		}
+		if i > 0 {
+			before = spans[i-1].end
+		}
+		// Each part takes an even share of the room left, first after it and then before it, and what it cannot use goes to the parts after it.
+		share := room / (len(spans) - i)
+		more := min(share, next-spans[i].end)
+		less := min(share-more, spans[i].start-before)
+		spans[i] = span{spans[i].start - less, spans[i].end + more}
+		room -= more + less
+	}
+	return spans
 }
 
 // bestPassages finds where the query terms are. Input: the text, the terms, and the size and most passages wanted. Output: up to n passages that hold a term and do not overlap, best first.

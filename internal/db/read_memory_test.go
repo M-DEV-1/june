@@ -91,7 +91,7 @@ func TestExcerpt_HoldsEveryMatch(t *testing.T) {
 // An excerpt holds the passage closest in meaning wherever it stands, beside the places that hold the query's words, and stays in its budget.
 func TestExcerpt_ShowsThePassageFoundByMeaning(t *testing.T) {
 	r := rand.New(rand.NewSource(11))
-	for _, budget := range []int{400, 800, 2000, 4000} {
+	for _, budget := range []int{1000, 1400, 2000, 4000} {
 		for _, wordPlaces := range []int{0, 1, 3} {
 			for part := range 10 {
 				parts := make([]string, 10)
@@ -133,8 +133,35 @@ func TestExcerpt_ShowsThePassageFoundByMeaning(t *testing.T) {
 			seen[w] = true
 		}
 	}
-	// A passage longer than half the budget has all of it when no word matches.
-	near := prose(r, 200)
+	// However the passages and the word's places overlap, no room is left unused and nothing is shown twice.
+	for range 200 {
+		text := []rune(prose(r, 300+r.Intn(900)) + " kiln " + prose(r, 300))
+		h := MemoryHit{Source: "note", Query: "kiln", Content: string(text)}
+		for range r.Intn(4) {
+			at := r.Intn(len(text) - 100)
+			h.Near = append(h.Near, string(text[at:at+100+r.Intn(len(text)-at-99)]))
+		}
+		budget := 2*passageRunes + r.Intn(1000)
+		if n := len([]rune(strings.ReplaceAll(h.Excerpt(budget), "…", ""))); n < min(budget, len(text))*9/10 || n > budget {
+			t.Errorf("%d passages: %d of %d runes shown", len(h.Near), n, budget)
+		}
+		rest := h.Content
+		for _, part := range strings.Split(h.Excerpt(budget), "…") {
+			_, after, ok := strings.Cut(rest, part)
+			if !ok {
+				t.Errorf("%d passages: a part is repeated or out of order", len(h.Near))
+			}
+			rest = after
+		}
+	}
+	// A budget with room for one passage shows the closest, and a longer one all of it when no word matches.
+	near := "the side door " + prose(r, 20)
+	for _, budget := range []int{200, 600, 999} {
+		if got := (MemoryHit{Source: "episode", Query: "kiln", Near: []string{near}, Content: "kiln " + prose(r, 500) + near + prose(r, 500)}).Excerpt(budget); !strings.HasPrefix(got, "the side door") {
+			t.Errorf("budget %d shows %q", budget, got)
+		}
+	}
+	near = prose(r, 200)
 	if got := (MemoryHit{Source: "episode", Query: "kiln", Near: []string{near}, Content: prose(r, 500) + " " + near + " " + prose(r, 500)}).Excerpt(len(near)); got != "…"+near {
 		t.Errorf("the passage was cut to %d of %d", len(got), len(near))
 	}
