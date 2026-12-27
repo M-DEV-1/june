@@ -872,11 +872,21 @@ unsafe fn pressed_outside(display: *mut x11::xlib::Display, opcode: i32) -> bool
     if (4..=7).contains(&button) {
         return false;
     }
-    let (mut root, mut under) = (0, 0);
-    let (mut x, mut y, mut in_x, mut in_y, mut held) = (0, 0, 0, 0, 0);
-    xlib::XQueryPointer(display, xlib::XDefaultRootWindow(display), &mut root, &mut under, &mut x, &mut y, &mut in_x, &mut in_y, &mut held);
     let gdk = gtk::gdk::ffi::gdk_display_get_default() as *mut gdkx11::ffi::GdkX11Display;
-    gdkx11::ffi::gdk_x11_window_lookup_for_display(gdk, under).is_null()
+    let mut window = xlib::XDefaultRootWindow(display);
+    // Some window managers put a frame around every window, so what lies in the frame is looked at too.
+    loop {
+        let (mut root, mut under) = (0, 0);
+        let (mut x, mut y, mut in_x, mut in_y, mut held) = (0, 0, 0, 0, 0);
+        xlib::XQueryPointer(display, window, &mut root, &mut under, &mut x, &mut y, &mut in_x, &mut in_y, &mut held);
+        if under == 0 {
+            return true;
+        }
+        if !gdkx11::ffi::gdk_x11_window_lookup_for_display(gdk, under).is_null() {
+            return false;
+        }
+        window = under;
+    }
 }
 
 /// The type of the daemon event that asks this window to show something. The daemon's tray is the only menu June has, so the items that used to sit in this app's own tray reach the window as events on the stream it already reads.
