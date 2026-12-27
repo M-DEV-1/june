@@ -240,6 +240,12 @@ func TestSearch_TitleWords(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
+	// Full-text rank gives no weight to a word that is in most of a store.
+	for i := range 60 {
+		if _, err := s.LogEpisode(ctx, "Browser", fmt.Sprintf("other%c", 'a'+i%26), prose(rand.New(rand.NewSource(int64(i))), 10)); err != nil {
+			t.Fatal(err)
+		}
+	}
 	id, err := s.LogEpisode(ctx, "Browser", "Tobias Wrenfield", "")
 	if err != nil {
 		t.Fatal(err)
@@ -247,10 +253,16 @@ func TestSearch_TitleWords(t *testing.T) {
 	if hits, err := s.HybridSearch(ctx, "tobias code absent1 absent2", "", 10); err != nil || len(hits) == 0 || hits[0].RefID != id {
 		t.Errorf("the rare word is not first: %+v, %v", hits, err)
 	}
-	if _, err := s.LogEpisode(ctx, "Browser", "Gallery", "an art show"); err != nil {
+	if id, err = s.LogEpisode(ctx, "Browser", "Notes", prose(rand.New(rand.NewSource(8)), 1500)+" tobias code"); err != nil {
 		t.Fatal(err)
 	}
-	if hits, err := s.HybridSearch(ctx, "art absent1 absent2", "", 10); err != nil || len(hits) != 0 {
+	if hits, err := s.HybridSearchWindow(ctx, "tobias code absent1 absent2", "", time.Time{}, time.Time{}, 10); err != nil || len(hits) == 0 || hits[0].RefID != id {
+		t.Errorf("the capture holding two of the words is not first: %+v, %v", hits, err)
+	}
+	if _, err := s.LogEpisode(ctx, "Browser", "Start here", "a kiln"); err != nil {
+		t.Fatal(err)
+	}
+	if hits, err := s.HybridSearch(ctx, "art kiln absent1", "", 10); err != nil || len(hits) != 0 {
 		t.Errorf("art inside another word found %+v, %v", hits, err)
 	}
 	weak := rrfCandidate{passage: passage{source: "episode", refID: 1}, weak: true}

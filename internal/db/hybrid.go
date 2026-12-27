@@ -10,6 +10,7 @@ import (
 	"slices"
 	"strings"
 	"time"
+	"unicode"
 	"unicode/utf8"
 
 	"june/internal/memory"
@@ -135,13 +136,22 @@ func (s *Store) currentDomain(ctx context.Context) string {
 	return domain
 }
 
-// lexicalTermOverlap counts how many distinct queryTerms appear (case-insensitive substring match) in content — used by HybridSearch's multi-term relevance floor to distinguish a real match from a single-term FTS5 coincidence.
-func lexicalTermOverlap(content string, queryTerms []string) int {
+// lexicalTermOverlap counts how many of the lowercase terms begin a word of content, so "kiln" is in "Kilns" and "art" is not in "Start".
+func lexicalTermOverlap(content string, terms []string) int {
 	lower := strings.ToLower(content)
 	n := 0
-	for _, term := range queryTerms {
-		if strings.Contains(lower, term) {
-			n++
+	for _, term := range terms {
+		for from := 0; ; {
+			at := strings.Index(lower[from:], term)
+			if at < 0 {
+				break
+			}
+			before, _ := utf8.DecodeLastRuneInString(lower[:from+at])
+			if !unicode.IsLetter(before) && !unicode.IsNumber(before) {
+				n++
+				break
+			}
+			from += at + len(term)
 		}
 	}
 	return n
@@ -232,7 +242,7 @@ func (s *Store) hybridSearch(ctx context.Context, query, domainFilter string, si
 	lexical = slices.DeleteFunc(lexical, func(c rrfCandidate) bool { return otherDomain(c) || !strong(c) })
 	lexical = distinctFirst(lexicalListSize, queryTerms, lexical)
 
-	// Full-text rank favours a short title over a long capture that holds more of the query, and many captures of one window over the one of another. So reading goes on until enough windows have a strong match, keeping no more of each window than the list has places.
+	// Full-text rank favours a short title over a long capture that holds more of the query, and many captures of one window over the one of another. So reading goes on until enough windows have a strong match.
 	var episodes []rrfCandidate
 	strongWindows := map[string]bool{}
 	err = s.eachEpisode(ctx, query, since, until, pool, func(h MemoryHit) bool {
@@ -247,14 +257,15 @@ func (s *Store) hybridSearch(ctx context.Context, query, domainFilter string, si
 			createdAt: h.CreatedAt,
 		}
 		c.weak = !strong(c)
-		if otherDomain(c) || c.weak && !slices.ContainsFunc(tokenizeQuery(c.title), func(word string) bool { return slices.Contains(queryTerms, word) }) {
+		if otherDomain(c) || c.weak && lexicalTermOverlap(c.title, queryTerms) == 0 {
 			return true
 		}
 		if !c.weak {
 			strongWindows[c.window] = true
 		}
-		alike := 0
 		episodes = addDistinct(episodes, c, queryTerms)
+		// Comparing each capture with every other of its window is slow, and no more of one window can be shown than the list has places.
+		alike := 0
 		for _, e := range episodes {
 			if e.window == c.window {
 				alike++
@@ -274,7 +285,7 @@ func (s *Store) hybridSearch(ctx context.Context, query, domainFilter string, si
 	if vectorErr != nil {
 		slog.Warn("hybrid search: vector search failed, degrading to lexical-only", "error", vectorErr)
 	}
-	vector = spreadWindows(slices.DeleteFunc(vector, otherDomain))
+	vector = slices.DeleteFunc(vector, otherDomain)
 
 	// One hit per row, so a screen matching in three passages takes one of the ten places.
 	fused := bestPassagePerRow(reciprocalRankFusion(rrfK, lexical, episodes, vector))
