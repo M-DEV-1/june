@@ -50,21 +50,21 @@ function useKeys() {
   }, [run, getState]);
 }
 
-/** Follows the main mouse button. A press can end without its release being told here, so everything that shows it is over ends it. */
+/** Follows the main mouse button. A press can end without its release being told here, so everything that shows it is over ends it. Output: where the pointer was last seen. */
 function usePress(over: (at?: { clientX: number; clientY: number }) => boolean) {
   const run = useRun();
+  const seen = useRef<{ clientX: number; clientY: number }>(undefined);
   useEffect(() => {
     const stop = new AbortController();
     const on = <K extends keyof WindowEventMap>(type: K, heard: (e: WindowEventMap[K]) => void) => window.addEventListener(type, heard, { capture: true, signal: stop.signal });
-    let seen: { clientX: number; clientY: number } | undefined;
     // What came during the press shows once its click has been handled.
     const end = (e?: Partial<MouseEvent>) => {
-      const at = typeof e?.clientX === "number" ? { clientX: e.clientX, clientY: e.clientY! } : seen;
+      const at = typeof e?.clientX === "number" ? { clientX: e.clientX, clientY: e.clientY! } : seen.current;
       setTimeout(() => run(released(over(at))));
     };
-    on("pointerdown", (e) => void (e.button === 0 && run(h.pressed())));
+    on("pointerdown", (e) => void ((seen.current = e), e.button === 0 && run(h.pressed())));
     on("pointerup", (e) => void (e.button === 0 && end(e)));
-    on("pointermove", (e) => void ((seen = e), e.buttons === 0 && end(e)));
+    on("pointermove", (e) => void ((seen.current = e), e.buttons === 0 && end(e)));
     on("pointercancel", end);
     // Without capture only the window's own blur is heard, and none of a field's.
     window.addEventListener("blur", () => run(blurred()), { signal: stop.signal });
@@ -74,6 +74,7 @@ function usePress(over: (at?: { clientX: number; clientY: number }) => boolean) 
     on("contextmenu", (e) => ((e.target as HTMLElement).closest?.("textarea") || e.preventDefault(), end(e)));
     return () => stop.abort();
   }, [run, over]);
+  return seen;
 }
 
 /** Lets no press through for a moment after a press has put something else on the surface, so a second click does nothing to what has come up under it. Input: what is on the surface, and who is told when the moment is over. Output: whether that moment is now, and what the surface hears presses with. */
@@ -115,13 +116,18 @@ export function Bar({ onSize }: { onSize: () => void }) {
   const { open, grown, away, what, calling } = useHover((s) => ({ open: s.open, grown: s.grown, away: selectAway(s), what: s.open ? "open" : (s.grown?.id ?? selectLine(s).id), calling: s.calling > 0 && !s.view.voice }), shallowEqual);
   const [tall, setTall] = useState(0);
   const { settling, onPointerDownCapture, onClickCapture } = useSettling(what, onSize);
+  const { getState } = useStore<Hover>();
   const inside = useRef((at?: { clientX: number; clientY: number }) => {
     const r = surface.current?.getBoundingClientRect();
     return !!at && !!r && at.clientX >= r.left && at.clientX <= r.right && at.clientY >= r.top && at.clientY <= r.bottom;
   });
   useKeys();
-  usePress(inside.current);
-  useEffect(() => createSurface(surface.current!, sheet.current!, still, onSize), [onSize]);
+  const seen = usePress(inside.current);
+  // A surface that shrinks from under a still pointer is told of no leaving, so each new size is held against where the pointer is.
+  useEffect(() => createSurface(surface.current!, sheet.current!, still, () => {
+    onSize();
+    if (getState().over && !getState().leftPressing && seen.current && !inside.current(seen.current)) run(h.left());
+  }), [onSize, run, getState, seen]);
   useEffect(() => {
     if (!tall) return;
     const timer = setTimeout(() => setTall(0), TALL_MS);

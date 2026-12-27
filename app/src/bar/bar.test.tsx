@@ -9,7 +9,9 @@ import type { MonitorLike } from "../winplace";
 import type { Shell } from "./shell";
 
 window.matchMedia ||= ((media: string) => ({ matches: false, media, addEventListener: () => {} })) as never;
-vi.stubGlobal("ResizeObserver", class { observe() {} disconnect() {} });
+/** Tells the surface that what is on it has a new size. */
+let resized = () => {};
+vi.stubGlobal("ResizeObserver", class { constructor(run: () => void) { resized = run; } observe() {} disconnect() {} });
 
 // The daemon is the one thing stood in for: it answers the probe, has no work, and never answers a question unless a test says so.
 vi.mock("../daemon", () => ({
@@ -1501,6 +1503,32 @@ describe("the pill asking by itself", () => {
     await go(180_000);
     await count("job:10");
     expect(grew).toEqual(["Ship job:8?", undefined, "Ship job:10?"]);
+  });
+
+  it("folds when it shrank from under a pointer that lay still, which is told of no leaving", async () => {
+    let height = 78;
+    const { work, store } = await bar();
+    const looks = vi.spyOn(HTMLElement.prototype, "getBoundingClientRect").mockImplementation(() => ({ left: 0, top: 8, right: 384, bottom: 8 + height, width: 384, height }) as DOMRect);
+    await work([]);
+    await work([fresh("job:a")], ["Ship"]);
+    await go(1000);
+    const ship = button("Ship")!;
+    pointer("pointerenter");
+    // jsdom's own pointer events carry no place.
+    for (const type of ["pointermove", "pointerdown", "pointerup", "click"]) flushSync(() => ship.dispatchEvent(new MouseEvent(type, { bubbles: true, clientX: 40, clientY: 70 })));
+    await go();
+    resized();
+    expect(store.getState().over).toBe(true);
+    height = 36;
+    resized();
+    expect(store.getState().over).toBe(false);
+    await go(180_000);
+    await work([fresh("job:b")], ["Ship"]);
+    await go(2000);
+    expect(asks()).toBe("Ship job:b?");
+    await go(10_000);
+    expect(asks()).toBeUndefined();
+    looks.mockRestore();
   });
 
   it("looks whether it may at most every two seconds, and only while something new waits", async () => {
