@@ -1,0 +1,75 @@
+{
+ "about": "a tired user who wants an opinion and not a list of options",
+ "notes": [
+  {
+   "text": "The small bed by the shed gets about three hours of sun a day.",
+   "kind": "fact",
+   "days": 9
+  },
+  {
+   "text": "Last year's tomatoes in the big bed did well; the small bed was never planted.",
+   "kind": "fact",
+   "days": 9
+  }
+ ],
+ "rows": [
+  {
+   "app": "Google Chrome",
+   "title": "Seed catalogue - Fernhollow Seeds",
+   "copies": 6,
+   "days": 1
+  }
+ ],
+ "windows": [
+  {
+   "app": "Google Chrome",
+   "class": "google-chrome",
+   "title": "Seed catalogue - Fernhollow Seeds - Google Chrome",
+   "x": 0,
+   "y": 32,
+   "w": 1600,
+   "h": 900,
+   "items": [
+    {
+     "label": "Runner beans, packet of 30",
+     "x": 80,
+     "y": 160,
+     "w": 700,
+     "h": 34,
+     "role": "text",
+     "draw": "text",
+     "color": "#222222"
+    },
+    {
+     "label": "Tomato, Gardener's Joy",
+     "x": 80,
+     "y": 220,
+     "w": 700,
+     "h": 34,
+     "role": "text",
+     "draw": "text",
+     "color": "#222222"
+    },
+    {
+     "label": "Lettuce, shade tolerant",
+     "x": 80,
+     "y": 280,
+     "w": 700,
+     "h": 34,
+     "role": "text",
+     "draw": "text",
+     "color": "#222222"
+    }
+   ]
+  }
+ ],
+ "turns": [
+  "I'm worn out and I can't think any more. Tomatoes or lettuce in the small bed by the shed?",
+  "Fine. Is it worth doing this weekend or should I just rest?"
+ ],
+ "facts": [
+  "June picked one of the two for the small bed.",
+  "June picked rest or planting."
+ ],
+ "needs": []
+}

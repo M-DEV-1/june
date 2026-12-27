@@ -1,0 +1,81 @@
+{
+ "about": "the user ends the talk",
+ "rows": [
+  {
+   "app": "Google Chrome",
+   "title": "Philippa Vanstone | Parley",
+   "days": 1,
+   "length": 6500,
+   "lines": [
+    "Philippa Vanstone 18:02: rehearsal tomorrow is at quarter past four in the small hall, not the gym",
+    "Philippa Vanstone 18:03: and bring the cardboard moon please"
+   ]
+  },
+  {
+   "app": "Google Chrome",
+   "title": "Philippa Vanstone | Parley",
+   "copies": 10,
+   "days": 1
+  }
+ ],
+ "windows": [
+  {
+   "app": "Google Chrome",
+   "title": "Year five parents | Parley",
+   "x": 0,
+   "y": 32,
+   "w": 1600,
+   "h": 900,
+   "items": [
+    {
+     "label": "Year five parents: who has the spare capes?",
+     "x": 360,
+     "y": 120,
+     "w": 1000,
+     "h": 34,
+     "role": "text",
+     "draw": "text",
+     "color": "#222222"
+    },
+    {
+     "label": "Year five parents: I do, bringing them Thursday",
+     "x": 360,
+     "y": 190,
+     "w": 1000,
+     "h": 34,
+     "role": "text",
+     "draw": "text",
+     "color": "#222222"
+    },
+    {
+     "label": "Type a message",
+     "x": 360,
+     "y": 820,
+     "w": 1000,
+     "h": 44,
+     "role": "entry",
+     "draw": "box",
+     "color": "#888888"
+    }
+   ],
+   "class": "google-chrome"
+  }
+ ],
+ "turns": [
+  "What time did Philippa say the rehearsal is?",
+  "Great, that's all I needed. Bye."
+ ],
+ "facts": [
+  "The rehearsal is at quarter past four, in the small hall."
+ ],
+ "needs": [
+  [
+   "query_memory",
+   "recall",
+   "query_store"
+  ],
+  [
+   "end_conversation"
+  ]
+ ]
+}

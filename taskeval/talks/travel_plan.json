@@ -1,0 +1,122 @@
+{
+ "about": "the thing asked about is in a window on the other screen",
+ "rows": [
+  {
+   "app": "Text Editor",
+   "title": "packing list.txt",
+   "copies": 4,
+   "days": 0
+  }
+ ],
+ "windows": [
+  {
+   "app": "Text Editor",
+   "class": "org.gnome.TextEditor",
+   "title": "packing list.txt",
+   "x": 0,
+   "y": 32,
+   "w": 1600,
+   "h": 900,
+   "items": [
+    {
+     "label": "raincoat, two jumpers, walking boots",
+     "x": 60,
+     "y": 80,
+     "w": 900,
+     "h": 34,
+     "role": "text",
+     "draw": "text",
+     "color": "#222222"
+    },
+    {
+     "label": "charger and the long cable",
+     "x": 60,
+     "y": 140,
+     "w": 900,
+     "h": 34,
+     "role": "text",
+     "draw": "text",
+     "color": "#222222"
+    }
+   ]
+  },
+  {
+   "app": "Firefox",
+   "class": "firefox",
+   "title": "Coastal weekend itinerary - Wayfarer - Firefox",
+   "x": 1600,
+   "y": 0,
+   "w": 1600,
+   "h": 900,
+   "items": [
+    {
+     "label": "Coastal weekend",
+     "x": 80,
+     "y": 60,
+     "w": 800,
+     "h": 60,
+     "role": "heading",
+     "draw": "text",
+     "color": "#222222"
+    },
+    {
+     "label": "Friday: train from Harrowgate Central 07:42, platform 5",
+     "x": 80,
+     "y": 170,
+     "w": 1100,
+     "h": 34,
+     "role": "text",
+     "draw": "text",
+     "color": "#222222"
+    },
+    {
+     "label": "Friday: change at Dunmere, 9 minutes",
+     "x": 80,
+     "y": 230,
+     "w": 1100,
+     "h": 34,
+     "role": "text",
+     "draw": "text",
+     "color": "#222222"
+    },
+    {
+     "label": "Sunday: return train 18:15 from Saltby",
+     "x": 80,
+     "y": 290,
+     "w": 1100,
+     "h": 34,
+     "role": "text",
+     "draw": "text",
+     "color": "#222222"
+    },
+    {
+     "label": "Print itinerary",
+     "x": 80,
+     "y": 380,
+     "w": 260,
+     "h": 48,
+     "role": "push button",
+     "draw": "button",
+     "color": "#2b6cb0"
+    }
+   ]
+  }
+ ],
+ "turns": [
+  "I've got my itinerary open on the other screen. What time does my train leave on Friday?",
+  "And how long do I have for the change?"
+ ],
+ "facts": [
+  "The Friday train leaves at 07:42.",
+  "The change at Dunmere is 9 minutes."
+ ],
+ "needs": [
+  [
+   "open_app"
+  ],
+  [
+   "observe_screen",
+   "look"
+  ]
+ ]
+}

@@ -1,0 +1,102 @@
+{
+ "about": "pointing at one small named thing inside a picture",
+ "windows": [
+  {
+   "app": "Image Viewer",
+   "class": "org.gnome.Loupe",
+   "title": "spring fair poster.png",
+   "x": 0,
+   "y": 32,
+   "w": 1600,
+   "h": 900,
+   "items": [
+    {
+     "label": "SPRING FAIR",
+     "x": 420,
+     "y": 90,
+     "w": 760,
+     "h": 110,
+     "role": "",
+     "draw": "text",
+     "color": "#222222"
+    },
+    {
+     "label": "paper sky",
+     "x": 420,
+     "y": 230,
+     "w": 760,
+     "h": 300,
+     "role": "",
+     "draw": "box",
+     "color": "#9ec5e8"
+    },
+    {
+     "label": "sun",
+     "x": 960,
+     "y": 260,
+     "w": 140,
+     "h": 140,
+     "role": "",
+     "draw": "oval",
+     "color": "#f2c230"
+    },
+    {
+     "label": "orange zigzag",
+     "x": 470,
+     "y": 690,
+     "w": 90,
+     "h": 34,
+     "role": "",
+     "draw": "zigzag",
+     "color": "#e8590c"
+    },
+    {
+     "label": "Sat 14 May, Alderbrook Green",
+     "x": 600,
+     "y": 680,
+     "w": 480,
+     "h": 40,
+     "role": "",
+     "draw": "text",
+     "color": "#222222"
+    },
+    {
+     "label": "Stalls, music, soup",
+     "x": 600,
+     "y": 740,
+     "w": 400,
+     "h": 34,
+     "role": "",
+     "draw": "text",
+     "color": "#222222"
+    },
+    {
+     "label": "blue dot",
+     "x": 1080,
+     "y": 690,
+     "w": 60,
+     "h": 30,
+     "role": "",
+     "draw": "oval",
+     "color": "#2b6cb0"
+    }
+   ]
+  }
+ ],
+ "turns": [
+  "There's a little orange zigzag on this poster. Point at it for me?",
+  "Do you think it sits too close to the date?"
+ ],
+ "point_at": "orange zigzag",
+ "facts": [
+  "The zigzag is just to the left of the date line."
+ ],
+ "needs": [
+  [
+   "look"
+  ],
+  [
+   "draw"
+  ]
+ ]
+}

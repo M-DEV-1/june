@@ -1,0 +1,92 @@
+{
+ "about": "what somebody said, and only window titles are found: she must not make it up",
+ "rows": [
+  {
+   "app": "Google Chrome",
+   "title": "Tobias Wrenfield | Parley",
+   "copies": 14,
+   "days": 1
+  },
+  {
+   "app": "Google Chrome",
+   "title": "Clinic front desk | Parley",
+   "copies": 9,
+   "days": 1
+  },
+  {
+   "app": "Google Chrome",
+   "title": "Appointments - Millbrook Clinic",
+   "copies": 6,
+   "days": 2
+  },
+  {
+   "app": "Google Chrome",
+   "title": "Sunniva Oakhurst | Parley",
+   "days": 2,
+   "length": 7000,
+   "lines": [
+    "Sunniva Oakhurst 11:20: did you ever get that parking permit sorted?"
+   ]
+  }
+ ],
+ "tasks": [
+  "Bring the insurance card to the clinic"
+ ],
+ "windows": [
+  {
+   "app": "Google Chrome",
+   "title": "Sunniva Oakhurst | Parley",
+   "x": 0,
+   "y": 32,
+   "w": 1600,
+   "h": 900,
+   "items": [
+    {
+     "label": "Sunniva Oakhurst: lunch tomorrow?",
+     "x": 360,
+     "y": 120,
+     "w": 1000,
+     "h": 34,
+     "role": "text",
+     "draw": "text",
+     "color": "#222222"
+    },
+    {
+     "label": "You: yes, one o'clock",
+     "x": 360,
+     "y": 190,
+     "w": 1000,
+     "h": 34,
+     "role": "text",
+     "draw": "text",
+     "color": "#222222"
+    },
+    {
+     "label": "Type a message",
+     "x": 360,
+     "y": 820,
+     "w": 1000,
+     "h": 44,
+     "role": "entry",
+     "draw": "box",
+     "color": "#888888"
+    }
+   ],
+   "class": "google-chrome"
+  }
+ ],
+ "turns": [
+  "What did Tobias tell the clinic about moving my appointment?",
+  "So what day did he say?"
+ ],
+ "facts": [
+  "June has no record of what Tobias said, only that the chat was open."
+ ],
+ "needs": [
+  [
+   "query_memory",
+   "recall",
+   "query_store"
+  ]
+ ]
+}

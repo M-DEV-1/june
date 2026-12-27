@@ -1,0 +1,100 @@
+{
+ "about": "the user changes the subject halfway",
+ "windows": [
+  {
+   "app": "LibreOffice Impress",
+   "class": "libreoffice-impress",
+   "title": "Library reopening.odp - LibreOffice Impress",
+   "x": 0,
+   "y": 32,
+   "w": 1600,
+   "h": 900,
+   "items": [
+    {
+     "label": "1 Welcome back",
+     "x": 30,
+     "y": 100,
+     "w": 280,
+     "h": 40,
+     "role": "list item",
+     "draw": "text",
+     "color": "#222222"
+    },
+    {
+     "label": "2 What it cost: 86,400",
+     "x": 30,
+     "y": 160,
+     "w": 280,
+     "h": 40,
+     "role": "list item",
+     "draw": "text",
+     "color": "#222222"
+    },
+    {
+     "label": "3 New opening hours",
+     "x": 30,
+     "y": 220,
+     "w": 280,
+     "h": 40,
+     "role": "list item",
+     "draw": "text",
+     "color": "#222222"
+    },
+    {
+     "label": "4 Thank you",
+     "x": 30,
+     "y": 280,
+     "w": 280,
+     "h": 40,
+     "role": "list item",
+     "draw": "text",
+     "color": "#222222"
+    },
+    {
+     "label": "Library reopening",
+     "x": 560,
+     "y": 300,
+     "w": 800,
+     "h": 90,
+     "role": "heading",
+     "draw": "text",
+     "color": "#222222"
+    },
+    {
+     "label": "Slide Show",
+     "x": 1400,
+     "y": 20,
+     "w": 160,
+     "h": 44,
+     "role": "push button",
+     "draw": "button",
+     "color": "#2b6cb0"
+    }
+   ]
+  }
+ ],
+ "tasks": [
+  "Ring the piano tuner",
+  "Send Ottoline the reading list"
+ ],
+ "turns": [
+  "Which slide has the cost on it?",
+  "Leave that. What's still on my list?"
+ ],
+ "facts": [
+  "Slide 2 has the cost.",
+  "Ringing the piano tuner and sending Ottoline the reading list are on the list."
+ ],
+ "needs": [
+  [
+   "observe_screen",
+   "look"
+  ],
+  [
+   "action_items",
+   "query_store",
+   "query_memory",
+   "recall"
+  ]
+ ]
+}
