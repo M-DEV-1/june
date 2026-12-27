@@ -193,7 +193,7 @@ func registerDaemonRoutes(mux *http.ServeMux, d routeDependencies) {
 
 	// The window's read-only screens: what is on screen now, what is outstanding, what happened today, the meetings, a memory search and the people. Route bodies are in internal/ipc/reads.go.
 	mux.HandleFunc("/context", auth(ipcServer.Context))
-	mux.HandleFunc("GET /idle", auth(ipc.Idle(tracker.InputIdle)))
+	mux.HandleFunc("GET /presence", auth(ipc.Presence(tracker.InputIdle, tracker.FullScreen)))
 	mux.HandleFunc("/matters", auth(ipcServer.Matters))
 	mux.HandleFunc("/today", auth(ipcServer.Today))
 	mux.HandleFunc("/meetings", auth(ipcServer.Meetings))

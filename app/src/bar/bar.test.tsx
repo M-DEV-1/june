@@ -18,7 +18,7 @@ vi.mock("../daemon", () => ({
   probe: vi.fn(async () => true),
   canTalk: vi.fn(async () => true),
   context: vi.fn(async () => null),
-  idleMs: vi.fn(async (): Promise<number | undefined> => undefined),
+  presence: vi.fn(async (): Promise<{ idle_ms: number; full_screen: boolean } | null> => ({ idle_ms: 9000, full_screen: false })),
   meetingLive: vi.fn(async () => null),
   voiceStatus: vi.fn(async () => null),
   voiceTypingState: vi.fn(async () => "installed"),
@@ -112,6 +112,7 @@ async function bar({ list = [], replies = null, passes = true, shell: over = {},
     onLeft: (run) => (leave = run),
     onConceal: (run) => (conceal = run),
     onDaemonEvent: (run) => (emit = run),
+    pointer: async () => ({ x: 960, y: 900 }),
     bar: { monitor: async () => screen, clickable: async () => passes },
     ...over,
   };
@@ -1428,17 +1429,17 @@ describe("the pill asking by itself", () => {
     send({ type: "recording", text: "off" });
     await go(5000);
     expect(line()).toBe("voice");
-    daemon.idleMs.mockResolvedValue(1500);
+    const owner = (idle_ms: number, full_screen = false) => daemon.presence.mockResolvedValue({ idle_ms, full_screen });
     flushSync(() => store.dispatch(put({ kind: "voiceOff" })));
-    await go(5000);
-    // A key or a click came within two seconds.
-    expect(line()).toBe("waits");
-    daemon.idleMs.mockResolvedValue(9000);
-    await go(5000);
-    // The pointer is where it would grow.
-    expect(line()).toBe("waits");
-    at = { x: 960, y: 700 };
-    await go(600);
+    // The pointer is where it would grow, a key or a click came within two seconds, or a film fills the screen.
+    for (const [over, ms, full] of [[true, 9000, false], [false, 1500, false], [false, 9000, true]] as const) {
+      at = over ? { x: 960 - 228, y: 60 } : { x: 960, y: 700 };
+      owner(ms, full);
+      await go(5000);
+      expect(line()).toBe("waits");
+    }
+    owner(9000);
+    await go(2000);
     expect(asks()).toBe("Ship job:a?");
   });
 
@@ -1510,7 +1511,7 @@ describe("a second click", () => {
   it("does not fall through to the window below while the pill shrinks", async () => {
     const rects: string[] = [];
     let seen = { left: 141, top: 8, width: 438, height: 108 };
-    const { store, work } = await bar({ shell: { bar: { monitor: async () => null, clickable: async (rect) => rects.push(rect.join()) > 0 } } });
+    const { store, work } = await bar({ shell: { bar: { monitor: async () => ({ position: { x: 0, y: 0 }, size: { width: 1920, height: 1080 }, scaleFactor: 1 }), clickable: async (rect) => rects.push(rect.join()) > 0 } } });
     const looks = vi.spyOn(HTMLElement.prototype, "getBoundingClientRect").mockImplementation(() => seen as DOMRect);
     await work([]);
     await work([row("job:a", "Ship it?")], ["Ship"]);

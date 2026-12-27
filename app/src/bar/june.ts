@@ -17,7 +17,7 @@ export const desk = {
   remember: async (): Promise<boolean> => false,
   back: (): void => {},
   chime: (): void => {},
-  /** Whether the pill may grow by itself now: the owner's hands are still and the pointer is not where it would grow. */
+  /** Whether the pill may grow by itself now: the owner's hands are still, and neither the pointer nor a full-screen window is in the way. */
   clear: async (): Promise<boolean> => true,
   /** The page's own read of the daemon's stream, which the shell takes over. */
   events: (run: (ev: DaemonEvent) => void): void => void daemon.events(run),

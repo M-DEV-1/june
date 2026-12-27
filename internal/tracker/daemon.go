@@ -156,6 +156,12 @@ func InputIdle() (time.Duration, error) {
 	return inputIdle()
 }
 
+// fullScreen reads whether the window in front fills the screen; the platform file sets it. Nil means no way to know.
+var fullScreen func() bool
+
+// FullScreen reports whether the window in front fills the whole screen, as a film or a presentation does. False where the platform does not say.
+func FullScreen() bool { return fullScreen != nil && fullScreen() }
+
 func (d *Daemon) Pause() {
 	d.paused.Store(true)
 	d.pauseChanges.Add(1)

@@ -12,8 +12,9 @@ import { h } from "./store";
 
 /** How wide the window is where clicks pass through it, in logical pixels, which has room for the widest line and its shadow. */
 const HOVER_WIDTH = 720;
-/** Where the pill grows by itself, in logical pixels around the middle of the top edge, and how long the owner's hands have been still before it does, in milliseconds. */
+/** Where the pill grows by itself, in logical pixels around the middle of the top edge. */
 const GROWS = { width: 460, height: 160 };
+/** How long the owner's hands have been still before it does, in milliseconds. */
 const HANDS_STILL_MS = 2000;
 /** The room the window keeps around the bar for its shadow, beside it and above and below it, both sides together. */
 const GUTTER = 36;
@@ -139,8 +140,8 @@ export function wireWindow(store: HoverStore, shell: Shell): () => void {
     remember: async () => (await shell.remember?.()) === true,
     back: () => void shell.back?.(),
     clear: async () => {
-      const [idle, at, monitor] = await Promise.all([daemon.idleMs(), shell.pointer?.().catch(() => undefined), shell.bar?.monitor()]);
-      if (idle !== undefined && idle < HANDS_STILL_MS) return false;
+      const [owner, at, monitor] = await Promise.all([daemon.presence(), shell.pointer?.().catch(() => undefined), shell.bar?.monitor()]);
+      if (owner && (owner.full_screen || owner.idle_ms < HANDS_STILL_MS)) return false;
       if (!at || !monitor) return true;
       const [spot, scale] = [barPlacement(monitor, GROWS), monitor.scaleFactor || 1];
       return at.x < spot.x || at.x > spot.x + GROWS.width * scale || at.y > spot.y + GROWS.height * scale;

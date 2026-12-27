@@ -172,15 +172,15 @@ func (s *Server) Context(w http.ResponseWriter, r *http.Request) {
 	util.WriteJSON(w, view)
 }
 
-// Idle handles GET /idle: how long ago the owner last touched the keyboard or the pointer, in milliseconds, or 204 where the desktop does not say.
-func Idle(idle func() (time.Duration, error)) http.HandlerFunc {
+// Presence handles GET /presence: how long ago the owner last touched the keyboard or the pointer, in milliseconds, and whether the window they are in fills the screen, or 204 where the desktop does not say the first.
+func Presence(idle func() (time.Duration, error), fullScreen func() bool) http.HandlerFunc {
 	return func(w http.ResponseWriter, _ *http.Request) {
 		since, err := idle()
 		if err != nil {
 			w.WriteHeader(http.StatusNoContent)
 			return
 		}
-		util.WriteJSON(w, map[string]int64{"ms": since.Milliseconds()})
+		util.WriteJSON(w, map[string]any{"idle_ms": since.Milliseconds(), "full_screen": fullScreen()})
 	}
 }
 

@@ -153,6 +153,23 @@ func xFront(conn *xgb.Conn, pastJune bool) (deskWindow, error) {
 	return front, nil
 }
 
+// xFullScreen reports whether the window in front fills the screen. A native Wayland window is not on X, so it is never reported.
+func xFullScreen() bool {
+	full, err := withX(xTimeout, func(conn *xgb.Conn) (bool, error) {
+		active, err := xNumbers(conn, xproto.Setup(conn).DefaultScreen(conn).Root, "_NET_ACTIVE_WINDOW")
+		if err != nil || len(active) == 0 || active[0] == 0 {
+			return false, err
+		}
+		atom, err := internAtom(conn, "_NET_WM_STATE_FULLSCREEN")
+		// A window that has just closed answers with an error, and fills nothing.
+		state, _ := xNumbers(conn, xproto.Window(active[0]), "_NET_WM_STATE")
+		return slices.Contains(state, uint32(atom)), err
+	})
+	return err == nil && full
+}
+
+func init() { fullScreen = xFullScreen }
+
 // lastUsed picks the window the user was in before June or a helper came to the front. Input: the windows showing, the top one first, and the one last seen in front. Output: that window while it still shows, else the highest one that is not kept on top, else the zero one.
 func lastUsed(showing []deskWindow, last uintptr) deskWindow {
 	next := deskWindow{}

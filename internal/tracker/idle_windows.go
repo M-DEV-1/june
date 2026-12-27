@@ -9,8 +9,9 @@ import (
 )
 
 var (
-	procGetLastInputInfo = windows.NewLazySystemDLL("user32.dll").NewProc("GetLastInputInfo")
-	procGetTickCount     = windows.NewLazySystemDLL("kernel32.dll").NewProc("GetTickCount")
+	procGetLastInputInfo  = windows.NewLazySystemDLL("user32.dll").NewProc("GetLastInputInfo")
+	procNotificationState = windows.NewLazySystemDLL("shell32.dll").NewProc("SHQueryUserNotificationState")
+	procGetTickCount      = windows.NewLazySystemDLL("kernel32.dll").NewProc("GetTickCount")
 )
 
 // lastInputInfo is Win32's LASTINPUTINFO: the struct's own size, which must be 8, and the tick count of the last keyboard or mouse input in this session.
@@ -30,4 +31,11 @@ func winInputIdle() (time.Duration, error) {
 	return time.Duration(uint32(now)-info.dwTime) * time.Millisecond, nil
 }
 
-func init() { inputIdle = winInputIdle }
+// winFullScreen reports whether Windows holds back notifications for a full-screen window: any such window (2), a Direct3D one (3) or a presentation (4).
+func winFullScreen() bool {
+	var state uint32
+	failed, _, _ := procNotificationState.Call(uintptr(unsafe.Pointer(&state)))
+	return failed == 0 && state >= 2 && state <= 4
+}
+
+func init() { inputIdle, fullScreen = winInputIdle, winFullScreen }
