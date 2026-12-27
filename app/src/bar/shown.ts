@@ -75,7 +75,8 @@ function jobLines(jobs: barwork.Job[], waits: string): [string, string] {
   const running = jobs.filter((j) => j.state === "running");
   const over = (state: string, words: string) => jobs.some((j) => j.state === state) && `${jobs.filter((j) => j.state === state).length} ${words}`;
   if (jobs.length === 1) return [jobs[0].title || "One job", waits || jobs[0].doing || (running.length ? "Running" : "Waiting its turn")];
-  return [`${running.length || jobs.length} jobs ${running.length ? "running" : "waiting their turn"}`, waits || [over("done", "done"), over("failed", "failed"), over("stuck", "waiting for you") || "nothing needs you"].filter(Boolean).join(", ")];
+  const n = running.length || jobs.length;
+  return [`${n} ${n === 1 ? "job" : "jobs"} ${running.length ? "running" : "waiting their turn"}`, waits || [over("done", "done"), over("failed", "failed"), over("stuck", "waiting for you") || "nothing needs you"].filter(Boolean).join(", ")];
 }
 
 /** What the closed bar says, the most pressing first. A job and a question never hide a call or a voice session. */

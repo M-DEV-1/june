@@ -1580,6 +1580,15 @@ describe("the pill asking by itself", () => {
   });
 });
 
+describe("what the pill says", () => {
+  it("counts one job as one", async () => {
+    const { code } = await bar();
+    for (const [id, state] of [["a", "running"], ["b", "running"], ["a", "done"]]) code(id, state);
+    await go(5000);
+    expect(words()).toContain("1 job running");
+  });
+});
+
 describe("the light at rest", () => {
   it("stops when nobody has touched the machine for some minutes, and moves again within two seconds of their return", async () => {
     const { daemon } = await bar();
