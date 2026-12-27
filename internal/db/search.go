@@ -173,7 +173,7 @@ func hitParts(h MemoryHit, maxRunes int) (label, body string) {
 	// Content leads and the window follows in brackets, so the model reads what was said before where.
 	if h.Source == "episode" && (h.App != "" || h.Title != "") {
 		// A window that gave no text is stored with its title as its text, which would read as something said there.
-		if own := strings.TrimSpace(h.Content); own == "" || own == strings.TrimSpace(h.Title) {
+		if titleOnly(h.Title, h.Content) {
 			label += ", only a window title"
 			content = ""
 		}

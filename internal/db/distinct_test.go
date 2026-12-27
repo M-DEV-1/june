@@ -48,12 +48,9 @@ func TestSearch_CopiesDoNotCrowdOutTheCapture(t *testing.T) {
 				if hits, err = s.HybridSearchWindow(ctx, query, "", time.Time{}, time.Time{}, 10); err != nil {
 					t.Fatal(err)
 				}
-				// The newest copy is newer than the capture, so it may stay beside it.
-				at := slices.IndexFunc(hits, func(h MemoryHit) bool { return h.RefID == id })
-				if at < 0 || len(hits) > 2 {
-					t.Fatalf("%q, %d copies, %d words before: the capture is hit %d of %d", query, copies, before, at, len(hits))
+				if len(hits) != 1 || hits[0].RefID != id {
+					t.Fatalf("%q, %d copies, %d words before: %d hits, want the capture alone", query, copies, before, len(hits))
 				}
-				hits[0], hits[at] = hits[at], hits[0]
 			}
 			if got := FormatHitWithSource(hits[0], ShareRunes(hits, 8000)[0]); !strings.Contains(got, want) {
 				t.Errorf("%d copies, %d words before: the passage is missing", copies, before)
@@ -88,6 +85,9 @@ func TestDistinctFirst_KeepsWhatDiffers(t *testing.T) {
 		{"another app", at("see you"), sight{"episode", "Mail", "Chat", "see you"}, []int64{1, 2}},
 		{"a count in the title", sight{"episode", "Browser", "(1) Chat", "(1) Chat"}, sight{"episode", "Browser", "(2) Chat", "(2) Chat"}, []int64{2}},
 		{"a title number asked for", sight{"episode", "Browser", "Order 114", ""}, sight{"episode", "Browser", "Order 115", ""}, []int64{1, 2}},
+		{"a newer bare title", at(list), at("Chat"), []int64{1}},
+		{"an older bare title", at(""), at(list), []int64{2}},
+		{"two bare titles", at("Chat"), at(""), []int64{2}},
 		{"equal facts", sight{"note", "", "", "alpha"}, sight{"note", "", "", "alpha"}, []int64{1, 2}},
 		{"equal summaries", sight{"summary", "", "", "alpha"}, sight{"summary", "", "", "alpha"}, []int64{2}},
 	} {
@@ -415,8 +415,8 @@ func TestRecallSubject_ReadsCapturesAsSearchDoes(t *testing.T) {
 	has := func(source string) bool {
 		return slices.ContainsFunc(hits[1:], func(h MemoryHit) bool { return h.Source == source })
 	}
-	if len(hits) != 4 || has("thread") || !has("note") || hits[0].Source != "thread" || !slices.ContainsFunc(hits, func(h MemoryHit) bool { return h.Source == "episode" && h.RefID == id }) {
-		t.Errorf("got %.300q, want the thread, the note, the capture and one title", FormatHits(hits, 8000))
+	if len(hits) != 3 || has("thread") || !has("note") || hits[0].Source != "thread" || !slices.ContainsFunc(hits, func(h MemoryHit) bool { return h.Source == "episode" && h.RefID == id }) {
+		t.Errorf("got %.300q, want the thread, the note and the capture", FormatHits(hits, 8000))
 	}
 }
 

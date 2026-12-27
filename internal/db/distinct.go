@@ -15,14 +15,21 @@ func windowOf(source, app, title string) string {
 	return strings.Join(append([]string{source, app}, titleWords(title)...), "\x00")
 }
 
+// titleOnly reports whether a capture's text says no more than its title.
+func titleOnly(title, text string) bool {
+	text = strings.TrimSpace(text)
+	return text == "" || text == strings.TrimSpace(title)
+}
+
 func titleWords(title string) []string {
 	words := strings.FieldsFunc(title, func(r rune) bool { return !unicode.IsLetter(r) && !unicode.IsNumber(r) })
 	return slices.DeleteFunc(words, func(w string) bool { return !strings.ContainsFunc(w, unicode.IsLetter) })
 }
 
-// holds reports whether showing a makes showing b pointless: a is a newer sight of the same window, and every line of b is a line of a, in the same order. A title number the query asks for keeps b.
+// holds reports whether showing a makes showing b pointless: a is a newer sight of the same window, and every line of b is a line of a, in the same order. A b that is only a title is held by any sight that has text, however old. A title number the query asks for keeps b.
 func holds(a, b rrfCandidate, terms []string) bool {
-	if a.createdAt.Before(b.createdAt) || a.createdAt.Equal(b.createdAt) && a.refID <= b.refID || a.window != b.window {
+	older := a.createdAt.Before(b.createdAt) || a.createdAt.Equal(b.createdAt) && a.refID <= b.refID
+	if a.window != b.window || older && (!titleOnly(b.title, b.content) || titleOnly(a.title, a.content)) {
 		return false
 	}
 	titleA, titleB := tokenizeQuery(a.title), tokenizeQuery(b.title)
