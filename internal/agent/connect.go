@@ -8,7 +8,6 @@ import (
 	"fmt"
 	"june/internal/config"
 	"june/internal/obs"
-	"june/internal/tracker"
 	"june/internal/util"
 	"log/slog"
 	"regexp"
@@ -688,22 +687,10 @@ type liveSession interface {
 	Receive() (*genai.LiveServerMessage, error)
 	SendToolResponse(genai.LiveSendToolResponseParameters) error
 	SendClientContent(genai.LiveSendClientContentParameters) error
-	// SendRealtimeInput is the road the microphone already uses every frame, and the only one that can carry a picture: a tool result on this session is text, so a screenshot returned as one is never seen. The look tool pushes its capture down here instead (see sessionPictureSender), which is what lets the voice session read the screen at all.
+	// SendRealtimeInput carries the microphone. A look's picture goes with its tool result instead: a frame sent this way is never seen (0 of 10 tries, 10 of 10 in the result, 2026-12-27).
 	SendRealtimeInput(genai.LiveRealtimeInput) error
 	// Close hangs up the websocket. receiveLoop calls it when the server sends a GoAway, so the client closes first rather than being force-closed with "close 1008 client failed to close the connection after receiving a GoAway" (measured three times in 25 minutes on 2026-09-09).
 	Close() error
-}
-
-// sessionPictureSender is the road a look's picture takes on a live session. Input: the session. Output: a PictureSender that ships the capture as one realtime video frame.
-// It goes in the Video field, the way the microphone's audio goes in Audio. The Media field serialises to media_chunks, which the API deprecated: measured 2026-09-09 at 03:58:40 and 04:04:33, a picture sent that way closed the socket with "close 1007 realtime_input.media_chunks is deprecated. Use audio, video, or text instead" and took the branch subtask running under it down with the session.
-// It is realtime input rather than a tool result because the Live API takes a function response as text: the picture has to arrive on the same channel as the microphone's audio, and the tool result then only describes the frame it was taken in.
-// It takes a.writeMu around the send, the same as every other write to the session (audioSendLoop, runToolWithNudge's own nudge below): gorilla/websocket allows only one writer at a time, and a picture pushed without the lock can land mid-frame of a concurrent audio write and panic the connection with "concurrent write to websocket connection".
-func (a *Agent) sessionPictureSender(session liveSession) PictureSender {
-	return func(_ context.Context, c tracker.Capture) error {
-		a.writeMu.Lock()
-		defer a.writeMu.Unlock()
-		return session.SendRealtimeInput(genai.LiveRealtimeInput{Video: &genai.Blob{Data: c.Data, MIMEType: c.Mime}})
-	}
 }
 
 // VoiceUsage returns the Live API token usage of this session's most recently completed voice turn. Call it right after observing ResponseChunk{TurnBoundary: true} on TextResponseChan, and before the next turn completes — receiveLoop snapshots the running total on the agent and resets it for the next turn at the same TurnComplete/GenerationComplete point that flushes the turn's transcript buffers (see flushTurnUsage in receiveLoop). Output: that turn's usage, or the zero value TokenUsage{Provider: ProviderGemini} before any voice turn has completed on this session.
@@ -1248,6 +1235,7 @@ func (a *Agent) runToolCall(ctx context.Context, tracer trace.Tracer, session li
 			// Scheduling only has an effect because the declarations are NON_BLOCKING (see toolDefinitions); on a BLOCKING call the API ignores it.
 			Scheduling: scheduling,
 			Response:   map[string]any{"output": result},
+			Parts:      pictureParts(ctx, fc.Name),
 		}},
 	})
 	a.writeMu.Unlock()
@@ -1304,8 +1292,6 @@ func nudgeGap(n int) time.Duration {
 // Only INTERRUPT-scheduled tools get a nudge: a WHEN_IDLE result (saving a note, opening a URL) is not something the user is waiting through silence for.
 // Input: the tool call and the scheduling its result will carry. Output: the tool's result string, exactly as executeTool returned it.
 func (a *Agent) runToolWithNudge(ctx context.Context, session liveSession, fc *genai.FunctionCall, scheduling genai.FunctionResponseScheduling) string {
-	// The tool gets a road for a picture here, where the session is in hand: look pushes its capture down it rather than trying to return it, which a function response cannot carry.
-	ctx = WithPictureSender(ctx, a.sessionPictureSender(session))
 	if scheduling != genai.FunctionResponseSchedulingInterrupt || waitingCall(fc.Name, fc.Args) {
 		return a.executeTool(ctx, fc.Name, fc.Args)
 	}

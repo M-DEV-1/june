@@ -348,8 +348,6 @@ func (a *Agent) runTool(ctx context.Context, name string, args map[string]any) s
 		if !recordLook(ctx, shot) {
 			return unchangedLookMarker + ", so the picture you already have is what is showing; act on it, or wait_for a change"
 		}
-		// A channel that cannot be handed a picture with the tool result is given a road of its own here: the Live voice session takes its tool results as text, so without this it took a picture it was never shown and every coordinate it named afterwards was refused. Nothing changes for a text ask, which has no sender and collects the picture through takeLook instead.
-		deliverPicture(ctx, shot)
 		return fmt.Sprintf("here is the picture, %d wide and %d high. Its top-left corner is %d,%d on the screen and one of its pixels is %.2f screen pixels, so point at things in it with its own coordinates and draw will put them back on the screen for you.", shot.W, shot.H, shot.X, shot.Y, shot.Scale)
 
 	case "point_at":

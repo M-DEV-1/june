@@ -470,14 +470,6 @@ func recordLook(ctx context.Context, c tracker.Capture) bool {
 	return true
 }
 
-// markLookDelivered records that the model has been shown the newest picture, for a channel that had to push it out of band rather than return it with the tool result (see deliverPicture). Input: the ask's context. Output: none.
-func markLookDelivered(ctx context.Context) {
-	s := lookStateFrom(ctx)
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	s.lookUndelivered = false
-}
-
 // takeLook hands the newest picture to whichever brain is assembling the request, once. Output: the capture and true the first time it is called after a look, false every other time — the picture goes to the model with the tool result that produced it and never again.
 func takeLook(ctx context.Context) (tracker.Capture, bool) {
 	s := lookStateFrom(ctx)
@@ -490,7 +482,7 @@ func takeLook(ctx context.Context) (tracker.Capture, bool) {
 	return *s.look, true
 }
 
-// lookSeen returns the newest picture this ask took and actually showed the model, which is the one draw maps coordinates against, plus the reason a refusal happened. Delivery is the test, not the taking: a channel with no way to carry an image — the Live voice session, which takes tool results as text — leaves every picture undelivered, and a point read off a picture nobody saw is a guess like any other. Output: the capture and true when a picture was taken and handed over; otherwise false, with blind=true when a picture was taken but this channel could not carry it to the model, which no number of further looks will change.
+// lookSeen returns the newest picture this ask took and actually showed the model, which is the one draw maps coordinates against, plus the reason a refusal happened. Delivery is the test, not the taking: a point read off a picture nobody saw is a guess like any other. Output: the capture and true when a picture was taken and handed over; otherwise false, with blind=true when a picture was taken but this channel could not carry it to the model, which no number of further looks will change.
 func lookSeen(ctx context.Context) (capture tracker.Capture, ok bool, blind bool) {
 	s := lookStateFrom(ctx)
 	s.mu.Lock()
@@ -515,7 +507,7 @@ func lookTokensSpent(ctx context.Context) int {
 // needLookFirst is what draw says when it is given coordinates with no picture behind them. It names the tool to call, because the refusal is only useful if the model's next move is the look it should have made.
 const needLookFirst = "I need to look at the screen first, call look, then give me points in that picture's own coordinates"
 
-// cannotSeePictures is what draw says when the picture was taken but this session had no way to show it. A Live voice session takes tool results as text, so every look it makes is undelivered and no further look will change that: telling it to look again sends it round the same loop until it gives up and reports that its screen tools are broken, which is what happened on 2026-09-07 against an Electron window. The refusal therefore names the path that does work — the numbered list — and says plainly that this one never will.
+// cannotSeePictures is what draw says when the picture was taken but this session had no way to show it. No further look will change that: telling it to look again sends it round the same loop until it gives up and reports that its screen tools are broken, which is what happened on 2026-09-07 against an Electron window. The refusal therefore names the path that does work — the numbered list — and says plainly that this one never will.
 const cannotSeePictures = "I took the picture but this session cannot show it to me, so I have no coordinates to work from and looking again will not help. Use observe_screen and act on an item by its number instead; if observe_screen lists nothing, this window does not expose its contents and I should say so rather than keep trying."
 
 // toScreen turns a point the model read off the last look into the point on the screen it names. Input: the point in the picture's own pixels. Output: the screen point, or a tool error when this ask has not looked or the point is outside the picture, which is the shape a guessed coordinate takes.
@@ -538,7 +530,7 @@ func (a *Agent) toScreen(ctx context.Context, x, y int) (int, int, string) {
 }
 
 // toScreenForDraw turns a point the model worked out from the last look into the point on the screen it names, for drawing only. Input: the call's context and the point in the picture's own pixels. Output: the screen point, or a tool error when no look has been taken or the point is outside the picture.
-// It differs from toScreen in one way: it maps the point even when the picture was never delivered to the model. A live voice session takes tool results as text, so it never sees the image — but it is told the frame in words ("here is the picture, 1280 wide and 698 high … one of its pixels is 1.50 screen pixels"), which is everything needed to place a shape. The rule toScreen enforces, that a point read off a picture nobody saw is a guess, is right for clicking and wrong for drawing: a guessed click presses the wrong control, where a guessed line lands in the wrong place and nothing happens. Refusing both is why a session asked to draw an octopus on 2026-09-07 sent a nine-point path, was refused, and told the user it could not draw at all.
+// It differs from toScreen in one way: it maps the point even when the picture was never delivered to the model. A session that cannot show pictures is still told the frame in words ("here is the picture, 1280 wide and 698 high … one of its pixels is 1.50 screen pixels"), which is everything needed to place a shape. The rule toScreen enforces, that a point read off a picture nobody saw is a guess, is right for clicking and wrong for drawing: a guessed click presses the wrong control, where a guessed line lands in the wrong place and nothing happens. Refusing both is why a session asked to draw an octopus on 2026-09-07 sent a nine-point path, was refused, and told the user it could not draw at all.
 func (a *Agent) toScreenForDraw(ctx context.Context, x, y int) (int, int, string) {
 	c, ok := lookFrame(ctx)
 	if !ok {

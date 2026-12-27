@@ -43,9 +43,8 @@ func TestAskVoiceAnswersFromTheToolResult(t *testing.T) {
 				send(`{"setupComplete":{}}`)
 			case strings.Contains(text, `"clientContent"`) || strings.Contains(text, `"client_content"`):
 				send(`{"serverContent":{"outputTranscription":{"text":"Let me look."}}}`, `{"toolCall":{"functionCalls":[{"id":"1","name":"look","args":{}}]}}`)
-			case strings.Contains(text, base64.StdEncoding.EncodeToString(shot)):
-				sawPicture = true
 			case strings.Contains(text, "here is the picture"):
+				sawPicture = strings.Contains(text, base64.StdEncoding.EncodeToString(shot))
 				send(`{"serverContent":{"generationComplete":true}}`, `{"serverContent":{"turnComplete":true},"usageMetadata":{"promptTokenCount":10}}`,
 					`{"serverContent":{"outputTranscription":{"text":" It is grey."}}}`, `{"serverContent":{"generationComplete":true}}`,
 					`{"serverContent":{"turnComplete":true},"usageMetadata":{"promptTokenCount":20}}`)

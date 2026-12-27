@@ -1022,7 +1022,6 @@ func (a *Agent) askVoice(ctx context.Context, model string, history []*genai.Con
 	defer session.Close()
 	// Receive does not watch ctx, so a turn that never ends is cut off by hanging up.
 	defer context.AfterFunc(ctx, func() { session.Close() })()
-	ctx = WithPictureSender(ctx, a.sessionPictureSender(session))
 
 	tr.Connecting = time.Since(start)
 	if err := session.SendClientContent(genai.LiveSendClientContentParameters{
@@ -1102,6 +1101,7 @@ func (a *Agent) askVoice(ctx context.Context, model string, history []*genai.Con
 					ID:       fc.ID,
 					Name:     fc.Name,
 					Response: map[string]any{"output": result},
+					Parts:    pictureParts(ctx, fc.Name),
 				})
 			}
 			if round := tr.ToolHops[round:]; !sameScreenAgain(&screen, round) && !onlyAnnotated(round) {

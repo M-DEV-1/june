@@ -310,9 +310,6 @@ type fakeLiveSession struct {
 	// sentContent, if non-nil, receives every SendClientContent call's params — buffered by the test as needed. nil is a valid zero value: SendClientContent becomes a no-op recorder that just returns nil, for tests that don't care about it.
 	sentContent chan genai.LiveSendClientContentParameters
 
-	// sentRealtime, if non-nil, receives every realtime input sent — the channel the look tool's picture goes down.
-	sentRealtime chan genai.LiveRealtimeInput
-
 	// closes counts Close calls, which is how a test sees the loop give the session up on GoAway.
 	closes atomic.Int32
 }
@@ -323,13 +320,7 @@ func (f *fakeLiveSession) Close() error {
 	return nil
 }
 
-// sentRealtime, if non-nil, receives every SendRealtimeInput call — which is how a test sees the picture the look tool pushed.
-func (f *fakeLiveSession) SendRealtimeInput(p genai.LiveRealtimeInput) error {
-	if f.sentRealtime != nil {
-		f.sentRealtime <- p
-	}
-	return nil
-}
+func (f *fakeLiveSession) SendRealtimeInput(genai.LiveRealtimeInput) error { return nil }
 
 func (f *fakeLiveSession) SendClientContent(p genai.LiveSendClientContentParameters) error {
 	if f.sentContent != nil {
