@@ -1,0 +1,55 @@
+/** June's dots on the bar: one small canvas that repaints itself while its picture moves, and nothing else on the bar with it. */
+
+import { useEffect, useLayoutEffect, useRef } from "react";
+
+import { dots, PITCH, QUIET, type Feed, type Picture } from "../pixels";
+import { still, useHover } from "./hooks";
+import { selectAway } from "./shown";
+import { sound } from "./talking";
+
+/** Repaints a second: of the resting thread and the jobs, which can be up all day, and of everything else. */
+const CALM = 12;
+const LIVELY = 24;
+/** The moment of a picture's movement that is shown to a reader who asked for less motion. */
+const STILL_S = 0.6;
+const HEARS: Picture[] = ["listen", "hear", "speak", "record"];
+
+/** A level eased toward its newest reading: quick to rise, slower to fall. */
+const ease = (from: number, to: number) => from + (to - from) * (to > from ? 0.85 : 0.26);
+
+/** Input: the picture, what it is about, when it began, which is when it first shows where that is not given, and where on it and when the pointer came. */
+export function Dots({ px, since, came, ...about }: { px: Picture; since?: number; came?: { x: number; at: number } } & Partial<Omit<Feed, "touch">>) {
+  const canvas = useRef<HTMLCanvasElement>(null);
+  const away = useHover(selectAway);
+  const now = useRef({ px, since: since ?? Date.now(), came, about, mic: 0, speaker: 0 });
+  if (now.current.px !== px) Object.assign(now.current, { px, since: since ?? Date.now() });
+  Object.assign(now.current, { about, came });
+  const paint = useRef(() => {
+    const { px: id, since: began, came: touched, about: feed, mic, speaker } = now.current;
+    const touch = touched && { dot: Math.round((touched.x - canvas.current!.getBoundingClientRect().left) / PITCH), ago: (Date.now() - touched.at) / 1000 };
+    dots(canvas.current!, id, still ? STILL_S : (Date.now() - began) / 1000, { ...QUIET, ...feed, touch, mic, speaker });
+  });
+  const calm = (px === "rest" || px === "jobs") && !came;
+  // A change shows in its first frame and does not wait for the next one.
+  useLayoutEffect(() => paint.current());
+  useEffect(() => {
+    let timer = 0;
+    const step = () => {
+      now.current.mic = ease(now.current.mic, sound.now.mic);
+      now.current.speaker = ease(now.current.speaker, sound.now.speaker);
+      paint.current();
+    };
+    const run = () => {
+      clearInterval(timer);
+      // With less motion only real sound still moves.
+      if (!away && !document.hidden && (!still || HEARS.includes(px))) timer = window.setInterval(step, 1000 / (calm ? CALM : LIVELY));
+    };
+    run();
+    document.addEventListener("visibilitychange", run);
+    return () => {
+      clearInterval(timer);
+      document.removeEventListener("visibilitychange", run);
+    };
+  }, [px, calm, away]);
+  return <canvas ref={canvas} aria-hidden="true" data-px={px} />;
+}

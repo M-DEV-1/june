@@ -17,6 +17,8 @@ export const desk = {
   remember: async (): Promise<boolean> => false,
   back: (): void => {},
   chime: (): void => {},
+  /** Whether the pill may grow by itself now: the owner's hands are still and the pointer is not where it would grow. */
+  clear: async (): Promise<boolean> => true,
   /** The page's own read of the daemon's stream, which the shell takes over. */
   events: (run: (ev: DaemonEvent) => void): void => void daemon.events(run),
   token: async (): Promise<string | undefined> => undefined,
@@ -79,7 +81,7 @@ let connecting: Promise<void> | undefined;
 export const connect = (): Run<Promise<void>> => (dispatch) =>
   (connecting = (async () => {
     daemon.setToken(await desk.token());
-    dispatch(h.probed(await daemon.probe()));
+    dispatch(h.probed({ ok: await daemon.probe(), at: Date.now() }));
   })());
 
 /** The read of the work list under way, whether another has been asked for since, and whether the running jobs are still to be read from it. */

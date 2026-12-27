@@ -1,6 +1,6 @@
 /** The hover window's page: makes the store, draws June's bar and joins both to the desktop. */
 
-import { getCurrentWindow, primaryMonitor } from "@tauri-apps/api/window";
+import { cursorPosition, getCurrentWindow, primaryMonitor } from "@tauri-apps/api/window";
 import { invoke } from "@tauri-apps/api/core";
 import { listen } from "@tauri-apps/api/event";
 import { createRoot } from "react-dom/client";
@@ -72,6 +72,7 @@ function tauri(): Shell | undefined {
       release: () => invoke("release"),
       remember: () => invoke("remember"),
       back: () => invoke("back"),
+      pointer: () => cursorPosition(),
       bar: { monitor: () => primaryMonitor(), clickable: (rect) => invoke<boolean>("input_region", { rect }).catch(() => false) },
       onDaemonEvent: (run) => hears("june://daemon-event", (payload) => run(JSON.parse(payload) as DaemonEvent)),
       onToggle: (run) => hears("june://toggle", run),

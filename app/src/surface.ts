@@ -1,9 +1,9 @@
 /** The one surface June's bar is drawn on. It springs to the size of whatever is laid out on it, so every change of state is the same object growing or shrinking. */
 
-/** The spring, critically damped: the surface is within a hundredth of its size, sideways and down together, 95 ms after it starts. */
-const SPRING = { k: 4900, d: 140 };
+/** The spring of the design: it runs a ninth past its size and has settled 350 ms after it starts. */
+const SPRING = { k: 417, d: 23.1 };
 
-/** Input: the surface, the sheet laid out on it, whether motion is reduced, and who is told each time the sheet has changed size. Output: what ends it. */
+/** Input: the surface, the sheet laid out on it, whether motion is reduced, and who is told each time the surface or the sheet has changed size. Output: what ends it. */
 export function createSurface(el: HTMLElement, sheet: HTMLElement, reduce: boolean, sized: () => void): () => void {
   const at = [0, 0];
   const speed = [0, 0];
@@ -11,9 +11,11 @@ export function createSurface(el: HTMLElement, sheet: HTMLElement, reduce: boole
   let raf = 0;
   let last = 0;
 
+  /** Even sizes, so the centred surface and its dots stand on whole pixels. */
   const paint = () => {
-    el.style.width = `${at[0]}px`;
-    el.style.height = `${at[1]}px`;
+    el.style.width = `${Math.round(at[0] / 2) * 2}px`;
+    el.style.height = `${Math.round(at[1] / 2) * 2}px`;
+    sized();
   };
   const rest = () => to.forEach((t, i) => ((at[i] = t), (speed[i] = 0)));
   const frame = (now: number) => {
@@ -33,12 +35,12 @@ export function createSurface(el: HTMLElement, sheet: HTMLElement, reduce: boole
   };
   /** Keeps the current size and speed, so a change of mind midway turns around smoothly. */
   const aim = () => {
-    sized();
     to = [sheet.offsetWidth, sheet.offsetHeight];
     if (reduce || !at[0]) {
       rest();
       paint();
     } else if (!raf) {
+      sized();
       last = 0;
       raf = requestAnimationFrame(frame);
     }

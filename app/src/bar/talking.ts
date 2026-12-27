@@ -2,15 +2,15 @@
 
 import * as daemon from "../daemon";
 import type { DaemonEvent } from "../shared/wire";
-import { createLevels } from "./wave";
+import type { LevelDetail } from "../waveform";
 import { connect, open, send, tell } from "./june";
 import { h, type Run } from "./store";
 
 /** How long the field shows why a dictation gave nothing. */
 const HINT_MS = 6000;
 
-/** The sound of the talk or the dictation, 20 readings a second, which go past the store straight to the picture. */
-export const sound = createLevels();
+/** The newest reading of the talk or the dictation. There are 20 a second, which go past the store straight to the dots. */
+export const sound = { now: { mic: 0, speaker: 0 }, tell: (l: LevelDetail) => void (sound.now = l) };
 
 /** Says why a press to talk or to dictate did nothing, and looks for June again. */
 const unheard = (): Run => (dispatch) => {

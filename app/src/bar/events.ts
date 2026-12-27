@@ -10,7 +10,7 @@ import { renderLevelEvent } from "../waveform";
 import { askNext, close, connect, desk, open, send, sync } from "./june";
 import { bring, catchUp, dropNotice, msLeft, noticed } from "./notices";
 import { letGo, type } from "./sending";
-import { busy, frontOf, mine, OPENS, selectAway, selectLine, selectQueue } from "./shown";
+import { busy, frontOf, mine, opensOnHover, quiet, selectAway, selectNames, selectNews, selectQueue, stillAsks } from "./shown";
 import { fold, h, keepUnsent, NOTICE, type Hover, type Run } from "./store";
 import { dictationEnded, sound, stopVoice, syncVoice } from "./talking";
 
@@ -20,9 +20,12 @@ const BACK_MS = 10 * 60_000;
 const TOLD_MS = 4000;
 /** How long June says she is recording before she leaves the screen for the rest of the call. */
 const ANNOUNCE_MS = 4000;
-/** How long the pointer rests on the bar before it says what is going on, before it opens on something that waits, and is away before it closes, in milliseconds. */
-const PEEK_MS = 60;
-const HOVER_OPEN_MS = 120;
+/** How long the pill stays grown while nobody touches it, how long after the pointer has been on it and left, and how soon it looks again whether it may grow, in milliseconds. */
+const GROWN_MS = 10000;
+const GROWN_LEFT_MS = 4000;
+const LOOK_AGAIN_MS = 500;
+/** How long the pointer rests on the bar before it opens on something that waits, and is away before it closes, in milliseconds. */
+const HOVER_OPEN_MS = 300;
 const HOVER_CLOSE_MS = 320;
 
 /* The daemon. */
@@ -100,8 +103,9 @@ export const released = (inside: boolean): Run => (dispatch, get) => {
 
 /** Escape: words on the line go first, then the line is June's again, then the notice is closed, then the bar. */
 export const escape = (): Run => (dispatch, get) => {
-  const { to, view, front, calling } = get();
+  const { to, view, front, calling, grown } = get();
   if (view.voice || calling) return void dispatch(stopVoice());
+  if (grown) return void dispatch(h.grew(undefined));
   if (view.input) return dispatch(type(""));
   if (to) return void dispatch(h.aimed(undefined));
   if (view.notice && front === NOTICE && !get().talking) dispatch(dropNotice(view.notice));
@@ -139,12 +143,13 @@ export function createHover() {
     });
   after((s) => s.told, (s) => (s.told ? TOLD_MS : undefined), h.toldShown);
   after((s) => s.ended, (s) => (s.ended ? TOLD_MS : undefined), h.endedShown);
+  after((s) => s.grown && [s.grown.id, s.over, s.pressing].join(), (s) => (!s.grown || s.over || s.pressing ? undefined : s.grown.touched ? GROWN_LEFT_MS : GROWN_MS), () => h.grew(undefined));
   after((s) => s.back, (s) => (s.back ? BACK_MS : undefined), () => h.backOffered(false));
   after((s) => s.copied, (s) => (s.copied ? TOLD_MS : undefined), () => h.copied(undefined));
   after((s) => s.call?.startedAt, (s) => (s.call ? ANNOUNCE_MS : undefined), h.announced);
   after((s) => s.view.voiceLine, (s) => (s.view.voiceLine === "reconnecting" ? LINE_KEEPS_MS : undefined), () => send({ kind: "voiceLineLate" }));
-  // A question's card lives as long as its answer window, whatever the pointer does. Any other goes by itself, but not under the pointer and not during a call.
-  after((s) => [s.view.notice && nameOf(s.view.notice), s.view.notice?.action, s.over, !!s.call].join(), ({ view: { notice }, over, call }) => (!notice || call ? undefined : notice.expires ? msLeft(notice) : over ? undefined : NOTICE_MS), () => send({ kind: "noticeGone" }));
+  // A question's card lives as long as its answer window, whatever the pointer does. Any other goes by itself, but not under the pointer, not while the pill asks about it and not during a call.
+  after((s) => [s.view.notice && nameOf(s.view.notice), s.view.notice?.action, s.over, !!s.call, !!s.grown].join(), ({ view: { notice }, over, call, grown }) => (!notice || call || (grown && !notice.expires) ? undefined : notice.expires ? msLeft(notice) : over ? undefined : NOTICE_MS), () => send({ kind: "noticeGone" }));
 
   auto.startListening({
     matcher: isAnyOf(h.entered, h.left, h.closed),
@@ -153,15 +158,32 @@ export function createHover() {
       if (get().leftPressing) return;
       api.cancelActiveListeners();
       if (h.entered.match(action) && !get().open) {
-        await api.delay(PEEK_MS);
-        api.dispatch(h.peeked());
-        await api.delay(HOVER_OPEN_MS - PEEK_MS);
+        await api.delay(HOVER_OPEN_MS);
         // At rest the bar takes a press or the hotkey; the pointer alone opens it only on something that waits.
-        if (OPENS.includes(selectLine(get()).id) && !get().open) api.dispatch(open(false));
+        if (opensOnHover(get()) && !get().open) api.dispatch(open(false));
       }
       if (h.left.match(action) && get().open) {
         await api.delay(HOVER_CLOSE_MS);
         if (!get().held && !mine(get())) api.dispatch(close());
+      }
+    },
+  });
+  // What was there before the bar listened is not news, and neither is what the owner has had open.
+  auto.startListening({ predicate: (_a, s, was) => (h.listed.match(_a) && !s.met && !!s.page) || (s.open && (!was.open || selectNames(s) !== selectNames(was))), effect: (_a, api: Api) => void api.dispatch(h.metAll(selectNames(api.getState()))) });
+  // Something new that can be settled from the pill makes it grow, once and by itself, as soon as nothing else has it and the owner's hands are still. What came with it waits as the light in the thread.
+  auto.startListening({
+    predicate: (_a, now, was) => selectNews(now).length > 0 && quiet(now) && !now.grown && (selectNews(now) !== selectNews(was) || !quiet(was) || !!was.grown),
+    effect: async (_a, api: Api) => {
+      api.cancelActiveListeners();
+      const news = () => (quiet(api.getState()) && !api.getState().grown ? selectNews(api.getState())[0] : undefined);
+      while (news()) {
+        const clear = await api.pause(desk.clear());
+        const first = news();
+        if (clear && first) {
+          api.dispatch(h.grew(first));
+          return void api.dispatch(h.metAll(selectNames(api.getState())));
+        }
+        await api.delay(LOOK_AGAIN_MS);
       }
     },
   });
@@ -178,7 +200,8 @@ export function createHover() {
 
   // What is in front stays there while it still waits, so nothing takes the place of what the owner is reading.
   const reducer: typeof fold = (was, action) => {
-    const s = fold(was, action);
+    let s = fold(was, action);
+    if (s.grown && !stillAsks(s, s.grown)) s = { ...s, grown: undefined };
     const front = s.open ? frontOf(s) : undefined;
     return front === s.front ? s : { ...s, front };
   };

@@ -3,6 +3,7 @@ package ipc
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"net/http"
 	"net/http/httptest"
 	"strconv"
@@ -374,5 +375,19 @@ func TestMeeting_DeleteRefusesANoteThatIsNotAMeeting(t *testing.T) {
 	}
 	if len(notes) != 1 {
 		t.Errorf("%d notes left, want the note that is not a meeting untouched", len(notes))
+	}
+}
+
+func TestIdle(t *testing.T) {
+	for _, tc := range []struct {
+		err  error
+		code int
+		body string
+	}{{nil, http.StatusOK, `{"ms":1500}`}, {errors.New("no probe"), http.StatusNoContent, ""}} {
+		w := httptest.NewRecorder()
+		Idle(func() (time.Duration, error) { return 1500 * time.Millisecond, tc.err })(w, httptest.NewRequest(http.MethodGet, "/idle", nil))
+		if w.Code != tc.code || strings.TrimSpace(w.Body.String()) != tc.body {
+			t.Errorf("err %v: got %d %q", tc.err, w.Code, w.Body.String())
+		}
 	}
 }

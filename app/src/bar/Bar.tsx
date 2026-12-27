@@ -7,7 +7,7 @@ import { dictationKey } from "../dictate";
 import { createSurface } from "../surface";
 import { still, useHover, useRun } from "./hooks";
 import { Line } from "./Line";
-import { Sheet } from "./Sheet";
+import { Asks, Sheet } from "./Sheet";
 import { blurred, escape, released } from "./events";
 import { selectAway } from "./shown";
 import { h, type Hover } from "./store";
@@ -79,7 +79,7 @@ export function Bar({ onSize }: { onSize: () => void }) {
   const run = useRun();
   const surface = useRef<HTMLDivElement>(null);
   const sheet = useRef<HTMLDivElement>(null);
-  const { open, away, calling } = useHover((s) => ({ open: s.open, away: selectAway(s), calling: s.calling > 0 && !s.view.voice }), shallowEqual);
+  const { open, grown, away, calling } = useHover((s) => ({ open: s.open, grown: s.grown, away: selectAway(s), calling: s.calling > 0 && !s.view.voice }), shallowEqual);
   const [tall, setTall] = useState(0);
   const inside = useRef((at?: { clientX: number; clientY: number }) => {
     const r = surface.current?.getBoundingClientRect();
@@ -113,7 +113,7 @@ export function Bar({ onSize }: { onSize: () => void }) {
       onClickCapture={(e) => open && setTall(e.clientY - e.currentTarget.getBoundingClientRect().top + 22)}
     >
       <div id="sheet" ref={sheet} className={open ? "wide" : ""} style={{ minHeight: open && tall ? tall : undefined }}>
-        <Line />
+        {grown ? <Asks key={grown.id} asked={grown} /> : <Line />}
         {open && !calling && <Sheet />}
       </div>
     </div>

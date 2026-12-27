@@ -3,6 +3,7 @@
 import { PhysicalPosition, PhysicalSize } from "@tauri-apps/api/dpi";
 
 import type { DaemonEvent } from "../shared/wire";
+import * as daemon from "../daemon";
 import { barPlacement, usableArea, type MonitorLike, type WinLike } from "../winplace";
 import { onEvent, refresh, type HoverStore } from "./events";
 import { desk, hotkey } from "./june";
@@ -11,6 +12,9 @@ import { h } from "./store";
 
 /** How wide the window is where clicks pass through it, in logical pixels, which has room for the widest line and its shadow. */
 const HOVER_WIDTH = 720;
+/** Where the pill grows by itself, in logical pixels around the middle of the top edge, and how long the owner's hands have been still before it does, in milliseconds. */
+const GROWS = { width: 460, height: 160 };
+const HANDS_STILL_MS = 2000;
 /** The room the window keeps around the bar for its shadow, beside it and above and below it, both sides together. */
 const GUTTER = 36;
 const MARGIN = 20;
@@ -26,6 +30,8 @@ export interface Shell {
   /** Notes the window that has the keyboard and says whether there is one, and brings it to the front again. */
   remember?: () => Promise<boolean>;
   back?: () => Promise<void>;
+  /** Where the pointer is on the desktop, in physical pixels. */
+  pointer?: () => Promise<{ x: number; y: number }>;
   onToggle: (run: () => void) => void;
   /** Called when the pointer leaves the window, which the page itself is not always told. */
   onLeft?: (run: () => void) => void;
@@ -51,6 +57,8 @@ export function wireWindow(store: HoverStore, shell: Shell): () => void {
   /** Whether this system can pass clicks through part of a window. If it can, one window is placed once and never hidden, moved or resized. If it cannot, the window is only as big as the bar, and hidden while there is nothing to show. */
   let passes = false;
   let placed = "";
+  /** The size or the clickable area last asked for, so an unchanged one is not asked for again. */
+  let fitted = "";
   /** The window being sized and shown where it is not always up, which a raise waits for. */
   let showing: Promise<unknown> = Promise.resolve();
   /** Sizes the window and centres it under the main monitor's top bar, as tall as the work area when no height is given. */
@@ -69,12 +77,19 @@ export function wireWindow(store: HoverStore, shell: Shell): () => void {
   const fit = (): void => {
     const s = store.getState();
     const away = selectAway(s);
+    if (passes) {
+      // What takes presses is what is seen, also while the surface is still growing or shrinking.
+      const r = document.getElementById("surface")?.getBoundingClientRect();
+      const rect: [number, number, number, number] = away || !r ? [0, 0, 0, 0] : [Math.round(r.left), Math.round(r.top), Math.round(r.width), Math.round(r.height)];
+      if (fitted === rect.join()) return;
+      fitted = rect.join();
+      return void shell.bar?.clickable(rect);
+    }
     const sheet = document.getElementById("sheet");
     const [width, height] = [sheet?.offsetWidth ?? 0, sheet?.offsetHeight ?? 0];
-    if (passes) {
-      const top = document.getElementById("surface")?.getBoundingClientRect().top ?? 0;
-      return void shell.bar?.clickable(away ? [0, 0, 0, 0] : [Math.round((HOVER_WIDTH - width) / 2), Math.round(top), width, height]);
-    }
+    const now = [away, s.open, selectLine(s).id === "rest", width, height].join();
+    if (fitted === now) return;
+    fitted = now;
     showing = (async () => {
       if (away || (!s.open && selectLine(s).id === "rest")) return win.hide();
       await place(width + GUTTER, height + MARGIN);
@@ -116,6 +131,13 @@ export function wireWindow(store: HoverStore, shell: Shell): () => void {
     release: () => void shell.release?.().catch(failed("could not give the keyboard back")),
     remember: async () => (await shell.remember?.()) === true,
     back: () => void shell.back?.(),
+    clear: async () => {
+      const [idle, at, monitor] = await Promise.all([daemon.idleMs(), shell.pointer?.().catch(() => undefined), shell.bar?.monitor()]);
+      if (idle !== undefined && idle < HANDS_STILL_MS) return false;
+      if (!at || !monitor) return true;
+      const [spot, scale] = [barPlacement(monitor, GROWS), monitor.scaleFactor || 1];
+      return at.x < spot.x || at.x > spot.x + GROWS.width * scale || at.y > spot.y + GROWS.height * scale;
+    },
   });
   if (shell.onDaemonEvent) {
     desk.events = () => {};
@@ -137,6 +159,7 @@ export function wireWindow(store: HoverStore, shell: Shell): () => void {
   });
   // GTK can hand the whole window back to the pointer on a resize, so the clickable area is sent again.
   window.addEventListener("resize", () => {
+    fitted = "";
     if (passes) void place(HOVER_WIDTH);
     fit();
   });
