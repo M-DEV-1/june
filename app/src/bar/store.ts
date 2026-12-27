@@ -14,7 +14,7 @@ import { isJobLive } from "../shared/job";
 import { closeNotice, nameOf } from "../shared/notice";
 import type { JuneState } from "../shared/faces";
 import type { DaemonEvent, Notice } from "../shared/wire";
-import { LINE_KEEPS_MS, NOTICE_MS, noticeActionLine, placeholderMatter, step, stepLabel, type Event, type VoiceState, type View } from "../state";
+import { LINE_KEEPS_MS, NOTICE_MS, noticeActionLine, placeholderMatter, step, stepLabel, type Event, type View } from "../state";
 import { stageLacks, stepStage, stepTell, type Ready, type Stage } from "../step";
 import { renderLevelEvent } from "../waveform";
 import { createLevels } from "./wave";
@@ -652,7 +652,7 @@ async function deliver({ need, text, by }: Sending): Promise<{ done: boolean; sa
   if (by === "allow") return allow(need, posted);
   if (by === "draft") return (await daemon.draftPress(need.id, "send", text)) !== undefined ? { done: true, says: "" } : { done: false, says: "Could not send it. It may have changed." };
   if (need.source === "session") return say(need, text, posted);
-  return (await daemon.jobAnswer(barwork.jobOf(need), text, need.question)) ? { done: true, says: "" } : { done: false, says: `Could not send to ${called(need)}. Your words are kept.`, back: true };
+  return (await daemon.jobAnswer(barwork.jobOf(need), text, need.question)) ? { done: true, says: "" } : { done: false, says: `Could not send to ${called(need)}.`, back: true };
 }
 
 const sendNow = (): Run<Promise<void>> => async (dispatch, get) => {
@@ -926,4 +926,3 @@ export function createHover() {
 }
 
 export type HoverStore = ReturnType<typeof createHover>;
-export type { VoiceState };

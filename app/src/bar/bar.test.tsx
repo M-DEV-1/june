@@ -241,7 +241,7 @@ describe("who gets the words", () => {
     type("yes");
     enter();
     await go(3100);
-    expect(words()).toBe("Could not send to a. Your words are kept.");
+    expect(words()).toBe("Could not send to a.");
     await hotkey();
     expect(field().value).toBe("");
     press("Try again");

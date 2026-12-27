@@ -6,7 +6,7 @@ import { shallowEqual } from "react-redux";
 import { face, type JuneState } from "../shared/faces";
 import { TELL } from "../step";
 import { still, useHover, useRun } from "./hooks";
-import { again, answered, continueInJune, endDictation, goBack, h, lastTurn, open, selectCard, selectLine, setUpTalking, sound, stopCall, stopJob, stopVoice, submit, takeKeys, toggleVoice, type, undo, type Line as Says } from "./store";
+import { again, answered, continueInJune, endDictation, goBack, h, lastTurn, open, selectLine, selectPlace, setUpTalking, sound, stopCall, stopJob, stopVoice, submit, takeKeys, toggleVoice, type, undo, type Line as Says } from "./store";
 import { Talk } from "./talk";
 
 /** The shortest and longest time between two blinks of a June at rest, and how long one takes, in milliseconds. */
@@ -90,7 +90,7 @@ function Field() {
   const box = useRef<HTMLInputElement>(null);
   const { input, hint, asking, talking, read, failed, question, keys, down, canTalk, thread, waits } = useHover((s) => {
     const turn = lastTurn(s);
-    return { input: s.view.input, hint: s.view.hint, asking: s.view.state === "asking", talking: s.talking, read: answered(s), failed: s.talking && turn?.failed, question: s.talking && !!turn?.job?.question, keys: s.keys, down: s.up === false, canTalk: s.canTalk, thread: s.view.conversationId, waits: !!selectCard(s) };
+    return { input: s.view.input, hint: s.view.hint, asking: s.view.state === "asking", talking: s.talking, read: answered(s), failed: s.talking && turn?.failed, question: s.talking && !!turn?.job?.question, keys: s.keys, down: s.up === false, canTalk: s.canTalk, thread: s.view.conversationId, waits: selectPlace(s).of > 0 };
   }, shallowEqual);
   const to = useHover((s) => s.to);
   useEffect(() => {

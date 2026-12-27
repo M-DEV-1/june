@@ -18,9 +18,9 @@ p, h1, ul { margin: 0; }
 #surface { position: relative; margin: 0 auto; min-height: 26px; overflow: hidden; border-radius: 16px; background: var(--surface); box-shadow: 0 0 0 1px var(--surface-edge) inset, var(--surface-drop); }
 #sheet { position: absolute; top: 0; left: 50%; translate: -50% 0; width: max-content; min-width: 84px; max-width: 640px; }
 #sheet.wide { width: 460px; }
-#sheet.wide:has(#more) { width: 560px; }
+#sheet.wide:has(#line + #more) { width: 560px; }
 /* The talk brings its own size, and what is under it is as wide. */
-#sheet:has(#talk) { width: max-content; }
+#sheet.wide:has(#talk) { width: max-content; }
 #talk + #more { width: 0; min-width: max(100%, 560px); }
 @keyframes show { from { opacity: 0; } }
 #line > *, #more > div > * { animation: show 90ms cubic-bezier(0, 0, 0.2, 1); }
