@@ -237,6 +237,20 @@ func (a *Agent) mayAct(ctx context.Context, s step) string {
 	return ""
 }
 
+// forgetPattern matches words that ask for something to be removed, and keepPattern words that can turn them round.
+var forgetPattern, keepPattern = regexp.MustCompile(`(?i)\b(?:forget|delet|remov|eras)`), regexp.MustCompile(`(?i)\b(?:not|never|don['’]?t)\b`)
+
+// mayForget is mayAct for removing a note or a fact, which nothing can bring back. Input: what goes, in a few words. Output: "" when the owner asks for a removal in this turn or has said yes to this one, or the question to put to them.
+func (a *Agent) mayForget(ctx context.Context, what string) string {
+	if words := questionFrom(ctx); forgetPattern.MatchString(words) && !keepPattern.MatchString(words) && !goAhead(words, "delete") {
+		return ""
+	}
+	if asks := a.mayAct(ctx, step{how: "remove", commits: "removes " + what + " for good", item: act.Item{Label: "Delete", Ref: what}}); asks != "" {
+		return "Stopped before removing " + what + ", " + asks
+	}
+	return ""
+}
+
 // Approve records the owner's answer to the question a job's stopped step raised, so that same step may run once. An answer that is no yes, such as "" from a job that was paused, takes back what the owner allowed the job, a send included.
 func (a *Agent) Approve(ctx context.Context, answer string) {
 	s := a.askState(ctx)

@@ -932,6 +932,9 @@ func (a *Agent) runTool(ctx context.Context, name string, args map[string]any) s
 			if strings.TrimSpace(subject) == "" {
 				return toolError("personal_context needs the subject to remove, view it first to see which ones there are")
 			}
+			if stop := a.mayForget(ctx, fmt.Sprintf("what June knows about %q", subject)); stop != "" {
+				return stop
+			}
 			if err := a.brain.DeletePersonalContext(ctx, subject); err != nil {
 				slog.Error("personal_context: delete failed", "subject", subject, "error", err)
 				return toolError("nothing was removed, view it first to see which subjects there are")
@@ -970,6 +973,9 @@ func (a *Agent) runTool(ctx context.Context, name string, args map[string]any) s
 		switch kind {
 		case "note":
 			if remove {
+				if stop := a.mayForget(ctx, fmt.Sprintf("note#%d", id)); stop != "" {
+					return stop
+				}
 				if err := a.brain.DeleteNote(ctx, id); err != nil {
 					slog.Error("revise: delete failed", "id", id, "error", err)
 					return toolError("nothing was there to delete, look it up again with query_memory and use the id it shows")

@@ -25,7 +25,7 @@ func TestPersonalContextTool_SetViewDelete(t *testing.T) {
 		t.Errorf("view didn't show the entry:\n%s", view)
 	}
 
-	if got := a.executeTool(ctx, "personal_context", map[string]any{"action": "delete", "subject": "vexil-quorin"}); strings.HasPrefix(got, "error:") {
+	if got := a.executeTool(WithQuestion(ctx, "remove Vexil from what you know"), "personal_context", map[string]any{"action": "delete", "subject": "vexil-quorin"}); strings.HasPrefix(got, "error:") {
 		t.Fatalf("delete failed: %s", got)
 	}
 	if _, still := brain.personal["vexil-quorin"]; still {
