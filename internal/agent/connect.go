@@ -459,10 +459,12 @@ func (a *Agent) sessionOver(ctx context.Context, err error) error {
 		a.unheard.forget()
 		a.unanswered.Store(spokenWords{})
 	})
+	// The next session starts with nothing ending.
+	ending := a.ending.Swap(false)
 	if err == nil {
 		return nil
 	}
-	if !a.ending.Load() {
+	if !ending {
 		now := time.Now()
 		if at, missed := a.unheard.take(now); missed && a.lostQuestion(now) == (spokenWords{}) {
 			a.unanswered.Store(spokenWords{at: at, missed: true})

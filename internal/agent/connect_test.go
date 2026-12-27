@@ -1325,6 +1325,9 @@ func TestSessionOver_LostDuringTheGoodbye_EndsTheConversation(t *testing.T) {
 	if err := <-over; err != nil {
 		t.Errorf("a session lost during the goodbye gave %v, want nil", err)
 	}
+	if err := a.sessionOver(context.Background(), lost); err != lost {
+		t.Errorf("a loss in the conversation after that gave %v, want %v", err, lost)
+	}
 }
 
 // TestReceiveLoop_LostSession_KeepsOnlyAnUntouchedQuestion verifies the words the user said just before a session was lost are told to the next one, including words still arriving and ones she had only begun to answer, but not once she had said more than a few words, finished, or run a tool that changes something, and not when they were spoken too long ago.
