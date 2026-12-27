@@ -216,7 +216,7 @@ func (a *Agent) clickNumbered(ctx context.Context, args map[string]any) string {
 		return a.unconfirmedPress(ctx, it, window, action)
 	}
 	if err != nil {
-		// An element with no accessibility action to fire is clicked where it sits instead: the real pointer moves to the centre of its rectangle, which is in the same picture pixels click_at uses. The tap already flew there above, so this branch does not tap again.
+		// An element with no accessibility action to fire is clicked where it sits instead: the real pointer moves to the centre of its rectangle, which is in screen pixels already. The tap already flew there above, so this branch does not tap again.
 		if it.W <= 0 || it.H <= 0 {
 			return toolError(fmt.Sprintf("could not click [%d] %s %q: %v", it.N, it.Role, it.Label, err))
 		}

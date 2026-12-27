@@ -115,7 +115,7 @@ func Filter(nodes []Node) []Item {
 }
 
 // Format renders the list one item per line as `[n] role "label"`, followed by ` holds "contents"` for an item that carries its contents apart from its label (see Item.Value). Input: the filtered items. Output: the lines joined with newlines, or "" for none.
-// The number is the only handle the list hands out, because it is the only one every tool on this list takes. The centre used to be printed beside it, in desktop screen pixels, which no tool accepts at all: click, point_at and scroll_to take the number, click_at and scroll_at take pixels of the last picture. A model given two numbers uses both, so the centres were read as picture points and refused for being outside the picture — the item's rectangle is still on Item for whatever aims the pointer, it is just not published to the model.
+// The number is the only handle the list hands out, because it is the only one every tool on this list takes. The centre used to be printed beside it, in desktop screen pixels, which no tool accepts at all: click, point_at and scroll_to take the number, click_at and scroll_at take places in the last picture, from 0 to 1000. A model given two numbers uses both, so the centres were read as places in the picture — the item's rectangle is still on Item for whatever aims the pointer, it is just not published to the model.
 func Format(items []Item) string {
 	lines := make([]string, len(items))
 	for i, it := range items {
