@@ -68,6 +68,8 @@ textarea::placeholder { color: var(--mute); opacity: 1; }
 #more { padding: 10px 16px 12px 86px; border-top: 1px solid var(--line); overflow-wrap: anywhere; font-size: 14.5px; line-height: 1.45; }
 #more > div:empty { display: none; }
 .q { color: var(--mute); font-size: 14px; }
+.earlier { margin-bottom: 10px; }
+.row + .q, .doing + .row:empty + .q { margin-top: 10px; }
 .doing { margin-top: 4px; color: var(--mute); }
 .ans { margin-top: 4px; max-height: 135px; overflow: auto; font-size: 15px; line-height: 1.5; }
 .ans > :first-child { margin-top: 0; }

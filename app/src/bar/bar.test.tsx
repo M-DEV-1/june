@@ -524,12 +524,44 @@ describe("the daemon", () => {
     await hotkey();
     await ask("the first question");
     await ask("the second question");
+    await go(SETTLED);
+    press("Ask it now");
     first({ id: "b1", conversationId: "" });
     await go();
     send({ id: "b2", type: "answer", text: "The second answer." });
     send({ id: "b2", type: "done" });
     await go();
-    expect(one(".ans")?.textContent).toBe("The second answer.");
+    expect(all(".ans").map((a) => a.textContent)).toEqual(["The next question was asked before June answered.", "The second answer."]);
+  });
+
+  it("answers questions in the order they were asked, and shows each until all are answered", async () => {
+    const { daemon, hotkey, ask, send } = await bar();
+    for (const id of ["1", "2", "3"]) daemon.ask.mockResolvedValueOnce({ id, conversationId: "7" });
+    await hotkey();
+    await ask("when does the oven arrive");
+    await ask("is it friday");
+    await ask("who is in today");
+    type("half a fourth");
+    const shown = () => all(".q").map((q) => q.textContent);
+    expect([shown(), daemon.ask.mock.calls.length]).toEqual([["when does the oven arrive", "Next: is it friday", "Then: who is in today"], 1]);
+    await hotkey();
+    expect(one("#line")?.textContent).toContain("+2");
+    const answer = async (id: string, text: string) => {
+      send({ id, type: "answer", text });
+      send({ id, type: "done" });
+      await go();
+    };
+    await answer("1", "On Thursday.");
+    await hotkey();
+    expect([shown(), one(".ans")?.textContent, field().value]).toEqual([["when does the oven arrive", "is it friday", "Next: who is in today"], "On Thursday.", "half a fourth"]);
+    send({ id: "2", type: "error", text: "no model" });
+    await go();
+    await answer("3", "Ravi.");
+    expect(daemon.ask.mock.calls.map(([q]) => q)).toEqual(["when does the oven arrive", "is it friday", "who is in today"]);
+    expect(all(".ans").map((a) => a.textContent)).toEqual(["On Thursday.", "June could not answer: no model", "Ravi."]);
+    // One asked after they were all answered stands alone.
+    await ask("and tomorrow");
+    expect(shown()).toEqual(["and tomorrow"]);
   });
 });
 

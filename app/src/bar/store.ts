@@ -99,6 +99,9 @@ export interface Hover {
   steps: number;
   /** The conversation with June is on the bar until it was read. */
   talking: boolean;
+  /** The questions that wait for the one being answered, in the order they were asked, and how many of the last questions are shown together. */
+  next: { text: string; fresh: boolean }[];
+  shown: number;
   /** What the owner's first question was asked under. */
   said: Said;
   sending?: Sending;
@@ -155,7 +158,7 @@ function keptUnsent(): Unsent[] {
 const initialState = (): Hover => ({
   view: { matters: [placeholderMatter()], current: 0, input: "", state: "empty", dictating: false, hint: "", voice: "", voiceState: "idle" },
   misses: 0, items: [], page: null, jobs: [], announced: false, summoned: false, open: false, keys: false, held: false, over: false, peek: false, pressing: false, leftPressing: false,
-  drafts: {}, steps: 0, talking: false, said: { text: "", item: "", question: "" }, out: [], told: "", going: [], unsent: keptUnsent(), refusals: {}, waiting: [], back: false,
+  drafts: {}, steps: 0, talking: false, next: [], shown: 1, said: { text: "", item: "", question: "" }, out: [], told: "", going: [], unsent: keptUnsent(), refusals: {}, waiting: [], back: false,
   ask: { n: 0, pending: false, early: [] }, dictateStopping: false, calling: 0, resume: false, seenAt: pageSeen(),
 });
 
@@ -228,12 +231,15 @@ const slice = createSlice({
     copied: (s, a: PayloadAction<string | undefined>) => void (s.copied = a.payload),
     stepped: (s) => void (s.steps += 1),
     /** The owner asks June; what stood in front goes with the first question only. */
-    asks(s, a: PayloadAction<Said | undefined>) {
-      if (a.payload) s.said = a.payload;
+    asks(s, { payload: { said, follows } }: PayloadAction<{ said?: Said; follows: boolean }>) {
+      if (said) s.said = said;
+      s.shown = follows ? s.shown + 1 : 1;
       s.talking = true;
       s.trouble = undefined;
       s.told = "";
     },
+    queued: (s, a: PayloadAction<Hover["next"][number]>) => void s.next.push(a.payload),
+    unqueued: (s) => void s.next.shift(),
     talked: (s) => void (s.talking = false),
     askSent(s) {
       s.ask = { n: s.ask.n + 1, pending: true, early: [] };
@@ -354,7 +360,7 @@ export function selectLine(s: Hover): Line {
   if (s.trouble) return line("trouble", "refused", s.trouble.says, { lamp: "a" });
   if (s.told) return line("told", "done", s.told);
   if (s.up === false) return line("down", "asleep", "June stopped.", { mute: true });
-  if (s.view.state === "asking") return line("thinking", "thinking", now);
+  if (s.view.state === "asking") return line("thinking", "thinking", now, { more: s.next.length });
   if (s.view.notice) return line("notice", "noticed", noticeActionLine(s.view.notice, new Date()) ?? s.view.notice.title, { lamp: "a", more: selectPlace(s).of - 1 });
   if (s.call) return line("record", "recording", s.call.name ? `Recording ${s.call.name}` : "Recording a call", { lamp: "r" });
   const unsent = s.unsent[s.unsent.length - 1];
@@ -563,16 +569,29 @@ async function onScreen(): Promise<string> {
   return now ? [[now.app, now.title].filter(Boolean).join(" · "), now.text].filter(Boolean).join("\n") : "";
 }
 
-/** Asks June, with what stands in front as what the words are about. A card that is up comes back after the answer. */
-export const askJune = (text: string, fresh = false): Run => (dispatch, get) => {
+/** Asks June, with what stands in front as what the words are about. A card that is up comes back after the answer. A question asked while June answers another waits for it. Input: the words, whether they open a new conversation, and whether they had waited. */
+export const askJune = (text: string, fresh = false, follows = false): Run => (dispatch, get) => {
   const s = get();
-  dispatch(h.asks(s.talking ? undefined : boxSaid(selectCard(s) ?? boxModel({ needs: [] }))));
+  // What a job of June's has asked is answered at once.
+  if (s.view.state === "asking" && !follows && !lastTurn(s)?.job?.question) {
+    dispatch(h.queued({ text, fresh }));
+    return dispatch(send({ kind: "type", value: "" }));
+  }
+  dispatch(h.asks({ said: s.talking ? undefined : boxSaid(selectCard(s) ?? boxModel({ needs: [] })), follows }));
   if (s.view.notice) {
     dispatch(h.waits({ notice: s.view.notice, first: true }));
     dispatch(send({ kind: "noticeGone" }));
   }
   dispatch(send({ kind: "type", value: text }));
   dispatch(send({ kind: "enter", fresh }));
+  if (follows) dispatch(send({ kind: "type", value: s.view.input }));
+};
+/** Asks the question that has waited longest. */
+export const askNext = (): Run => (dispatch, get) => {
+  const [first] = get().next;
+  if (!first) return;
+  dispatch(h.unqueued());
+  dispatch(askJune(first.text, first.fresh, true));
 };
 
 const askDaemon = (q: string, conversation?: string): Run<Promise<void>> => async (dispatch, get) => {
@@ -992,6 +1011,7 @@ export function createHover() {
     },
   });
   auto.startListening({ predicate: (_a, now, was) => now.sending !== was.sending || now.going !== was.going || now.unsent !== was.unsent, effect: (_a, api: Api) => keepUnsent(api.getState()) });
+  auto.startListening({ predicate: (_a, now, was) => was.view.state === "asking" && now.view.state !== "asking", effect: (_a, api: Api) => void api.dispatch(askNext()) });
   // What is in front stays in front, so nothing takes the place of what the owner is reading.
   auto.startListening({ predicate: (_a, s) => s.open && s.front !== selectFront(s), effect: (_a, api: Api) => void api.dispatch(h.fronted(selectFront(api.getState()))) });
   // News that waited shows once the owner is done here.

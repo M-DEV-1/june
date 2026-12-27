@@ -12,22 +12,30 @@ import { stepLabel } from "../state";
 import { AT_WORK, type Stage } from "../step";
 import { useHover, useRun, useTall } from "./hooks";
 import { Deaf, Going } from "./Line";
-import { again, answerInWords, answersTo, askJune, doneTalking, h, lastTurn, next, NOTICE, pauseJob, pressNeed, pressNotice, pressStep, selectCard, selectFront, selectPlace, stopCall, stopJob, type Hover } from "./store";
+import { again, answerInWords, answersTo, askJune, askNext, doneTalking, h, lastTurn, next, NOTICE, pauseJob, pressNeed, pressNotice, pressStep, selectCard, selectFront, selectPlace, stopCall, stopJob, type Hover } from "./store";
 
 /** Text as it was written, with nothing in it read as markup but what markdown.ts lets through. */
 const Fold = ({ line, children }: { line: string; children: ReactNode }) => <details><summary dir="auto">{line}</summary>{children}</details>;
 
 type Turn = NonNullable<ReturnType<typeof lastTurn>>;
 
-/** The owner's question, then what June is doing or her answer. A failed question is one sentence with a way to ask it again. */
+/** The owner's question, then what June is doing or her answer, and the questions that wait for it. A failed question is one sentence with a way to ask it again. */
 function Answer({ turn, asking, others }: { turn: Turn; asking: boolean; others: number }) {
   const run = useRun();
+  const earlier = useHover((s) => s.view.matters[s.view.current].turns.slice(-s.shown, -1), shallowEqual);
+  const waiting = useHover((s) => s.next);
   const steps = (turn.steps ?? []).filter((s) => !s.error);
   const now = steps[steps.length - 1];
   const live = turn.job && isJobLive(turn.job.state) ? turn.job : undefined;
   const sources = turn.evidence ?? [];
   return (
     <>
+      {earlier.map((t) => (
+        <div key={t.at} className="earlier">
+          <p className="q" dir="auto">{t.q}</p>
+          {t.a && !t.failed ? <div className="ans" dir="auto" dangerouslySetInnerHTML={{ __html: markdown(t.a) }} /> : <p className="ans" dir="auto">{t.a ? `June could not answer: ${t.a}` : "The next question was asked before June answered."}</p>}
+        </div>
+      ))}
       <p className="q" dir="auto">{turn.q}</p>
       {turn.failed ? (
         <>
@@ -49,6 +57,8 @@ function Answer({ turn, asking, others }: { turn: Turn; asking: boolean; others:
         {!asking && !live && <button type="button" className="later" onClick={() => run(doneTalking())}>{others ? `Done · ${others} waiting` : "Done"}</button>}
         {turn.job?.spend && <small>{costLine(turn.job.spend)}</small>}
       </div>
+      {waiting.map((w, i) => <p key={i} className="q" dir="auto">{i ? "Then" : "Next"}: {w.text}</p>)}
+      {waiting.length > 0 && <div className="row"><button type="button" onClick={() => run(askNext())}>Ask it now</button></div>}
     </>
   );
 }
@@ -144,7 +154,7 @@ function useShown() {
   const now = useHover((s) => {
     const talk = s.talking || s.view.voice ? lastTurn(s) : undefined;
     const aimed = !talk && s.to && "need" in s.to ? s.to.need.id : undefined;
-    return { notice: s.view.notice, talk, voice: !!s.view.voice, asking: s.view.state === "asking", card: selectCard(s), front: selectFront(s), others: selectPlace(s).of, to: s.to, aimed, trouble: s.trouble, unsent: s.unsent, sending: s.sending, told: s.told, jobs: s.jobs, call: !!s.call };
+    return { notice: s.view.notice, talk, voice: !!s.view.voice, asking: s.view.state === "asking", card: selectCard(s), front: selectFront(s), others: selectPlace(s).of, to: s.to, aimed, trouble: s.trouble, unsent: s.unsent, sending: s.sending, told: s.told, jobs: s.jobs, call: !!s.call, waits: s.next.length };
   }, shallowEqual);
   // Nothing changes between a button going down and coming up, or the press would have nothing to land on.
   const pressing = useHover((s) => s.pressing);
@@ -155,7 +165,7 @@ function useShown() {
 
 export function Sheet() {
   const run = useRun();
-  const { notice, talk, voice, asking, card, front, others, to, aimed, trouble, unsent, sending, told, jobs, call } = useShown();
+  const { notice, talk, voice, asking, card, front, others, to, aimed, trouble, unsent, sending, told, jobs, call, waits } = useShown();
   const keys = useHover((s) => s.keys);
   // A pressed button may go with what it stood on; the line takes the keyboard the bar has, so typed words and Escape still reach it.
   useEffect(() => {
@@ -164,7 +174,7 @@ export function Sheet() {
   const running = talk ? [] : jobs.filter((j) => j.state === "running" && j.title);
   const mine = to && "need" in to ? to.need : undefined;
   // All that is shown and sent counts, so nothing the daemon has changed takes a press meant for what stood here before.
-  const on = talk ? [talk.at, asking, talk.failed, talk.job?.id, talk.job?.state] : card && [front, card, front === NOTICE && notice];
+  const on = talk ? [talk.at, asking, talk.failed, talk.job?.id, talk.job?.state, waits] : card && [front, card, front === NOTICE && notice];
   if (voice && talk && !talk.q && !talk.a) return null;
   if (!talk && !card && !trouble && !unsent.length && !sending && !told && !call && running.length === 0) return null;
   return (
