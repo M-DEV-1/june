@@ -10,8 +10,14 @@ import { desk, hotkey } from "./june";
 import { selectAway, selectLine } from "./shown";
 import { h } from "./store";
 
-/** How wide the window is where clicks pass through it, in logical pixels, which has room for the widest line and its shadow. */
-const HOVER_WIDTH = 720;
+/** How wide the window is where clicks pass through it, in logical pixels, which has room for the widest line, what the spring runs over and its shadow. */
+const HOVER_WIDTH = 520;
+/** How high it is while all that is on it is a pill with one row, since every drawing of the dots hands over the whole window. */
+const LOW = 64;
+/** How long nobody has touched the machine before the light rests, and how often that is looked at while it moves and while it rests, in milliseconds. */
+const LEFT_ALONE_MS = 3 * 60_000;
+const ALONE_LOOK_MS = 60_000;
+const BACK_LOOK_MS = 2000;
 /** The most room the pill takes when it grows by itself, in logical pixels around the middle of the top edge, with what the spring runs over: 388 wide, and 318 high for the longest draft under a question of three lines, 8 below the edge. */
 const GROWS = { width: 392, height: 330 };
 /** How long the owner's hands have been still before it does, and from when on nobody is taken to be there, in milliseconds. */
@@ -64,6 +70,7 @@ export function wireWindow(store: HoverStore, shell: Shell): () => void {
   let taken = [0, 0];
   /** The window being sized and shown where it is not always up, which a raise waits for. */
   let showing: Promise<unknown> = Promise.resolve();
+  let low = false;
   /** Sizes the window and centres it under the main monitor's top bar, as tall as the work area when no height is given. */
   const place = async (width: number, height?: number): Promise<void> => {
     const monitor = await shell.bar?.monitor();
@@ -77,6 +84,7 @@ export function wireWindow(store: HoverStore, shell: Shell): () => void {
     const at = barPlacement(monitor, { width, height: height ?? 0 });
     await win.setPosition(new PhysicalPosition(at.x, at.y));
   };
+  const stand = () => place(HOVER_WIDTH, low ? LOW : undefined);
   const fit = (): void => {
     const s = store.getState();
     const away = selectAway(s);
@@ -86,6 +94,12 @@ export function wireWindow(store: HoverStore, shell: Shell): () => void {
     if (passes) {
       // What takes presses is what is seen, also while the surface is still growing or shrinking.
       const r = surface?.getBoundingClientRect();
+      // Only the height changes, so nothing on the window moves with it. It is high before the surface grows and low once that has shrunk.
+      const fits = Math.max(r?.height ?? 0, document.getElementById("sheet")?.offsetHeight ?? 0) + MARGIN <= LOW;
+      if (fits !== low) {
+        low = fits;
+        void stand();
+      }
       const [width, height] = [Math.max(least[0], Math.round(r?.width ?? 0)), Math.max(least[1], Math.round(r?.height ?? 0))];
       const rect: [number, number, number, number] = away || !r ? [0, 0, 0, 0] : [Math.round(r.left + (r.width - width) / 2), Math.round(r.top), width, height];
       taken = [rect[2], rect[3]];
@@ -160,7 +174,7 @@ export function wireWindow(store: HoverStore, shell: Shell): () => void {
     const now = [s.open, selectAway(s), selectLine(s).id].join();
     if (now === was) return;
     // Connects again as it opens, and the monitor may have changed since.
-    if (passes && s.open) void place(HOVER_WIDTH);
+    if (passes && s.open) void stand();
     was = now;
     fit();
     // Words or an open bar that appear while June takes her picture leave at once.
@@ -169,7 +183,7 @@ export function wireWindow(store: HoverStore, shell: Shell): () => void {
   // GTK can hand the whole window back to the pointer on a resize, so the clickable area is sent again.
   window.addEventListener("resize", () => {
     fitted = "";
-    if (passes) void place(HOVER_WIDTH);
+    if (passes) void stand();
     fit();
   });
 
@@ -177,10 +191,16 @@ export function wireWindow(store: HoverStore, shell: Shell): () => void {
     if (!shell.bar) return;
     passes = await shell.bar.clickable([0, 0, 1, 1]);
     if (!passes) return;
-    await place(HOVER_WIDTH);
     fit();
+    await stand();
     await win.show();
   })().catch(failed("showing the bar failed"));
+  const look = async (): Promise<void> => {
+    const alone = ((await daemon.presence())?.idle_ms ?? 0) > LEFT_ALONE_MS;
+    if (alone !== store.getState().alone) store.dispatch(h.leftAlone(alone));
+    setTimeout(look, alone ? BACK_LOOK_MS : ALONE_LOOK_MS);
+  };
+  setTimeout(look, ALONE_LOOK_MS);
   shell.onToggle(() => void ready.then(() => store.dispatch(hotkey())));
   void store.dispatch(refresh());
   return fit;

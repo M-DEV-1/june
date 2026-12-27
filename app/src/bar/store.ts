@@ -72,6 +72,8 @@ export interface Hover {
   keys: boolean;
   held: boolean;
   over: boolean;
+  /** Nobody has touched the machine for some minutes, so the light rests too. */
+  alone: boolean;
   grown?: Asked;
   /** What has been in front of the owner already or was there before the bar was, so the pill does not grow for it. Undefined until the first list since June came up. */
   met?: string[];
@@ -149,7 +151,7 @@ function keptUnsent(): Unsent[] {
 
 const initialState = (): Hover => ({
   view: { matters: [placeholderMatter()], current: 0, input: "", state: "empty", dictating: false, hint: "", voice: "", voiceState: "idle" },
-  misses: 0, items: [], page: null, jobs: [], announced: false, summoned: false, open: false, keys: false, held: false, over: false, since: 0, pressing: false, leftPressing: false,
+  misses: 0, items: [], page: null, jobs: [], announced: false, summoned: false, open: false, keys: false, held: false, over: false, alone: false, since: 0, pressing: false, leftPressing: false,
   drafts: {}, talking: false, next: [], shown: 1, said: { text: "", item: "", question: "" }, out: [], told: "", going: [], unsent: keptUnsent(), refusals: {}, waiting: [], back: false,
   ask: { n: 0, pending: false, early: [] }, dictateStopping: false, calling: 0, resume: false, seenAt: pageSeen(),
 });
@@ -222,6 +224,7 @@ const slice = createSlice({
       if (s.pressing) s.leftPressing = true;
       else s.over = false;
     },
+    leftAlone: (s, a: PayloadAction<boolean>) => void (s.alone = a.payload),
     grew: (s, a: PayloadAction<Asked | undefined>) => void (s.grown = a.payload && { ...a.payload, touched: s.over }),
     /** Input: the names of what the owner has had in front of them. */
     metAll: (s, a: PayloadAction<string[]>) => void (s.met = [...new Set([...(s.met ?? []), ...a.payload])]),

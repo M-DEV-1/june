@@ -8,7 +8,7 @@ import { selectAway } from "./shown";
 import { sound } from "./talking";
 
 /** Repaints a second: of the resting thread and the jobs, which can be up all day, and of everything else. */
-const CALM = 12;
+const CALM = 8;
 const LIVELY = 24;
 /** The moment of a picture's movement that is shown to a reader who asked for less motion. */
 const STILL_S = 0.6;
@@ -20,7 +20,6 @@ const ease = (from: number, to: number) => from + (to - from) * (to > from ? 0.8
 /** Input: the picture, what it is about, when it began, which is when it first shows where that is not given, and where on it and when the pointer came. */
 export function Dots({ px, since, came, ...about }: { px: Picture; since?: number; came?: { x: number; at: number } } & Partial<Omit<Feed, "touch">>) {
   const canvas = useRef<HTMLCanvasElement>(null);
-  const away = useHover(selectAway);
   const now = useRef({ px, since: since ?? Date.now(), came, about, mic: 0, speaker: 0 });
   if (now.current.px !== px) Object.assign(now.current, { px, since: since ?? Date.now() });
   Object.assign(now.current, { about, came });
@@ -30,6 +29,7 @@ export function Dots({ px, since, came, ...about }: { px: Picture; since?: numbe
     dots(canvas.current!, id, still ? STILL_S : (Date.now() - began) / 1000, { ...QUIET, ...feed, touch, mic, speaker });
   });
   const calm = (px === "rest" || px === "jobs") && !came;
+  const away = useHover((s) => selectAway(s) || (calm && s.alone));
   // A change shows in its first frame and does not wait for the next one.
   useLayoutEffect(() => paint.current());
   useEffect(() => {

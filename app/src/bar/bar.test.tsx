@@ -419,7 +419,7 @@ describe("the window", () => {
   it("is placed once where clicks pass, ends where the presses say, and steps out of June's picture only with something to read", async () => {
     const { did, hotkey, conceal } = await bar();
     const { REVEAL_MS } = await import("./shell");
-    const once = ["size 720x1048", "at 600,32", "show"];
+    const once = ["size 520x64", "at 700,32", "show"];
     expect(did).toEqual(once);
     const hidden = () => document.body.style.opacity === "0";
     conceal(true);
@@ -1338,9 +1338,9 @@ describe("the pill at rest", () => {
       frames.length = 0;
       dark();
       await go(4000);
-      // No two frames in a row are the same, and there are at most 12 a second.
-      expect(frames.length).toBeGreaterThan(40);
-      expect(frames.length).toBeLessThanOrEqual(49);
+      // No two frames in a row are the same, and there are at most 8 a second.
+      expect(frames.length).toBeGreaterThan(28);
+      expect(frames.length).toBeLessThanOrEqual(33);
       expect(frames.every((f, i) => f !== frames[i - 1])).toBe(true);
     }
     daemon.meetingLive.mockResolvedValue({ window: "Platform sync", started_at: new Date().toISOString() });
@@ -1534,7 +1534,7 @@ describe("the pill asking by itself", () => {
   it("looks whether it may at most every two seconds, and only while something new waits", async () => {
     const { daemon, work } = await bar();
     await work([]);
-    await go(60_000);
+    await go(50_000);
     expect(daemon.presence).not.toHaveBeenCalled();
     daemon.presence.mockResolvedValue({ idle_ms: 100, full_screen: false });
     for (let i = 0; i < 100; i++) {
@@ -1542,7 +1542,8 @@ describe("the pill asking by itself", () => {
       await go(100);
     }
     expect(daemon.presence.mock.calls.length).toBeGreaterThan(3);
-    expect(daemon.presence.mock.calls.length).toBeLessThanOrEqual(6);
+    // One of them asks whether anybody is there at all, for the light.
+    expect(daemon.presence.mock.calls.length).toBeLessThanOrEqual(7);
   });
 
   it("asks a notice's own question, and Escape folds it", async () => {
@@ -1554,6 +1555,42 @@ describe("the pill asking by itself", () => {
     await go();
     expect([line(), said()]).toEqual(["notice", "Record this call?"]);
     expect(daemon.post).not.toHaveBeenCalled();
+  });
+});
+
+describe("the light at rest", () => {
+  it("stops when nobody has touched the machine for some minutes, and moves again within two seconds of their return", async () => {
+    const { daemon } = await bar();
+    let drawn = 0;
+    const real = HTMLCanvasElement.prototype.getContext;
+    HTMLCanvasElement.prototype.getContext = (() => (drawn++, null)) as never;
+    const each = async (ms: number) => ((drawn = 0), await go(ms), drawn);
+    expect(await each(50_000)).toBeGreaterThan(300);
+    daemon.presence.mockResolvedValue({ idle_ms: 181_000, full_screen: false });
+    await go(60_000);
+    expect(await each(60_000)).toBe(0);
+    daemon.presence.mockResolvedValue({ idle_ms: 100, full_screen: false });
+    await go(2000);
+    expect(await each(1000)).toBeGreaterThan(5);
+    HTMLCanvasElement.prototype.getContext = real;
+  });
+
+  it("is on a window with room for one row, which is high before the pill grows and until it has shrunk", async () => {
+    const { did, work } = await bar();
+    let height = 14;
+    let next = 14;
+    const looks = vi.spyOn(HTMLElement.prototype, "getBoundingClientRect").mockImplementation(() => ({ left: 0, top: 8, right: 384, bottom: 8 + height, width: 384, height }) as DOMRect);
+    const lays = vi.spyOn(HTMLElement.prototype, "offsetHeight", "get").mockImplementation(() => next);
+    const size = async () => (window.dispatchEvent(new Event("resize")), await go(), did.filter((d) => d.startsWith("size")).pop());
+    await work([]);
+    expect(await size()).toBe("size 520x64");
+    next = 78;
+    expect(await size()).toBe("size 520x1048");
+    [height, next] = [78, 14];
+    expect(await size()).toBe("size 520x1048");
+    height = 14;
+    expect(await size()).toBe("size 520x64");
+    for (const spy of [looks, lays]) spy.mockRestore();
   });
 });
 
