@@ -1481,9 +1481,16 @@ describe("the pill at rest", () => {
     HTMLCanvasElement.prototype.getContext = (() => ({ setTransform() {}, clearRect: () => void (frames.push(""), at.push(Date.now())), beginPath() {}, arc() {}, fill: () => void (frames[frames.length - 1] += ink), set fillStyle(v: string) { ink = v; } })) as never;
     const dark = () => (document.documentElement.dataset.theme = "dark");
     dark();
-    const { daemon, send } = await bar();
+    const { daemon, send, leave } = await bar();
     for (const minutes of [0, 10]) {
       await go(minutes * 60_000);
+      // Only the shell tells that this pointer has left.
+      real = ON;
+      flushSync(() => fireEvent.pointerOver(one(".pill")!));
+      await go(1000);
+      real = AWAY;
+      leave();
+      await go(10_000);
       frames.length = at.length = 0;
       dark();
       await go(28_500);

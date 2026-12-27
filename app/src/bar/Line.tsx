@@ -78,6 +78,8 @@ function Closed({ line }: { line: Says }) {
   const jobs = useHover((s) => s.jobs);
   const waits = useHover(selectWaits);
   const [came, setCame] = useState<{ x: number; at: number }>();
+  // The page is not always told that the pointer has left, and then only the store knows.
+  const over = useHover((s) => s.over);
   const { id, px, words, second } = line;
   const press = (label: string, does: () => unknown, name = label, look = "") => <button type="button" className={`side ${look}`} aria-label={name} onClick={(e) => (e.stopPropagation(), does())}>{label}</button>;
   const stops = (id === "acting" || id === "thinking") && job;
@@ -85,7 +87,7 @@ function Closed({ line }: { line: Says }) {
   return (
     <div className="pill" data-bare={!words && !wayBack} onPointerEnter={(e) => setCame({ x: e.clientX, at: Date.now() })} onPointerLeave={() => setCame(undefined)}>
       <button type="button" className="june" aria-label={line.says ? `Open June. ${line.says}` : "Open June"}>
-        <Dots key={sending} px={px} since={sending} jobs={jobs} waits={waits} came={came} />
+        <Dots key={sending} px={px} since={sending} jobs={jobs} waits={waits} came={over ? came : undefined} />
         {words && <span key={id} className="words" dir="auto"><b>{words}</b>{second && <span>{second}</span>}</span>}
       </button>
       <span className="sr" role="status">{line.says}</span>
