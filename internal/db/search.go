@@ -6,10 +6,12 @@ import (
 	"fmt"
 	"log/slog"
 	"math"
+	"slices"
 	"sort"
 	"strings"
 	"time"
 	"unicode"
+	"unicode/utf8"
 
 	"go.opentelemetry.io/otel/attribute"
 
@@ -28,9 +30,16 @@ type MemoryHit struct {
 	Title     string
 	ImagePath string // relative path of the picture an older version stored, "" for none
 	Query     string // the search this hit answers, which Excerpt centres on; empty for a hit no search found
+	Length    int    // runes in the row's whole text, 0 when Content is all of it
 }
 
-// Excerpt is the part of the hit's content that best answers its query. Input: the most runes to show, or 0 for the source's own budget. Output: the content when it fits, else a window centred on the place holding the most query terms, led by "…" when text before it was cut.
+// passageRunes is the least one passage of an excerpt holds when there is room for more than one, and maxPassages is the most passages one excerpt shows.
+const (
+	passageRunes = 500
+	maxPassages  = 4
+)
+
+// Excerpt is the part of the hit's content that best answers its query. Input: the most runes to show, or 0 for the source's own budget. Output: the content when it fits, else the passages holding the most query terms in the order they stand in the text, with "…" where text before one was cut.
 func (h MemoryHit) Excerpt(maxRunes int) string {
 	if maxRunes <= 0 {
 		maxRunes = excerptBudget(h.Source)
@@ -39,22 +48,72 @@ func (h MemoryHit) Excerpt(maxRunes int) string {
 	if len(text) <= maxRunes {
 		return h.Content
 	}
-	// Overlapping windows are scored, and the middle of a run of equally good ones has the matched terms at its centre. The last such run wins, since the top of a page mostly repeats its title and the foot of a chat or terminal is the newest part.
-	step := max(maxRunes/4, 1)
-	best, first, last := 0, 0, 0
-	for at := step - maxRunes; at < len(text); at += step {
-		n := lexicalTermOverlap(string(text[max(at, 0):min(at+maxRunes, len(text))]), terms)
-		if n == best && at == last+step {
-			last = at
-		} else if n >= best {
-			best, first, last = n, at, at
+	// Fewer places that match leave each of them more room.
+	var starts []int
+	size := maxRunes
+	for n := min(max(maxRunes/passageRunes, 1), maxPassages); n > 0; n-- {
+		size = maxRunes / n
+		if starts = bestPassages(text, terms, size, n); len(starts) == n {
+			break
 		}
 	}
-	start := max(0, min((first+last)/2, len(text)-maxRunes))
-	if best == 0 || start == 0 {
+	if len(starts) == 0 {
 		return string(text[:maxRunes])
 	}
-	return "…" + string(text[start:start+maxRunes])
+	var b strings.Builder
+	end := 0
+	for _, start := range starts {
+		if start > end {
+			b.WriteString("…")
+		}
+		end = start + size
+		b.WriteString(string(text[start:end]))
+	}
+	return b.String()
+}
+
+// bestPassages finds where the query terms are. Input: the text, the terms, and the size and most passages wanted. Output: the starts of up to n passages that hold a term and do not overlap, in text order.
+func bestPassages(text []rune, terms []string, size, n int) []int {
+	// Overlapping windows are scored, and the middle of a run of equally good ones has the matched terms at its centre. The last such run wins, since the top of a page mostly repeats its title and the foot of a chat or terminal is the newest part.
+	step := max(size/4, 1)
+	var scores []int
+	for at := step - size; at < len(text); at += step {
+		scores = append(scores, lexicalTermOverlap(string(text[max(at, 0):min(at+size, len(text))]), terms))
+	}
+	var starts []int
+	for len(starts) < n {
+		best, start := 0, 0
+		for i := 0; i < len(scores); {
+			first := i
+			for i++; i < len(scores) && scores[i] == scores[first]; i++ {
+			}
+			at := max(0, min((step-size)+(first+i-1)*step/2, len(text)-size))
+			free := !slices.ContainsFunc(starts, func(s int) bool { return at < s+size && s < at+size })
+			if scores[first] > 0 && scores[first] >= best && free {
+				best, start = scores[first], at
+			}
+		}
+		if best == 0 {
+			break
+		}
+		starts = append(starts, start)
+	}
+	slices.Sort(starts)
+	return starts
+}
+
+// ShareRunes divides one budget over the hits of a result. Input: the hits and the most runes all their text may take. Output: the runes each hit may show, where what a short hit leaves over goes to the longer ones.
+func ShareRunes(hits []MemoryHit, total int) []int {
+	lengths, order := make([]int, len(hits)), make([]int, len(hits))
+	for i, h := range hits {
+		lengths[i], order[i] = utf8.RuneCountInString(h.Content), i
+	}
+	slices.SortFunc(order, func(a, b int) int { return lengths[a] - lengths[b] })
+	for i, at := range order {
+		lengths[at] = max(min(lengths[at], total/(len(order)-i)), 1)
+		total -= lengths[at]
+	}
+	return lengths
 }
 
 // FormatHit renders a hit for the model in the established tool/inject shape:
@@ -80,9 +139,9 @@ func hitParts(h MemoryHit, maxRunes int) (label, body string) {
 	if src == "" {
 		src = "unknown"
 	}
-	// Threads carry their ref id because revise needs one to name.
-	if h.Source == "thread" && h.RefID > 0 {
-		src = fmt.Sprintf("thread#%d", h.RefID)
+	// The ref is what query_memory opens and revise changes.
+	if h.RefID > 0 {
+		src = fmt.Sprintf("%s#%d", src, h.RefID)
 	}
 	label = src
 	// Past the first day the age carries the date and clock time, so the model need not work out which day or hour a row is from.
@@ -94,7 +153,12 @@ func hitParts(h MemoryHit, maxRunes int) (label, body string) {
 	}
 	// Content leads and the window follows in brackets, so the model reads what was said before where.
 	if h.Source == "episode" && (h.App != "" || h.Title != "") {
-		content = fmt.Sprintf("%s (%s — %s)", content, h.App, h.Title)
+		// A window that gave no text is stored with its title as its text, which would read as something said there.
+		if strings.Contains(h.Title, strings.TrimSpace(content)) {
+			label += ", only a window title"
+			content = ""
+		}
+		content = strings.TrimSpace(fmt.Sprintf("%s (%s — %s)", content, h.App, h.Title))
 		if h.ImagePath != "" {
 			content += " [img]"
 		}
@@ -161,7 +225,12 @@ func evidenceSourceOf(h MemoryHit) EvidenceSource {
 }
 
 // withSourceTag appends a machine-parseable `{"source":{...}}` suffix to an already-rendered hit line, so a caller can trace the line back to the stored row it came from without re-querying. Falls back to the line unchanged if marshalling somehow fails — the tag is provenance, not the content, so its absence must not break the line it was decorating.
+// A row shown only in part says how long the whole of it is.
 func withSourceTag(label, body string, h MemoryHit) string {
+	held := utf8.RuneCountInString(h.Content)
+	if h.Length > held || !strings.Contains(body, strings.TrimSpace(h.Content)) {
+		label += fmt.Sprintf("(part of %d characters) ", max(h.Length, held))
+	}
 	source := evidenceSourceOf(h)
 	source.Body = len(body)
 	tag, err := json.Marshal(struct {
@@ -373,7 +442,7 @@ const (
 )
 
 // excerptBudget is how many runes one hit of this source shows when the caller has no opinion.
-// ponytail: a fixed budget per source, not a budget shared across the whole result set. Ten note hits at the note cap is a large prompt; if that ever bites, the fix is to divide a total allowance across the hits actually returned rather than to shrink this constant back down.
+// query_memory divides one budget over its whole result instead (see ShareRunes).
 func excerptBudget(source string) int {
 	switch source {
 	case "note", "diary":

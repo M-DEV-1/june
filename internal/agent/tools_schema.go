@@ -250,27 +250,22 @@ func toolDefinitions() []*genai.Tool {
 			{
 				Behavior: genai.BehaviorNonBlocking,
 				Name:     "query_memory",
-				Description: "Topical search over memory (moments, facts, arcs, period summaries). " +
-					"It searches June's record of what the user has done, seen and been told, including dates and plans still to come: it is not a web search and it never reaches or opens anything, so it can no more find a page than remember one nobody visited. For anything on the screen now, or anywhere to get to, use observe_screen and the screen tools. " +
-					"Moments (screen observations) rank with recency; facts/notes do not expire. " +
-					"Use app to restrict to one application (Slack, Firefox, Code). " +
-					"Whenever the question is anchored to a time, a day, a part of a day, a range, pass since/until: " +
-					"the search then runs and ranks entirely inside that window, whereas without it the best matches can all come from the wrong day, and one busy stretch can drown out the rest of its own day. " +
-					"since/until are when a thing was recorded, never the date it is about: for something still to come, leave them out and search by topic. " +
-					"A part of a day gets timestamp bounds, not the whole day: morning is roughly 06:00-12:00, afternoon 12:00-18:00, evening and night after that. " +
-					"For pure day/timeline questions, or 'what was I just doing', use recall. " +
-					"For what a meeting was about, what it decided, or who was in it, pass kind='meeting': that lists the minutes themselves for the window, newest first, instead of ranking, a ranked search finds screens of the user reading minutes before it finds the minutes.",
+				Description: "Search June's record of what the user has done, seen and been told, plans still to come included, or read one item of it in full. " +
+					"It holds screen captures, facts, threads and period summaries, and reaches nothing on the web or the screen. " +
+					"A search returns the passages that match, each with a reference such as episode#12 and, when only part is shown, the length of the whole text; open takes that reference and returns the text itself. " +
+					"since/until limit the search to when things were recorded, which is not the date they are about. " +
+					"kind='meeting' lists the minutes of meetings in that window. recall gives a timeline.",
 				Parameters: &genai.Schema{
 					Type: genai.TypeObject,
 					Properties: map[string]*genai.Schema{
 						"kind":   {Type: genai.TypeString, Description: "Optional. 'meeting' lists meeting minutes in the window (newest first, query ignored). Omit for a ranked search."},
-						"query":  {Type: genai.TypeString, Description: "What to search for, topic, project, show, person, etc. Never put a time word here ('today', 'yesterday', 'last week'), it will match text instead of dates; use since/until for that."},
+						"query":  {Type: genai.TypeString, Description: "What to search for: topic, project, show, person. It matches text, so days and times belong in since/until."},
+						"open":   {Type: genai.TypeString, Description: "Optional, instead of query. A reference from a result, to read that item in full; a long one comes in parts, and episode#12/2 is the second."},
 						"domain": {Type: genai.TypeString, Description: "Optional. Restrict to 'work' or 'personal' memories only. Omit to search everything, weighted toward whichever domain you're currently in."},
 						"app":    {Type: genai.TypeString, Description: "Optional. Restrict moments to this application name (case-insensitive substring, e.g. slack, firefox, code)."},
 						"since":  {Type: genai.TypeString, Description: "Optional. Start of the time window results must fall in. 'today', 'yesterday', a bare date (2026-07-05) meaning its start, or a timestamp (2026-07-05T09:30:00). You know the current date/time, convert other phrases into a concrete date yourself. Omit for no lower bound."},
 						"until":  {Type: genai.TypeString, Description: "Optional. End of the time window (same formats as 'since'; a bare date covers through the end of that day). Omit to mean up to now. For a single day, set since and until to that same date."},
 					},
-					Required: []string{"query"},
 				},
 			},
 			{

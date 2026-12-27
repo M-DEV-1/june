@@ -14,6 +14,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"regexp"
 	"slices"
 	"strings"
 	"sync"
@@ -241,6 +242,10 @@ func (b *toolTestBrain) UserTasks(ctx context.Context) ([]db.UserTask, error) {
 	return nil, nil
 }
 
+func (b *toolTestBrain) ReadMemory(ctx context.Context, source string, id int64, part int) (db.MemoryHit, int, error) {
+	return db.MemoryHit{}, 0, nil
+}
+
 func (b *toolTestBrain) SetActionStatus(ctx context.Context, id int64, status string) error {
 	b.actionID, b.actionStatus = id, status
 	return b.actionErr
@@ -413,7 +418,7 @@ func TestExecuteTool_Recall_SubjectPath(t *testing.T) {
 
 // TestExecuteTool_QueryMemory_HitFormatting verifies that query_memory formats hits consistently (including source tags, note ref_ids, excerpt truncation, and empty result sentinels).
 func TestExecuteTool_QueryMemory_HitFormatting(t *testing.T) {
-	overlong := strings.Repeat("x", 2000)
+	overlong := strings.Repeat("x", queryMemoryRunes+1)
 	cases := []struct {
 		name         string
 		hits         []db.MemoryHit
@@ -748,6 +753,41 @@ func TestExecuteTool_ActionItemsListsAddedTasks(t *testing.T) {
 	}
 	if got := a.executeTool(ctx, "action_items", nil); strings.Contains(got, "clay") {
 		t.Errorf("a done task is still listed: %q", got)
+	}
+}
+
+// Every reference a search shows opens the text behind it, and each part of a long one names the next.
+func TestExecuteTool_QueryMemory_OpensWhatASearchShowed(t *testing.T) {
+	ctx, store := context.Background(), dbtest.Open(t)
+	a := NewAgent(nil, nil, store, nil, "")
+	if _, err := store.LogEpisode(ctx, "Browser", "Kiln", strings.Repeat("the kiln is being fired today. ", 380)+"last words"); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := store.LogNote(ctx, "the kiln is ours", "fact"); err != nil {
+		t.Fatal(err)
+	}
+	refs := regexp.MustCompile(`(?m)^\[(\w+#\d+)`).FindAllStringSubmatch(a.executeTool(ctx, "query_memory", map[string]any{"query": "kiln"}), -1)
+	if len(refs) != 2 {
+		t.Fatalf("references %v, want two", refs)
+	}
+	next := regexp.MustCompile(`the next is (\S+)\)`)
+	for _, ref := range refs {
+		var all string
+		for open := ref[1]; open != ""; {
+			got := a.executeTool(ctx, "query_memory", map[string]any{"open": open})
+			all, open = all+got, ""
+			if m := next.FindStringSubmatch(got); m != nil {
+				open = m[1]
+			}
+		}
+		if !strings.Contains(all, "last words") && !strings.Contains(all, "the kiln is ours") {
+			t.Errorf("%s does not open to its end: %.200q", ref[1], all)
+		}
+	}
+	for _, bad := range []any{"kiln", "episode#1/9", "episode#1/x", "episode#99", "nothing#1", 4.0} {
+		if got := a.executeTool(ctx, "query_memory", map[string]any{"open": bad}); !strings.HasPrefix(got, "error: ") {
+			t.Errorf("open %v gave %.80q", bad, got)
+		}
 	}
 }
 

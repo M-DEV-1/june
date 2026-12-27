@@ -99,6 +99,40 @@ func parseRef(ref string) (string, int64, error) {
 	return kind, id, nil
 }
 
+// openMemory is query_memory's "open". Input: a reference as a result showed it, with "/2" on the end for its second part. Output: that part of the text, and the reference of the part after it.
+func (a *Agent) openMemory(ctx context.Context, open any) string {
+	text, _ := open.(string)
+	ref, partText, more := strings.Cut(strings.Trim(strings.TrimSpace(text), "[]"), "/")
+	kind, id, err := parseRef(ref)
+	part := 1
+	if more && err == nil {
+		part, err = strconv.Atoi(partText)
+	}
+	if err != nil {
+		return toolError(`open takes a reference from a result, like "episode#12", or "episode#12/2" for its second part`)
+	}
+	hit, parts, err := a.brain.ReadMemory(ctx, kind, id, part)
+	if err != nil {
+		slog.Error("query_memory: open failed", "ref", text, "error", err)
+		return toolError(storeUnavailable)
+	}
+	if parts == 0 {
+		return toolError("nothing is stored under " + ref)
+	}
+	if part < 1 || part > parts {
+		return toolError(fmt.Sprintf("%s has %d parts", ref, parts))
+	}
+	format := db.FormatHitWithSource
+	if kind == "note" {
+		format = db.FormatNoteHitWithSource
+	}
+	out := format(hit, db.MemoryPart)
+	if part < parts {
+		out += fmt.Sprintf("\n(part %d of %d, the next is %s/%d)", part, parts, ref, part+1)
+	}
+	return withReviseHint(out)
+}
+
 // optionalWindow parses since/until when either is given, for tools where no dates means no time filter at all (unlike recall, whose timeline branch defaults to today — see recallBounds).
 // Output: the bounds, whether any filtering should happen, and a parse error. A zero bound means unbounded on that side.
 func optionalWindow(args map[string]any, now time.Time) (time.Time, time.Time, bool, error) {
@@ -127,6 +161,9 @@ func optionalWindow(args map[string]any, now time.Time) (time.Time, time.Time, b
 
 // queryMemoryHits is how many hits query_memory shows the model. The since/until window is enforced inside HybridSearchWindow (SQL-side, before top-k), so a windowed call asks for the same limit as a plain one.
 const queryMemoryHits = 10
+
+// queryMemoryRunes is how much stored text one query_memory result shows, shared by its hits.
+const queryMemoryRunes = 8000
 
 // sensitivePathSubstrings/sensitivePathSuffixes are the paths read_file refuses — credentials, SSH/GPG/cloud keys, and june's own IPC token, all of which the model could otherwise read and ship to the Gemini API with zero user involvement. Matched against the path as given plus its absolute form, so both a relative "id_rsa" and "~/.ssh/id_rsa" (which filepath.Abs can't expand "~" in, but still contains the ".ssh/" substring literally) get caught.
 // The token is matched by its file name alone: it lives at ipc-token in the data directory (ipctoken.DefaultPath), which is %LOCALAPPDATA%\june on Windows, ~/.local/share/june on Linux and wherever JUNE_DATA_DIR says, and the old "june-db/ipc-token" pattern matched none of them, only the relative fallback for a machine with no home directory.
@@ -652,8 +689,11 @@ func (a *Agent) runTool(ctx context.Context, name string, args map[string]any) s
 		return fmt.Sprintf("opened %s in browser; the browser window was not brought to the front, so it may be behind the window that was in front; bring the browser forward with open_app before reading the page", raw)
 
 	case "query_memory":
-		if msg := checkArgs(args, "query", "domain", "app", "since", "until", "kind"); msg != "" {
+		if msg := checkArgs(args, "query", "open", "domain", "app", "since", "until", "kind"); msg != "" {
 			return toolError(msg)
+		}
+		if hasArg(args, "open") {
+			return a.openMemory(ctx, args["open"])
 		}
 		query, ok := args["query"].(string)
 		if !ok {
@@ -708,22 +748,13 @@ func (a *Agent) runTool(ctx context.Context, name string, args map[string]any) s
 			return "no memory matches"
 		}
 		lines := make([]string, 0, len(hits))
-		// A minute-sampled screen produces runs of near-identical captures, so a hit whose excerpt was already shown is skipped.
-		seen := make(map[string]bool, len(hits))
-		for _, h := range hits {
-			if key := strings.TrimSpace(h.Excerpt(0)); key != "" {
-				if seen[key] {
-					continue
-				}
-				seen[key] = true
-			}
-			// Content is excerpted via db.FormatHit/FormatNoteHit like every other read path — an unformatted hit can inject tens of KB from a single oversized row (see RetrieveRelevant/RecallSubject, which already do this).
-			// Notes are the only source revise can follow up on, so they're the only hits that carry their ref_id in the surfaced line — the model needs it in hand to act on a correction.
+		shares := db.ShareRunes(hits, queryMemoryRunes)
+		for i, h := range hits {
 			// The *WithSource variants append a {"source":{...}} tag ask.go's Evidence extraction reads back out — a caller can then show which stored row an answer leaned on, instead of a paraphrase nobody can trace.
 			if h.Source == "note" {
-				lines = append(lines, db.FormatNoteHitWithSource(h, 0))
+				lines = append(lines, db.FormatNoteHitWithSource(h, shares[i]))
 			} else {
-				lines = append(lines, db.FormatHitWithSource(h, 0))
+				lines = append(lines, db.FormatHitWithSource(h, shares[i]))
 			}
 		}
 		return withReviseHint(strings.Join(lines, "\n"))
@@ -1103,6 +1134,9 @@ func recordedArgs(name string, args map[string]any) string {
 func toolActivitySummary(name string, args map[string]any) string {
 	switch name {
 	case "query_memory":
+		if ref, ok := args["open"].(string); ok && ref != "" {
+			return quoteArg(ref)
+		}
 		if q, ok := args["query"].(string); ok {
 			return quoteArg(q)
 		}

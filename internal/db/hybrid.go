@@ -10,6 +10,7 @@ import (
 	"slices"
 	"strings"
 	"time"
+	"unicode/utf8"
 
 	"june/internal/memory"
 	"june/internal/obs"
@@ -35,6 +36,7 @@ type rrfCandidate struct {
 	domain     string // "" if untagged
 	app, title string
 	createdAt  time.Time
+	length     int     // runes in the row's whole text when content is one passage of it
 	score      float64 // set by reciprocalRankFusion
 }
 
@@ -254,6 +256,7 @@ func (s *Store) HybridSearchWindow(ctx context.Context, query, domainFilter stri
 			Title:     c.title,
 			CreatedAt: c.createdAt,
 			Query:     query,
+			Length:    c.length,
 		}
 	}
 	return out, nil
@@ -298,6 +301,7 @@ func (s *Store) vectorCandidates(ctx context.Context, query string, since, until
 			app:       row.app,
 			title:     row.title,
 			createdAt: row.created,
+			length:    utf8.RuneCountInString(row.whole()),
 		})
 	}
 	return out, nil

@@ -52,6 +52,8 @@ type ContextReader interface {
 	OpenActionItems(ctx context.Context) ([]memory.ActionItem, error)
 	// UserTasks backs action_items too: a task saved with add_task is a row of its own and no action item.
 	UserTasks(ctx context.Context) ([]db.UserTask, error)
+	// ReadMemory backs query_memory's "open": the text behind one hit, a part at a time.
+	ReadMemory(ctx context.Context, source string, id int64, part int) (db.MemoryHit, int, error)
 	// EpisodesForThread backed the retired thread_evidence tool. No tool calls it now; left on the interface rather than rippling its removal into the store.
 	EpisodesForThread(ctx context.Context, threadID int64, limit int) ([]db.Episode, error)
 	// UpdateThreadState backs the "revise" tool's thread path (tools.go). Threads live in their own table with their own semantics — a subject plus a state summary — so a note edit cannot reach them, and a thread whose summary merged two unrelated things was unfixable until this existed.

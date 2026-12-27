@@ -370,7 +370,7 @@ func (s *Store) DiverseEpisodes(ctx context.Context, focus string, limit int) ([
 	return out, nil
 }
 
-// RecallSubject fuses a thread's arc with episode specifics for "what do you know about X" recall: (a) matching thread(s) for subject via SearchMemory filtered to Source=="thread", formatted "[thread#N] <content>"; then (b) a diverse spread of matching episodes via DiverseEpisodes, formatted "[episode] <excerpt≤200 runes>". Threads (the throughline) come first, episodes (the specifics) after — narration should say "you've been doing X" before "specifically, Y and Z".
+// RecallSubject fuses a thread's arc with episode specifics for "what do you know about X" recall: (a) matching thread(s) for subject via SearchMemory filtered to Source=="thread", formatted "[thread#N] <content>"; then (b) a diverse spread of matching episodes via DiverseEpisodes, formatted "[episode#N] <excerpt≤200 runes>". Threads (the throughline) come first, episodes (the specifics) after — narration should say "you've been doing X" before "specifically, Y and Z".
 func (s *Store) RecallSubject(ctx context.Context, subject string, limit int) ([]string, error) {
 	tracer := obs.GetTracer(ctx, "june.db")
 	ctx, span := tracer.Start(ctx, "DB.RecallSubject")
@@ -396,7 +396,7 @@ func (s *Store) RecallSubject(ctx context.Context, subject string, limit int) ([
 		return nil, err
 	}
 	for _, h := range episodes {
-		out = append(out, "[episode] "+h.Excerpt(0))
+		out = append(out, fmt.Sprintf("[episode#%d] %s", h.RefID, h.Excerpt(0)))
 	}
 
 	span.SetAttributes(attribute.Int("db.recall_subject_lines", len(out)))

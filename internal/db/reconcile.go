@@ -8,6 +8,7 @@ import (
 	"math"
 	"strings"
 	"time"
+	"unicode/utf8"
 
 	"june/internal/memory"
 )
@@ -40,13 +41,37 @@ func (r sourceRow) passages() []string {
 			doc = r.text
 		}
 		return chunkText(doc, chunkRunes, chunkOverlap)
-	case "summary", "digest":
-		r.text = SummaryText(r.text)
 	}
-	if strings.TrimSpace(r.text) == "" {
+	if strings.TrimSpace(r.whole()) == "" {
 		return nil
 	}
-	return []string{r.text}
+	return []string{r.whole()}
+}
+
+// whole is all of r's text as it is shown.
+func (r sourceRow) whole() string {
+	if r.source == "summary" || r.source == "digest" {
+		return SummaryText(r.text)
+	}
+	return r.text
+}
+
+// MemoryPart is how many runes ReadMemory returns at a time.
+const MemoryPart = 8000
+
+// ReadMemory opens one stored row. Input: the row's source and id as a hit names them, and which part of its text to return, counted from 1. Output: the row with that part as its Content, and how many parts it has, which is 0 for a row that does not exist.
+func (s *Store) ReadMemory(ctx context.Context, source string, id int64, part int) (MemoryHit, int, error) {
+	rows, err := readSourceRows(ctx, s.db, `SELECT * FROM (`+allSourceRows+` UNION ALL SELECT 'diary', id, content, '', updated_at, '', '' FROM diary) WHERE source = ? AND id = ?`, source, id)
+	if err != nil || len(rows) == 0 {
+		return MemoryHit{}, 0, err
+	}
+	r := rows[0]
+	h := MemoryHit{Source: r.source, RefID: r.id, Domain: r.domain, App: r.app, Title: r.title, CreatedAt: r.created, Length: utf8.RuneCountInString(r.whole())}
+	parts := chunkText(r.whole(), MemoryPart, chunkOverlap)
+	if part >= 1 && part <= len(parts) {
+		h.Content = parts[part-1]
+	}
+	return h, len(parts), nil
 }
 
 // querier is a database or a transaction in it.
