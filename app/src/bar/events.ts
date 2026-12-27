@@ -161,6 +161,8 @@ export function createHover() {
       api.cancelActiveListeners();
       if (h.entered.match(action) && !get().open) {
         await api.delay(HOVER_OPEN_MS);
+        // A pointer that only passed by may have left without the page being told.
+        if (!(await api.pause(desk.over().catch(() => true)))) return void api.dispatch(h.left());
         // At rest the bar takes a press or the hotkey; the pointer alone opens it only on something that waits.
         if (opensOnHover(get()) && !get().open) api.dispatch(open(false));
       }

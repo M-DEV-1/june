@@ -1587,6 +1587,17 @@ describe("the pill asking by itself", () => {
     looks.mockRestore();
   });
 
+  it("does not open for a pointer that only passed by, also when its leaving is never told", async () => {
+    const { store } = await bar({ list: [row("job:a", "Ship a?")] });
+    for (const stays of [false, true]) {
+      pointer("pointerenter");
+      await go(100);
+      if (!stays) real = AWAY;
+      await go(1000);
+      expect([isOpen(), store.getState().over]).toEqual([stays, stays]);
+    }
+  });
+
   it("knows the pointer while it goes on moving, with one question to the desktop at a time", async () => {
     let [open, most, asked] = [0, 0, 0];
     const { store } = await bar({ shell: { pointer: async () => {
