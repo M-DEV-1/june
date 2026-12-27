@@ -1225,17 +1225,20 @@ func TestReceiveLoop_EndConversation(t *testing.T) {
 			errChan := make(chan error, 3)
 			go a.receiveLoop(ctx, fs, "test-model", errChan)
 			defer func() {
-				answers := 0
+				answers, want := 0, 1
+				if tc.closes && tc.name != "called without a word" {
+					want = 0
+				}
 				for len(fs.responses) > 0 {
 					if r := (<-fs.responses).FunctionResponses[0]; r.Name == endConversationTool {
 						answers++
-						if !strings.Contains(fmt.Sprint(r.Response), "stays open") {
+						if strings.Contains(fmt.Sprint(r.Response), "stays open") == tc.closes {
 							t.Errorf("the call was answered with %v", r.Response)
 						}
 					}
 				}
-				if (answers == 0) != tc.closes {
-					t.Errorf("the call was answered %d times, want closes = %v", answers, tc.closes)
+				if answers != want {
+					t.Errorf("the call was answered %d times, want %d", answers, want)
 				}
 			}()
 			for _, m := range tc.msgs {
@@ -1270,8 +1273,14 @@ func TestReceiveLoop_EndConversation(t *testing.T) {
 	}
 }
 
-// A model that waits for each tool answer and speaks again once it has one says goodbye once.
+// A model that waits for each tool answer and speaks again once it has one says goodbye once, whether it speaks before the call or only after it.
 func TestReceiveLoop_GoodbyeIsSaidOnce(t *testing.T) {
+	for _, first := range []bool{true, false} {
+		goodbyeOnce(t, first)
+	}
+}
+
+func goodbyeOnce(t *testing.T, first bool) {
 	a := NewAgent(nil, &fakeSpeaker{}, nil, nil, "")
 	fs := &fakeLiveSession{msgCh: make(chan *genai.LiveServerMessage, 8), responses: make(chan genai.LiveSendToolResponseParameters, 2)}
 	goodbye := func() *genai.LiveServerMessage {
@@ -1288,7 +1297,9 @@ func TestReceiveLoop_GoodbyeIsSaidOnce(t *testing.T) {
 	errChan := make(chan error, 3)
 	go a.receiveLoop(ctx, fs, "test-model", errChan)
 	fs.msgCh <- &genai.LiveServerMessage{ServerContent: &genai.LiveServerContent{InputTranscription: &genai.Transcription{Text: "bye june"}}}
-	fs.msgCh <- goodbye()
+	if first {
+		fs.msgCh <- goodbye()
+	}
 	fs.msgCh <- &genai.LiveServerMessage{ToolCall: &genai.LiveServerToolCall{FunctionCalls: []*genai.FunctionCall{{ID: "1", Name: endConversationTool}}}}
 	if err := <-errChan; err != nil {
 		t.Fatal(err)
@@ -1300,7 +1311,7 @@ func TestReceiveLoop_GoodbyeIsSaidOnce(t *testing.T) {
 		}
 	}
 	if said != "Goodbye." {
-		t.Errorf("June said %q, want one goodbye", said)
+		t.Errorf("June said %q, want one goodbye, spoken before the call = %v", said, first)
 	}
 }
 

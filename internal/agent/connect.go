@@ -745,8 +745,10 @@ func (a *Agent) receiveLoop(ctx context.Context, session liveSession, model stri
 
 	// replied is whether June has spoken or run a tool in the current turn, and talkedOver whether the user has spoken since she did.
 	var replied, talkedOver bool
+	// spoken is whether June has said anything since the user last spoke, in this turn or an earlier one.
+	var spoken bool
 	beginReply := func() {
-		replied = true
+		replied, spoken = true, true
 		a.unheard.markHeard()
 		words, _ := a.unanswered.Load().(spokenWords)
 		words.begun, words.reply = true, strings.TrimSpace(outputTranscriptBuf.String())
@@ -815,7 +817,7 @@ func (a *Agent) receiveLoop(ctx context.Context, session liveSession, model stri
 		}
 		slog.Info("user said (voice)", "text", utterance)
 		lastUserSaid = utterance
-		userSpoke = true
+		userSpoke, spoken = true, false
 		a.unanswered.Store(spokenWords{text: utterance, at: lastHeard})
 		select {
 		case a.TextResponseChan <- ResponseChunk{Text: utterance, Sender: SenderYou}:
@@ -1072,7 +1074,7 @@ func (a *Agent) receiveLoop(ctx context.Context, session liveSession, model stri
 				toolCtx = WithShownItem(toolCtx, "", "")
 			}
 			var held <-chan struct{}
-			if closing != nil {
+			if closing != nil && spoken {
 				held = closing.Done()
 			}
 			go func() {
@@ -1145,7 +1147,7 @@ var knownToolNames = func() map[string]struct{} {
 
 // runToolCall executes a single function call and sends its result back to the model.
 // Meant to run in its own goroutine (via receiveLoop) so a slow/blocking tool never stalls session.Receive(). A panic anywhere in the call is recovered, logged with its stack, reported to the model as a failed tool call, and closed out in the UI's activity feed, so one bad tool never takes the daemon down or leaves the transcript showing a call that is still "running".
-// held is set for an accepted end_conversation call and closes when the user speaks again or the session goes. The answer waits for it, because the model speaks again once it has one and would say goodbye twice.
+// held is set for an accepted end_conversation call that June spoke before, and closes when the user speaks again or the session goes. The answer waits for it, because the model speaks again once it has one and would say goodbye twice. A call she made without a word is answered, so that she can say it.
 func (a *Agent) runToolCall(ctx context.Context, tracer trace.Tracer, session liveSession, fc *genai.FunctionCall, held <-chan struct{}) {
 	// This runs on a bare goroutine spawned from receiveLoop, with nothing above it to catch a panic — a bad type assertion or a nil dereference in a tool handler would otherwise take the whole daemon down. Caught here, it is logged, reported to the model as a failed tool call rather than silence, and the UI's "running" entry for it is closed out instead of left stuck.
 	defer func() {
