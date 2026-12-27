@@ -190,6 +190,11 @@ export async function jobAnswer(id: string, text: string, question?: string): Pr
   return (await post(`/jobs/${encodeURIComponent(id)}/answer`, { text, question }))?.ok === true;
 }
 
+/** How long ago the owner last touched the keyboard or the pointer, in milliseconds, or undefined where that is not known. */
+export async function idleMs(): Promise<number | undefined> {
+  return (await readJson<{ ms: number }>("/idle"))?.ms;
+}
+
 /** The meeting recording running now, null when none is, or undefined when the daemon did not say. */
 export async function meetingLive(): Promise<{ started_at: string; window: string } | null | undefined> {
   try {

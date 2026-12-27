@@ -16,7 +16,8 @@ export const noticed = (n: Notice): Run => (dispatch, get) => {
     dispatch(h.unwaited([nameOf(n)]));
     return dispatch(send({ kind: "notice", notice: n }));
   }
-  if (up?.expires || (busy(s) && !n.expires)) return void dispatch(h.waits({ notice: n }));
+  // Nothing newer takes the place of what the pill has grown to ask.
+  if (up?.expires || s.grown || (busy(s) && !n.expires)) return void dispatch(h.waits({ notice: n }));
   if (n.expires && up && !up.action) dispatch(h.waits({ notice: up, first: true }));
   dispatch(bring(n));
 };

@@ -122,6 +122,10 @@ export interface Said {
 /** Whether the card is one of the things June's face says are new to read: a step's result, a prepared reply or a finished review. */
 export const boxShowsToRead = (box: Box): boolean => box.step?.stage.at === "ready" || !!box.question?.draft || box.question?.need?.source === "review";
 
+/** Whether something on the card settles it from here: an answer, a text June prepared, or a step she can take. Opening it elsewhere and putting it off do not. */
+export const boxSettles = ({ question, step }: Box): boolean =>
+  !!question?.replies.some((r) => r.look !== "later" && r.key !== "open" && r.key !== "default") || (!!step && (step.stage.at === "ready" ? step.stage.ready.text !== "" : step.stage.at !== "running"));
+
 export const boxSaid = (box: Box): Said => ({ text: boxText(box), item: box.question?.need?.id ?? box.step?.item ?? "", question: box.question?.need?.question ?? "" });
 
 /** What comes before the question in what the box said. */

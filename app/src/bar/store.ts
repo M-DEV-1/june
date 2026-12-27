@@ -4,7 +4,7 @@ import { createSlice, nanoid, type PayloadAction, type ThunkAction, type Unknown
 
 import * as barwork from "../barwork";
 import type { Need } from "../barwork";
-import type { Page, Said } from "../box";
+import type { Box, Page, Said } from "../box";
 import { isJobLive } from "../shared/job";
 import { nameOf } from "../shared/notice";
 import { pageSeen } from "../shared/seen";
@@ -42,6 +42,15 @@ export interface Unsent extends Trouble {
   text: string;
 }
 
+/** What the pill has grown by itself to ask. It is held as it came until the pill folds. */
+export interface Asked {
+  id: string;
+  card: Box;
+  notice?: Notice;
+  /** The pointer has been on it. */
+  touched?: boolean;
+}
+
 export interface Hover {
   /** The conversation, the field's text, the voice session, the dictation and the notice (see ../state.ts). */
   view: View;
@@ -63,7 +72,11 @@ export interface Hover {
   keys: boolean;
   held: boolean;
   over: boolean;
-  peek: boolean;
+  grown?: Asked;
+  /** What has been in front of the owner already or was there before the bar was, so the pill does not grow for it. Undefined until the first list since June came up. */
+  met?: string[];
+  /** When June came up, in milliseconds. */
+  since: number;
   /** The main mouse button is down, so nothing on the bar may change, and the pointer left meanwhile. */
   pressing: boolean;
   leftPressing: boolean;
@@ -136,7 +149,7 @@ function keptUnsent(): Unsent[] {
 
 const initialState = (): Hover => ({
   view: { matters: [placeholderMatter()], current: 0, input: "", state: "empty", dictating: false, hint: "", voice: "", voiceState: "idle" },
-  misses: 0, items: [], page: null, jobs: [], announced: false, summoned: false, open: false, keys: false, held: false, over: false, peek: false, pressing: false, leftPressing: false,
+  misses: 0, items: [], page: null, jobs: [], announced: false, summoned: false, open: false, keys: false, held: false, over: false, since: 0, pressing: false, leftPressing: false,
   drafts: {}, talking: false, next: [], shown: 1, said: { text: "", item: "", question: "" }, out: [], told: "", going: [], unsent: keptUnsent(), refusals: {}, waiting: [], back: false,
   ask: { n: 0, pending: false, early: [] }, dictateStopping: false, calling: 0, resume: false, seenAt: pageSeen(),
 });
@@ -158,7 +171,8 @@ const slice = createSlice({
   reducers: {
     viewed: (s, a: PayloadAction<View>) => void (s.view = a.payload),
     /** A daemon that is busy can miss one probe and still be there, so it takes two in a row to call it gone. */
-    probed(s, { payload: ok }: PayloadAction<boolean>) {
+    probed(s, { payload: { ok, at } }: PayloadAction<{ ok: boolean; at: number }>) {
+      if (ok && !s.up) [s.since, s.met] = [at, undefined];
       s.misses = ok ? 0 : s.misses + 1;
       if (ok || s.misses >= 2 || s.up === undefined) s.up = ok;
     },
@@ -183,13 +197,15 @@ const slice = createSlice({
     opened(s, { payload: summoned }: PayloadAction<boolean>) {
       s.open = true;
       s.back = false;
+      if (s.grown) s.front = s.grown.id;
+      s.grown = undefined;
       if (!s.view.voice) s.resume = false;
       s.summoned ||= summoned;
     },
     /** A conversation that was read is over with the closing; one June still owes an answer to stays. Words begun for somebody stay with whom they are for. */
     closed(s) {
       if (answered(s)) s.talking = false;
-      s.open = s.keys = s.held = s.over = s.peek = s.pressing = s.leftPressing = s.summoned = false;
+      s.open = s.keys = s.held = s.over = s.pressing = s.leftPressing = s.summoned = false;
       s.kept = s.trouble = undefined;
       if (!s.view.input.trim()) s.to = undefined;
       s.jobs = barwork.seen(s.jobs);
@@ -199,13 +215,16 @@ const slice = createSlice({
     keysLost: (s) => void (s.keys = s.held = false),
     entered(s) {
       s.over = true;
+      if (s.grown) s.grown.touched = true;
       s.leftPressing = false;
     },
     left(s) {
       if (s.pressing) s.leftPressing = true;
-      else s.over = s.peek = false;
+      else s.over = false;
     },
-    peeked: (s) => void (s.peek = true),
+    grew: (s, a: PayloadAction<Asked | undefined>) => void (s.grown = a.payload && { ...a.payload, touched: s.over }),
+    /** Input: the names of what the owner has had in front of them. */
+    metAll: (s, a: PayloadAction<string[]>) => void (s.met = [...new Set([...(s.met ?? []), ...a.payload])]),
     pressed: (s) => void (s.pressing = true),
     released: (s) => void (s.pressing = s.leftPressing = false),
     aimed: (s, a: PayloadAction<To | undefined>) => void (s.to = a.payload),

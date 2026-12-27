@@ -4,23 +4,28 @@ import { useEffect, useRef, type ReactNode } from "react";
 import { shallowEqual } from "react-redux";
 
 import { cannotReach, IN_WORDS, replyOf } from "../actions";
-import type { Box } from "../box";
+import type { Box, Reply } from "../box";
 import { markdown } from "../markdown";
+import { face, type JuneState } from "../shared/faces";
 import { isJobLive } from "../shared/job";
 import { costLine } from "../next/format";
 import { stepLabel } from "../state";
 import { AT_WORK, type Stage } from "../step";
+import { Dots } from "./Dots";
 import { useHover, useRun, useTall } from "./hooks";
 import { Deaf, Going } from "./Line";
 import { next } from "./events";
-import { askJune, askNext } from "./june";
+import { askJune, askNext, open } from "./june";
 import { doneTalking, pressNotice } from "./notices";
 import { again, answerInWords, answersTo, pauseJob, pressNeed, pressStep, stopCall, stopJob } from "./sending";
 import { selectCard, selectPlace } from "./shown";
-import { h, lastTurn, NOTICE, type Hover } from "./store";
+import { h, lastTurn, NOTICE, type Asked, type Hover } from "./store";
 
 /** Text as it was written, with nothing in it read as markup but what markdown.ts lets through. */
 const Fold = ({ line, children }: { line: string; children: ReactNode }) => <details><summary dir="auto">{line}</summary>{children}</details>;
+
+/** June's face, where she speaks to the owner. */
+const Face = ({ state }: { state: JuneState }) => <span className="face" aria-hidden="true">{face(state)}</span>;
 
 type Turn = NonNullable<ReturnType<typeof lastTurn>>;
 
@@ -44,13 +49,13 @@ function Answer({ turn, asking, others }: { turn: Turn; asking: boolean; others:
       <p className="q" dir="auto">{turn.q}</p>
       {turn.failed ? (
         <>
-          <p className="ans" role="alert" dir="auto">June could not answer: {turn.a}</p>
+          <div className="hers"><Face state="refused" /><p className="ans" role="alert" dir="auto">June could not answer: {turn.a}</p></div>
           {turn.detail && <Fold line="The whole message"><p dir="auto">{turn.detail}</p></Fold>}
         </>
       ) : turn.a ? (
-        <div className="ans" dir="auto" tabIndex={-1} dangerouslySetInnerHTML={{ __html: markdown(turn.a) }} />
+        <div className="hers"><Face state="speaking" /><div className="ans" dir="auto" tabIndex={-1} dangerouslySetInnerHTML={{ __html: markdown(turn.a) }} /></div>
       ) : (
-        (asking || live) && <p className="doing" dir="auto">{now ? stepLabel(now.name, now.detail) : "Thinking"}</p>
+        (asking || live) && <div className="hers"><Face state="thinking" /><p className="doing" dir="auto">{now ? stepLabel(now.name, now.detail) : "Thinking"}</p></div>
       )}
       {live?.question && <p className="ans" dir="auto">{live.question}</p>}
       {turn.a && steps.length > 0 && <Fold line="What June did">{steps.map((s, i) => <p key={i} dir="auto">{stepLabel(s.name, s.detail)}</p>)}</Fold>}
@@ -107,21 +112,50 @@ function Words() {
   return to && <button type="button" onClick={() => run(answerInWords(to))}>{IN_WORDS}</button>;
 }
 
+/** What can be pressed on a card. Input: the thing it is about, its question, and the text that goes when Send is pressed. */
+function Replies({ id, question, notice, draft = "", replies }: { id: string; question: NonNullable<Box["question"]>; notice?: Hover["view"]["notice"]; draft?: string; replies: Reply[] }) {
+  const run = useRun();
+  const copied = useHover((s) => s.copied === id);
+  return replies.map((r) => (
+    <button key={r.key} type="button" className={r.look} onClick={(e) => (e.stopPropagation(), question.need ? run(pressNeed(question.need, r.key, replyOf(r.key), draft)) : notice && run(pressNotice(notice, r.key)))}>{r.key === "copy" && copied ? "Copied" : r.label}</button>
+  ));
+}
+
+/** What the pill asks when it has grown by itself: one thing, what a press on it would send or run, and the buttons that do it. A press beside them opens the bar on it. */
+export function Asks({ asked: { id, card: { lead, question, step }, notice } }: { asked: Asked }) {
+  const run = useRun();
+  const need = question?.need;
+  const seen = need?.allow ? question?.asked : (question?.draft ?? (need ? "" : question?.where));
+  // Going somewhere else is not offered here.
+  const replies = question?.replies.filter((r) => !["open", "default", "link"].includes(r.key)) ?? [];
+  return (
+    <Deaf on={[id]} uncalled>
+      <div id="line" className="pill asks" data-state="asks" onClick={() => run(open(false))}>
+        <Dots px="ask" />
+        <section aria-live="polite" aria-label={question?.text ?? lead}>
+          <h1 dir="auto">{question?.text ?? lead}</h1>
+          {seen && <p className={need?.allow ? "cmd" : "about"} dir="auto">{seen}</p>}
+          {step ? <div onClick={(e) => e.stopPropagation()}><StepPart item={step.item} stage={step.stage} /></div> : question && <div className="row"><Replies id={id} question={question} notice={notice} draft={question.draft} replies={replies} /></div>}
+        </section>
+      </div>
+    </Deaf>
+  );
+}
+
 /** The one thing in front, with what can be pressed on it. While the line is for it, the line is its only answer. */
 function Card({ card: { lead, question, step }, id, aimed }: { card: Box; id: string; aimed: boolean }) {
   const run = useRun();
   const { at, of } = useHover(selectPlace, shallowEqual);
   const drafts = useHover((s) => s.drafts);
-  const copied = useHover((s) => s.copied === id);
   const notice = useHover((s) => s.view.notice);
   const need = question?.need;
   const draft = drafts[id] ?? question?.draft ?? "";
   const more = at ? of > 1 && `${at} of ${of}` : of > 0 && `+${of}`;
   const [replies, later] = [question?.replies.filter((r) => r.look !== "later") ?? [], question?.replies.filter((r) => r.look === "later") ?? []];
-  const button = (r: { key: string; label: string; look: string }) => <button key={r.key} type="button" className={r.look} onClick={() => (need ? run(pressNeed(need, r.key, replyOf(r.key), draft)) : notice && run(pressNotice(notice, r.key)))}>{r.key === "copy" && copied ? "Copied" : r.label}</button>;
+  const button = (list: Reply[]) => question && <Replies id={id} question={question} notice={notice} draft={draft} replies={list} />;
   return (
     <section className="card" aria-label={question?.text ?? lead}>
-      <h1 dir="auto">{question?.text ?? lead}</h1>
+      <div className="hers"><Face state="noticed" /><h1 dir="auto">{question?.text ?? lead}</h1></div>
       {need && question.where && !aimed && <small dir="auto">{question.where}</small>}
       {question?.about && <p className="about" dir="auto">{question.about}</p>}
       {!!question?.points?.length && <ul>{question.points.map((p) => <li key={p} dir="auto">{p}</li>)}</ul>}
@@ -133,9 +167,9 @@ function Card({ card: { lead, question, step }, id, aimed }: { card: Box; id: st
       {step && !aimed && <StepPart item={step.item} stage={step.stage} />}
       {!aimed && question && question.replies.length > 0 && !step && (
         <div className="row">
-          {replies.map(button)}
+          {button(replies)}
           {need && <Words />}
-          {later.map(button)}
+          {button(later)}
         </div>
       )}
       {more && !aimed && <button type="button" className="quiet next" aria-label={`${more}. Show the next one`} onClick={() => run(next())}>{more}</button>}
@@ -186,9 +220,9 @@ export function Sheet() {
     <div id="more" role="dialog" aria-label="June" aria-live="polite">
       {!voice && <Going />}
       <Deaf on={on}>
-        {voice && talk ? <><p className="q" dir="auto">{talk.q}</p><div className="ans" dir="auto" dangerouslySetInnerHTML={{ __html: markdown(talk.a) }} /></>
+        {voice && talk ? <><p className="q" dir="auto">{talk.q}</p><div className="hers"><Face state="speaking" /><div className="ans" dir="auto" dangerouslySetInnerHTML={{ __html: markdown(talk.a) }} /></div></>
           : talk ? <Answer turn={talk} asking={asking} others={others} />
-          : mine && mine.id !== front ? <section className="card"><h1 dir="auto">{mine.line}</h1><p className="asked" dir="auto">{mine.question}</p></section>
+          : mine && mine.id !== front ? <section className="card"><div className="hers"><Face state="noticed" /><h1 dir="auto">{mine.line}</h1></div><p className="asked" dir="auto">{mine.question}</p></section>
           : card && front && <Card key={[front, card.question?.need?.question, card.step?.stage.at].join()} card={card} id={front} aimed={aimed === front || (!!to && "step" in to && to.step.item === front)} />}
       </Deaf>
       <Deaf on={[on, trouble, unsent, running.map((j) => j.id)]}>
