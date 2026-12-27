@@ -7,7 +7,6 @@ import (
 	"context"
 	"fmt"
 	"image"
-	"image/jpeg"
 	"image/png"
 	"os"
 	"slices"
@@ -24,6 +23,7 @@ import (
 type talkWindow struct {
 	App, Class, Title string
 	X, Y, W, H        int
+	Minimised         bool
 	// Items are what the window shows, placed from its top left corner. One with no Role is only in the picture and not in observe_screen's list.
 	Items []struct {
 		Label, Role string
@@ -31,8 +31,8 @@ type talkWindow struct {
 	}
 }
 
-// screenWide is how wide each of the two screens is, side by side.
-const screenWide = 1600
+// talkScreens are the two screens of every talk, side by side.
+var talkScreens = []image.Rectangle{image.Rect(0, 0, 1600, 932), image.Rect(1600, 0, 3200, 932)}
 
 // talkScreen is the two screens of a talk. The first window starts in front, whichever screen it is on.
 type talkScreen struct {
@@ -46,46 +46,40 @@ type talkScreen struct {
 }
 
 func (s *talkScreen) Front() (string, string, []act.Node) {
-	app, title, nodes, _ := s.ObserveWindow(int64(s.front))
+	app, title, nodes, _ := s.ObserveWindow(int64(s.front + 1))
 	return app, title, nodes
 }
 
-// Open is every window of the talk, the front one first. One that shares its place with the front one is under it.
+// Open is every window of the talk, the front one first and the others below it in the order of the file. The window in front is never minimised.
 func (s *talkScreen) Open() []tracker.OpenWindow {
-	at := func(w talkWindow) image.Rectangle { return image.Rect(w.X, w.Y, w.X+w.W, w.Y+w.H) }
-	front := at(s.talk.Windows[s.front])
-	var out []tracker.OpenWindow
+	var desk []tracker.MadeUpWindow
 	for i, w := range s.talk.Windows {
-		over := at(w).Intersect(front)
-		o := tracker.OpenWindow{ID: int64(i), App: w.Class, Title: w.Title, Front: i == s.front, Screen: w.X/screenWide + 1, Seen: 1}
-		if !o.Front {
-			o.Seen = 1 - float64(over.Dx()*over.Dy())/float64(w.W*w.H)
-		}
-		if o.Front {
-			out = slices.Insert(out, 0, o)
+		made := tracker.MadeUpWindow{ID: int64(i + 1), App: w.Class, Title: w.Title, Rect: image.Rect(w.X, w.Y, w.X+w.W, w.Y+w.H), Minimised: w.Minimised && i != s.front}
+		if i == s.front {
+			desk = slices.Insert(desk, 0, made)
 		} else {
-			out = append(out, o)
+			desk = append(desk, made)
 		}
 	}
-	return out
+	return tracker.MadeUpDesk(desk, talkScreens)
 }
 
 func (s *talkScreen) ObserveWindow(id int64) (string, string, []act.Node, error) {
-	w := s.talk.Windows[id]
+	w := s.talk.Windows[id-1]
 	var nodes []act.Node
 	for i, it := range w.Items {
 		if it.Role != "" {
-			nodes = append(nodes, act.Node{Role: it.Role, Label: it.Label, X: w.X + it.X, Y: w.Y + it.Y, W: it.W, H: it.H, Showing: true, Ref: fmt.Sprintf("%d/%d", id, i)})
+			nodes = append(nodes, act.Node{Role: it.Role, Label: it.Label, X: w.X + it.X, Y: w.Y + it.Y, W: it.W, H: it.H, Showing: true, Ref: fmt.Sprintf("%d/%d", id-1, i)})
 		}
 	}
 	return w.App, w.Title, nodes, nil
 }
 
-func (s *talkScreen) Picture() (tracker.Capture, error) { return s.CaptureWindow(int64(s.front)) }
+func (s *talkScreen) Picture() (tracker.Capture, error) { return s.CaptureWindow(int64(s.front + 1)) }
 
 func (s *talkScreen) CaptureWindow(id int64) (tracker.Capture, error) {
-	w := s.talk.Windows[id]
-	body, err := os.ReadFile(fmt.Sprintf("%s/%s_%d.png", s.talk.dir, s.talk.Name, id))
+	w := s.talk.Windows[id-1]
+	body, err := os.ReadFile(fmt.Sprintf("%s/%s_%d.png", s.talk.dir, s.talk.Name, id-1))
 	if err != nil {
 		return tracker.Capture{}, err
 	}
@@ -93,8 +87,9 @@ func (s *talkScreen) CaptureWindow(id int64) (tracker.Capture, error) {
 	if err != nil {
 		return tracker.Capture{}, err
 	}
-	var out bytes.Buffer
-	if err := jpeg.Encode(&out, img, &jpeg.Options{Quality: 85}); err != nil {
+	open := s.Open()
+	c, err := tracker.PictureOfOpen(open[slices.IndexFunc(open, func(o tracker.OpenWindow) bool { return o.ID == id })], img)
+	if err != nil {
 		return tracker.Capture{}, err
 	}
 	var labels []string
@@ -103,7 +98,7 @@ func (s *talkScreen) CaptureWindow(id int64) (tracker.Capture, error) {
 	}
 	s.pictured = append(s.pictured, w.Title)
 	s.seen = append(s.seen, w.Title+": "+strings.Join(labels, "; "))
-	return tracker.Capture{Data: out.Bytes(), Mime: "image/jpeg", X: w.X, Y: w.Y, W: img.Bounds().Dx(), H: img.Bounds().Dy(), Scale: 1}, nil
+	return c, nil
 }
 
 func (s *talkScreen) Available(context.Context) (bool, error) { return true, nil }
@@ -303,5 +298,23 @@ func TestMarked(t *testing.T) {
 		if got := marked(target, c.marks); got != c.want {
 			t.Errorf("%s: marked = %v, want %v", name, got, c.want)
 		}
+	}
+}
+
+// The desk tells of a minimised window and refuses its picture as the real one does, until it is brought to the front.
+func TestMinimisedWindow(t *testing.T) {
+	awayFromHome(t)
+	tk := readTalk(t, "talks/minimised_window.json")
+	a, screen, _ := newTalker(t, tk, "", 1)
+	look := func() string { return a.ExecuteTool(context.Background(), "look", map[string]any{"window": tk.Sees}) }
+	if got := look(); !strings.HasPrefix(got, "error") || !strings.Contains(got, "minimised") || len(screen.pictured) > 0 {
+		t.Errorf("minimised: %s", got)
+	}
+	if got := a.ExecuteTool(context.Background(), "observe_screen", nil); !strings.Contains(got, tk.Sees) || !strings.Contains(got, "minimised") {
+		t.Errorf("not told of: %s", got)
+	}
+	screen.front = 1
+	if got := look(); !strings.HasPrefix(got, "here is the picture") || !screen.reached(tk.Sees, nil) {
+		t.Errorf("in front: %s", got)
 	}
 }

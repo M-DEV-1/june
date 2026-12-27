@@ -75,6 +75,8 @@ func CaptureWindow(ctx context.Context, w OpenWindow) (Capture, error) {
 	})
 }
 
+var errNotSeen = errors.New("nothing of that window can be seen now: it is covered, minimised or on another workspace")
+
 // mayPictureOpen is mayPicture for the i-th window of the desktop, -1 for one that has closed.
 func mayPictureOpen(all []deskWindow, i int) (string, image.Rectangle, error) {
 	if i < 0 || offLimits(all[i].app, all[i].name) != "" {
@@ -84,7 +86,7 @@ func mayPictureOpen(all []deskWindow, i int) (string, image.Rectangle, error) {
 		return "", image.Rectangle{}, errors.New("nothing says whether that window shows")
 	}
 	if seenShare(all, i, screens()) == 0 {
-		return "", image.Rectangle{}, errors.New("nothing of that window can be seen now: it is covered, minimised or on another workspace")
+		return "", image.Rectangle{}, errNotSeen
 	}
 	return mayPicture(all[i], slices.DeleteFunc(slices.Clone(all), func(w deskWindow) bool { return w.hidden }))
 }
