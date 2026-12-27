@@ -14,8 +14,9 @@ import { h } from "./store";
 const HOVER_WIDTH = 720;
 /** Where the pill grows by itself, in logical pixels around the middle of the top edge. */
 const GROWS = { width: 460, height: 160 };
-/** How long the owner's hands have been still before it does, in milliseconds. */
+/** How long the owner's hands have been still before it does, and from when on nobody is taken to be there, in milliseconds. */
 const HANDS_STILL_MS = 2000;
+const NOBODY_THERE_MS = 60_000;
 /** The room the window keeps around the bar for its shadow, beside it and above and below it, both sides together. */
 const GUTTER = 36;
 const MARGIN = 20;
@@ -141,8 +142,8 @@ export function wireWindow(store: HoverStore, shell: Shell): () => void {
     back: () => void shell.back?.(),
     clear: async () => {
       const [owner, at, monitor] = await Promise.all([daemon.presence(), shell.pointer?.().catch(() => undefined), shell.bar?.monitor()]);
-      if (owner && (owner.full_screen || owner.idle_ms < HANDS_STILL_MS)) return false;
-      if (!at || !monitor) return true;
+      if (!owner || !at || !monitor) return undefined;
+      if (owner.full_screen || owner.idle_ms < HANDS_STILL_MS || owner.idle_ms > NOBODY_THERE_MS) return false;
       const [spot, scale] = [barPlacement(monitor, GROWS), monitor.scaleFactor || 1];
       return at.x < spot.x || at.x > spot.x + GROWS.width * scale || at.y > spot.y + GROWS.height * scale;
     },

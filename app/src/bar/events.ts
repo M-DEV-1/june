@@ -171,7 +171,7 @@ export function createHover() {
   });
   // What was there before the bar listened is not news, and neither is what the owner has had open.
   auto.startListening({ predicate: (_a, s, was) => (h.listed.match(_a) && !s.met && !!s.page) || (s.open && (!was.open || selectNames(s) !== selectNames(was))), effect: (_a, api: Api) => void api.dispatch(h.metAll(selectNames(api.getState()))) });
-  // Something new that can be settled from the pill makes it grow, once and by itself, as soon as nothing else has it and the owner's hands are still. What came with it waits as the light in the thread.
+  // Something new that can be settled from the pill makes it grow, once and by itself, as soon as nothing else has it and the owner's hands are still. What came with it, or where nobody can tell what the owner is doing, waits as the light in the thread.
   auto.startListening({
     predicate: (_a, now, was) => selectNews(now).length > 0 && quiet(now) && !now.grown && (selectNews(now) !== selectNews(was) || !quiet(was) || !!was.grown),
     effect: async (_a, api: Api) => {
@@ -180,11 +180,12 @@ export function createHover() {
       while (news()) {
         const clear = await api.pause(desk.clear());
         const first = news();
-        if (clear && first) {
-          api.dispatch(h.grew(first));
-          return void api.dispatch(h.metAll(selectNames(api.getState())));
+        if (clear === false || !first) {
+          await api.delay(LOOK_AGAIN_MS);
+          continue;
         }
-        await api.delay(LOOK_AGAIN_MS);
+        if (clear) api.dispatch(h.grew(first));
+        api.dispatch(h.metAll(selectNames(api.getState())));
       }
     },
   });

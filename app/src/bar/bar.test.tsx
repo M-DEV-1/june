@@ -1443,6 +1443,41 @@ describe("the pill asking by itself", () => {
     expect(asks()).toBe("Ship job:a?");
   });
 
+  it("only lights up where the owner's hands or the pointer cannot be seen", async () => {
+    for (const blind of ["hands", "pointer", "no pointer"]) {
+      const { daemon, work } = await bar({ shell: blind === "hands" ? {} : { pointer: blind === "pointer" ? async () => Promise.reject(new Error("no")) : undefined } });
+      await work([]);
+      if (blind === "hands") daemon.presence.mockResolvedValue(null);
+      await work([fresh("job:a")], ["Ship"]);
+      await go(5000);
+      expect([blind, line()]).toEqual([blind, "waits"]);
+      // It is not asked about over and over.
+      expect(daemon.presence).toHaveBeenCalledTimes(1);
+      end();
+      vi.useRealTimers();
+    }
+  });
+
+  it("keeps what came while nobody was there for their return, and then asks the first", async () => {
+    const { daemon, work } = await bar();
+    await work([]);
+    const owner = (idle_ms: number) => daemon.presence.mockResolvedValue({ idle_ms, full_screen: false });
+    owner(61_000);
+    await work([fresh("job:b")], ["Ship"]);
+    await go(8 * 60_000);
+    await work([fresh("job:a"), fresh("job:b")], ["Ship"]);
+    await go(3600_000);
+    expect(line()).toBe("waits");
+    owner(300);
+    await go(4000);
+    expect(line()).toBe("waits");
+    owner(2300);
+    await go(2000);
+    expect(asks()).toBe("Ship job:a?");
+    await go(10 * 60_000);
+    expect(line()).toBe("waits");
+  });
+
   it("asks a notice's own question, and Escape folds it", async () => {
     const { notice, daemon } = await bar();
     notice("Record this call?", { kind: "call", id: "7", actions: [{ key: "record", label: "Record" }], expires: new Date(Date.now() + 60_000).toISOString() });
