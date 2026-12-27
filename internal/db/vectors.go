@@ -100,7 +100,7 @@ func (s *Store) storeVectors(ctx context.Context, r sourceRow, vecs [][]float32,
 	return len(vecs), nil
 }
 
-// vectorScanners is how many parts of the vector table are read at the same time, each over its own connection.
+// vectorScanners is how many parts of the vector table are read at the same time, each over its own connection. A row embedded again while they read may be missed by that one search.
 const vectorScanners = 4
 
 // nearest returns the n passages closest in meaning to query, nearest first, by comparing it with every stored vector. A since or until that is not zero keeps only rows dated inside that range.
