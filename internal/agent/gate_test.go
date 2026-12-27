@@ -3,12 +3,16 @@ package agent
 import (
 	"context"
 	"fmt"
+	"io"
 	"regexp"
 	"strings"
 	"testing"
+	"time"
 
 	"june/internal/act"
 	"june/internal/tracker"
+
+	"google.golang.org/genai"
 )
 
 // countedInput counts every key, text and press that would reach the owner's desktop.
@@ -132,5 +136,21 @@ func TestAJobIsNotAnsweredUnasked(t *testing.T) {
 	}
 	if a.executeTool(WithShownItem(t.Context(), "", ""), "do", args); answered != 1 {
 		t.Error("the owner's answer did not reach the job")
+	}
+
+	// Said just before the line dropped, the words are told to the next session as text and count there as theirs.
+	for _, c := range []struct {
+		words string
+		want  int
+	}{{"yes", 1}, {"", 0}} {
+		answered = 0
+		a.unanswered.Store(spokenWords{text: c.words, at: time.Now()})
+		fs := &fakeLiveSession{msgCh: make(chan *genai.LiveServerMessage, 1), responses: make(chan genai.LiveSendToolResponseParameters, 1), closeErr: io.EOF}
+		fs.msgCh <- &genai.LiveServerMessage{ToolCall: &genai.LiveServerToolCall{FunctionCalls: []*genai.FunctionCall{{ID: "1", Name: "do", Args: args}}}}
+		go a.receiveLoop(t.Context(), fs, "test-model", make(chan error, 1))
+		<-fs.responses
+		if close(fs.msgCh); answered != c.want {
+			t.Errorf("after a dropped line with %q unanswered the job was answered %d times, want %d", c.words, answered, c.want)
+		}
 	}
 }

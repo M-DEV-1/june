@@ -740,6 +740,11 @@ func (a *Agent) receiveLoop(ctx context.Context, session liveSession, model stri
 	// userSpoke is whether the current turn answers something the user said, without which June may not end the conversation.
 	var userSpoke bool
 
+	// Words told to this session again (see redeliverQuestion) are the user's as much as ones it hears.
+	if lost := a.lostQuestion(time.Now()); lost.text != "" {
+		lastUserSaid, userSpoke = lost.text, true
+	}
+
 	// lookedUp and acted are whether June has called a tool that only reads, or any other, in the current turn. The server can mark a turn complete as soon as it has made the call and give the answer in the next one.
 	var lookedUp, acted bool
 

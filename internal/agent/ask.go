@@ -652,6 +652,8 @@ func (a *Agent) AskVoice(ctx context.Context, question string) (TurnTrace, error
 
 // AskWith is AskText and AskVoice with the two things a multi-turn eval needs: the conversation so far, sent ahead of the question, and a model name that overrides the channel's default when it is not empty. Input: the channel, the model override ("" keeps the channel's own model), the prior turns as genai Contents in order, and the question. Output: the same TurnTrace the two single-question entry points return.
 func (a *Agent) AskWith(ctx context.Context, ch Channel, model string, history []*genai.Content, question string) (TurnTrace, error) {
+	// An eval's question stands for one the owner typed or said.
+	ctx = WithShownItem(ctx, "", "")
 	switch ch {
 	case ChannelText:
 		if model == "" {
