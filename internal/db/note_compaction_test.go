@@ -63,7 +63,7 @@ func TestReplaceAllNotes_KeepsWhenFactsWereConfirmed(t *testing.T) {
 	if err := store.ReplaceAllNotes(ctx, shown, merged); err != nil {
 		t.Fatal(err)
 	}
-	for query, want := range map[string]string{"number 0": "(as of 1 Mar 2020)", "Orla paints": "(as of 3 Mar 2020)"} {
+	for query, want := range map[string]string{"number 0": "(as of Sun Mar 1 ", "Orla paints": "(as of Tue Mar 3 "} {
 		hits, err := store.SearchMemory(ctx, query)
 		if err != nil || len(hits) == 0 {
 			t.Fatalf("SearchMemory(%q): %v %v", query, hits, err)

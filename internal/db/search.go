@@ -144,12 +144,8 @@ func hitParts(h MemoryHit, maxRunes int) (label, body string) {
 		src = fmt.Sprintf("%s#%d", src, h.RefID)
 	}
 	label = src
-	// Past the first day the age carries the date and clock time, so the model need not work out which day or hour a row is from.
 	if age := formatRelativeAge(h.CreatedAt); age != "" {
-		if time.Since(h.CreatedAt) >= 24*time.Hour {
-			age = h.CreatedAt.Local().Format("Mon Jan 2 15:04") + ", " + age
-		}
-		label = fmt.Sprintf("%s (%s)", src, age)
+		label = fmt.Sprintf("%s (%s, %s)", src, h.CreatedAt.Local().Format(SeenLayout), age)
 	}
 	// Content leads and the window follows in brackets, so the model reads what was said before where.
 	if h.Source == "episode" && (h.App != "" || h.Title != "") {
@@ -165,6 +161,9 @@ func hitParts(h MemoryHit, maxRunes int) (label, body string) {
 	}
 	return "[" + label + "] ", content
 }
+
+// SeenLayout is how every hit and timeline line writes when it was seen, so that "tomorrow" in an old message can be worked out.
+const SeenLayout = "Mon Jan 2 15:04 2006"
 
 // formatRelativeAge renders how long ago t was, in the coarsest unit that's still informative ("3d ago", "5h ago", "2m ago") — "" for a zero/unknown time, so FormatHit can skip the suffix entirely rather than print a meaningless age.
 func formatRelativeAge(t time.Time) string {
@@ -242,6 +241,19 @@ func withSourceTag(label, body string, h MemoryHit) string {
 	return label + body + " " + string(tag)
 }
 
+// FormatHits renders a search or recall result for the model. Input: the hits and the most runes of stored text to show, shared between them. Output: one entry per hit, each with its reference and source tag.
+func FormatHits(hits []MemoryHit, total int) []string {
+	lines := make([]string, len(hits))
+	for i, runes := range ShareRunes(hits, total) {
+		if hits[i].Source == "note" {
+			lines[i] = FormatNoteHitWithSource(hits[i], runes)
+		} else {
+			lines[i] = FormatHitWithSource(hits[i], runes)
+		}
+	}
+	return lines
+}
+
 // FormatHitWithSource is FormatHit plus a source tag (see withSourceTag) — used by tool results that feed the caller's Evidence trail (query_memory, recall). Plain FormatHit stays untouched for context that can reach a spoken reply (handshake inject, focus lookup), which must never carry raw JSON into what gets read aloud.
 func FormatHitWithSource(h MemoryHit, maxRunes int) string {
 	label, body := hitParts(h, maxRunes)
@@ -266,7 +278,7 @@ func noteDate(h MemoryHit) string {
 	if h.CreatedAt.IsZero() {
 		return ""
 	}
-	return "(as of " + h.CreatedAt.Local().Format("2 Jan 2006") + ") "
+	return "(as of " + h.CreatedAt.Local().Format(SeenLayout) + ") "
 }
 
 // ftsStopwords are short function words dropped when tokenizing a query for buildFTSMatch — they carry no retrieval signal and just add noise to the OR-matched term set.

@@ -122,11 +122,7 @@ func (a *Agent) openMemory(ctx context.Context, open any) string {
 	if part < 1 || part > parts {
 		return toolError(fmt.Sprintf("%s has %d parts", ref, parts))
 	}
-	format := db.FormatHitWithSource
-	if kind == "note" {
-		format = db.FormatNoteHitWithSource
-	}
-	out := format(hit, db.MemoryPart)
+	out := db.FormatHits([]db.MemoryHit{hit}, db.MemoryPart)[0]
 	if part < parts {
 		out += fmt.Sprintf("\n(part %d of %d, the next is %s/%d)", part, parts, ref, part+1)
 	}
@@ -747,17 +743,7 @@ func (a *Agent) runTool(ctx context.Context, name string, args map[string]any) s
 			}
 			return "no memory matches"
 		}
-		lines := make([]string, 0, len(hits))
-		shares := db.ShareRunes(hits, queryMemoryRunes)
-		for i, h := range hits {
-			// The *WithSource variants append a {"source":{...}} tag ask.go's Evidence extraction reads back out — a caller can then show which stored row an answer leaned on, instead of a paraphrase nobody can trace.
-			if h.Source == "note" {
-				lines = append(lines, db.FormatNoteHitWithSource(h, shares[i]))
-			} else {
-				lines = append(lines, db.FormatHitWithSource(h, shares[i]))
-			}
-		}
-		return withReviseHint(strings.Join(lines, "\n"))
+		return withReviseHint(strings.Join(db.FormatHits(hits, queryMemoryRunes), "\n"))
 
 	case "query_store":
 		if msg := checkArgs(args, "query"); msg != "" {
@@ -1342,7 +1328,7 @@ func (a *Agent) listMeetingNotes(ctx context.Context, since, until time.Time) st
 			left++
 			continue
 		}
-		lines = append(lines, fmt.Sprintf("[note#%d] %s: %s", n.ID, n.CreatedAt.Format("Mon Jan 2 15:04"), db.FormatNoteHitWithSource(db.MemoryHit{Source: "note", RefID: n.ID, Content: n.Content, CreatedAt: n.CreatedAt}, 0)))
+		lines = append(lines, fmt.Sprintf("[note#%d] %s: %s", n.ID, n.CreatedAt.Local().Format(db.SeenLayout), db.FormatNoteHitWithSource(db.MemoryHit{Source: "note", RefID: n.ID, Content: n.Content, CreatedAt: n.CreatedAt}, 0)))
 	}
 	if len(lines) == 0 {
 		if desc := filterDescription("", since, until); desc != "" {

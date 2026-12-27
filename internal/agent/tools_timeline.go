@@ -44,7 +44,7 @@ func (a *Agent) summaryTimeline(ctx context.Context, since, until time.Time) []s
 	if len(kept) <= recallSummaryCap {
 		lines := make([]string, 0, len(kept))
 		for _, s := range kept {
-			lines = append(lines, "["+s.CreatedAt.Local().Format("Jan 2 15:04")+"] "+summaryLine(s.Content))
+			lines = append(lines, "["+s.CreatedAt.Local().Format(db.SeenLayout)+"] "+summaryLine(s.Content))
 		}
 		return lines
 	}
@@ -237,13 +237,13 @@ func formatEpisodeTimeline(episodes []db.Episode, excerptFor func(db.Episode) st
 		if excerpt == "" {
 			// Nothing captured beyond the window itself: end the row at the handle rather than on a dangling colon.
 			lines = append(lines, fmt.Sprintf("[%s] %s%s",
-				oldest.CreatedAt.In(time.Local).Format("Jan 2 15:04"), span, handle))
+				oldest.CreatedAt.In(time.Local).Format(db.SeenLayout), span, handle))
 			i = j
 			continue
 		}
-		// Timeline shape: "[Jan 2 15:04] 1h04m the vulnerability scoring (LibreOffice Calc, portfolio.xlsx): …", converted to the user's local zone (episodes are stored in UTC) so what's shown matches their wall clock. The stamp is the run's start, so the duration reads forward from it.
+		// Timeline shape: "[Mon Jan 2 15:04 2006] 1h04m the vulnerability scoring (LibreOffice Calc, portfolio.xlsx): …", converted to the user's local zone (episodes are stored in UTC) so what's shown matches their wall clock. The stamp is the run's start, so the duration reads forward from it.
 		lines = append(lines, fmt.Sprintf("[%s] %s%s: %s",
-			oldest.CreatedAt.In(time.Local).Format("Jan 2 15:04"), span, handle, excerpt))
+			oldest.CreatedAt.In(time.Local).Format(db.SeenLayout), span, handle, excerpt))
 		i = j
 	}
 	return appendIdleGap(lines, episodes[idleStart:idleStart+idleRun])

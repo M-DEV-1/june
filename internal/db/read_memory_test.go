@@ -6,6 +6,7 @@ import (
 	"math/rand"
 	"strings"
 	"testing"
+	"time"
 )
 
 // The parts ReadMemory returns hold the whole of any text, and the shares of a result never pass its budget.
@@ -82,6 +83,19 @@ func TestExcerpt_HoldsEveryMatch(t *testing.T) {
 		got := FormatHit(MemoryHit{Source: "episode", RefID: 1, App: "Browser", Title: "Chat", Content: text}, 0)
 		if strings.Contains(got, "only a window title") != titleOnly {
 			t.Errorf("text %q: %q", text, got)
+		}
+	}
+}
+
+// Whatever its kind and age, a hit says the weekday, date and clock time it was seen.
+func TestFormatHits_SayWhenTheyWereSeen(t *testing.T) {
+	for _, source := range []string{"episode", "note", "summary", "digest", "thread", "diary"} {
+		for _, age := range []time.Duration{0, time.Minute, 5 * time.Hour, 30 * time.Hour, 400 * 24 * time.Hour} {
+			at := time.Now().Add(-age)
+			got := FormatHits([]MemoryHit{{Source: source, RefID: 1, Content: "see you tomorrow", CreatedAt: at.UTC()}}, 100)[0]
+			if want := at.Local().Format("Mon Jan 2 15:04 2006"); !strings.Contains(got, want) {
+				t.Errorf("%s from %v ago has no %q: %q", source, age, want, got)
+			}
 		}
 	}
 }
