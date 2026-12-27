@@ -159,7 +159,7 @@ func optionalWindow(args map[string]any, now time.Time) (time.Time, time.Time, b
 const queryMemoryHits = 10
 
 // queryMemoryRunes is how much stored text one query_memory or recall-by-subject result shows, shared by its hits.
-const queryMemoryRunes = 8000
+const queryMemoryRunes = 16000
 
 // sensitivePathSubstrings/sensitivePathSuffixes are the paths read_file refuses — credentials, SSH/GPG/cloud keys, and june's own IPC token, all of which the model could otherwise read and ship to the Gemini API with zero user involvement. Matched against the path as given plus its absolute form, so both a relative "id_rsa" and "~/.ssh/id_rsa" (which filepath.Abs can't expand "~" in, but still contains the ".ssh/" substring literally) get caught.
 // The token is matched by its file name alone: it lives at ipc-token in the data directory (ipctoken.DefaultPath), which is %LOCALAPPDATA%\june on Windows, ~/.local/share/june on Linux and wherever JUNE_DATA_DIR says, and the old "june-db/ipc-token" pattern matched none of them, only the relative fallback for a machine with no home directory.
