@@ -182,6 +182,15 @@ func (s *Store) hybridSearch(ctx context.Context, query, domainFilter string, si
 		return nil, nil
 	}
 
+	// The search by meaning takes the longest, so it runs beside the full-text ones.
+	var vector []rrfCandidate
+	var vectorErr error
+	vectorDone := make(chan struct{})
+	go func() {
+		defer close(vectorDone)
+		vector, vectorErr = s.vectorCandidates(ctx, query, since, until)
+	}()
+
 	// lexical candidates: reuse the existing FTS5 paths, don't reimplement.
 	memHits, err := s.searchMemoryWindow(ctx, query, "", since, until, pool)
 	if err != nil {
@@ -261,9 +270,9 @@ func (s *Store) hybridSearch(ctx context.Context, query, domainFilter string, si
 	}
 	episodes = distinctFirst(lexicalListSize, queryTerms, episodes)
 
-	vector, err := s.vectorCandidates(ctx, query, since, until)
-	if err != nil {
-		slog.Warn("hybrid search: vector search failed, degrading to lexical-only", "error", err)
+	<-vectorDone
+	if vectorErr != nil {
+		slog.Warn("hybrid search: vector search failed, degrading to lexical-only", "error", vectorErr)
 	}
 	vector = spreadWindows(slices.DeleteFunc(vector, otherDomain))
 
