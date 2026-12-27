@@ -809,6 +809,10 @@ fn watch_presses(app: AppHandle, on: bool) {
             unsafe { xlib::XCloseDisplay(display) };
             return;
         }
+        // Only where the hover is an X11 window are there X windows to tell apart.
+        if app.get_webview_window("main").and_then(|w| w.gtk_window().ok()).as_ref().and_then(x_window).is_none() {
+            return;
+        }
         let Some((display, opcode)) = raw_presses() else {
             return;
         };
