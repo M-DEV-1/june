@@ -28,6 +28,8 @@ const LOOK_MS = 2000;
 /** How long the pointer rests on the bar before it opens on something that waits, and is away before it closes, in milliseconds. */
 const HOVER_OPEN_MS = 300;
 const HOVER_CLOSE_MS = 320;
+/** How often the desktop is asked whether the pointer is still on a bar that only the pointer keeps open, in milliseconds. */
+const STILL_OVER_MS = 1000;
 
 /* The daemon. */
 
@@ -92,9 +94,7 @@ export const onEvent = (ev: DaemonEvent): Run => (dispatch, get) => {
 export const blurred = (): Run => (dispatch, get) => {
   dispatch(released(false));
   dispatch(h.keysLost());
-  if (!get().over && !stays(get())) return dispatch(close());
-  // The page is not always told that the pointer has left, so the desktop is asked.
-  if (get().over) void desk.over().then((on) => on || dispatch(h.left()), () => {});
+  if (!get().over && !stays(get())) dispatch(close());
 };
 /** The mouse button came up, or the press ended without saying so. Input: whether the pointer is over the bar then. */
 export const released = (inside: boolean): Run => (dispatch, get) => {
@@ -171,6 +171,18 @@ export function createHover() {
       if (h.left.match(action) && get().open) {
         await api.delay(HOVER_CLOSE_MS);
         if (!get().held && !stays(get())) api.dispatch(close());
+      }
+    },
+  });
+  // The page is not always told that the pointer has left, so the desktop is asked while the pointer alone keeps the bar open. A change meanwhile makes the answer worthless.
+  const byPointer = (s: Hover) => s.open && s.over && !s.held && !stays(s);
+  auto.startListening({
+    predicate: (_a, now, was) => byPointer(now) !== byPointer(was),
+    effect: async (_a, api: Api) => {
+      api.cancelActiveListeners();
+      while (byPointer(api.getState())) {
+        await api.delay(STILL_OVER_MS);
+        if (!(await api.pause(desk.over().catch(() => true)))) api.dispatch(h.left());
       }
     },
   });

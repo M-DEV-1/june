@@ -1405,8 +1405,60 @@ describe("a bar the owner has turned away from", () => {
     await go(400);
     real = AWAY;
     window.dispatchEvent(new Event("blur"));
-    await go(1000);
+    await go(2000);
     expect(isOpen()).toBe(false);
+  });
+
+  it.each([false, true])("folds within two seconds of a pointer that left untold, asks only while that alone keeps it open, and drops a late answer (in a talk: %s)", async (talks) => {
+    let asked = 0;
+    let answer: (() => void) | undefined;
+    let late = false;
+    const { store, voice } = await bar({ list: [row("job:a", "Ship a?")], shell: { pointer: async () => {
+      asked++;
+      const at = real;
+      if (late) await new Promise<void>((r) => (answer = r));
+      return at;
+    } } });
+    if (talks) {
+      const { send: put } = await import("./june");
+      flushSync(() => store.dispatch(put({ kind: "voiceOn", id: "v1" })));
+      voice({ type: "heard", text: "what is left" });
+    }
+    const rise = async () => {
+      pointer("pointerenter");
+      if (talks) one("#talk")!.click();
+      await go(400);
+    };
+    await rise();
+    await go(5000);
+    expect(isOpen()).toBe(true);
+    real = AWAY;
+    await go(2000);
+    expect([isOpen(), store.getState().over]).toEqual([false, false]);
+    asked = 0;
+    await go(10_000);
+    expect(asked).toBe(0);
+    // The pointer goes and comes back while the desktop is still answering.
+    await rise();
+    [late, real] = [true, AWAY];
+    await go(1100);
+    expect(answer).toBeDefined();
+    late = false;
+    pointer("pointerleave");
+    pointer("pointerenter");
+    await go(100);
+    answer!();
+    await go(3000);
+    expect(isOpen()).toBe(true);
+    pointer("pointerleave");
+    await go(1000);
+    if (talks) return;
+    // A bar with the keyboard stays whatever the pointer does, so nothing is asked.
+    one("#line")!.click();
+    await go(400);
+    asked = 0;
+    await go(5000);
+    expect([isOpen(), asked]).toEqual([true, 0]);
   });
 
   it("stays while the pointer is still on it", async () => {
