@@ -52,7 +52,7 @@ export function Deaf({ on, children }: { on: unknown; children: ReactNode }) {
   return <div onClickCapture={(e) => Date.now() - now.current.since < DEAF_MS && (e.preventDefault(), e.stopPropagation())}>{children}</div>;
 }
 
-/** What waits to go, with the way to take it back and one dot for each second left. */
+/** The way to take back what waits to go, and one dot for each second left. */
 export function Held() {
   const run = useRun();
   return (
@@ -71,6 +71,12 @@ export function Held() {
       </button>
     </>
   );
+}
+
+/** What waits to go, on a row of its own where the line is taken. */
+export function Going() {
+  const says = useHover((s) => s.sending?.says);
+  return says && <p className="told"><span dir="auto">{says}</span><Held /></p>;
 }
 
 /** One dot for each job June has under way. */
@@ -173,7 +179,7 @@ export function Line() {
   const run = useRun();
   const opened = useHover((s) => s.open);
   const line = useHover(selectLine, shallowEqual);
-  if (line.id === "voice") return <div id="talk" data-state="voice" onClick={() => opened || run(open(false))}><Talks /></div>;
+  if (line.id === "voice") return <div id="talk" data-state="voice" onClick={() => opened || run(open(false))}><Talks /><Going /></div>;
   if (opened) return <div id="line" data-state="open"><Field /></div>;
   return <div id="line" className={line.words ? "" : "dim"} data-state={line.id} onClick={() => run(open(true))}><Closed line={line} /></div>;
 }

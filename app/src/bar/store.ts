@@ -348,9 +348,9 @@ export function selectLine(s: Hover): Line {
   const doing = turn?.steps?.filter((x) => !x.error).slice(-1)[0];
   const now = doing ? stepLabel(doing.name, doing.detail) : (turn?.q ?? "");
   const needs = selectNeeds(s);
+  if (onAir(s)) return line("voice", "listening");
   const going = s.sending ?? s.going[0];
   if (going) return line("sending", "thinking", going.says);
-  if (onAir(s)) return line("voice", "listening");
   if (s.trouble) return line("trouble", "refused", s.trouble.says, { lamp: "a" });
   if (s.told) return line("told", "done", s.told);
   if (s.up === false) return line("down", "asleep", "June stopped.", { mute: true });

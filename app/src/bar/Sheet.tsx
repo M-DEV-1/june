@@ -11,7 +11,7 @@ import { costLine } from "../next/format";
 import { stepLabel } from "../state";
 import { AT_WORK, type Stage } from "../step";
 import { useHover, useRun } from "./hooks";
-import { Deaf, Held } from "./Line";
+import { Deaf, Going } from "./Line";
 import { again, answerInWords, answersTo, askJune, doneTalking, h, lastTurn, next, NOTICE, pauseJob, pressNeed, pressNotice, pressStep, selectCard, selectFront, selectPlace, stopCall, stopJob, type Hover } from "./store";
 
 /** Text as it was written, with nothing in it read as markup but what markdown.ts lets through. */
@@ -175,7 +175,7 @@ export function Sheet() {
   if (!talk && !card && !trouble && !unsent.length && !sending && !told && !call && running.length === 0) return null;
   return (
     <div id="more" role="dialog" aria-label="June" aria-live="polite">
-      {sending && <p className="told"><span dir="auto">{sending.says}</span><Held /></p>}
+      {!voice && <Going />}
       <Deaf on={on}>
         {voice && talk ? <><p className="q" dir="auto">{talk.q}</p><div className="ans" dir="auto" dangerouslySetInnerHTML={{ __html: markdown(talk.a) }} /></>
           : talk ? <Answer turn={talk} asking={asking} others={others} />
@@ -183,18 +183,22 @@ export function Sheet() {
           : card && front && <Card key={[front, card.question?.need?.question, card.step?.stage.at].join()} card={card} id={front} aimed={aimed === front || (!!to && "step" in to && to.step.item === front)} />}
       </Deaf>
       <Deaf on={[on, trouble, unsent, running.map((j) => j.id)]}>
-        {[...(trouble ? [{ id: "", text: "", ...trouble }] : []), ...unsent].map((t) => (
-          <div key={t.id} className="trouble" role="alert">
-            <p dir="auto">{t.says}</p>
-            {t.text && <p className="mute" dir="auto">{t.text}</p>}
-            {(t.again || t.id) && (
-              <div className="row">
-                {t.again && <button type="button" onClick={() => run(again(t))}>Try again</button>}
-                {t.id && <button type="button" className="later" onClick={() => run(h.putAway(t.id))}>Put away</button>}
+        {(trouble || unsent.length > 0) && (
+          <div className="unsent">
+            {[...(trouble ? [{ id: "", text: "", ...trouble }] : []), ...unsent].map((t) => (
+              <div key={t.id} className="trouble" role="alert">
+                <p dir="auto">{t.says}</p>
+                {t.text && <p className="mute" dir="auto">{t.text}</p>}
+                {(t.again || t.id) && (
+                  <div className="row">
+                    {t.again && <button type="button" onClick={() => run(again(t))}>Try again</button>}
+                    {t.id && <button type="button" className="later" onClick={() => run(h.putAway(t.id))}>Put away</button>}
+                  </div>
+                )}
               </div>
-            )}
+            ))}
           </div>
-        ))}
+        )}
         {told && <p className="told" role="status">{told}</p>}
         <Jobs jobs={running} />
         {call && !talk && <div className="row"><button type="button" onClick={() => void run(stopCall())}>Stop recording</button></div>}

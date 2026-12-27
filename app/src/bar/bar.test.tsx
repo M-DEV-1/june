@@ -1087,6 +1087,22 @@ describe("talking", () => {
     expect([field().value, document.activeElement === field(), more().includes("stopped while")]).toEqual(["half a question", true, false]);
   });
 
+  it("keeps the stage and its Stop while something waits to go, which can still be taken back", async () => {
+    const { daemon, hotkey, voice } = await bar({ list: [row("job:a", "Ship it?")], replies: ["Ship"] });
+    await hotkey();
+    press("Ship");
+    await hotkey();
+    flushSync(() => fireEvent.keyDown(field(), { code: "Space", key: " ", shiftKey: true }));
+    const there = () => [line(), button("Stop talking") !== undefined, button("Undo") !== undefined, one(".told")?.textContent?.includes("Sending to a: Ship")];
+    expect(there()).toEqual(["voice", true, true, true]);
+    await go();
+    voice({ type: "line", text: "open" });
+    expect(there()).toEqual(["voice", true, true, true]);
+    press("Undo");
+    await go(4000);
+    expect([line(), button("Stop talking") !== undefined, button("Undo"), daemon.jobAnswer.mock.calls.length]).toEqual(["voice", true, undefined, 0]);
+  });
+
   it("says why nothing came of a press to talk or to dictate", async () => {
     const { daemon, hotkey } = await bar();
     await hotkey();
