@@ -382,6 +382,84 @@ func TestSearch_ANoteBringsNoCrowd(t *testing.T) {
 	}
 }
 
+// The one capture that holds a word of the question is found beside any number of windows close to it in meaning, although it lacks the question's other words and one of those windows holds one too.
+func TestSearch_ALoneWordMatchIsFoundBesideManyCloseInMeaning(t *testing.T) {
+	ctx := context.Background()
+	r := rand.New(rand.NewSource(13))
+	for _, question := range []string{"piano", "shift piano", "shift grand piano"} {
+		for _, windows := range []int{5, 20, 45} {
+			s := newStore(t)
+			// A lone word of three or more counts only in a title.
+			answer, err := s.LogEpisode(ctx, "Browser", "piano", prose(r, 900))
+			if err != nil {
+				t.Fatal(err)
+			}
+			for i := range windows {
+				title := fmt.Sprintf("close%c%c", 'a'+i%26, 'a'+i/26)
+				if i == 0 {
+					title = "shift " + title
+				}
+				if _, err := s.LogEpisode(ctx, "Browser", title, prose(r, 10)); err != nil {
+					t.Fatal(err)
+				}
+			}
+			useVectors(t, s, embedFunc(func(text string) []float32 {
+				if text == question || strings.Contains(text, "close") {
+					return []float32{1, 0, 0}
+				}
+				return []float32{0.6, 0.8, 0}
+			}))
+			hits, err := s.HybridSearchWindow(ctx, question, "", time.Time{}, time.Time{}, 10)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if !slices.ContainsFunc(hits, func(h MemoryHit) bool { return h.RefID == answer }) {
+				t.Errorf("%q beside %d windows: the capture with the word is not among %d hits", question, windows, len(hits))
+			}
+		}
+	}
+}
+
+// Captures that share only common words with the question take one place at most from those close to it in meaning.
+func TestSearch_CommonWordsDoNotPushOutMeaning(t *testing.T) {
+	ctx := context.Background()
+	r := rand.New(rand.NewSource(14))
+	question := "what did somebody tell the clinic about moving it"
+	for close := 1; close <= 9; close++ {
+		for _, common := range []int{1, 12, 40} {
+			s := newStore(t)
+			var want []int64
+			for i := range close {
+				id, err := s.LogEpisode(ctx, "Browser", fmt.Sprintf("close%c", 'a'+i), prose(r, 30))
+				if err != nil {
+					t.Fatal(err)
+				}
+				want = append(want, id)
+			}
+			for i := range common {
+				if _, err := s.LogEpisode(ctx, "Mail", fmt.Sprintf("mail%c%c", 'a'+i%26, 'a'+i/26), "tell me about moving "+prose(r, 30)); err != nil {
+					t.Fatal(err)
+				}
+			}
+			useVectors(t, s, embedFunc(func(text string) []float32 {
+				if text == question || strings.Contains(text, "close") {
+					return []float32{1, 0, 0}
+				}
+				return []float32{0, 1, 0}
+			}))
+			hits, err := s.HybridSearchWindow(ctx, question, "", time.Time{}, time.Time{}, close+1)
+			if err != nil {
+				t.Fatal(err)
+			}
+			for i, id := range want {
+				if !slices.ContainsFunc(hits, func(h MemoryHit) bool { return h.RefID == id }) {
+					t.Errorf("%d close in meaning, %d with common words: number %d of the close ones is not among %d hits", close, common, i+1, len(hits))
+				}
+			}
+		}
+	}
+}
+
 // A search that fails early stops the search by meaning it had started.
 func TestSearch_AnErrorStopsTheSearchByMeaning(t *testing.T) {
 	s := newStore(t)

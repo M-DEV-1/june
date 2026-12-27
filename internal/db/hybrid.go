@@ -40,7 +40,7 @@ type rrfCandidate struct {
 	clean      string   // the text its passages were cut from, "" when it was not found by its meaning
 	near       []string // the passages of clean close to the query in meaning, the closest first
 	window     string   // see windowOf
-	missing    int      // how many of the query's words it lacks, 0 when it was found by its meaning
+	missing    int      // how many of the query's words it lacks, 0 when it was found by its meaning or is the fullest match found by words alone
 	score      float64  // set by reciprocalRankFusion
 }
 
@@ -296,6 +296,18 @@ func (s *Store) hybridSearch(ctx context.Context, query, domainFilter string, si
 		slog.Warn("hybrid search: vector search failed, degrading to lexical-only", "error", vectorErr)
 	}
 	vector = slices.DeleteFunc(vector, otherDomain)
+
+	// What is found by its meaning counts as lacking no word. So the fullest match found by words alone does too, or a capture that holds one word of two would come after all of those. Only one does, since common words match many captures.
+	fullest := -1
+	for i, c := range episodes {
+		byMeaning := slices.ContainsFunc(vector, func(v rrfCandidate) bool { return v.passage == c.passage })
+		if !byMeaning && (fullest < 0 || c.missing < episodes[fullest].missing) {
+			fullest = i
+		}
+	}
+	if fullest >= 0 {
+		episodes[fullest].missing = 0
+	}
 
 	fused := reciprocalRankFusion(rrfK, lexical, episodes, vector)
 	// A summary whose digest is also in the results would count the same day twice.
