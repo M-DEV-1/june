@@ -787,6 +787,98 @@ fn tell_leaving(app: &AppHandle) {
     });
 }
 
+#[cfg(target_os = "linux")]
+thread_local! {
+    /// The connection and the main loop's source of a running `watch_presses`.
+    static PRESSES: std::cell::RefCell<Option<(*mut x11::xlib::Display, gtk::glib::SourceId)>> = const { std::cell::RefCell::new(None) };
+}
+
+/// Tauri command: tells the hover's page of each mouse press outside June's windows, from when it is called with true until it is called with false. The page asks for it only while the bar has the keyboard.
+/// On X11 a press on the bare desktop or the top bar gives the keyboard to nobody, so no window hears of it. The X server's raw presses are read on a connection of their own, which grabs nothing and keeps nothing from the window under the pointer. On Windows such a press takes the keyboard, so the page's own blur tells it, and nothing is watched there.
+#[tauri::command]
+fn watch_presses(app: AppHandle, on: bool) {
+    #[cfg(target_os = "linux")]
+    PRESSES.with_borrow_mut(|running| {
+        use x11::xlib;
+        if on == running.is_some() {
+            return;
+        }
+        if let Some((display, source)) = running.take() {
+            source.remove();
+            // SAFETY: opened below, and its one reader was just removed.
+            unsafe { xlib::XCloseDisplay(display) };
+            return;
+        }
+        let Some((display, opcode)) = raw_presses() else {
+            return;
+        };
+        // SAFETY: the display stays open for as long as this source runs.
+        let socket = unsafe { xlib::XConnectionNumber(display) };
+        let source = gtk::glib::source::unix_fd_add_local(socket, gtk::glib::IOCondition::IN, move |_, _| {
+            while unsafe { xlib::XPending(display) } > 0 {
+                if unsafe { pressed_outside(display, opcode) } {
+                    let _ = app.emit("june://pressed-outside", ());
+                }
+            }
+            gtk::glib::ControlFlow::Continue
+        });
+        *running = Some((display, source));
+    });
+    #[cfg(not(target_os = "linux"))]
+    let _ = (app, on);
+}
+
+/// Opens a connection to the X server that is told of every raw button press. Output: the connection and the number XInput's events carry, or None where there is no X server with XInput 2.
+#[cfg(target_os = "linux")]
+fn raw_presses() -> Option<(*mut x11::xlib::Display, i32)> {
+    use x11::{xinput2, xlib};
+    // SAFETY: plain Xlib calls on a connection nobody else has.
+    unsafe {
+        let display = xlib::XOpenDisplay(std::ptr::null());
+        if display.is_null() {
+            return None;
+        }
+        let (mut opcode, mut event, mut error) = (0, 0, 0);
+        // From 2.1 on raw events also come while a program has grabbed the pointer.
+        let (mut major, mut minor) = (2, 2);
+        if xlib::XQueryExtension(display, c"XInputExtension".as_ptr(), &mut opcode, &mut event, &mut error) == 0
+            || xinput2::XIQueryVersion(display, &mut major, &mut minor) != i32::from(xlib::Success)
+        {
+            xlib::XCloseDisplay(display);
+            return None;
+        }
+        let mut bits = [0u8; 4];
+        xinput2::XISetMask(&mut bits, xinput2::XI_RawButtonPress);
+        let mut mask = xinput2::XIEventMask { deviceid: xinput2::XIAllMasterDevices, mask_len: bits.len() as i32, mask: bits.as_mut_ptr() };
+        xinput2::XISelectEvents(display, xlib::XDefaultRootWindow(display), &mut mask, 1);
+        xlib::XFlush(display);
+        Some((display, opcode))
+    }
+}
+
+/// Reads one event off the connection of `raw_presses`. Output: whether it is a press outside June's windows, of which a text field's menu is one. The wheel, which X counts as buttons 4 to 7, is no press.
+/// SAFETY: the display has to be open and have an event waiting.
+#[cfg(target_os = "linux")]
+unsafe fn pressed_outside(display: *mut x11::xlib::Display, opcode: i32) -> bool {
+    use x11::{xinput2, xlib};
+    let mut event: xlib::XEvent = std::mem::zeroed();
+    xlib::XNextEvent(display, &mut event);
+    let cookie = &mut event.generic_event_cookie;
+    if cookie.type_ != xlib::GenericEvent || cookie.extension != opcode || xlib::XGetEventData(display, cookie) == 0 {
+        return false;
+    }
+    let button = (*(cookie.data as *const xinput2::XIRawEvent)).detail;
+    xlib::XFreeEventData(display, cookie);
+    if (4..=7).contains(&button) {
+        return false;
+    }
+    let (mut root, mut under) = (0, 0);
+    let (mut x, mut y, mut in_x, mut in_y, mut held) = (0, 0, 0, 0, 0);
+    xlib::XQueryPointer(display, xlib::XDefaultRootWindow(display), &mut root, &mut under, &mut x, &mut y, &mut in_x, &mut in_y, &mut held);
+    let gdk = gtk::gdk::ffi::gdk_display_get_default() as *mut gdkx11::ffi::GdkX11Display;
+    gdkx11::ffi::gdk_x11_window_lookup_for_display(gdk, under).is_null()
+}
+
 /// The type of the daemon event that asks this window to show something. The daemon's tray is the only menu June has, so the items that used to sit in this app's own tray reach the window as events on the stream it already reads.
 pub(crate) const WINDOW_EVENT: &str = "window";
 
@@ -848,6 +940,7 @@ pub fn run() {
             ipc_token,
             system_theme,
             raise,
+            watch_presses,
             release,
             placed,
             remember,

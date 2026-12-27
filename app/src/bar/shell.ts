@@ -5,7 +5,7 @@ import { PhysicalPosition, PhysicalSize } from "@tauri-apps/api/dpi";
 import type { DaemonEvent } from "../shared/wire";
 import * as daemon from "../daemon";
 import { barPlacement, usableArea, type MonitorLike, type WinLike } from "../winplace";
-import { onEvent, refresh, type HoverStore } from "./events";
+import { onEvent, pressedOutside, refresh, type HoverStore } from "./events";
 import { desk, hotkey } from "./june";
 import { selectAway, selectLine } from "./shown";
 import { h } from "./store";
@@ -41,6 +41,9 @@ export interface Shell {
   onToggle: (run: () => void) => void;
   /** Called when the pointer leaves the window, which the page itself is not always told. */
   onLeft?: (run: () => void) => void;
+  /** Starts and stops telling of presses outside the window, and called on each, for a desktop where they do not take the keyboard. */
+  watchPresses?: (on: boolean) => void;
+  onPressOutside?: (run: () => void) => void;
   /** Called with true when the daemon is about to photograph the screen and false once it has. */
   onConceal?: (run: (hiding: boolean) => void) => void;
   /** Hands over each event the shell reads off the daemon's stream. Without it this page reads the stream itself. */
@@ -166,9 +169,13 @@ export function wireWindow(store: HoverStore, shell: Shell): () => void {
   }
   shell.onLeft?.(() => store.getState().over && store.dispatch(h.left()));
 
+  shell.onPressOutside?.(() => store.dispatch(pressedOutside()));
+
   let was = "";
+  let held = false;
   store.subscribe(() => {
     const s = store.getState();
+    if (held !== s.held) shell.watchPresses?.((held = s.held));
     const now = [s.open, selectAway(s), selectLine(s).id].join();
     if (now === was) return;
     // Connects again as it opens, and the monitor may have changed since.

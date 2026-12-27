@@ -1469,6 +1469,49 @@ describe("a bar the owner has turned away from", () => {
     expect([isOpen(), asked]).toEqual([true, 0]);
   });
 
+  it("gives the keyboard back and folds after a press outside that gave it to nobody, and is told of presses only while it holds", async () => {
+    const watched: boolean[] = [];
+    let outside = () => {};
+    const { did } = await bar({ shell: { watchPresses: (on) => void watched.push(on), onPressOutside: (run) => (outside = run) } });
+    const releases = () => did.filter((d) => d === "release").length;
+    pointer("pointerenter");
+    one("#line")!.click();
+    await go(400);
+    pointer("pointerleave");
+    await go(5000);
+    expect([isOpen(), watched]).toEqual([true, [true]]);
+    outside();
+    await go(1000);
+    expect([isOpen(), watched, releases()]).toEqual([false, [true, false], 1]);
+    // Another window that takes the keyboard keeps it.
+    one("#line")!.click();
+    await go(400);
+    outside();
+    window.dispatchEvent(new Event("blur"));
+    await go(1000);
+    expect([isOpen(), releases()]).toEqual([false, 1]);
+  });
+
+  it("keeps an unread conversation and a dictation after a press outside, and a talk goes on in the pill", async () => {
+    for (const [what, open] of [["conversation", true], ["dictation", true], ["talk", false]] as const) {
+      let outside = () => {};
+      const { daemon, hotkey, store, ask } = await bar({ shell: { onPressOutside: (run) => (outside = run) } });
+      await hotkey();
+      if (what === "conversation") await ask("What is left?");
+      else if (what === "dictation") fireEvent.keyDown(field(), { code: "Space", key: " " });
+      else store.dispatch((await import("./june")).send({ kind: "voiceOn", id: "v1" }));
+      await go(SETTLED);
+      // A talk is put on the open bar by a press on it.
+      if (what === "talk") (one("#talk")?.click(), store.dispatch((await import("./june")).takeKeys()));
+      await go();
+      expect([isOpen(), store.getState().held], what).toEqual([true, true]);
+      outside();
+      await go(1000);
+      expect([isOpen(), store.getState().held, daemon.voiceStop.mock.calls.length], what).toEqual([open, false, 0]);
+      end();
+    }
+  });
+
   it("stays while the pointer is still on it", async () => {
     await bar();
     pointer("pointerenter");

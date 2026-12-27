@@ -77,6 +77,8 @@ function tauri(): Shell | undefined {
       onDaemonEvent: (run) => hears("june://daemon-event", (payload) => run(JSON.parse(payload) as DaemonEvent)),
       onToggle: (run) => hears("june://toggle", run),
       onLeft: (run) => hears("june://left", run),
+      watchPresses: (on) => void invoke("watch_presses", { on }).catch(() => {}),
+      onPressOutside: (run) => hears("june://pressed-outside", run),
       onConceal: (run) => (hears("june://conceal", () => run(true)), hears("june://reveal", () => run(false))),
     };
   } catch {
