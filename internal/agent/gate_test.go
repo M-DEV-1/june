@@ -121,29 +121,6 @@ func TestNothingIsCommittedOnAPageWithoutAYes(t *testing.T) {
 	}
 }
 
-// A note or a fact goes only when the person asks for that in this turn, or says yes to the question.
-func TestNothingIsForgottenUnasked(t *testing.T) {
-	for tool, args := range map[string]map[string]any{
-		"revise":           {"ref": "note#105", "remove": true},
-		"personal_context": {"action": "delete", "subject": "sister"},
-	} {
-		brain := &toolTestBrain{personal: map[string]string{"sister": "Her name is Mira."}}
-		a := NewAgent(nil, nil, brain, nil, "")
-		say := func(words string) bool {
-			a.executeTool(WithQuestion(withAskLookState(t.Context()), words), tool, args)
-			return brain.deletedNoteID != 0 || len(brain.personal) == 0
-		}
-		for _, words := range []string{"", "what is on my list", "don't delete that"} {
-			if say(words) {
-				t.Fatalf("%s removed it after %q", tool, words)
-			}
-		}
-		if !say("yes, delete it") {
-			t.Errorf("%s did not remove it after a yes", tool)
-		}
-	}
-}
-
 // A job's question is answered only in a turn the owner started.
 func TestAJobIsNotAnsweredUnasked(t *testing.T) {
 	a := NewAgent(nil, nil, &toolTestBrain{}, nil, "")

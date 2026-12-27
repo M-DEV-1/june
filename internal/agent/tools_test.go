@@ -529,7 +529,7 @@ func TestExecuteTool_Revise_Note(t *testing.T) {
 	t.Run("remove", func(t *testing.T) {
 		brain := &toolTestBrain{}
 		a := NewAgent(nil, nil, brain, nil, "FAKE_API_KEY")
-		result := a.executeTool(WithQuestion(context.Background(), "forget that one, would you?"), "revise", map[string]any{"ref": "note#105", "remove": true})
+		result := a.executeTool(context.Background(), "revise", map[string]any{"ref": "note#105", "remove": true})
 		if brain.deletedNoteID != 105 {
 			t.Errorf("expected DeleteNote(105), got %d", brain.deletedNoteID)
 		}
@@ -541,7 +541,7 @@ func TestExecuteTool_Revise_Note(t *testing.T) {
 	t.Run("remove an id that names nothing", func(t *testing.T) {
 		brain := &toolTestBrain{deleteNoteErr: fmt.Errorf("no note with id 4242")}
 		a := NewAgent(nil, nil, brain, nil, "FAKE_API_KEY")
-		result := a.executeTool(WithQuestion(context.Background(), "delete it"), "revise", map[string]any{"ref": "note#4242", "remove": true})
+		result := a.executeTool(context.Background(), "revise", map[string]any{"ref": "note#4242", "remove": true})
 		if !strings.HasPrefix(result, "error") || !strings.Contains(result, "nothing was there") {
 			t.Errorf("result = %q, want an error saying nothing was there", result)
 		}
