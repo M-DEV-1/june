@@ -1333,6 +1333,45 @@ describe("the pointer", () => {
   });
 });
 
+describe("a bar the owner has turned away from", () => {
+  it("folds during a talk, which goes on in the pill", async () => {
+    const { daemon, store, voice } = await bar();
+    const { send: put } = await import("./june");
+    flushSync(() => store.dispatch(put({ kind: "voiceOn", id: "v1" })));
+    voice({ type: "heard", text: "what is left" });
+    for (const [how, turn] of [["leaves", () => pointer("pointerleave")], ["another window", () => ((real = AWAY), window.dispatchEvent(new Event("blur")))]] as const) {
+      pointer("pointerenter");
+      one("#talk")!.click();
+      await go(400);
+      expect(isOpen(), how).toBe(true);
+      turn();
+      await go(1000);
+      expect([isOpen(), line(), daemon.voiceStop.mock.calls.length], how).toEqual([false, "voice", 0]);
+    }
+  });
+
+  it("folds when another window takes the keyboard, also where the pointer left untold", async () => {
+    await bar();
+    pointer("pointerenter");
+    one("#line")!.click();
+    await go(400);
+    real = AWAY;
+    window.dispatchEvent(new Event("blur"));
+    await go(1000);
+    expect(isOpen()).toBe(false);
+  });
+
+  it("stays while the pointer is still on it", async () => {
+    await bar();
+    pointer("pointerenter");
+    one("#line")!.click();
+    await go(400);
+    window.dispatchEvent(new Event("blur"));
+    await go(1000);
+    expect(isOpen()).toBe(true);
+  });
+});
+
 describe("the pill at rest", () => {
   it("has a light that crosses it every nine and a half seconds, and draws nothing in between or while it is not on the screen", async () => {
     const frames: string[] = [];

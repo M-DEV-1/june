@@ -10,7 +10,7 @@ import { renderLevelEvent } from "../waveform";
 import { askNext, close, connect, desk, open, send, sync } from "./june";
 import { bring, catchUp, dropNotice, msLeft, noticed } from "./notices";
 import { letGo, type } from "./sending";
-import { busy, frontOf, mine, opensOnHover, quiet, selectAway, selectNames, selectNews, selectQueue, stillAsks } from "./shown";
+import { busy, frontOf, opensOnHover, quiet, selectAway, selectNames, selectNews, selectQueue, stays, stillAsks } from "./shown";
 import { fold, h, keepUnsent, NOTICE, type Hover, type Run } from "./store";
 import { dictationEnded, sound, stopVoice, syncVoice } from "./talking";
 
@@ -92,7 +92,9 @@ export const onEvent = (ev: DaemonEvent): Run => (dispatch, get) => {
 export const blurred = (): Run => (dispatch, get) => {
   dispatch(released(false));
   dispatch(h.keysLost());
-  if (!get().over && !mine(get())) dispatch(close());
+  if (!get().over && !stays(get())) return dispatch(close());
+  // The page is not always told that the pointer has left, so the desktop is asked.
+  if (get().over) void desk.over().then((on) => on || dispatch(h.left()), () => {});
 };
 /** The mouse button came up, or the press ended without saying so. Input: whether the pointer is over the bar then. */
 export const released = (inside: boolean): Run => (dispatch, get) => {
@@ -168,7 +170,7 @@ export function createHover() {
       }
       if (h.left.match(action) && get().open) {
         await api.delay(HOVER_CLOSE_MS);
-        if (!get().held && !mine(get())) api.dispatch(close());
+        if (!get().held && !stays(get())) api.dispatch(close());
       }
     },
   });
