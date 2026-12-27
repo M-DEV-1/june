@@ -21,9 +21,9 @@ p, h1, ul { margin: 0; }
 #sheet.wide:is(:has(#line + #more), :has(.to)) { width: 560px; }
 /* The talk brings its own size, and what is under it is as wide. */
 #sheet.wide:has(#talk) { width: max-content; }
+#sheet.wide:has(#talk + #more) { width: 640px; }
 /* What waits to go stands under the words of the talk. */
 #talk .told { margin: 0; padding: 0 16px 10px 86px; }
-#talk + #more { width: 0; min-width: max(100%, 560px); }
 @keyframes show { from { opacity: 0; } }
 #line > *, #line > div > *, #more > div > * { animation: show 90ms cubic-bezier(0, 0, 0.2, 1); }
 
