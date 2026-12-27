@@ -36,7 +36,7 @@ type rrfCandidate struct {
 	domain     string // "" if untagged
 	app, title string
 	createdAt  time.Time
-	length     int     // runes in the row's whole text when content is one passage of it
+	whole      string  // the row's whole text, of which content may be one passage
 	score      float64 // set by reciprocalRankFusion
 }
 
@@ -82,7 +82,7 @@ func (s *Store) SetEmbedder(e embedder) {
 // hybridVectorPoolSize bounds how many nearest-neighbor results are pulled from the vector index before fusion — wider than the final `limit` so RRF, not raw vector similarity alone, decides the final order.
 const hybridVectorPoolSize = 50
 
-// lexicalPoolSize is how many rows each full-text search reads, and lexicalListSize is how many different ones of them enter fusion.
+// lexicalPoolSize is the most rows a deep search reads from each full-text index, and lexicalListSize is how many different ones of them enter fusion.
 const (
 	lexicalPoolSize = 200
 	lexicalListSize = 10
@@ -159,13 +159,19 @@ func domainMatches(source, domain, filter string) bool {
 // If domainFilter is "work" or "personal", results are hard-filtered to that domain (both the lexical SQL query and the vector search's `where` clause). If domainFilter is "", no hard filter is applied, but candidates matching the store's inferred current domain (see currentDomain) get domainBoostFactor applied to their fused score before the final sort.
 // If the Store has no embedder/vector index configured (both nil — the default for a bare db.New(":memory:")), HybridSearch degrades gracefully to lexical-only fusion rather than erroring.
 func (s *Store) HybridSearch(ctx context.Context, query, domainFilter string, limit int) ([]MemoryHit, error) {
-	return s.HybridSearchWindow(ctx, query, domainFilter, time.Time{}, time.Time{}, limit)
+	return s.hybridSearch(ctx, query, domainFilter, time.Time{}, time.Time{}, limit, lexicalListSize)
 }
 
 // HybridSearchWindow is HybridSearch constrained to items whose timestamp falls in [since, until]; a zero bound is open on that side.
 // The window is applied before each candidate list is cut to size, so a sparse window still yields its rows and an empty one yields nothing.
 // Under a window, a vector candidate with no readable created_at is dropped.
+// It backs June's memory tools and reads deeper than HybridSearch, past the near-copies of one window.
 func (s *Store) HybridSearchWindow(ctx context.Context, query, domainFilter string, since, until time.Time, limit int) ([]MemoryHit, error) {
+	return s.hybridSearch(ctx, query, domainFilter, since, until, limit, lexicalPoolSize)
+}
+
+// hybridSearch is HybridSearchWindow over the best pool rows of each full-text search.
+func (s *Store) hybridSearch(ctx context.Context, query, domainFilter string, since, until time.Time, limit, pool int) ([]MemoryHit, error) {
 	ctx, span := obs.StartSpan(ctx, "DB.HybridSearchWindow")
 	defer span.End()
 	query = strings.TrimSpace(query)
@@ -174,15 +180,10 @@ func (s *Store) HybridSearchWindow(ctx context.Context, query, domainFilter stri
 	}
 
 	// lexical candidates: reuse the existing FTS5 paths, don't reimplement.
-	memHits, err := s.searchMemoryWindow(ctx, query, "", since, until, lexicalPoolSize)
+	memHits, err := s.searchMemoryWindow(ctx, query, "", since, until, pool)
 	if err != nil {
 		return nil, err
 	}
-	episodeHits, err := s.searchEpisodesWindow(ctx, query, since, until, lexicalPoolSize)
-	if err != nil {
-		return nil, err
-	}
-
 	// Both the domain filter and the same-domain boost need each candidate's domain, and only summary and digest hits come back without one.
 	var nodeIDs []int64
 	for _, h := range memHits {
@@ -202,22 +203,11 @@ func (s *Store) HybridSearchWindow(ctx context.Context, query, domainFilter stri
 		lexical = append(lexical, rrfCandidate{
 			passage:   passage{source: h.Source, refID: h.RefID},
 			content:   h.Content,
+			whole:     h.Content,
 			domain:    domain,
 			createdAt: h.CreatedAt,
 		})
 	}
-	episodes := make([]rrfCandidate, 0, len(episodeHits))
-	for _, h := range episodeHits {
-		episodes = append(episodes, rrfCandidate{
-			passage:   passage{source: h.Source, refID: h.RefID},
-			content:   h.Content,
-			domain:    h.Domain,
-			app:       h.App,
-			title:     h.Title,
-			createdAt: h.CreatedAt,
-		})
-	}
-
 	otherDomain := func(c rrfCandidate) bool {
 		return domainFilter != "" && !domainMatches(c.source, c.domain, domainFilter)
 	}
@@ -227,22 +217,35 @@ func (s *Store) HybridSearchWindow(ctx context.Context, query, domainFilter stri
 		return len(queryTerms) < 3 || lexicalTermOverlap(c.title+" "+c.content, queryTerms) >= 2
 	}
 	unrelated := func(c rrfCandidate) bool {
-		return otherDomain(c) || !strong(c) && lexicalTermOverlap(c.title, queryTerms) == 0
+		return otherDomain(c) || lexicalTermOverlap(c.title, queryTerms) == 0 && !strong(c)
 	}
-	// Full-text rank favours a short title over a long capture that holds more of the query.
-	strongFirst := func(a, b rrfCandidate) int {
-		switch {
-		case strong(a) == strong(b):
-			return 0
-		case strong(a):
-			return -1
+	lexical = slices.DeleteFunc(lexical, unrelated)
+
+	// Full-text rank favours a short title over a long capture that holds more of the query, so the weak hits come after the strong ones, and reading stops once the strong ones fill the list.
+	var episodes, weak []rrfCandidate
+	err = s.eachEpisode(ctx, query, since, until, pool, func(h MemoryHit) bool {
+		c := rrfCandidate{
+			passage:   passage{source: h.Source, refID: h.RefID},
+			content:   h.Content,
+			whole:     h.Content,
+			domain:    h.Domain,
+			app:       h.App,
+			title:     h.Title,
+			createdAt: h.CreatedAt,
 		}
-		return 1
+		switch {
+		case unrelated(c):
+		case strong(c):
+			episodes = addDistinct(episodes, c, queryTerms)
+		case len(weak) < lexicalListSize:
+			weak = addDistinct(weak, c, queryTerms)
+		}
+		return len(episodes) < lexicalListSize
+	})
+	if err != nil {
+		return nil, err
 	}
-	lexical = distinctMoments(slices.DeleteFunc(lexical, unrelated), queryTerms, lexicalListSize)
-	episodes = slices.DeleteFunc(episodes, unrelated)
-	slices.SortStableFunc(episodes, strongFirst)
-	episodes = distinctMoments(episodes, queryTerms, lexicalListSize)
+	lexical, episodes = distinctFirst(lexicalListSize, queryTerms, lexical), distinctFirst(lexicalListSize, queryTerms, episodes, weak)
 
 	vector, err := s.vectorCandidates(ctx, query, since, until)
 	if err != nil {
@@ -264,7 +267,7 @@ func (s *Store) HybridSearchWindow(ctx context.Context, query, domainFilter stri
 	if limit <= 0 {
 		limit = len(fused)
 	}
-	fused = distinctMoments(fused, queryTerms, limit)
+	fused = distinctFirst(limit, queryTerms, fused)
 	s.recordVectorContribution(fused, vector)
 
 	out := make([]MemoryHit, len(fused))
@@ -278,7 +281,7 @@ func (s *Store) HybridSearchWindow(ctx context.Context, query, domainFilter stri
 			Title:     c.title,
 			CreatedAt: c.createdAt,
 			Query:     query,
-			Length:    c.length,
+			Length:    utf8.RuneCountInString(c.whole),
 		}
 	}
 	return out, nil
@@ -323,7 +326,7 @@ func (s *Store) vectorCandidates(ctx context.Context, query string, since, until
 			app:       row.app,
 			title:     row.title,
 			createdAt: row.created,
-			length:    utf8.RuneCountInString(row.whole()),
+			whole:     row.whole(),
 		})
 	}
 	return out, nil

@@ -45,12 +45,15 @@ func TestSearch_CopiesDoNotCrowdOutTheCapture(t *testing.T) {
 			}
 			var hits []MemoryHit
 			for _, query := range []string{"Mirelle Quade", "Mirelle Quade kiln"} {
-				if hits, err = s.HybridSearch(ctx, query, "", 10); err != nil {
+				if hits, err = s.HybridSearchWindow(ctx, query, "", time.Time{}, time.Time{}, 10); err != nil {
 					t.Fatal(err)
 				}
-				if len(hits) != 1 || hits[0].RefID != id {
-					t.Fatalf("%q, %d copies, %d words before: %d hits, want the capture alone", query, copies, before, len(hits))
+				// The newest copy is newer than the capture, so it may stay beside it.
+				at := slices.IndexFunc(hits, func(h MemoryHit) bool { return h.RefID == id })
+				if at < 0 || len(hits) > 2 {
+					t.Fatalf("%q, %d copies, %d words before: the capture is hit %d of %d", query, copies, before, at, len(hits))
 				}
+				hits[0], hits[at] = hits[at], hits[0]
 			}
 			if got := FormatHitWithSource(hits[0], ShareRunes(hits, 8000)[0]); !strings.Contains(got, want) {
 				t.Errorf("%d copies, %d words before: the passage is missing", copies, before)
@@ -59,31 +62,57 @@ func TestSearch_CopiesDoNotCrowdOutTheCapture(t *testing.T) {
 	}
 }
 
-// Captures that differ in what they say about the query are all kept, and so is every fact.
-func TestDistinctMoments_KeepsWhatDiffers(t *testing.T) {
+// Only the newest of several sights of one window is kept, and only when it holds every line of the older ones.
+func TestDistinctFirst_KeepsWhatDiffers(t *testing.T) {
 	now := time.Now()
-	c := func(source string, id int64, content string, age time.Duration) rrfCandidate {
-		return rrfCandidate{passage: passage{source: source, refID: id}, content: content, app: "Browser", createdAt: now.Add(-age)}
-	}
-	long := strings.TrimSpace(strings.Repeat("alpha beta gamma delta ", 5)) + " " + prose(rand.New(rand.NewSource(2)), 200)
+	type sight struct{ source, app, title, text string }
+	at := func(text string) sight { return sight{"episode", "Browser", "Chat", text} }
+	list := "buy clay\nbuy glaze\nbuy cones"
 	for _, tc := range []struct {
-		name  string
-		cands []rrfCandidate
-		want  []int64
+		name         string
+		older, newer sight
+		want         []int64
 	}{
-		{"the newer copy holds the older one", []rrfCandidate{c("episode", 1, long, 2*time.Hour), c("episode", 2, long+" ending", time.Hour)}, []int64{2}},
-		{"a newer copy that lacks a word", []rrfCandidate{c("episode", 1, long+" ending", 2*time.Hour), c("episode", 2, long, time.Hour)}, []int64{2}},
-		{"a new word in the newer one", []rrfCandidate{c("episode", 1, long, 2*time.Hour), c("episode", 2, "alpha beta novel", time.Hour)}, []int64{1, 2}},
-		{"only the older one holds a query word", []rrfCandidate{c("episode", 1, long+" kiln", 2*time.Hour), c("episode", 2, long, time.Hour)}, []int64{1}},
-		{"equal facts", []rrfCandidate{c("note", 1, "alpha", 0), c("note", 2, "alpha", 0)}, []int64{1, 2}},
+		{"the same again", at(list), at(list), []int64{2}},
+		{"a line added", at(list), at("buy clay\ncall Orla\nbuy glaze\nbuy cones"), []int64{2}},
+		{"text added to a line", at("Orla: ok"), at("Orla: ok then"), []int64{2}},
+		{"an item finished", at(list), at("buy clay\nbuy cones"), []int64{1, 2}},
+		{"other word order", at("Bob owes Alice 20"), at("Alice owes Bob 20"), []int64{1, 2}},
+		{"a word dropped", at("the kiln is not safe"), at("the kiln is safe"), []int64{1, 2}},
+		{"another number", at("Bob owes Alice 2"), at("Bob owes Alice 20"), []int64{1, 2}},
+		{"other line order", at("one\ntwo"), at("two\none"), []int64{1, 2}},
+		{"another chat", at("see you"), sight{"episode", "Browser", "Other chat", "see you"}, []int64{1, 2}},
+		{"another app", at("see you"), sight{"episode", "Mail", "Chat", "see you"}, []int64{1, 2}},
+		{"a count in the title", sight{"episode", "Browser", "(1) Chat", "(1) Chat"}, sight{"episode", "Browser", "(2) Chat", "(2) Chat"}, []int64{2}},
+		{"a title number asked for", sight{"episode", "Browser", "Order 114", ""}, sight{"episode", "Browser", "Order 115", ""}, []int64{1, 2}},
+		{"equal facts", sight{"note", "", "", "alpha"}, sight{"note", "", "", "alpha"}, []int64{1, 2}},
+		{"equal summaries", sight{"summary", "", "", "alpha"}, sight{"summary", "", "", "alpha"}, []int64{2}},
 	} {
-		var got []int64
-		for _, k := range distinctMoments(tc.cands, []string{"kiln"}, 10) {
-			got = append(got, k.refID)
+		c := func(id int64, s sight, age time.Duration) rrfCandidate {
+			return rrfCandidate{passage: passage{source: s.source, refID: id}, app: s.app, title: s.title, content: s.text, whole: s.text, createdAt: now.Add(-age)}
 		}
-		if fmt.Sprint(got) != fmt.Sprint(tc.want) {
-			t.Errorf("%s: kept %v, want %v", tc.name, got, tc.want)
+		older, newer := c(1, tc.older, time.Hour), c(2, tc.newer, 0)
+		for _, order := range [][]rrfCandidate{{older, newer}, {newer, older}, {older, newer, older}} {
+			var got []int64
+			for _, k := range distinctFirst(10, []string{"114"}, order) {
+				if !slices.Contains(got, k.refID) {
+					got = append(got, k.refID)
+				}
+			}
+			slices.Sort(got)
+			if !slices.Equal(got, tc.want) {
+				t.Errorf("%s: kept %v, want %v", tc.name, got, tc.want)
+			}
 		}
+	}
+	// One newer sight takes the places of all the older ones it holds.
+	var many []rrfCandidate
+	for i := range 5 {
+		many = append(many, rrfCandidate{passage: passage{source: "episode", refID: int64(i)}, title: "Chat", whole: strings.Repeat(fmt.Sprintf("line%d\n", i), 1), createdAt: now})
+	}
+	many = append(many, rrfCandidate{passage: passage{source: "episode", refID: 9}, title: "Chat", whole: "line0\nline1\nline2\nline3\nline4", createdAt: now})
+	if got := distinctFirst(10, nil, many); len(got) != 1 || got[0].refID != 9 {
+		t.Errorf("kept %d of the sights one newer one holds", len(got))
 	}
 }
 
@@ -165,7 +194,7 @@ func TestRecallSubject_ReadsCapturesAsSearchDoes(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if len(hits) != 2 || hits[0].Source != "thread" || !strings.Contains(FormatHits(hits, 8000)[1], "the kiln opens at six") {
+	if len(hits) != 3 || hits[0].Source != "thread" || !strings.Contains(strings.Join(FormatHits(hits, 8000), "\n"), "the kiln opens at six") {
 		t.Errorf("got %d hits: %.300q", len(hits), FormatHits(hits, 8000))
 	}
 }
@@ -195,9 +224,19 @@ func BenchmarkHybridSearchWindow_LargeStore(b *testing.B) {
 	if err := tx.Commit(); err != nil {
 		b.Fatal(err)
 	}
-	for b.Loop() {
-		if _, err := s.HybridSearch(context.Background(), "Mirelle Quade kiln", "", 10); err != nil {
-			b.Fatal(err)
-		}
+	for name, search := range map[string]func() ([]MemoryHit, error){
+		"tool": func() ([]MemoryHit, error) {
+			return s.HybridSearchWindow(context.Background(), "Mirelle Quade kiln", "", time.Time{}, time.Time{}, 10)
+		},
+		"others": func() ([]MemoryHit, error) { return s.HybridSearch(context.Background(), "Mirelle Quade kiln", "", 10) },
+	} {
+		b.Run(name, func(b *testing.B) {
+			b.ReportAllocs()
+			for b.Loop() {
+				if _, err := search(); err != nil {
+					b.Fatal(err)
+				}
+			}
+		})
 	}
 }

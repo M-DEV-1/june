@@ -231,7 +231,7 @@ func (s *Store) ListEpisodes(ctx context.Context, q EpisodeQuery) ([]Episode, er
 	return out, nil
 }
 
-// RecallSubject answers "what do you know about X". Input: the subject and the most of each kind to return. Output: the matching threads, then the captures HybridSearch finds for the subject.
+// RecallSubject answers "what do you know about X". Input: the subject and the most of each kind to return. Output: the matching threads, then the captures HybridSearchWindow finds for the subject.
 func (s *Store) RecallSubject(ctx context.Context, subject string, limit int) ([]MemoryHit, error) {
 	ctx, span := obs.StartSpan(ctx, "DB.RecallSubject")
 	defer span.End()
@@ -244,7 +244,7 @@ func (s *Store) RecallSubject(ctx context.Context, subject string, limit int) ([
 	if err != nil {
 		return nil, err
 	}
-	hits, err := s.HybridSearch(ctx, subject, "", 0)
+	hits, err := s.HybridSearchWindow(ctx, subject, "", time.Time{}, time.Time{}, 0)
 	if err != nil {
 		return nil, err
 	}
@@ -256,23 +256,33 @@ func (s *Store) RecallSubject(ctx context.Context, subject string, limit int) ([
 
 // SearchEpisodes runs FTS5 MATCH over the window title and screen text in episodes_fts, returning the matching episodes' screen_text as MemoryHit.Content (Source="episode"), ordered by rank. Empty query -> empty result, no error, mirroring SearchMemory.
 func (s *Store) SearchEpisodes(ctx context.Context, query string) ([]MemoryHit, error) {
-	return s.searchEpisodesWindow(ctx, query, time.Time{}, time.Time{}, 10)
+	return s.searchEpisodes(ctx, query, time.Time{})
 }
 
 // SearchEpisodesSince is SearchEpisodes over the episodes captured at or after since: the screen moments that could show a piece of work being finished after it was asked for.
 func (s *Store) SearchEpisodesSince(ctx context.Context, query string, since time.Time) ([]MemoryHit, error) {
-	return s.searchEpisodesWindow(ctx, query, since, time.Time{}, 10)
+	return s.searchEpisodes(ctx, query, since)
 }
 
-// searchEpisodesWindow is SearchEpisodes constrained to episodes whose created_at falls in [since, until]; a zero bound is open on that side, and limit caps the rows returned. The window sits in the WHERE clause, before the LIMIT — see searchMemoryWindow for why.
-func (s *Store) searchEpisodesWindow(ctx context.Context, query string, since, until time.Time, limit int) ([]MemoryHit, error) {
+// searchEpisodes collects the first ten episodes eachEpisode gives.
+func (s *Store) searchEpisodes(ctx context.Context, query string, since time.Time) ([]MemoryHit, error) {
+	var out []MemoryHit
+	err := s.eachEpisode(ctx, query, since, time.Time{}, 10, func(h MemoryHit) bool {
+		out = append(out, h)
+		return true
+	})
+	return out, err
+}
+
+// eachEpisode gives use the episodes matching query, best first, one at a time so that their texts are not all in memory, until use returns false. It is SearchEpisodes constrained to episodes whose created_at falls in [since, until]; a zero bound is open on that side, and limit caps the rows returned. The window sits in the WHERE clause, before the LIMIT — see searchMemoryWindow for why.
+func (s *Store) eachEpisode(ctx context.Context, query string, since, until time.Time, limit int, use func(MemoryHit) bool) error {
 	tracer := obs.GetTracer(ctx, "june.db")
 	ctx, span := tracer.Start(ctx, "DB.SearchEpisodes")
 	defer span.End()
 
 	query = strings.TrimSpace(query)
 	if query == "" {
-		return nil, nil
+		return nil
 	}
 
 	safe := buildFTSMatch(query)
@@ -299,25 +309,28 @@ func (s *Store) searchEpisodesWindow(ctx context.Context, query string, since, u
 	`, append(args, limit)...)
 	if err != nil {
 		span.RecordError(err)
-		return nil, fmt.Errorf("fts5 episode search: %w", err)
+		return fmt.Errorf("fts5 episode search: %w", err)
 	}
 	defer rows.Close()
 
-	var out []MemoryHit
+	read := 0
 	for rows.Next() {
 		var h MemoryHit
 		var created string
 		if err := rows.Scan(&h.Content, &h.RefID, &h.App, &h.Title, &h.Domain, &created, &h.ImagePath); err != nil {
 			span.RecordError(err)
-			return nil, fmt.Errorf("scan episode fts5 row: %w", err)
+			return fmt.Errorf("scan episode fts5 row: %w", err)
 		}
 		h.Source = "episode"
 		h.Query = query
 		h.CreatedAt = parseSQLiteTime(created)
-		out = append(out, h)
+		read++
+		if !use(h) {
+			break
+		}
 	}
-	span.SetAttributes(attribute.Int("db.episode_search_results", len(out)))
-	return out, nil
+	span.SetAttributes(attribute.Int("db.episode_search_results", read))
+	return rows.Err()
 }
 
 // parseSQLiteTime accepts formats SQLite datetime('now') and RFC3339 commonly produce for episodes.created_at. Zero time on failure.

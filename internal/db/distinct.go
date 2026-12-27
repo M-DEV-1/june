@@ -8,79 +8,75 @@ import (
 	"june/internal/memory"
 )
 
-// momentWords is one candidate with the words it holds, lowercased. Numbers in a title are left out, also where the text repeats the title, since a window counts things there.
-type momentWords struct {
-	rrfCandidate
-	words map[string]bool
+// sameWindow reports whether two candidates come from one source, app and title. Numbers in a title are ignored, since a window counts things there.
+func sameWindow(a, b rrfCandidate) bool {
+	return a.source == b.source && a.app == b.app && slices.Equal(titleWords(a.title), titleWords(b.title))
 }
 
-func wordsOf(c rrfCandidate) momentWords {
-	w := momentWords{c, map[string]bool{}}
-	split := func(r rune) bool { return !unicode.IsLetter(r) && !unicode.IsNumber(r) }
-	for _, word := range strings.FieldsFunc(strings.ToLower(c.title), split) {
-		if strings.ContainsFunc(word, unicode.IsLetter) {
-			w.words[word] = true
-		}
-	}
-	text := c.content
-	if c.title != "" {
-		text = strings.ReplaceAll(text, c.title, " ")
-	}
-	for _, word := range strings.FieldsFunc(strings.ToLower(text), split) {
-		w.words[word] = true
-	}
-	return w
+func titleWords(title string) []string {
+	words := strings.FieldsFunc(title, func(r rune) bool { return !unicode.IsLetter(r) && !unicode.IsNumber(r) })
+	return slices.DeleteFunc(words, func(w string) bool { return !strings.ContainsFunc(w, unicode.IsLetter) })
 }
 
-// covers reports whether showing a makes showing b pointless: both come from the same source and app, and a holds every word of b. A newer a may lack one word in twenty, but never a query term b has.
-func (a momentWords) covers(b momentWords, terms []string) bool {
-	if a.source != b.source || a.app != b.app {
+// holds reports whether showing a makes showing b pointless: a is a newer sight of the same window, and every line of b stands in a, whole and in the same order. A title number the query asks for keeps b.
+func holds(a, b rrfCandidate, terms []string) bool {
+	if a.createdAt.Before(b.createdAt) || a.createdAt.Equal(b.createdAt) && a.refID <= b.refID || !sameWindow(a, b) {
 		return false
 	}
-	spare := 0
-	if a.createdAt.After(b.createdAt) {
-		spare = len(b.words) / 20
-	}
-	if len(b.words)-spare > len(a.words) || slices.ContainsFunc(terms, func(t string) bool { return b.words[t] && !a.words[t] }) {
+	titleA, titleB := tokenizeQuery(a.title), tokenizeQuery(b.title)
+	if slices.ContainsFunc(terms, func(t string) bool { return slices.Contains(titleB, t) && !slices.Contains(titleA, t) }) {
 		return false
 	}
-	for word := range b.words {
-		if !a.words[word] {
-			if spare--; spare < 0 {
-				return false
-			}
+	// Most different texts part at one word, which is cheap to find.
+	for word := range strings.FieldsSeq(b.whole) {
+		if !strings.Contains(a.whole, word) && !strings.Contains(b.title, word) {
+			return false
 		}
+	}
+	// Spaces around each line keep a match on whole words.
+	var text strings.Builder
+	for line := range strings.Lines(a.whole) {
+		text.WriteString(" " + strings.Join(strings.Fields(line), " ") + " \n")
+	}
+	left := text.String()
+	for line := range strings.Lines(b.whole) {
+		line = strings.Join(strings.Fields(line), " ")
+		if line == "" || line == strings.TrimSpace(b.title) {
+			continue
+		}
+		at := strings.Index(left, " "+line+" ")
+		if at < 0 {
+			return false
+		}
+		left = left[at+len(line)+1:]
 	}
 	return true
 }
 
-// distinctMoments counts near-identical captures and summaries once. Input: candidates best first, the query's terms, and the most to return. Output: the first limit different ones, where a candidate that covers better-ranked ones takes the best of their places.
-// Facts and threads are always kept, because each is corrected by its own reference.
-func distinctMoments(cands []rrfCandidate, terms []string, limit int) []rrfCandidate {
-	var kept []momentWords
-	for _, c := range cands {
-		w := momentWords{rrfCandidate: c}
-		if kind := memory.KindOf(c.source); kind == memory.KindMoment || kind == memory.KindPeriod {
-			w = wordsOf(c)
-			place := slices.IndexFunc(kept, func(k momentWords) bool { return w.covers(k, terms) })
-			if place >= 0 {
-				w.score = kept[place].score
-				kept[place] = w
-				rest := slices.DeleteFunc(kept[place+1:], func(k momentWords) bool { return w.covers(k, terms) })
-				kept = kept[:place+1+len(rest)]
-				continue
-			}
-			if slices.ContainsFunc(kept, func(k momentWords) bool { return k.covers(w, terms) }) {
-				continue
-			}
-		}
-		if len(kept) < limit {
-			kept = append(kept, w)
-		}
+// addDistinct adds a candidate to a list, best first, that counts near-identical captures and summaries once. A newer one takes the best place of those it holds, and one that a newer one holds is left out.
+// Facts and threads are always added, because each is corrected by its own reference.
+func addDistinct(kept []rrfCandidate, c rrfCandidate, terms []string) []rrfCandidate {
+	if kind := memory.KindOf(c.source); kind != memory.KindMoment && kind != memory.KindPeriod {
+		return append(kept, c)
 	}
-	out := make([]rrfCandidate, len(kept))
-	for i, k := range kept {
-		out[i] = k.rrfCandidate
+	if slices.ContainsFunc(kept, func(k rrfCandidate) bool { return holds(k, c, terms) }) {
+		return kept
 	}
-	return out
+	held := func(k rrfCandidate) bool { return holds(c, k, terms) }
+	place := slices.IndexFunc(kept, held)
+	if place < 0 {
+		return append(kept, c)
+	}
+	c.score = kept[place].score
+	kept[place] = c
+	return append(kept[:place+1], slices.DeleteFunc(kept[place+1:], held)...)
+}
+
+// distinctFirst joins lists, each best first, into their first limit different candidates.
+func distinctFirst(limit int, terms []string, lists ...[]rrfCandidate) []rrfCandidate {
+	var kept []rrfCandidate
+	for _, c := range slices.Concat(lists...) {
+		kept = addDistinct(kept, c, terms)
+	}
+	return kept[:min(limit, len(kept))]
 }
