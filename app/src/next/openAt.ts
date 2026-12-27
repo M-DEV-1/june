@@ -1,4 +1,4 @@
-/** The read half of notice click-through. A click on a card in the hover leaves what it was about in the localStorage both windows share (see OPEN_AT_KEY and showIn in src/bar/store.ts) and asks the daemon to open this window; this file is what this window does with that the moment it is shown — open the place named, select the row named on it if there was one, and clear the key so a later show does not jump there again unasked. */
+/** The read half of notice click-through. A click on a card in the hover leaves what it was about in the localStorage both windows share (see OPEN_AT_KEY and showIn in src/bar/june.ts) and asks the daemon to open this window; this file is what this window does with that the moment it is shown — open the place named, select the row named on it if there was one, and clear the key so a later show does not jump there again unasked. */
 
 import { useEffect } from "react";
 

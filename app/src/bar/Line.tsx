@@ -7,7 +7,11 @@ import { DEAF_MS } from "../box";
 import { face, type JuneState } from "../shared/faces";
 import { TELL } from "../step";
 import { still, useHover, useRun, useTall } from "./hooks";
-import { again, answered, continueInJune, endDictation, goBack, h, lastTurn, letGo, open, selectLine, selectPlace, setUpTalking, sound, stopCall, stopJob, stopVoice, submit, takeKeys, toggleVoice, type, undo, type Line as Says } from "./store";
+import { continueInJune, open, setUpTalking, takeKeys } from "./june";
+import { again, goBack, letGo, stopCall, stopJob, submit, type, undo } from "./sending";
+import { selectLine, selectPlace, type Line as Says } from "./shown";
+import { answered, h, lastTurn } from "./store";
+import { endDictation, sound, stopVoice, toggleVoice } from "./talking";
 import { Talk } from "./talk";
 
 /** The shortest and longest time between two blinks of a June at rest, and how long one takes, in milliseconds. */

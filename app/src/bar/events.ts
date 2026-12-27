@@ -1,0 +1,188 @@
+/** What comes in from outside, the daemon's events, the window, the pointer and the keys, and what follows by itself. */
+
+import { configureStore, createListenerMiddleware, isAnyOf, type UnknownAction } from "@reduxjs/toolkit";
+
+import * as daemon from "../daemon";
+import { nameOf } from "../shared/notice";
+import type { DaemonEvent } from "../shared/wire";
+import { LINE_KEEPS_MS, NOTICE_MS } from "../state";
+import { renderLevelEvent } from "../waveform";
+import { askNext, close, connect, desk, open, send, sync } from "./june";
+import { bring, catchUp, dropNotice, msLeft, noticed } from "./notices";
+import { letGo, type } from "./sending";
+import { busy, frontOf, mine, OPENS, selectAway, selectLine, selectQueue } from "./shown";
+import { fold, h, keepUnsent, NOTICE, type Hover, type Run } from "./store";
+import { dictationEnded, sound, stopVoice, syncVoice } from "./talking";
+
+/** How long the way back is offered after "Open it". */
+const BACK_MS = 10 * 60_000;
+/** How long a sentence about what has just been done stays. */
+const TOLD_MS = 4000;
+/** How long June says she is recording before she leaves the screen for the rest of the call. */
+const ANNOUNCE_MS = 4000;
+/** How long the pointer rests on the bar before it says what is going on, before it opens on something that waits, and is away before it closes, in milliseconds. */
+const PEEK_MS = 60;
+const HOVER_OPEN_MS = 120;
+const HOVER_CLOSE_MS = 320;
+
+/* The daemon. */
+
+/** Whether the daemon's stream is being read. */
+let streaming = false;
+
+/** Connects again and reads what the bar shows. Nothing waits for it. */
+export const refresh = (): Run<Promise<void>> => async (dispatch, get) => {
+  await dispatch(connect());
+  if (!get().up) return;
+  if (!streaming) {
+    streaming = true;
+    desk.events((ev) => void dispatch(onEvent(ev)));
+  }
+  void dispatch(syncCall());
+  void dispatch(sync(true));
+  void dispatch(syncVoice());
+  void daemon.canTalk().then((can) => dispatch(h.talkable(can)));
+};
+
+/** Reads the running recording. A daemon that is up and did not answer says nothing about the call. */
+export const syncCall = (): Run<Promise<void>> => async (dispatch, get) => {
+  const live = await daemon.meetingLive();
+  if (live === undefined && get().up && get().call) return;
+  dispatch(h.called(live ? { name: live.window, startedAt: Date.parse(live.started_at) } : undefined));
+};
+
+/** Applies one event off the daemon's stream. */
+export const onEvent = (ev: DaemonEvent): Run => (dispatch, get) => {
+  const s = get();
+  switch (ev.type) {
+    case "connected":
+      return void dispatch(refresh());
+    case "notice":
+      return ev.notice && dispatch(noticed(ev.notice));
+    case "code":
+      return void dispatch(h.jobMoved(JSON.parse(ev.detail ?? "{}")));
+    case "work":
+      if (JSON.parse(ev.detail ?? "{}").ping && !s.call && !s.view.voice) desk.chime();
+      return void dispatch(sync());
+    case "recording":
+      return void dispatch(syncCall());
+    case "dictation":
+      return dispatch(dictationEnded(ev));
+    case "act":
+      return void (s.actId && ev.id === s.actId && dispatch(send({ kind: "daemonEvent", ev })));
+  }
+  const talks = !!s.view.voice && ev.id === s.view.voice;
+  if (ev.type === "level") return void ((talks || s.view.dictating) && sound.tell(renderLevelEvent(ev.detail ?? "")));
+  if (talks) return dispatch(send({ kind: "voiceEvent", ev }));
+  // Only the question this window waits on is answered here; until the daemon has named it, its events wait.
+  if (s.view.state !== "asking") return;
+  if (ev.id && s.ask.pending) return void dispatch(h.askEarly(ev));
+  if (ev.id && ev.id !== s.ask.id) return;
+  dispatch(send({ kind: "daemonEvent", ev }));
+};
+
+/* The window, the pointer and the keys. */
+
+/** The window lost the keyboard to another one. */
+export const blurred = (): Run => (dispatch, get) => {
+  dispatch(released(false));
+  dispatch(h.keysLost());
+  if (!get().over && !mine(get())) dispatch(close());
+};
+/** The mouse button came up, or the press ended without saying so. Input: whether the pointer is over the bar then. */
+export const released = (inside: boolean): Run => (dispatch, get) => {
+  dispatch(letGo());
+  const { pressing, leftPressing } = get();
+  if (!pressing) return;
+  dispatch(h.released());
+  if (leftPressing && !inside) dispatch(h.left());
+};
+
+/** Escape: words on the line go first, then the line is June's again, then the notice is closed, then the bar. */
+export const escape = (): Run => (dispatch, get) => {
+  const { to, view, front, calling } = get();
+  if (view.voice || calling) return void dispatch(stopVoice());
+  if (view.input) return dispatch(type(""));
+  if (to) return void dispatch(h.aimed(undefined));
+  if (view.notice && front === NOTICE && !get().talking) dispatch(dropNotice(view.notice));
+  dispatch(close());
+};
+/** Puts the next waiting thing in front, around to the first. */
+export const next = (): Run => (dispatch, get) => {
+  const s = get();
+  const queue = selectQueue(s);
+  const at = queue.indexOf(s.front ?? "");
+  // Notices held back come after the last thing on the list.
+  if (at === queue.length - 1 && s.waiting.length) {
+    if (s.view.notice) dispatch(h.waits({ notice: s.view.notice }));
+    return dispatch(bring(s.waiting[0]));
+  }
+  dispatch(h.fronted(queue[(at + 1) % queue.length]));
+};
+
+/* What follows by itself, after a time or when something else changes. */
+
+export function createHover() {
+  const auto = createListenerMiddleware<Hover>();
+  type Api = Parameters<Parameters<typeof auto.startListening>[0]["effect"]>[1];
+  /** Runs `then` once `what` has changed and then stayed as it is for the time `ms` gives; undefined for never. */
+  const after = (what: (s: Hover) => unknown, ms: (s: Hover) => number | undefined, then: () => UnknownAction | Run) =>
+    auto.startListening({
+      predicate: (_a, now, was) => what(now) !== what(was),
+      effect: async (_a, api: Api) => {
+        api.cancelActiveListeners();
+        const wait = ms(api.getState());
+        if (wait === undefined || wait === Infinity) return;
+        await api.delay(wait);
+        api.dispatch(then() as UnknownAction);
+      },
+    });
+  after((s) => s.told, (s) => (s.told ? TOLD_MS : undefined), h.toldShown);
+  after((s) => s.ended, (s) => (s.ended ? TOLD_MS : undefined), h.endedShown);
+  after((s) => s.back, (s) => (s.back ? BACK_MS : undefined), () => h.backOffered(false));
+  after((s) => s.copied, (s) => (s.copied ? TOLD_MS : undefined), () => h.copied(undefined));
+  after((s) => s.call?.startedAt, (s) => (s.call ? ANNOUNCE_MS : undefined), h.announced);
+  after((s) => s.view.voiceLine, (s) => (s.view.voiceLine === "reconnecting" ? LINE_KEEPS_MS : undefined), () => send({ kind: "voiceLineLate" }));
+  // A question's card lives as long as its answer window, whatever the pointer does. Any other goes by itself, but not under the pointer and not during a call.
+  after((s) => [s.view.notice && nameOf(s.view.notice), s.view.notice?.action, s.over, !!s.call].join(), ({ view: { notice }, over, call }) => (!notice || call ? undefined : notice.expires ? msLeft(notice) : over ? undefined : NOTICE_MS), () => send({ kind: "noticeGone" }));
+
+  auto.startListening({
+    matcher: isAnyOf(h.entered, h.left, h.closed),
+    effect: async (action, api: Api) => {
+      const get = api.getState;
+      if (get().leftPressing) return;
+      api.cancelActiveListeners();
+      if (h.entered.match(action) && !get().open) {
+        await api.delay(PEEK_MS);
+        api.dispatch(h.peeked());
+        await api.delay(HOVER_OPEN_MS - PEEK_MS);
+        // At rest the bar takes a press or the hotkey; the pointer alone opens it only on something that waits.
+        if (OPENS.includes(selectLine(get()).id) && !get().open) api.dispatch(open(false));
+      }
+      if (h.left.match(action) && get().open) {
+        await api.delay(HOVER_CLOSE_MS);
+        if (!get().held && !mine(get())) api.dispatch(close());
+      }
+    },
+  });
+  // An opened bar connects again and reads what it shows.
+  auto.startListening({ actionCreator: h.opened, effect: (_a, api: Api) => void api.dispatch(refresh()) });
+  auto.startListening({ predicate: (_a, now, was) => now.sending !== was.sending || now.going !== was.going || now.unsent !== was.unsent, effect: (_a, api: Api) => keepUnsent(api.getState()) });
+  auto.startListening({ predicate: (_a, now, was) => was.view.state === "asking" && now.view.state !== "asking", effect: (_a, api: Api) => void api.dispatch(askNext()) });
+  // News that waited shows once the owner is done here.
+  auto.startListening({ predicate: (_a, s) => s.waiting.length > 0 && !s.view.notice && !busy(s), effect: (_a, api: Api) => void api.dispatch(catchUp()) });
+  // June leaves the screen for the rest of a call.
+  auto.startListening({ predicate: (_a, now, was) => selectAway(now) && !selectAway(was), effect: (_a, api: Api) => void api.dispatch(close()) });
+  // A daemon that dies says nothing of a call it was recording.
+  auto.startListening({ predicate: (_a, now, was) => now.up === false && was.up !== false && !!now.call, effect: (_a, api: Api) => void api.dispatch(h.called(undefined)) });
+
+  // What is in front stays there while it still waits, so nothing takes the place of what the owner is reading.
+  const reducer: typeof fold = (was, action) => {
+    const s = fold(was, action);
+    const front = s.open ? frontOf(s) : undefined;
+    return front === s.front ? s : { ...s, front };
+  };
+  return configureStore({ reducer, middleware: (all) => all().prepend(auto.middleware) });
+}
+
+export type HoverStore = ReturnType<typeof createHover>;

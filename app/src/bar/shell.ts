@@ -4,7 +4,10 @@ import { PhysicalPosition, PhysicalSize } from "@tauri-apps/api/dpi";
 
 import type { DaemonEvent } from "../shared/wire";
 import { barPlacement, usableArea, type MonitorLike, type WinLike } from "../winplace";
-import { desk, h, hotkey, onEvent, refresh, selectAway, selectLine, type HoverStore } from "./store";
+import { onEvent, refresh, type HoverStore } from "./events";
+import { desk, hotkey } from "./june";
+import { selectAway, selectLine } from "./shown";
+import { h } from "./store";
 
 /** How wide the window is where clicks pass through it, in logical pixels, which has room for the widest line and its shadow. */
 const HOVER_WIDTH = 720;

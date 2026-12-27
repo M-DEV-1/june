@@ -2,7 +2,8 @@
 
 import { useLayoutEffect, useRef } from "react";
 import { useDispatch, useSelector } from "react-redux";
-import type { Hover, HoverStore } from "./store";
+import type { HoverStore } from "./events";
+import type { Hover } from "./store";
 
 export const useHover = useSelector.withTypes<Hover>();
 export const useRun = useDispatch.withTypes<HoverStore["dispatch"]>();

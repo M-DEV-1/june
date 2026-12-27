@@ -1,0 +1,194 @@
+/** The bar and June: opening and closing it, whether the daemon is there, and asking her something. */
+
+import type { Posted } from "../actions";
+import { OPEN_AT_KEY } from "../app/state";
+import * as barwork from "../barwork";
+import { boxModel, boxSaid, boxShowsToRead } from "../box";
+import * as daemon from "../daemon";
+import { markPageSeen, pageSeen } from "../shared/seen";
+import type { DaemonEvent, Notice } from "../shared/wire";
+import { step, type Event } from "../state";
+import { selectCard, selectNeeds } from "./shown";
+import { h, lastTurn, type Run } from "./store";
+
+/* What the desktop shell does for the page. wireWindow fills it in; in a plain browser nothing happens. */
+export const desk = {
+  raise: async (): Promise<void> => {},
+  release: (): void => {},
+  remember: async (): Promise<boolean> => false,
+  back: (): void => {},
+  chime: (): void => {},
+  /** The page's own read of the daemon's stream, which the shell takes over. */
+  events: (run: (ev: DaemonEvent) => void): void => void daemon.events(run),
+  token: async (): Promise<string | undefined> => undefined,
+};
+
+/** Posts to the daemon and gives the status and the answer's text, or status 0 when nothing answered. */
+export const posted = (path: string, body?: object): Promise<Posted> => daemon.post(path, body).then(async (r) => ({ status: r?.status ?? 0, text: (await r?.text().catch(() => "")) ?? "" }));
+
+/* Opening and closing. */
+
+export const open = (keys: boolean, summoned = false): Run => (dispatch, get) => {
+  dispatch(h.opened(summoned));
+  if (keys) void dispatch(takeKeys());
+  if (selectCard(get()) && boxShowsToRead(selectCard(get())!)) dispatch(markSeen());
+};
+/** Takes the keyboard for the line. A bar that was closed while the window came up gives it back. */
+export const takeKeys = (): Run<Promise<void>> => async (dispatch, get) => {
+  if (get().keys) return;
+  dispatch(h.keyed());
+  await desk.raise();
+  if (!get().keys) desk.release();
+};
+/** Closes the bar to its line. `handing` means the main window is about to take the keyboard, so it is not given back to the window that had it before. */
+export const close = (handing = false): Run => (dispatch, get) => {
+  const { open: was, keys } = get();
+  if (!was) return;
+  dispatch(h.closed());
+  if (keys && !handing) desk.release();
+};
+/** The hotkey opens the bar with the keyboard, gives the keyboard to one that is open without it, and closes one that has it. */
+export const hotkey = (): Run => (dispatch, get) => {
+  const { open: opened, keys, call } = get();
+  if (opened && !keys) return void dispatch(takeKeys());
+  dispatch(opened ? close() : open(true, call !== undefined));
+};
+const markSeen = (): Run => (dispatch) => {
+  markPageSeen();
+  dispatch(h.pageShown(pageSeen()));
+};
+/** Opens the main window at a place and a row, which are left in the localStorage both windows share. */
+const showIn = (place: string, id = ""): Run => (dispatch) => {
+  dispatch(close(true));
+  try {
+    localStorage.setItem(OPEN_AT_KEY, JSON.stringify({ place, id }));
+  } catch {
+    /* storage blocked */
+  }
+  void daemon.post("/window?action=open");
+};
+export const setUpTalking = (): Run => showIn("settings");
+export const continueInJune = (): Run => (dispatch, get) => {
+  const id = get().view.conversationId;
+  dispatch(h.talked());
+  dispatch(showIn("chats", id));
+};
+
+/* The daemon: whether it runs, and what it says. */
+
+/** The last read of the token and the daemon's state, which a question waits for. */
+let connecting: Promise<void> | undefined;
+
+/** Reads the token again, since it changes on every daemon restart, and asks whether the daemon is there. */
+export const connect = (): Run<Promise<void>> => (dispatch) =>
+  (connecting = (async () => {
+    daemon.setToken(await desk.token());
+    dispatch(h.probed(await daemon.probe()));
+  })());
+
+/** Reads the work list and June's page about it. Input: whether the running jobs are read from it too, for a bar that has only just started listening. */
+export const sync = (jobs = false): Run<Promise<void>> => async (dispatch, get) => {
+  const list = await daemon.workList();
+  if (!list) return;
+  // A reply the owner has changed is not taken from under them.
+  const s = get();
+  const edited = s.open ? selectNeeds(s).find((n) => n.id === s.front && n.draft !== undefined && (s.drafts[n.id] ?? n.draft) !== n.draft) : undefined;
+  dispatch(h.listed({ items: list.items, page: list.page ?? null, jobs: jobs ? barwork.jobsOn(list.items) : undefined, kept: edited }));
+};
+
+/** Puts one event through the reducer in ../state.ts and does what it asks for. */
+export const send = (event: Event): Run => (dispatch, get) => {
+  const before = get().view;
+  const { view, effect } = step(before, event);
+  if (view !== before) dispatch(h.viewed(view));
+  if (view.voice && !before.voice) {
+    // Talking takes the line; half a typed question comes back with the keyboard after it.
+    const resume = get().keys && view.input.trim() !== "";
+    dispatch(close());
+    if (resume) dispatch(h.resumes());
+  }
+  if (before.voice && !view.voice && (get().resume || view.hint)) dispatch(open(get().resume));
+  if (effect?.kind === "close") dispatch(close());
+  if (effect?.kind === "openNotice") dispatch(showIn(effect.place, effect.id));
+  if (effect?.kind === "noticeAct") void tellOf(effect.notice, effect.act).then((r) => r?.ok || dispatch(h.troubled({ says: "June could not do that." })));
+  if (effect?.kind === "ask") void dispatch(askDaemon(effect.question, effect.conversation));
+  if (effect?.kind === "startJob") void dispatch(startJob(effect.goal));
+  if (effect?.kind === "answerJob") void daemon.jobAnswer(effect.id, effect.text);
+};
+
+/* Asking June. */
+
+/** What is on the owner's screen now, to go with a question; "" when June may not say or could not read it. */
+async function onScreen(): Promise<string> {
+  const now = await daemon.context();
+  return now ? [[now.app, now.title].filter(Boolean).join(" · "), now.text].filter(Boolean).join("\n") : "";
+}
+
+/** Asks June, with what stands in front as what the words are about. A card that is up comes back after the answer. A question asked while June answers another waits for it. Input: the words, whether they open a new conversation, and whether they had waited. */
+export const askJune = (text: string, fresh = false, follows = false): Run => (dispatch, get) => {
+  const s = get();
+  // What a job of June's has asked is answered at once.
+  if (s.view.state === "asking" && !follows && !lastTurn(s)?.job?.question) {
+    dispatch(h.queued({ text, fresh }));
+    return dispatch(send({ kind: "type", value: "" }));
+  }
+  dispatch(h.asks({ said: s.talking ? undefined : boxSaid(selectCard(s) ?? boxModel({ needs: [] })), follows }));
+  if (s.view.notice) {
+    dispatch(h.waits({ notice: s.view.notice, first: true }));
+    dispatch(send({ kind: "noticeGone" }));
+  }
+  dispatch(send({ kind: "type", value: text }));
+  dispatch(send({ kind: "enter", fresh }));
+  if (follows) dispatch(send({ kind: "type", value: s.view.input }));
+};
+/** Asks the question that has waited longest. */
+export const askNext = (): Run => (dispatch, get) => {
+  const [first] = get().next;
+  if (!first) return;
+  dispatch(h.unqueued());
+  dispatch(askJune(first.text, first.fresh, true));
+};
+
+const askDaemon = (q: string, conversation?: string): Run<Promise<void>> => async (dispatch, get) => {
+  if (!get().up) return dispatch(offline("June is not running."));
+  const { said } = get();
+  dispatch(h.askSent());
+  // Only the newest question may name itself, so a late reply to an older one changes nothing.
+  const { n } = get().ask;
+  try {
+    const [screen] = await Promise.all([onScreen(), connecting]);
+    const r = await daemon.ask(q, screen, conversation, said.text, said.item, said.question);
+    if (get().ask.n !== n) return;
+    const { early } = get().ask;
+    dispatch(h.askNamed(r.id));
+    early.filter((ev) => ev.id === r.id).forEach((ev) => dispatch(send({ kind: "daemonEvent", ev })));
+    if (r.conversationId) dispatch(send({ kind: "asked", conversationId: r.conversationId }));
+  } catch {
+    if (get().ask.n !== n) return;
+    dispatch(h.askNamed(undefined));
+    dispatch(offline("June did not take the question."));
+  }
+};
+
+/** Starts a job on the computer for a goal typed after "do:". */
+const startJob = (goal: string): Run<Promise<void>> => async (dispatch) => {
+  // A question still under way must not write on the job's turn.
+  dispatch(h.askSent());
+  dispatch(h.askNamed(undefined));
+  dispatch(h.actNamed(undefined));
+  const id = await daemon.actStart(goal);
+  if (!id) return dispatch(offline("June would not start that job."));
+  dispatch(h.actNamed(id));
+  dispatch(send({ kind: "jobStarted", id }));
+};
+
+/** Says what could not be done, on an open bar so it is seen. */
+export const tell = (says: string): Run => (dispatch, get) => {
+  dispatch(h.troubled({ says }));
+  if (!get().open) dispatch(open(false));
+};
+/** Says a sentence as the failed answer of the question that waits, or as trouble when none does. */
+const offline = (says: string): Run => (dispatch, get) => dispatch(get().view.state === "asking" ? send({ kind: "daemonEvent", ev: { id: "", type: "error", text: says, evidence: [] } }) : tell(says));
+
+/** Tells the daemon what was pressed on a notice. */
+export const tellOf = (n: Notice, act: string) => daemon.post(`/notices/${encodeURIComponent(n.kind)}/${encodeURIComponent(n.id || "-")}/action`, { title: n.title, body: n.body, action: act });

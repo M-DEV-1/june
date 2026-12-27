@@ -14,7 +14,10 @@ import type { DaemonEvent } from "../shared/wire";
 import { themeFromStorage } from "../state";
 import { Bar } from "./Bar";
 import { wireWindow, type Shell } from "./shell";
-import { closedElsewhere, connect, createHover, desk, h, refresh } from "./store";
+import { createHover, refresh } from "./events";
+import { connect, desk } from "./june";
+import { closedElsewhere } from "./notices";
+import { h } from "./store";
 
 /** How often a page that hears nothing asks whether June still runs, and how soon it asks again after a miss, in milliseconds. */
 const PROBE_MS = 15000;

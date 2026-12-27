@@ -8,7 +8,10 @@ import { createSurface } from "../surface";
 import { still, useHover, useRun } from "./hooks";
 import { Line } from "./Line";
 import { Sheet } from "./Sheet";
-import { blurred, dictate, endDictation, escape, h, released, selectAway, toggleVoice, type Hover } from "./store";
+import { blurred, escape, released } from "./events";
+import { selectAway } from "./shown";
+import { h, type Hover } from "./store";
+import { dictate, endDictation, toggleVoice } from "./talking";
 
 /** How long the bar stays as tall as it was under the pointer after a press, in milliseconds. */
 const TALL_MS = 1200;

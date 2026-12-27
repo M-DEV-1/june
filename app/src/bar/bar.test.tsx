@@ -1067,7 +1067,8 @@ describe("talking", () => {
   it("says what keeps June from hearing, and that the line is lost for good", async () => {
     const { voice, send } = await bar();
     const { store } = await import("./main");
-    const { send: put, sound } = await import("./store");
+    const { send: put } = await import("./june");
+    const { sound } = await import("./talking");
     store.dispatch(put({ kind: "voiceOn", id: "v1" }));
     const says = (type: DaemonEvent["type"], text = "") => (voice({ type, text }), words());
     says("line", "open");

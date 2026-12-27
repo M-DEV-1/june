@@ -12,7 +12,12 @@ import { stepLabel } from "../state";
 import { AT_WORK, type Stage } from "../step";
 import { useHover, useRun, useTall } from "./hooks";
 import { Deaf, Going } from "./Line";
-import { again, answerInWords, answersTo, askJune, askNext, doneTalking, h, lastTurn, next, NOTICE, pauseJob, pressNeed, pressNotice, pressStep, selectCard, selectFront, selectPlace, stopCall, stopJob, type Hover } from "./store";
+import { next } from "./events";
+import { askJune, askNext } from "./june";
+import { doneTalking, pressNotice } from "./notices";
+import { again, answerInWords, answersTo, pauseJob, pressNeed, pressStep, stopCall, stopJob } from "./sending";
+import { selectCard, selectPlace } from "./shown";
+import { h, lastTurn, NOTICE, type Hover } from "./store";
 
 /** Text as it was written, with nothing in it read as markup but what markdown.ts lets through. */
 const Fold = ({ line, children }: { line: string; children: ReactNode }) => <details><summary dir="auto">{line}</summary>{children}</details>;
@@ -154,7 +159,7 @@ function useShown() {
   const now = useHover((s) => {
     const talk = s.talking || s.view.voice ? lastTurn(s) : undefined;
     const aimed = !talk && s.to && "need" in s.to ? s.to.need.id : undefined;
-    return { notice: s.view.notice, talk, voice: !!s.view.voice, asking: s.view.state === "asking", card: selectCard(s), front: selectFront(s), others: selectPlace(s).of, to: s.to, aimed, trouble: s.trouble, unsent: s.unsent, sending: s.sending, told: s.told, jobs: s.jobs, call: !!s.call, waits: s.next.length };
+    return { notice: s.view.notice, talk, voice: !!s.view.voice, asking: s.view.state === "asking", card: selectCard(s), front: s.front, others: selectPlace(s).of, to: s.to, aimed, trouble: s.trouble, unsent: s.unsent, sending: s.sending, told: s.told, jobs: s.jobs, call: !!s.call, waits: s.next.length };
   }, shallowEqual);
   // Nothing changes between a button going down and coming up, or the press would have nothing to land on.
   const pressing = useHover((s) => s.pressing);

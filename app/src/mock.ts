@@ -1,6 +1,8 @@
 /** ?mock=voice on the dev server: a talk with made-up sound and nobody at the other end, so the talking line can be looked at with no daemon and no microphone. */
 
-import { send, sound, type HoverStore } from "./bar/store";
+import type { HoverStore } from "./bar/events";
+import { send } from "./bar/june";
+import { sound } from "./bar/talking";
 import type { DaemonEvent } from "./shared/wire";
 
 /** What happens, and when, in milliseconds: the line opens, is lost and comes back, June answers and is talked over, and the microphone falls silent. */
