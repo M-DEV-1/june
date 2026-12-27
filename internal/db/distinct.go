@@ -30,13 +30,13 @@ func holds(a, b rrfCandidate, terms []string) bool {
 		return false
 	}
 	// Most different texts part at one word, which is cheap to find.
-	for word := range strings.FieldsSeq(b.whole) {
-		if !strings.Contains(a.whole, word) && !strings.Contains(b.title, word) {
+	for word := range strings.FieldsSeq(b.content) {
+		if !strings.Contains(a.content, word) && !strings.Contains(b.title, word) {
 			return false
 		}
 	}
-	left := strings.Split(a.whole, "\n")
-	for line := range strings.Lines(b.whole) {
+	left := strings.Split(a.content, "\n")
+	for line := range strings.Lines(b.content) {
 		line = util.OneLine(line)
 		if line == "" || line == util.OneLine(b.title) {
 			continue

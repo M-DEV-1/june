@@ -5,10 +5,7 @@
 // The second problem is subtler and applies even under the cap: one vector for a whole screen is an average of everything on it. A code-review page embeds mostly as navigation and chrome, and the eleven specific findings on it are a rounding error in that average. Splitting first means a passage about the findings is its own vector and can be matched on its own terms.
 package db
 
-import (
-	"slices"
-	"strings"
-)
+import "strings"
 
 // chunkRunes is how much text goes into one passage, and chunkOverlap is how much of the previous passage each one repeats.
 // The size sits well under maxEmbedRunes so a chunk is never itself truncated, and it is large enough that the average capture (1,528 runes in this store) stays a single chunk — the common case pays nothing.
@@ -60,15 +57,4 @@ func chunkText(s string, size, overlap int) []string {
 		start = next
 	}
 	return out
-}
-
-// bestPassagePerRow keeps each row's first, highest-scoring passage. Input: candidates in fused order. Output: the same order without the later passages of a row already seen, so ten results cover ten different rows.
-func bestPassagePerRow(cands []rrfCandidate) []rrfCandidate {
-	seen := make(map[passage]bool, len(cands))
-	return slices.DeleteFunc(cands, func(c rrfCandidate) bool {
-		row := passage{source: c.source, refID: c.refID}
-		again := seen[row]
-		seen[row] = true
-		return again
-	})
 }

@@ -30,14 +30,14 @@ const (
 	momentRecencyFloor    = 0.9
 )
 
-// rrfCandidate is one item in a pre-ranked list going into fusion. Its passage is its identity across lists, and a lexical hit counts as its row's first passage.
+// rrfCandidate is one row in a pre-ranked list going into fusion. Its source and id are its identity across lists, so its passage always has chunk 0.
 type rrfCandidate struct {
 	passage
 	content    string
 	domain     string // "" if untagged
 	app, title string
 	createdAt  time.Time
-	whole      string  // the row's whole text, of which content may be one passage
+	near       string  // the passage of content closest to the query in meaning, "" when it was not found that way
 	window     string  // see windowOf
 	missing    int     // how many of the query's words it lacks, 0 when it was found by its meaning
 	score      float64 // set by reciprocalRankFusion
@@ -58,6 +58,7 @@ func reciprocalRankFusion(k int, lists ...[]rrfCandidate) []rrfCandidate {
 			}
 			out[j].score += 1.0 / float64(k+i+1)
 			out[j].missing = min(out[j].missing, c.missing)
+			out[j].near = cmp.Or(out[j].near, c.near)
 		}
 	}
 	sortByScore(out)
@@ -227,7 +228,6 @@ func (s *Store) hybridSearch(ctx context.Context, query, domainFilter string, si
 		lexical = append(lexical, rrfCandidate{
 			passage:   passage{source: h.Source, refID: h.RefID},
 			content:   h.Content,
-			whole:     h.Content,
 			window:    windowOf(h.Source, "", ""),
 			domain:    domain,
 			createdAt: h.CreatedAt,
@@ -252,7 +252,6 @@ func (s *Store) hybridSearch(ctx context.Context, query, domainFilter string, si
 		c := rrfCandidate{
 			passage:   passage{source: h.Source, refID: h.RefID},
 			content:   h.Content,
-			whole:     h.Content,
 			window:    windowOf(h.Source, h.App, h.Title),
 			domain:    h.Domain,
 			app:       h.App,
@@ -290,8 +289,7 @@ func (s *Store) hybridSearch(ctx context.Context, query, domainFilter string, si
 	}
 	vector = slices.DeleteFunc(vector, otherDomain)
 
-	// One hit per row, so a screen matching in three passages takes one of the ten places.
-	fused := bestPassagePerRow(reciprocalRankFusion(rrfK, lexical, episodes, vector))
+	fused := reciprocalRankFusion(rrfK, lexical, episodes, vector)
 	// A summary whose digest is also in the results would count the same day twice.
 	fused = s.dropSummariesShadowedByDigest(ctx, fused)
 
@@ -318,13 +316,13 @@ func (s *Store) hybridSearch(ctx context.Context, query, domainFilter string, si
 			Title:     c.title,
 			CreatedAt: c.createdAt,
 			Query:     query,
-			Length:    utf8.RuneCountInString(c.whole),
+			Near:      c.near,
 		}
 	}
 	return out, nil
 }
 
-// vectorCandidates returns the passages closest in meaning to query, nearest first, with what their source rows say now. Output: nothing when the Store has no embedder or vector index.
+// vectorCandidates returns the rows with the passages closest in meaning to query, nearest first, with what they say now. Output: nothing when the Store has no embedder or vector index.
 func (s *Store) vectorCandidates(ctx context.Context, query string, since, until time.Time) ([]rrfCandidate, error) {
 	s.mu.RLock()
 	emb, dim, floor := s.embedder, s.vectorDim, s.vectorFloor
@@ -343,9 +341,16 @@ func (s *Store) vectorCandidates(ctx context.Context, query string, since, until
 		return nil, err
 	}
 	var out []rrfCandidate
+	seen := map[passage]bool{}
 	for _, m := range matches {
 		if m.score < max(floor, matches[0].score-vectorSimilarityBand) {
 			break
+		}
+		// A row counts once, by its nearest passage.
+		if id := (passage{source: m.source, refID: m.refID}); seen[id] {
+			continue
+		} else {
+			seen[id] = true
 		}
 		row, err := readSourceRow(ctx, s.db, m.source, m.refID)
 		if err != nil {
@@ -356,14 +361,19 @@ func (s *Store) vectorCandidates(ctx context.Context, query string, since, until
 		if m.chunk >= len(texts) {
 			continue
 		}
+		// A passage opens with lines that name its window, which the row's text does not have.
+		near, more := texts[m.chunk], true
+		for more && !strings.Contains(row.whole(), near) {
+			_, near, more = strings.Cut(near, "\n")
+		}
 		out = append(out, rrfCandidate{
-			passage:   m.passage,
-			content:   texts[m.chunk],
+			passage:   passage{source: m.source, refID: m.refID},
+			content:   row.whole(),
+			near:      near,
 			domain:    row.domain,
 			app:       row.app,
 			title:     row.title,
 			createdAt: row.created,
-			whole:     row.whole(),
 			window:    windowOf(row.source, row.app, row.title),
 		})
 	}

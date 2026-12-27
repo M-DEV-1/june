@@ -92,7 +92,7 @@ func TestDistinctFirst_KeepsWhatDiffers(t *testing.T) {
 		{"equal summaries", sight{"summary", "", "", "alpha"}, sight{"summary", "", "", "alpha"}, []int64{2}},
 	} {
 		c := func(id int64, s sight, age time.Duration) rrfCandidate {
-			return rrfCandidate{passage: passage{source: s.source, refID: id}, app: s.app, title: s.title, window: windowOf(s.source, s.app, s.title), content: s.text, whole: s.text, createdAt: now.Add(-age)}
+			return rrfCandidate{passage: passage{source: s.source, refID: id}, app: s.app, title: s.title, window: windowOf(s.source, s.app, s.title), content: s.text, createdAt: now.Add(-age)}
 		}
 		older, newer := c(1, tc.older, time.Hour), c(2, tc.newer, 0)
 		for _, order := range [][]rrfCandidate{{older, newer}, {newer, older}, {older, newer, older}} {
@@ -111,9 +111,9 @@ func TestDistinctFirst_KeepsWhatDiffers(t *testing.T) {
 	// One newer sight takes the places of all the older ones it holds.
 	var many []rrfCandidate
 	for i := range 5 {
-		many = append(many, rrfCandidate{passage: passage{source: "episode", refID: int64(i)}, title: "Chat", window: "Chat", whole: strings.Repeat(fmt.Sprintf("line%d\n", i), 1), createdAt: now})
+		many = append(many, rrfCandidate{passage: passage{source: "episode", refID: int64(i)}, title: "Chat", window: "Chat", content: strings.Repeat(fmt.Sprintf("line%d\n", i), 1), createdAt: now})
 	}
-	many = append(many, rrfCandidate{passage: passage{source: "episode", refID: 9}, title: "Chat", window: "Chat", whole: "line0\nline1\nline2\nline3\nline4", createdAt: now})
+	many = append(many, rrfCandidate{passage: passage{source: "episode", refID: 9}, title: "Chat", window: "Chat", content: "line0\nline1\nline2\nline3\nline4", createdAt: now})
 	if got := distinctFirst(10, nil, many); len(got) != 1 || got[0].refID != 9 {
 		t.Errorf("kept %d of the sights one newer one holds", len(got))
 	}
@@ -255,6 +255,38 @@ func TestSearch_BarelyMatchingWindowsComeAfterASecondFullMatch(t *testing.T) {
 				if at := slices.IndexFunc(hits, func(h MemoryHit) bool { return h.RefID == answer }); at < 0 {
 					t.Errorf("vectors %v, %d words, %d windows: the second capture is not among %d hits", vectors, words, windows, len(hits))
 				}
+			}
+		}
+	}
+}
+
+// A capture found by a word and by the meaning of a later passage counts for both, and shows that passage.
+func TestSearch_ARowFoundBothWaysCountsForBoth(t *testing.T) {
+	r := rand.New(rand.NewSource(12))
+	for _, others := range []int{2, 8, 20} {
+		for _, before := range []int{0, 300, 900} {
+			s := newStore(t)
+			id, err := s.LogEpisode(context.Background(), "Browser", "Mirelle Quade", prose(r, before)+" the side door "+prose(r, 1300-before)+" kiln")
+			if err != nil {
+				t.Fatal(err)
+			}
+			for i := range others {
+				if _, err := s.LogEpisode(context.Background(), "Browser", "page "+string(rune('a'+i)), "kiln "+prose(r, 10)); err != nil {
+					t.Fatal(err)
+				}
+			}
+			useVectors(t, s, embedFunc(func(text string) []float32 {
+				if text == "kiln" || strings.Contains(text, "the side door") {
+					return []float32{1, 0, 0}
+				}
+				return []float32{0, 1, 0}
+			}))
+			hits, err := s.HybridSearchWindow(context.Background(), "kiln", "", time.Time{}, time.Time{}, 10)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if len(hits) == 0 || hits[0].RefID != id || !strings.Contains(hits[0].Near, "the side door") || !strings.Contains(hits[0].Content, hits[0].Near) {
+				t.Errorf("%d others, %d words before: the capture is not first with its passage", others, before)
 			}
 		}
 	}
@@ -413,8 +445,8 @@ func TestSearch_ComparesWholeCapturesAcrossSearches(t *testing.T) {
 			t.Errorf("tail %q: %d hits, want %d", tail, len(hits), want)
 		}
 		for _, h := range hits {
-			if h.RefID == 1 && h.Length != len(older+tail) {
-				t.Errorf("the older capture is said to be %d long, want %d", h.Length, len(older+tail))
+			if h.RefID == 1 && h.Content != older+tail {
+				t.Errorf("the older capture is not whole: %d of %d", len(h.Content), len(older+tail))
 			}
 		}
 	}

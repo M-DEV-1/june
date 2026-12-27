@@ -29,6 +29,7 @@ type MemoryHit struct {
 	Title     string
 	ImagePath string // relative path of the picture an older version stored, "" for none
 	Query     string // the search this hit answers, which Excerpt centres on; empty for a hit no search found
+	Near      string // the passage of Content closest to Query in meaning, "" when it was not found that way
 	Length    int    // runes in the row's whole text, 0 when Content is all of it
 }
 
@@ -38,7 +39,10 @@ const (
 	maxPassages  = 4
 )
 
-// Excerpt is the part of the hit's content that best answers its query. Input: the most runes to show, or 0 for the source's own budget. Output: the content when it fits, else the passages holding the most query terms in the order they stand in the text, with "…" where text before one was cut.
+// span is a part of a text, in runes.
+type span struct{ start, end int }
+
+// Excerpt is the part of the hit's content that best answers its query. Input: the most runes to show, or 0 for the source's own budget. Output: the content when it fits, else the passage closest in meaning and the passages holding the most query terms, half the runes each, in the order they stand in the text, with "…" where text before one was cut.
 func (h MemoryHit) Excerpt(maxRunes int) string {
 	if maxRunes <= 0 {
 		maxRunes = excerptBudget(h.Source)
@@ -47,58 +51,78 @@ func (h MemoryHit) Excerpt(maxRunes int) string {
 	if len(text) <= maxRunes {
 		return h.Content
 	}
-	// Fewer places that match leave each of them more room.
-	var starts []int
-	size := maxRunes
-	for n := min(max(maxRunes/passageRunes, 1), maxPassages); n > 0; n-- {
-		size = maxRunes / n
-		if starts = bestPassages(text, terms, size, n); len(starts) == n {
+	var spans []span
+	var near span
+	left := maxRunes
+	if at := strings.Index(h.Content, h.Near); h.Near != "" && at >= 0 {
+		near.start = utf8.RuneCountInString(h.Content[:at])
+		near.end = near.start + utf8.RuneCountInString(h.Near)
+		half := span{near.start, min(near.end, near.start+maxRunes/2)}
+		if found := bestPassages(text[near.start:near.end], terms, half.end-half.start, 1, nil); len(found) > 0 {
+			half = span{near.start + found[0].start, near.start + found[0].end}
+		}
+		spans = append(spans, half)
+		left -= half.end - half.start
+	}
+	// Fewer places that match leave each of them more room, as long as they stay clear of the passage above.
+	var places []span
+	for n := min(max(left/passageRunes, 1), maxPassages); n > 0 && len(places) <= n; n-- {
+		if found := bestPassages(text, terms, left/n, n, spans); len(found) > 0 {
+			places = found
+		}
+		if len(places) == n {
 			break
 		}
 	}
-	if len(starts) == 0 {
+	spans = append(spans, places...)
+	// With no other place that matches, the passage closest in meaning has all the room.
+	if len(spans) == 1 && near.end > 0 {
+		start := max(near.start, min(spans[0].start, near.end-maxRunes))
+		spans[0] = span{start, min(near.end, start+maxRunes)}
+	}
+	if len(spans) == 0 {
 		return string(text[:maxRunes])
 	}
+	slices.SortFunc(spans, func(a, b span) int { return a.start - b.start })
 	var b strings.Builder
 	end := 0
-	for _, start := range starts {
-		if start > end {
+	for _, s := range spans {
+		if s.start > end {
 			b.WriteString("…")
 		}
-		end = start + size
-		b.WriteString(string(text[start:end]))
+		end = s.end
+		b.WriteString(string(text[s.start:s.end]))
 	}
 	return b.String()
 }
 
-// bestPassages finds where the query terms are. Input: the text, the terms, and the size and most passages wanted. Output: the starts of up to n passages that hold a term and do not overlap, in text order.
-func bestPassages(text []rune, terms []string, size, n int) []int {
+// bestPassages finds where the query terms are. Input: the text, the terms, the size and most passages wanted, and the parts already shown. Output: up to n passages that hold a term and overlap neither each other nor those parts, best first.
+func bestPassages(text []rune, terms []string, size, n int, shown []span) []span {
 	// Overlapping windows are scored, and the middle of a run of equally good ones has the matched terms at its centre. The last such run wins, since the top of a page mostly repeats its title and the foot of a chat or terminal is the newest part.
 	step := max(size/4, 1)
 	var scores []int
 	for at := step - size; at < len(text); at += step {
 		scores = append(scores, lexicalTermOverlap(string(text[max(at, 0):min(at+size, len(text))]), terms))
 	}
-	var starts []int
-	for len(starts) < n {
+	var found []span
+	for len(found) < n {
 		best, start := 0, 0
 		for i := 0; i < len(scores); {
 			first := i
 			for i++; i < len(scores) && scores[i] == scores[first]; i++ {
 			}
 			at := max(0, min((step-size)+(first+i-1)*step/2, len(text)-size))
-			free := !slices.ContainsFunc(starts, func(s int) bool { return at < s+size && s < at+size })
-			if scores[first] > 0 && scores[first] >= best && free {
+			taken := func(s span) bool { return at < s.end && s.start < at+size }
+			if scores[first] > 0 && scores[first] >= best && !slices.ContainsFunc(found, taken) && !slices.ContainsFunc(shown, taken) {
 				best, start = scores[first], at
 			}
 		}
 		if best == 0 {
 			break
 		}
-		starts = append(starts, start)
+		found = append(found, span{start, start + size})
 	}
-	slices.Sort(starts)
-	return starts
+	return found
 }
 
 // ShareRunes divides one budget over the hits of a result. Input: the hits and the most runes all their text may take. Output: the runes each hit may show, where what a short hit leaves over goes to the longer ones.

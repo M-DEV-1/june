@@ -88,6 +88,42 @@ func TestExcerpt_HoldsEveryMatch(t *testing.T) {
 	}
 }
 
+// An excerpt holds the passage closest in meaning wherever it stands, beside the places that hold the query's words, and stays in its budget.
+func TestExcerpt_ShowsThePassageFoundByMeaning(t *testing.T) {
+	r := rand.New(rand.NewSource(11))
+	for _, budget := range []int{400, 800, 2000, 4000} {
+		for _, wordPlaces := range []int{0, 1, 3} {
+			for part := range 10 {
+				parts := make([]string, 10)
+				for i := range parts {
+					parts[i] = prose(r, 60)
+				}
+				near := "the side door " + prose(r, min(budget/2, 1500)/6-10)
+				parts[part] = near
+				for i := range wordPlaces {
+					parts[(part+2+3*i)%10] += fmt.Sprintf(" kiln place%d ", i)
+				}
+				h := MemoryHit{Source: "episode", Query: "kiln", Near: near, Content: strings.Join(parts, " ") + prose(r, 700)}
+				got := h.Excerpt(budget)
+				if !strings.Contains(got, "the side door") {
+					t.Errorf("budget %d, %d word places, part %d: the passage is missing", budget, wordPlaces, part)
+				}
+				if wordPlaces > 0 && !strings.Contains(got, "kiln place") {
+					t.Errorf("budget %d, %d word places, part %d: no place with the word", budget, wordPlaces, part)
+				}
+				if n := len([]rune(got)); n > budget+maxPassages+1 {
+					t.Errorf("budget %d gave %d runes", budget, n)
+				}
+			}
+		}
+	}
+	// A passage longer than half the budget has all of it when no word matches.
+	near := prose(r, 200)
+	if got := (MemoryHit{Source: "episode", Query: "kiln", Near: near, Content: prose(r, 500) + " " + near + " " + prose(r, 500)}).Excerpt(len(near)); got != "…"+near {
+		t.Errorf("the passage was cut to %d of %d", len(got), len(near))
+	}
+}
+
 // Whatever its kind and age, a hit says the weekday, date and clock time it was seen.
 func TestFormatHits_SayWhenTheyWereSeen(t *testing.T) {
 	for _, source := range []string{"episode", "note", "summary", "digest", "thread", "diary"} {
