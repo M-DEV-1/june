@@ -1241,7 +1241,7 @@ func resultSummary(name, result string) string {
 		return "fixed"
 	}
 	if name == "query_memory" || name == "recall" {
-		return fmt.Sprintf("%d hits", strings.Count(result, "\n")+1)
+		return fmt.Sprintf("%d hits", db.CountHits(result))
 	}
 	if name == "observe_screen" {
 		line, _, _ := strings.Cut(result, "\n")

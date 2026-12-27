@@ -129,10 +129,10 @@ func FormatHit(h MemoryHit, maxRunes int) string {
 
 // hitParts is a hit's line in two: the label the model reads and the row's own words.
 func hitParts(h MemoryHit, maxRunes int) (label, body string) {
-	content := h.Excerpt(maxRunes)
 	if h.Source == "note" {
-		return "[note] " + noteDate(h), content
+		return "[note] " + noteDate(h), noteBody(h, maxRunes)
 	}
+	content := h.Excerpt(maxRunes)
 	src := h.Source
 	if src == "" {
 		src = "unknown"
@@ -148,7 +148,7 @@ func hitParts(h MemoryHit, maxRunes int) (label, body string) {
 	// Content leads and the window follows in brackets, so the model reads what was said before where.
 	if h.Source == "episode" && (h.App != "" || h.Title != "") {
 		// A window that gave no text is stored with its title as its text, which would read as something said there.
-		if strings.Contains(h.Title, strings.TrimSpace(content)) {
+		if own := strings.TrimSpace(h.Content); own == "" || own == strings.TrimSpace(h.Title) {
 			label += ", only a window title"
 			content = ""
 		}
@@ -157,7 +157,27 @@ func hitParts(h MemoryHit, maxRunes int) (label, body string) {
 			content += " [img]"
 		}
 	}
-	return "[" + label + "] ", content
+	return "[" + label + "] ", markLines(content)
+}
+
+// lineMark opens every line of a hit after its first, so that a line of stored text cannot pass for a hit of its own.
+const lineMark = "| "
+
+// lineBreaks are the characters a reader may take for the end of a line.
+var lineBreaks = strings.NewReplacer("\r\n", "\n", "\r", "\n", "\v", "\n", "\f", "\n", "\u0085", "\n", "\u2028", "\n", "\u2029", "\n")
+
+// markLines prepares stored text to follow a label. Input: the text. Output: the text with lineMark on every line but the first, and nothing in it that reads as a source tag.
+func markLines(text string) string {
+	text = strings.ReplaceAll(lineBreaks.Replace(text), `{"source":`, `{ "source":`)
+	return strings.ReplaceAll(text, "\n", "\n"+lineMark)
+}
+
+// UnmarkLines is the text of a hit as it was stored, for showing to a person.
+func UnmarkLines(text string) string { return strings.ReplaceAll(text, "\n"+lineMark, "\n") }
+
+// CountHits is how many hits a rendered result holds.
+func CountHits(result string) int {
+	return strings.Count(result, "\n") - strings.Count(result, "\n"+lineMark) + 1
 }
 
 // SeenLayout is how every hit and timeline line writes when it was seen, so that "tomorrow" in an old message can be worked out.
@@ -218,14 +238,14 @@ func evidenceSourceOf(h MemoryHit) EvidenceSource {
 	if title == "" && h.Source == "note" {
 		title = titleMarks.Replace(headingOf(h.Content))
 	}
-	return EvidenceSource{Kind: h.Source, ID: h.RefID, Title: title, When: when}
+	return EvidenceSource{Kind: h.Source, ID: h.RefID, Title: lineBreaks.Replace(title), When: when}
 }
 
 // withSourceTag appends a machine-parseable `{"source":{...}}` suffix to an already-rendered hit line, so a caller can trace the line back to the stored row it came from without re-querying. Falls back to the line unchanged if marshalling somehow fails — the tag is provenance, not the content, so its absence must not break the line it was decorating.
 // A row shown only in part says how long the whole of it is.
 func withSourceTag(label, body string, h MemoryHit) string {
 	held := utf8.RuneCountInString(h.Content)
-	if h.Length > held || !strings.Contains(body, strings.TrimSpace(h.Content)) {
+	if h.Length > held || !strings.Contains(body, markLines(strings.TrimSpace(h.Content))) {
 		label += fmt.Sprintf("(part of %d characters) ", max(h.Length, held))
 	}
 	source := evidenceSourceOf(h)
@@ -260,13 +280,15 @@ func FormatHitWithSource(h MemoryHit, maxRunes int) string {
 
 // FormatNoteHitWithSource is FormatNoteHit plus a source tag (see withSourceTag), for the same reason FormatHitWithSource exists.
 func FormatNoteHitWithSource(h MemoryHit, maxRunes int) string {
-	return withSourceTag(noteLabel(h), h.Excerpt(maxRunes), h)
+	return withSourceTag(noteLabel(h), noteBody(h, maxRunes), h)
 }
 
 // FormatNoteHit renders a note hit as "[note#N] …", because revise needs the id. The content is excerpted as in FormatHit.
 func FormatNoteHit(h MemoryHit, maxRunes int) string {
-	return noteLabel(h) + h.Excerpt(maxRunes)
+	return noteLabel(h) + noteBody(h, maxRunes)
 }
+
+func noteBody(h MemoryHit, maxRunes int) string { return markLines(h.Excerpt(maxRunes)) }
 
 // noteLabel is what the model reads before a note's own words: its id and its date.
 func noteLabel(h MemoryHit) string { return fmt.Sprintf("[note#%d] %s", h.RefID, noteDate(h)) }

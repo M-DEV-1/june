@@ -252,7 +252,7 @@ func evidenceFromToolHops(hops []ToolHop) []Evidence {
 				ID:      wrapped.Source.ID,
 				Title:   wrapped.Source.Title,
 				When:    wrapped.Source.When,
-				Excerpt: strings.TrimSpace(excerpt),
+				Excerpt: strings.TrimSpace(db.UnmarkLines(excerpt)),
 			})
 			if len(out) >= evidenceLimit {
 				return out

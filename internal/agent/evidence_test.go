@@ -33,7 +33,7 @@ func TestEvidenceIsTheRowsOwnWords(t *testing.T) {
 				t.Errorf("%q: title %q, words %q; want %q, %q", c.hit.Content, e.Title, e.Excerpt, c.title, c.words)
 			}
 		}
-		if plain := db.FormatHit(c.hit, 0); !strings.HasSuffix(plain, c.words) || plain == c.words {
+		if plain := db.UnmarkLines(db.FormatHit(c.hit, 0)); !strings.HasSuffix(plain, c.words) || plain == c.words {
 			t.Errorf("the model's line lost its label: %q", plain)
 		}
 	}
