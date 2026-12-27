@@ -1006,7 +1006,7 @@ describe("a notice", () => {
     expect(line()).toBe("rest");
     notice("Record it?", { expires: new Date(Date.now() + 2000).toISOString() });
     await go(1900);
-    expect(line()).toBe("asks");
+    expect(line()).toBe("notice");
     await go(200);
     expect(line()).toBe("rest");
   });
@@ -1367,18 +1367,16 @@ describe("the pill asking by itself", () => {
     // It is held until it folds, whatever comes meanwhile.
     await work([fresh("job:b"), fresh("job:a")], ["Ship"]);
     expect(asks()).toBe("Ship job:a?");
-    await go(10_000);
-    expect([asks(), line()]).toEqual(["Ship job:b?", "asks"]);
     pointer("pointerenter");
     await go(60_000);
-    expect(asks()).toBe("Ship job:b?");
+    expect(asks()).toBe("Ship job:a?");
     pointer("pointerleave");
     await go(3900);
-    expect(asks()).toBe("Ship job:b?");
+    expect(asks()).toBe("Ship job:a?");
     await go(200);
     expect([line(), pictures()]).toEqual(["waits", ["rest"]]);
     await work();
-    await go(60_000);
+    await go(10 * 60_000);
     expect(line()).toBe("waits");
     expect(daemon.jobAnswer).not.toHaveBeenCalled();
   });
@@ -1391,8 +1389,9 @@ describe("the pill asking by itself", () => {
     expect([line(), said(), button("Undo") !== undefined]).toEqual(["sending", "Sending to a: Ship", true]);
     await go(3100);
     expect(daemon.jobAnswer.mock.calls).toEqual([["a", "Ship", "Ship job:a?"]]);
+    await go(180_000);
     await work([row("job:old", "Old?"), fresh("job:c")], ["Ship"]);
-    await go(5000);
+    await go(2000);
     expect(asks()).toBe("Ship job:c?");
     flushSync(() => one(".asks")!.click());
     expect([isOpen(), head()]).toEqual([true, "Ship job:c?"]);
@@ -1476,6 +1475,32 @@ describe("the pill asking by itself", () => {
     expect(asks()).toBe("Ship job:a?");
     await go(10 * 60_000);
     expect(line()).toBe("waits");
+  });
+
+  it("grows at most once in three minutes, and what came in between only lights up", async () => {
+    const { work } = await bar();
+    await work([]);
+    const list: WorkRow[] = [];
+    const grew: (string | null | undefined)[] = [];
+    for (let i = 0; i < 8; i++) {
+      list.push(fresh(`job:${i}`));
+      await work([...list], ["Ship"]);
+      await go(25_000);
+    }
+    const count = async (id: string) => {
+      list.push(fresh(id));
+      await work([...list], ["Ship"]);
+      await go(2000);
+      grew.push(asks());
+      await go(12_000);
+      expect(asks()).toBeUndefined();
+    };
+    // The eighth came at 175 s and the next at 200 s.
+    await count("job:8");
+    await count("job:9");
+    await go(180_000);
+    await count("job:10");
+    expect(grew).toEqual(["Ship job:8?", undefined, "Ship job:10?"]);
   });
 
   it("asks a notice's own question, and Escape folds it", async () => {

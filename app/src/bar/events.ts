@@ -20,9 +20,10 @@ const BACK_MS = 10 * 60_000;
 const TOLD_MS = 4000;
 /** How long June says she is recording before she leaves the screen for the rest of the call. */
 const ANNOUNCE_MS = 4000;
-/** How long the pill stays grown while nobody touches it, how long after the pointer has been on it and left, and how soon it looks again whether it may grow, in milliseconds. */
+/** How long the pill stays grown while nobody touches it, how long after the pointer has been on it and left, the least time from one growing to the next, and how soon it looks again whether it may grow, in milliseconds. */
 const GROWN_MS = 10000;
 const GROWN_LEFT_MS = 4000;
+const GROW_AGAIN_MS = 3 * 60_000;
 const LOOK_AGAIN_MS = 500;
 /** How long the pointer rests on the bar before it opens on something that waits, and is away before it closes, in milliseconds. */
 const HOVER_OPEN_MS = 300;
@@ -171,20 +172,24 @@ export function createHover() {
   });
   // What was there before the bar listened is not news, and neither is what the owner has had open.
   auto.startListening({ predicate: (_a, s, was) => (h.listed.match(_a) && !s.met && !!s.page) || (s.open && (!was.open || selectNames(s) !== selectNames(was))), effect: (_a, api: Api) => void api.dispatch(h.metAll(selectNames(api.getState()))) });
-  // Something new that can be settled from the pill makes it grow, once and by itself, as soon as nothing else has it and the owner's hands are still. What came with it, or where nobody can tell what the owner is doing, waits as the light in the thread.
+  // Something new that can be settled from the pill makes it grow, once and by itself, as soon as nothing else has it and the owner's hands are still. What came with it, or soon after another, or where nobody can tell what the owner is doing, waits as the light in the thread.
+  let grew = -Infinity;
   auto.startListening({
     predicate: (_a, now, was) => selectNews(now).length > 0 && quiet(now) && !now.grown && (selectNews(now) !== selectNews(was) || !quiet(was) || !!was.grown),
     effect: async (_a, api: Api) => {
       api.cancelActiveListeners();
       const news = () => (quiet(api.getState()) && !api.getState().grown ? selectNews(api.getState())[0] : undefined);
       while (news()) {
-        const clear = await api.pause(desk.clear());
+        const clear = Date.now() - grew < GROW_AGAIN_MS ? undefined : await api.pause(desk.clear());
         const first = news();
         if (clear === false || !first) {
           await api.delay(LOOK_AGAIN_MS);
           continue;
         }
-        if (clear) api.dispatch(h.grew(first));
+        if (clear) {
+          grew = Date.now();
+          api.dispatch(h.grew(first));
+        }
         api.dispatch(h.metAll(selectNames(api.getState())));
       }
     },
