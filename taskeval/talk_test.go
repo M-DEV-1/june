@@ -179,6 +179,8 @@ func (tk talk) store(t *testing.T, seed int) *db.Store {
 			backdate("episodes", id, r.Days, err)
 		}
 	}
+	// Every store has the same unrelated captures, so their vectors are made once.
+	rng = rand.New(rand.NewSource(1))
 	for range tk.Others {
 		app := []string{"Firefox", "Files", "Text Editor", "LibreOffice Writer"}[rng.Intn(4)]
 		id, err := store.LogEpisode(ctx, app, chatter[rng.Intn(len(chatter))], chatter[rng.Intn(len(chatter))]+". "+chatter[rng.Intn(len(chatter))])
@@ -264,9 +266,10 @@ func quotaSpent(text string) bool {
 }
 
 // runTalk has one talk with June, turn by turn, and measures it. The repeat is also the seed of her store, so the same repeat of two result files had the same captures.
-func runTalk(t *testing.T, tk talk, judge brain.Brain, key, model string, repeat int) talkRun {
+func runTalk(t *testing.T, tk talk, m *meaning, judge brain.Brain, key, model string, repeat int) talkRun {
 	ctx := context.Background()
 	a, screen, store := newTalker(t, tk, key, repeat)
+	m.index(t, store)
 	_, given := a.HandshakePrompt(ctx, time.Now())
 	run := talkRun{Time: time.Now().UTC().Format(time.RFC3339), Talk: tk.Name, Model: model, Judge: *talkJudge, Repeat: repeat}
 
@@ -347,6 +350,7 @@ func TestTalk(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer out.Close()
+	m := newMeaning(t)
 	judge := newJudge(t)
 	key := awayFromHome(t)
 	if key == "" {
@@ -357,7 +361,7 @@ func TestTalk(t *testing.T) {
 	defer func() { t.Logf("%s\n%s", path, talkTable(runs, runs)) }()
 	for repeat := 1; repeat <= *talkRepeats; repeat++ {
 		for _, tk := range readTalks(t, *talkNames) {
-			run := runTalk(t, tk, judge, key, model, repeat)
+			run := runTalk(t, tk, m, judge, key, model, repeat)
 			runs = append(runs, run)
 			line, _ := json.Marshal(run)
 			if _, err := fmt.Fprintf(out, "%s\n", line); err != nil {
