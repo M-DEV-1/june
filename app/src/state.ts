@@ -61,6 +61,15 @@ export const ASK_PLACEHOLDER = "Ask about this window, or anything.";
 /** What the input says when it is empty and nothing at all is running. It carries the two keys because nothing else on the hover does: there is no microphone button and no menu, so a user who has not been told about Space and Shift+Space has no way to find out that dictation and live voice exist. */
 export const RESTING_PLACEHOLDER = `${ASK_PLACEHOLDER} Space to dictate · Shift+Space for voice`;
 
+/** Whether the daemon has the voice model on the line. */
+export type VoiceLine = "connecting" | "open" | "reconnecting";
+/** How the microphone sounds to the daemon: working, very quiet, giving nothing, or switched off. */
+export type VoiceMic = "ok" | "quiet" | "silent" | "muted";
+/** How much of what is said the daemon keeps while the line is down, in milliseconds. */
+export const LINE_KEEPS_MS = 15000;
+/** What the field says when a session ended because the line could not be had. */
+export const NO_LINE = "Talking is not reachable now. Type instead.";
+
 export type View = {
   matters: Matter[];
   current: number;
@@ -77,6 +86,15 @@ export type View = {
   voiceState?: VoiceState;
   /** The daemon's last "level" reading for this session, {mic, speaker} each 0-1 (see renderLevelEvent in waveform.ts), undefined whenever `voice` is empty. The dot wave reads it on its own clock. */
   voiceLevel?: LevelDetail;
+  /** The connection to the voice model, straight from the daemon's "line" events, and whether it has been down for longer than the daemon keeps what is said (LINE_KEEPS_MS). */
+  voiceLine?: VoiceLine;
+  voiceLineLate?: boolean;
+  /** Set when a dropped line is open again, until June understands the next words: whether what was said meanwhile was kept or came too late. */
+  voiceBack?: "kept" | "late";
+  /** What the microphone gives, straight from the daemon's "mic" events. */
+  voiceMic?: VoiceMic;
+  /** June has heard sound for some seconds and made out no word of it. The next "heard" ends it. */
+  voiceNothingHeard?: boolean;
   /** The notice card showing right now, undefined when none is. It is nothing to do with the ask on the rest of the card: a notice arriving mid-question leaves that question exactly as it was. */
   notice?: Notice;
   /** Whether the pointer is over the notice, which pauses its six-second timer: a card being read must not be taken away mid-sentence. */
@@ -108,6 +126,8 @@ export type Event =
   | { kind: "voiceOn"; id: string }
   | { kind: "voiceOff" }
   | { kind: "voiceEvent"; ev: DaemonEvent }
+  /** The line has been down for LINE_KEEPS_MS. */
+  | { kind: "voiceLineLate" }
   | { kind: "notice"; notice: Notice }
   /** One of the card's own buttons pressed: "done", "hour", "evening", "tomorrow" or "open". */
   | { kind: "noticeAct"; act: string }
@@ -658,6 +678,11 @@ export function step(
           voice: event.id,
           voiceState: "listening",
           voiceLevel: undefined,
+          voiceLine: undefined,
+          voiceLineLate: false,
+          voiceBack: undefined,
+          voiceMic: undefined,
+          voiceNothingHeard: false,
           dictating: false,
           hint,
           voiceHintShown: true,
@@ -745,7 +770,10 @@ export function step(
       const ev = event.ev;
       if (ev.type === "state") {
         // The daemon ends the session itself when it hears "stop", and this is how a window that pressed nothing finds out.
-        if (ev.text === "idle") return step(view, { kind: "voiceOff" });
+        if (ev.text === "idle") {
+          const { view: over } = step(view, { kind: "voiceOff" });
+          return { view: view.voiceLine === "reconnecting" ? { ...over, hint: NO_LINE } : over };
+        }
         return {
           view: { ...view, voiceState: (ev.text as VoiceState) || "listening" },
         };
@@ -754,6 +782,13 @@ export function step(
       // Ticks in every 50ms while a session runs; the dot wave reads it without a full re-render.
       if (ev.type === "level")
         return { view: { ...view, voiceLevel: renderLevelEvent(ev.detail ?? "") } };
+
+      if (ev.type === "line") {
+        const back = ev.text === "open" && view.voiceLine === "reconnecting" ? (view.voiceLineLate ? "late" : "kept") : undefined;
+        return { view: { ...view, voiceLine: ev.text as VoiceLine, voiceLineLate: false, voiceBack: back } };
+      }
+      if (ev.type === "mic") return { view: { ...view, voiceMic: ev.text as VoiceMic } };
+      if (ev.type === "nothing_heard") return { view: { ...view, voiceNothingHeard: true } };
 
       const m = currentMatter(view);
       if (!m) return { view };
@@ -790,7 +825,11 @@ export function step(
         default:
           return { view };
       }
-      return { view: { ...view, matters: patchCurrent(view, { turns }) } };
+      const understood = ev.type === "heard" ? { voiceNothingHeard: false, voiceBack: undefined } : {};
+      return { view: { ...view, ...understood, matters: patchCurrent(view, { turns }) } };
     }
+
+    case "voiceLineLate":
+      return { view: view.voiceLine === "reconnecting" ? { ...view, voiceLineLate: true } : view };
   }
 }

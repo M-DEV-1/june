@@ -1,8 +1,10 @@
 import { describe, expect, it } from "vitest";
 import {
   CONVERSATION_MS,
+  NO_LINE,
   step,
   themeFromStorage,
+  type Event,
   type JobMeta,
   type Matter,
   type View,
@@ -425,6 +427,21 @@ describe("voice", () => {
     const v = say(live(), "state", "idle");
     expect(v.voice).toBe("");
     expect(v.voiceState).toBe("idle");
+  });
+
+  it("keeps how the line and the microphone are, says what became of the words when the line is back, and that it gave up", () => {
+    const ev = (type: string, text = "") => ({ kind: "voiceEvent", ev: { id: "v1", type, text } }) as Event;
+    const run = (...events: Event[]) => events.reduce((v, e) => step(v, e).view, step(view(), { kind: "voiceOn", id: "v1" }).view);
+    expect(run(ev("line", "connecting"), ev("mic", "quiet"))).toMatchObject({ voiceLine: "connecting", voiceMic: "quiet" });
+    expect(run(ev("line", "connecting"), ev("line", "open")).voiceBack).toBeUndefined();
+    const down = [ev("line", "open"), ev("line", "reconnecting")];
+    expect(run(...down, ev("line", "open")).voiceBack).toBe("kept");
+    expect(run(...down, { kind: "voiceLineLate" }, ev("line", "open")).voiceBack).toBe("late");
+    expect(run(ev("line", "open"), { kind: "voiceLineLate" }).voiceLineLate).toBe(false);
+    // The next words June makes out end both.
+    expect(run(...down, ev("line", "open"), ev("nothing_heard"), ev("heard", "hi"))).toMatchObject({ voiceNothingHeard: false, voiceBack: undefined });
+    expect(run(...down, ev("state", "idle"))).toMatchObject({ voice: "", hint: NO_LINE });
+    expect(run(ev("line", "open"), ev("state", "idle")).hint).toBe("");
   });
 
   it("heard opens a you turn and said fills its answer", () => {

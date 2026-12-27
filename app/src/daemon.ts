@@ -124,10 +124,15 @@ export async function voiceStatus(): Promise<{
   active: boolean;
   id: string;
   state: string;
+  line?: string;
+  mic?: string;
 } | null> {
-  return readJson<{ active: boolean; id: string; state: string }>(
-    "/voice/status",
-  );
+  return readJson("/voice/status");
+}
+
+/** Whether talking is set up, which takes a saved Gemini key (GET /setup). Output: undefined when the daemon did not say. */
+export async function canTalk(): Promise<boolean | undefined> {
+  return (await readJson<{ gemini_key?: boolean }>("/setup"))?.gemini_key;
 }
 
 /** Posts a question to the daemon. Input: the question text, what is on the screen, and the conversation to append the question to, or undefined to have the daemon open one, what the box said when the owner wrote, "" when it held their conversation, and the work item the owner is talking about with its question as shown. Output: the daemon's id for the resulting turn, and the conversation the question was stored in — the one that was named, or the one the daemon opened for a question that named none. Naming a conversation is what puts the turns already in it in front of the model, which is how a follow-up like "again" has anything to refer to. Throws on anything but a 2xx, same as a daemon that could not be reached — the caller's own catch already has to handle that case, so a 4xx/5xx body (which is not this shape) lands there too instead of being parsed as if it were. */
