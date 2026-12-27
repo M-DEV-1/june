@@ -15,17 +15,13 @@ type MadeUpWindow struct {
 	Minimised  bool
 }
 
-// MadeUpDesk lists an invented desk with what shows and where judged as OpenWindows judges it. No invented window is off limits. Input: its windows, the one in front first, and its screens.
+// MadeUpDesk lists an invented desk as OpenWindows lists the real one. Input: its windows, the one in front first, and its screens.
 func MadeUpDesk(windows []MadeUpWindow, mons []image.Rectangle) []OpenWindow {
 	var all []deskWindow
 	for i, w := range windows {
 		all = append(all, deskWindow{id: uintptr(w.ID), app: w.App, name: w.Title, rect: w.Rect, front: i == 0, hidden: w.Minimised})
 	}
-	var out []OpenWindow
-	for i, w := range all {
-		out = append(out, OpenWindow{ID: int64(w.id), App: w.app, Title: w.name, Front: w.front, Screen: screenOf(w.rect, mons), Seen: seenShare(all, i, mons), desk: all, at: i})
-	}
-	return out
+	return listed(all, mons)
 }
 
 // PictureOfOpen is the picture of a window MadeUpDesk listed that shows img, refused as CaptureWindow refuses one of which nothing shows.

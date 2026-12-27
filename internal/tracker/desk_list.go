@@ -31,7 +31,11 @@ func OpenWindows(ctx context.Context) ([]OpenWindow, error) {
 	if err != nil {
 		return nil, err
 	}
-	mons := screens()
+	return listed(all, screens()), nil
+}
+
+// listed is what OpenWindows says of a desk. Input: every window, the top one first, and the screens.
+func listed(all []deskWindow, mons []image.Rectangle) []OpenWindow {
 	var out []OpenWindow
 	for i, w := range all {
 		if w.helper || w.name == "" || IsJuneWindow(w.app, w.name) || offLimits(w.app, w.name) != "" {
@@ -39,7 +43,7 @@ func OpenWindows(ctx context.Context) ([]OpenWindow, error) {
 		}
 		out = append(out, OpenWindow{ID: int64(w.id), App: w.app, Title: w.name, Front: w.front, Screen: screenOf(w.rect, mons), Seen: seenShare(all, i, mons), Unsure: w.unsure, desk: all, at: i})
 	}
-	return out, nil
+	return out
 }
 
 var errLocked = errors.New("the screen is locked")
