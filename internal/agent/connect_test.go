@@ -3,6 +3,7 @@ package agent
 import (
 	"context"
 	"errors"
+	"fmt"
 	"log/slog"
 	"math"
 	"net"
@@ -1211,16 +1212,32 @@ func TestReceiveLoop_EndConversation(t *testing.T) {
 		{"words then interruption", []*genai.LiveServerMessage{bye, goodbye, end, done, wait, interrupted}, false},
 		{"interruption then words", []*genai.LiveServerMessage{bye, goodbye, end, done, interrupted, wait}, false},
 		{"words, the call, then the interruption", []*genai.LiveServerMessage{bye, goodbye, wait, end, interrupted, done}, false},
+		{"called without a word", []*genai.LiveServerMessage{bye, end}, true},
+		{"called twice", []*genai.LiveServerMessage{bye, goodbye, end, end}, true},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			speaker := &fakeSpeaker{}
 			speaker.setAmplitude(0.5)
 			a := NewAgent(nil, speaker, nil, nil, "")
-			fs := &fakeLiveSession{msgCh: make(chan *genai.LiveServerMessage), responses: make(chan genai.LiveSendToolResponseParameters, 2)}
+			fs := &fakeLiveSession{msgCh: make(chan *genai.LiveServerMessage), responses: make(chan genai.LiveSendToolResponseParameters, 4)}
 			ctx, cancel := context.WithCancel(context.Background())
 			defer cancel()
 			errChan := make(chan error, 3)
 			go a.receiveLoop(ctx, fs, "test-model", errChan)
+			defer func() {
+				answers := 0
+				for len(fs.responses) > 0 {
+					if r := (<-fs.responses).FunctionResponses[0]; r.Name == endConversationTool {
+						answers++
+						if !strings.Contains(fmt.Sprint(r.Response), "stays open") {
+							t.Errorf("the call was answered with %v", r.Response)
+						}
+					}
+				}
+				if (answers == 0) != tc.closes {
+					t.Errorf("the call was answered %d times, want closes = %v", answers, tc.closes)
+				}
+			}()
 			for _, m := range tc.msgs {
 				// A copy, since the loop clears flags on the message it is given.
 				sent := *m
@@ -1250,6 +1267,40 @@ func TestReceiveLoop_EndConversation(t *testing.T) {
 				}
 			}
 		})
+	}
+}
+
+// A model that waits for each tool answer and speaks again once it has one says goodbye once.
+func TestReceiveLoop_GoodbyeIsSaidOnce(t *testing.T) {
+	a := NewAgent(nil, &fakeSpeaker{}, nil, nil, "")
+	fs := &fakeLiveSession{msgCh: make(chan *genai.LiveServerMessage, 8), responses: make(chan genai.LiveSendToolResponseParameters, 2)}
+	goodbye := func() *genai.LiveServerMessage {
+		return &genai.LiveServerMessage{ServerContent: &genai.LiveServerContent{OutputTranscription: &genai.Transcription{Text: "Goodbye."}}}
+	}
+	go func() {
+		for range fs.responses {
+			fs.msgCh <- goodbye()
+		}
+	}()
+	defer close(fs.responses)
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	errChan := make(chan error, 3)
+	go a.receiveLoop(ctx, fs, "test-model", errChan)
+	fs.msgCh <- &genai.LiveServerMessage{ServerContent: &genai.LiveServerContent{InputTranscription: &genai.Transcription{Text: "bye june"}}}
+	fs.msgCh <- goodbye()
+	fs.msgCh <- &genai.LiveServerMessage{ToolCall: &genai.LiveServerToolCall{FunctionCalls: []*genai.FunctionCall{{ID: "1", Name: endConversationTool}}}}
+	if err := <-errChan; err != nil {
+		t.Fatal(err)
+	}
+	said := ""
+	for len(a.TextResponseChan) > 0 {
+		if c := <-a.TextResponseChan; c.Sender != SenderYou {
+			said += c.Text
+		}
+	}
+	if said != "Goodbye." {
+		t.Errorf("June said %q, want one goodbye", said)
 	}
 }
 

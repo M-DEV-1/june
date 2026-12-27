@@ -1103,7 +1103,7 @@ func (a *Agent) runTool(ctx context.Context, name string, args map[string]any) s
 		if !a.ending.Load() {
 			return toolError("the conversation stays open: only something the user has just said can end it")
 		}
-		return "the conversation closes when you finish speaking; if you have said goodbye, say nothing more"
+		return "the conversation is closing"
 
 	default:
 		slog.Warn("unknown tool called", "tool", name)

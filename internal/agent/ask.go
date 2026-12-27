@@ -964,8 +964,8 @@ func capError(hops []ToolHop) error {
 	return &StepCapError{Msg: where + " Say continue and I will carry on from there."}
 }
 
-// voiceQuiet is how long a voice ask waits for the end of a turn, or for June to add to what she said before a tool call.
-const voiceQuiet = 8 * time.Second
+// voiceQuiet is how long a voice ask waits for the end of a turn, or for June to add to what she said before a tool call. A variable only so a test can shrink it.
+var voiceQuiet = 8 * time.Second
 
 func (a *Agent) askVoice(ctx context.Context, model string, history []*genai.Content, question string) (TurnTrace, error) {
 	start := time.Now()
@@ -1036,6 +1036,8 @@ func (a *Agent) askVoice(ctx context.Context, model string, history []*genai.Con
 	toolRounds, spent, screen := 0, 0, ""
 	// heard is how much June had said when the last tool result was sent. quiet hangs up when she adds nothing after it.
 	heard := 0
+	// ended is whether she has ended the conversation. The model then waits for an answer it is not sent, so patience, how long it may stay silent, goes from an hour to voiceQuiet.
+	ended, patience := false, time.Hour
 	quiet := time.AfterFunc(time.Hour, func() { session.Close() })
 	defer quiet.Stop()
 	for {
@@ -1053,7 +1055,7 @@ func (a *Agent) askVoice(ctx context.Context, model string, history []*genai.Con
 		if err != nil {
 			tr.Answer = strings.TrimSpace(answer.String())
 			tr.Usage.Rounds, tr.Duration = toolRounds+1, time.Since(start)
-			if tr.Answer != "" {
+			if tr.Answer != "" || ended {
 				tr.Evidence = evidenceFromToolHops(tr.ToolHops)
 				tr.LastTarget = a.screenTargetPtr()
 				return tr, nil
@@ -1068,7 +1070,7 @@ func (a *Agent) askVoice(ctx context.Context, model string, history []*genai.Con
 				if tr.FirstWord == 0 {
 					tr.FirstWord = tr.LastWord
 				}
-				quiet.Reset(time.Hour)
+				quiet.Reset(patience)
 				answer.WriteString(ot.Text)
 			}
 			if msg.ServerContent.ModelTurn != nil {
@@ -1097,6 +1099,10 @@ func (a *Agent) askVoice(ctx context.Context, model string, history []*genai.Con
 				ObserveTool(ctx, fc.Name, resultSummary(fc.Name, result), strings.HasPrefix(result, "error"))
 				slog.Info("ask: tool", "tool", fc.Name, "args", toolActivitySummary(fc.Name, fc.Args), "result", resultSummary(fc.Name, result), "detail", toolLogDetail(fc.Name, result))
 				tr.ToolHops = append(tr.ToolHops, ToolHop{Name: fc.Name, Args: fc.Args, Result: result})
+				if fc.Name == endConversationTool && !strings.HasPrefix(result, "error") {
+					ended, patience = true, voiceQuiet
+					continue
+				}
 				responses = append(responses, &genai.FunctionResponse{
 					ID:       fc.ID,
 					Name:     fc.Name,
@@ -1107,13 +1113,16 @@ func (a *Agent) askVoice(ctx context.Context, model string, history []*genai.Con
 			if round := tr.ToolHops[round:]; !sameScreenAgain(&screen, round) && !onlyAnnotated(round) {
 				spent++
 			}
+			quiet.Reset(patience)
+			if len(responses) == 0 {
+				continue
+			}
 			if err := session.SendToolResponse(genai.LiveSendToolResponseParameters{FunctionResponses: responses}); err != nil {
 				tr.Answer = strings.TrimSpace(answer.String())
 				tr.Usage.Rounds, tr.Duration = toolRounds+1, time.Since(start)
 				return tr, fmt.Errorf("ask voice: tool response: %w", err)
 			}
 			heard = answer.Len()
-			quiet.Reset(time.Hour)
 			continue
 		}
 		// GenerationComplete comes first and the turn's token count only with the TurnComplete after it.

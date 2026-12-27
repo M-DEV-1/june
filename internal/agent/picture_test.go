@@ -17,7 +17,7 @@ func TestRunToolCall_LookCarriesItsPicture(t *testing.T) {
 		return tracker.Capture{Data: []byte("picture"), Mime: "image/jpeg", W: 10, H: 10, Scale: 1}, nil
 	}
 	session := &fakeLiveSession{responses: make(chan genai.LiveSendToolResponseParameters, 1)}
-	a.runToolCall(a.voiceScreenScope(context.Background()), otel.Tracer("test"), session, &genai.FunctionCall{ID: "1", Name: "look"})
+	a.runToolCall(a.voiceScreenScope(context.Background()), otel.Tracer("test"), session, &genai.FunctionCall{ID: "1", Name: "look"}, nil)
 	got := (<-session.responses).FunctionResponses[0]
 	if len(got.Parts) != 1 || string(got.Parts[0].InlineData.Data) != "picture" || got.Parts[0].InlineData.MIMEType != "image/jpeg" {
 		t.Errorf("parts = %+v, want the picture", got.Parts)

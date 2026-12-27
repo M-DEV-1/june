@@ -68,3 +68,54 @@ func TestAskVoiceAnswersFromTheToolResult(t *testing.T) {
 		t.Errorf("first word after %s and last after %s", tr.FirstWord, tr.LastWord)
 	}
 }
+
+// A typed voice ask ends with her end_conversation call, spoken goodbye or none, though the model waits for an answer that is not sent.
+func TestAskVoiceEndsWithTheConversation(t *testing.T) {
+	defer func(d time.Duration) { voiceQuiet = d }(voiceQuiet)
+	voiceQuiet = 200 * time.Millisecond
+	for _, goodbye := range []string{"Goodbye.", ""} {
+		srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			conn, err := (&websocket.Upgrader{}).Upgrade(w, r, nil)
+			if err != nil {
+				t.Error(err)
+				return
+			}
+			defer conn.Close()
+			for {
+				_, body, err := conn.ReadMessage()
+				if err != nil {
+					return
+				}
+				var msgs []string
+				switch text := string(body); {
+				case strings.Contains(text, `"setup"`):
+					msgs = []string{`{"setupComplete":{}}`}
+				case strings.Contains(text, "bye june"):
+					msgs = []string{`{"toolCall":{"functionCalls":[{"id":"1","name":"end_conversation","args":{}}]}}`}
+					if goodbye != "" {
+						msgs = append([]string{`{"serverContent":{"outputTranscription":{"text":"` + goodbye + `"}}}`}, msgs...)
+					}
+				default:
+					msgs = []string{`{"serverContent":{"outputTranscription":{"text":"Goodbye again."}}}`, `{"serverContent":{"turnComplete":true}}`}
+				}
+				for _, m := range msgs {
+					if err := conn.WriteMessage(websocket.TextMessage, []byte(m)); err != nil {
+						t.Error(err)
+					}
+				}
+			}
+		}))
+		defer srv.Close()
+		t.Setenv("GOOGLE_GEMINI_BASE_URL", "ws"+strings.TrimPrefix(srv.URL, "http"))
+
+		a := desktopAgent(t, &fakeDesktop{})
+		a.AllowEvalWrites()
+		a.ending.Store(true)
+		ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+		defer cancel()
+		tr, err := a.AskWith(ctx, ChannelVoice, config.Live31Model, nil, "bye june")
+		if err != nil || ctx.Err() != nil || tr.Answer != goodbye || len(tr.ToolHops) != 1 {
+			t.Errorf("answer %q, %d calls, error %v; want %q after one call", tr.Answer, len(tr.ToolHops), err, goodbye)
+		}
+	}
+}

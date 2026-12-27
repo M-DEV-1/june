@@ -538,7 +538,7 @@ func (a *Agent) waitForSpeakerQuiet(limit time.Duration) {
 	}
 }
 
-// goodbyeQuiet is how long the speaker must stay silent for June's goodbye to be over. It leaves room for one she only speaks after her end_conversation call is answered. A variable only so a test can shrink it.
+// goodbyeQuiet is how long the speaker must stay silent for June's goodbye to be over. It leaves the user room to speak again. A variable only so a test can shrink it.
 var goodbyeQuiet = 4 * time.Second
 
 // goodbyeLimit bounds how long hearGoodbye waits, so a speaker that never falls silent cannot hold the microphone open.
@@ -753,13 +753,14 @@ func (a *Agent) receiveLoop(ctx context.Context, session liveSession, model stri
 		a.unanswered.Store(words)
 	}
 
-	// stopClosing cancels closeAfterGoodbye, nil when it is not running. keepOpen calls off an ending, for a user who speaks again.
+	// closing lasts from an accepted end_conversation call until the user speaks again or the session goes, and stopClosing ends it. Both are nil when nothing is closing. keepOpen calls off an ending, for a user who speaks again.
+	var closing context.Context
 	var stopClosing context.CancelFunc
 	keepOpen := func() {
 		a.ending.Store(false)
 		if stopClosing != nil {
 			stopClosing()
-			stopClosing = nil
+			closing, stopClosing = nil, nil
 		}
 	}
 
@@ -1058,7 +1059,7 @@ func (a *Agent) receiveLoop(ctx context.Context, session liveSession, model stri
 				// The close waits on the speaker rather than on TurnComplete, which may never follow this call.
 				if fc.Name == endConversationTool && userSpoke && !a.ending.Swap(true) {
 					closeCtx, cancel := context.WithCancel(recvCtx)
-					stopClosing = cancel
+					closing, stopClosing = closeCtx, cancel
 					go a.closeAfterGoodbye(closeCtx, errChan)
 				}
 			}
@@ -1067,9 +1068,17 @@ func (a *Agent) receiveLoop(ctx context.Context, session liveSession, model stri
 			if userSpoke {
 				toolCtx = WithShownItem(toolCtx, "", "")
 			}
+			var held <-chan struct{}
+			if closing != nil {
+				held = closing.Done()
+			}
 			go func() {
 				for _, fc := range calls {
-					a.runToolCall(toolCtx, otelTracer, session, fc)
+					if fc.Name == endConversationTool && held != nil {
+						go a.runToolCall(toolCtx, otelTracer, session, fc, held)
+						continue
+					}
+					a.runToolCall(toolCtx, otelTracer, session, fc, nil)
 				}
 			}()
 		}
@@ -1088,7 +1097,7 @@ var quietTools = map[string]bool{
 // scheduleFor picks when a NON_BLOCKING tool's result is folded back into the conversation.
 // A quiet or unrecognized tool always waits for an idle moment: quietTools produce their real effect outside the conversation, and an unrecognized name is by definition not one the model was told to announce.
 // Every other tool answers a question the user just asked out loud, so it wants INTERRUPT — but only when June has gone quiet. Sending INTERRUPT while she is still speaking would ask the Live server to cancel her current generation to fold the result in, which cuts her own sentence off mid-word; WHEN_IDLE there lets the sentence finish and folds the result in right after.
-// Ending the conversation is silent, since a result folded in aloud would have June say goodbye twice.
+// Ending the conversation is silent, since what June answers then is the user, who spoke again.
 // Input: the tool's name and whether June is audibly speaking right now. Output: the scheduling to send with that tool's FunctionResponse.
 func scheduleFor(name string, speaking bool) genai.FunctionResponseScheduling {
 	if name == endConversationTool {
@@ -1133,7 +1142,8 @@ var knownToolNames = func() map[string]struct{} {
 
 // runToolCall executes a single function call and sends its result back to the model.
 // Meant to run in its own goroutine (via receiveLoop) so a slow/blocking tool never stalls session.Receive(). A panic anywhere in the call is recovered, logged with its stack, reported to the model as a failed tool call, and closed out in the UI's activity feed, so one bad tool never takes the daemon down or leaves the transcript showing a call that is still "running".
-func (a *Agent) runToolCall(ctx context.Context, tracer trace.Tracer, session liveSession, fc *genai.FunctionCall) {
+// held is set for an accepted end_conversation call and closes when the user speaks again or the session goes. The answer waits for it, because the model speaks again once it has one and would say goodbye twice.
+func (a *Agent) runToolCall(ctx context.Context, tracer trace.Tracer, session liveSession, fc *genai.FunctionCall, held <-chan struct{}) {
 	// This runs on a bare goroutine spawned from receiveLoop, with nothing above it to catch a panic — a bad type assertion or a nil dereference in a tool handler would otherwise take the whole daemon down. Caught here, it is logged, reported to the model as a failed tool call rather than silence, and the UI's "running" entry for it is closed out instead of left stuck.
 	defer func() {
 		if r := recover(); r != nil {
@@ -1204,6 +1214,11 @@ func (a *Agent) runToolCall(ctx context.Context, tracer trace.Tracer, session li
 		ResultSummary: resultSummary(fc.Name, result),
 		Err:           strings.HasPrefix(result, "error"),
 	})
+
+	if held != nil {
+		<-held
+		result = "the user spoke again, so the conversation stays open"
+	}
 
 	// The session that spawned this call is gone (it disconnected while the tool ran) — nothing is listening, so skip the write instead of contending writeMu on a session being torn down.
 	if ctx.Err() != nil {
