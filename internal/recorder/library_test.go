@@ -122,7 +122,10 @@ func TestRecordingNames_StayInsideTheFolder(t *testing.T) {
 	r, _, _ := newTestRecorder(t, &fakeStore{})
 	writeRecording(t, filepath.Join(r.dataDir, "secret"), map[string]string{"transcript.md": "[00:00:00] [me] no\n"})
 	writeRecording(t, filepath.Join(r.dataDir, "recordings", "2026-01-02T03-04-05"), map[string]string{"minutes.md": "x"})
-	for _, name := range []string{"", ".", "..", "../secret", "2026-01-02T03-04-05/../../secret", "2026-01-02T03-04-06"} {
+	if err := os.Symlink(filepath.Join(r.dataDir, "secret"), filepath.Join(r.dataDir, "recordings", "2026-01-02T03-04-07")); err != nil {
+		t.Skip("this system makes no links:", err)
+	}
+	for _, name := range []string{"", ".", "..", "../secret", "2026-01-02T03-04-05/../../secret", "2026-01-02T03-04-06", "2026-01-02T03-04-07"} {
 		if _, err := r.Transcript(name); !errors.Is(err, ErrNoRecording) {
 			t.Errorf("Transcript(%q) answered %v, want no such recording", name, err)
 		}

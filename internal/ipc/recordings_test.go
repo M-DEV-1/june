@@ -32,6 +32,7 @@ func TestMeetings_ListRecordingsWithoutMinutes(t *testing.T) {
 			{Name: "b", NoteID: gaveUp, State: recorder.StateNoMinutes, Failure: "summarise meeting: 429 RESOURCE_EXHAUSTED", HasTranscript: true, CanRetry: true},
 			{Name: "c", State: recorder.StateSilent, StartedAt: time.Now(), HasSound: true},
 			{Name: "deleted", NoteID: gaveUp + 100, HasTranscript: true},
+			{Name: "deleted after it failed", NoteID: gaveUp + 101, State: recorder.StateNoMinutes, HasTranscript: true},
 		}
 	}
 	srv := httptest.NewServer(http.HandlerFunc(s.Meetings))

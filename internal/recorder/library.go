@@ -72,7 +72,8 @@ var recordingName = regexp.MustCompile(`^\d{4}-\d\d-\d\dT\d\d-\d\d-\d\d(-\d)?$`)
 // dirOf is the directory of a recording. The name comes from a request, so only one that can be a recording's is looked for.
 func (r *Recorder) dirOf(name string) (string, error) {
 	dir := filepath.Join(r.dataDir, "recordings", name)
-	if !recordingName.MatchString(name) || !util.Exists(dir) || dir == r.liveDir() {
+	info, err := os.Lstat(dir)
+	if !recordingName.MatchString(name) || err != nil || !info.IsDir() || dir == r.liveDir() {
 		return "", ErrNoRecording
 	}
 	return dir, nil
@@ -137,10 +138,7 @@ func (r *Recorder) Retry(ctx context.Context, name string) error {
 	if !rec.CanRetry {
 		return ErrCannotRetry
 	}
-	dir, err := r.dirOf(name)
-	if err != nil {
-		return err
-	}
+	dir := filepath.Join(r.dataDir, "recordings", name)
 	for _, marker := range []string{failedMarker, noSpeechMarker} {
 		if err := os.Remove(filepath.Join(dir, marker)); err != nil && !os.IsNotExist(err) {
 			return fmt.Errorf("clear the marker of the last attempt: %w", err)

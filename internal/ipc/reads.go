@@ -392,8 +392,8 @@ func (s *Server) Meetings(w http.ResponseWriter, r *http.Request) {
 		for _, rec := range s.Recordings() {
 			i, noted := byNote[rec.NoteID]
 			if !noted {
-				// Minutes on disk with no note are ones the owner deleted.
-				if rec.State == "" {
+				// One that was filed and has no note any more is one the owner deleted.
+				if rec.State == "" || rec.NoteID != 0 {
 					continue
 				}
 				i = len(rows)
