@@ -172,6 +172,18 @@ func (s *Server) Context(w http.ResponseWriter, r *http.Request) {
 	util.WriteJSON(w, view)
 }
 
+// Idle handles GET /idle: how long ago the owner last touched the keyboard or the pointer, in milliseconds, or 204 where the desktop does not say.
+func Idle(idle func() (time.Duration, error)) http.HandlerFunc {
+	return func(w http.ResponseWriter, _ *http.Request) {
+		since, err := idle()
+		if err != nil {
+			w.WriteHeader(http.StatusNoContent)
+			return
+		}
+		util.WriteJSON(w, map[string]int64{"ms": since.Milliseconds()})
+	}
+}
+
 // contextEpisodeScan is how many of an application's newest episodes are searched for one whose title matches the window /context names.
 const contextEpisodeScan = 20
 
