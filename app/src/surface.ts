@@ -26,6 +26,8 @@ export function createSurface(el: HTMLElement, sheet: HTMLElement, reduce: boole
       for (let i = 0; i < 2; i++) {
         speed[i] += (SPRING.k * (to[i] - at[i]) - SPRING.d * speed[i]) * h;
         at[i] += speed[i] * h;
+        // A height that shrinks stops at its size, since a pill can get no lower than its dots.
+        if (i && speed[i] < 0 && at[i] < to[i]) [at[i], speed[i]] = [to[i], 0];
       }
     }
     const moving = to.some((t, i) => Math.abs(t - at[i]) > 0.5 || Math.abs(speed[i]) > 60);

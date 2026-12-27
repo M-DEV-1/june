@@ -22,5 +22,10 @@ it("stretches a little past its new size and settles within half a second, telli
   expect(Math.max(...widths) - 384).toBeLessThan(12);
   expect([el.style.width, el.style.height]).toEqual(["384px", "36px"]);
   expect(widths.length).toBeGreaterThan(20);
+  const heights: number[] = [];
+  size(68, 14);
+  resized();
+  for (let i = 40; i <= 100; i++) (frame((i * 1000) / 60), heights.push(parseInt(el.style.height)));
+  expect([Math.min(...heights), heights.pop()]).toEqual([14, 14]);
   vi.unstubAllGlobals();
 });
