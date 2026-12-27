@@ -69,7 +69,7 @@ export function Bar({ onSize }: { onSize: () => void }) {
   const run = useRun();
   const surface = useRef<HTMLDivElement>(null);
   const sheet = useRef<HTMLDivElement>(null);
-  const { open, away, voice } = useHover((s) => ({ open: s.open, away: selectAway(s), voice: !!s.view.voice || !!s.view.dictating }), shallowEqual);
+  const { open, away } = useHover((s) => ({ open: s.open, away: selectAway(s) }), shallowEqual);
   const [tall, setTall] = useState(0);
   const inside = useRef((at?: { clientX: number; clientY: number }) => {
     const r = surface.current?.getBoundingClientRect();
@@ -102,7 +102,7 @@ export function Bar({ onSize }: { onSize: () => void }) {
       // While a press changes what is on the bar it keeps its height under the pointer.
       onClickCapture={(e) => open && setTall(e.clientY - e.currentTarget.getBoundingClientRect().top + 22)}
     >
-      <div id="sheet" ref={sheet} className={open || voice ? "wide" : ""} style={{ minHeight: open && tall ? tall : undefined }}>
+      <div id="sheet" ref={sheet} className={open ? "wide" : ""} style={{ minHeight: open && tall ? tall : undefined }}>
         <Line />
         {open && <Sheet />}
       </div>

@@ -18,15 +18,18 @@ p, h1, ul { margin: 0; }
 #surface { position: relative; margin: 0 auto; min-height: 26px; overflow: hidden; border-radius: 16px; background: var(--surface); box-shadow: 0 0 0 1px var(--surface-edge) inset, var(--surface-drop); }
 #sheet { position: absolute; top: 0; left: 50%; translate: -50% 0; width: max-content; min-width: 84px; max-width: 640px; }
 #sheet.wide { width: 460px; }
-#sheet.wide:has(#more, .talk) { width: 560px; }
+#sheet.wide:has(#more) { width: 560px; }
+/* The talk brings its own size, and what is under it is as wide. */
+#sheet:has(#talk) { width: max-content; }
+#talk + #more { width: 0; min-width: max(100%, 560px); }
 @keyframes show { from { opacity: 0; } }
 #line > *, #more > div > * { animation: show 90ms cubic-bezier(0, 0, 0.2, 1); }
 
 /* One line: the face, a lamp when something waits or failed, the words, and what can be pressed at the end. */
 #line, .june { display: flex; align-items: center; gap: 10px; white-space: nowrap; }
 #line { height: 26px; padding: 0 10px; }
-#line:is([data-state="open"], .talk) { height: 32px; padding: 0 12px; }
-#line:not([data-state="open"]) { cursor: pointer; }
+#line[data-state="open"] { height: 32px; padding: 0 12px; }
+#talk, #line:not([data-state="open"]) { cursor: pointer; }
 .june { height: 26px; padding: 0; border-radius: 12px; }
 .face { flex: none; width: 64px; text-align: center; font: 13px/1 var(--face-mono); }
 .dim .face { opacity: 0.6; transition: opacity 0.4s linear 4s; }
@@ -45,9 +48,6 @@ p, h1, ul { margin: 0; }
 /* The line typed on has no box of its own: it is the surface. */
 #line input { flex: 1; min-width: 0; height: 30px; padding: 0; border: 0; outline: 0; background: none; color: inherit; font: 15px var(--face-sans); caret-color: rgb(var(--px-v)); }
 input::placeholder { color: var(--mute); opacity: 1; }
-/* While talking the line keeps one width, so Stop and the words never move. */
-.talk .words { flex: 1; max-width: none; }
-.sound { flex: none; display: flex; justify-content: center; width: 68px; }
 /* One dot for each job: finished is solid, the pulsing one runs, faint is queued, amber waits for the owner. */
 .jobs, .count { flex: none; display: flex; gap: 4px; align-items: center; }
 .jobs i { width: 6px; height: 6px; border-radius: 50%; background: rgb(var(--px-v)); }
@@ -99,6 +99,7 @@ details > :not(summary) { max-height: 160px; margin-top: 6px; overflow: auto; co
 /* What could not be done, what went, and the running jobs stand under what is in front. */
 .trouble, .job, .told { margin-top: 10px; }
 #more > div:first-child:empty + div > :first-child, #more > .told:first-child { margin-top: 0; }
+#more > .told + div:not(:empty) { margin-top: 10px; }
 .told { display: flex; align-items: center; gap: 10px; color: var(--mute); }
 .job { display: flex; align-items: center; justify-content: space-between; gap: 12px; }
 .job small { display: block; color: var(--mute); font-size: 13px; }

@@ -1,6 +1,6 @@
 /** ?mock=voice on the dev server: a talk with made-up sound and nobody at the other end, so the talking line can be looked at with no daemon and no microphone. */
 
-import { send, type HoverStore } from "./bar/store";
+import { send, sound, type HoverStore } from "./bar/store";
 import type { DaemonEvent } from "./shared/wire";
 
 /** What happens, and when, in milliseconds: the line opens, is lost and comes back, June answers and is talked over, and the microphone falls silent. */
@@ -16,7 +16,7 @@ const ID = "mock";
 const speech = (t: number) => (t % 2.8 < 2 ? 0.06 + 0.8 * Math.abs(Math.sin(t * 7.3)) ** 1.6 * (0.55 + 0.45 * Math.sin(t * 2.1 + 1)) : 0.006);
 
 export function playVoice(store: HoverStore): void {
-  const say = (type: DaemonEvent["type"], text = "", detail?: string) => store.dispatch(send({ kind: "voiceEvent", ev: { id: ID, type, text, detail } }));
+  const say = (type: DaemonEvent["type"], text = "") => store.dispatch(send({ kind: "voiceEvent", ev: { id: ID, type, text } }));
   store.dispatch(send({ kind: "voiceOn", id: ID }));
   let at = 0;
   const timer = setInterval(() => {
@@ -25,6 +25,6 @@ export function playVoice(store: HoverStore): void {
     SCRIPT.filter(([ms]) => ms >= at && ms < at + TICK_MS).forEach(([, type, text]) => say(type, text));
     at += TICK_MS;
     const now = speech(at / 1000);
-    say("level", "", JSON.stringify(voiceState === "speaking" ? { mic: 0, speaker: now } : { mic: voiceState === "listening" ? now : 0, speaker: 0 }));
+    sound.tell(voiceState === "speaking" ? { mic: 0, speaker: now } : { mic: voiceState === "listening" ? now : 0, speaker: 0 });
   }, TICK_MS);
 }

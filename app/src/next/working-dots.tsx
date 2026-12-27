@@ -12,7 +12,7 @@ export function WorkingDots({ label = "June is working" }: { label?: string }) {
   const canvas = useRef<HTMLCanvasElement>(null);
   useEffect(() => {
     const still = typeof matchMedia === "function" && matchMedia("(prefers-reduced-motion: reduce)").matches;
-    const draw = () => canvas.current && !document.hidden && dots(canvas.current, "act", still ? 0.6 : Date.now() / 1000);
+    const draw = () => canvas.current && !document.hidden && dots(canvas.current, still ? 0.6 : Date.now() / 1000);
     draw();
     if (still) return;
     const id = setInterval(draw, TICK_MS);

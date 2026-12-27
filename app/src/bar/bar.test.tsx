@@ -46,8 +46,8 @@ const press = (name: string) => {
   flushSync(() => b.click());
 };
 const field = () => one("#line input") as HTMLInputElement;
-const line = () => one("#line")?.dataset.state;
-const words = () => one("#line .words")?.textContent;
+const line = () => one("#line, #talk")?.dataset.state;
+const words = () => one("#line .words, #talk .says")?.textContent;
 const head = () => one("#more h1")?.textContent;
 const more = () => one("#more")?.textContent ?? "";
 const isOpen = () => one("#surface")?.dataset.open === "true";
@@ -858,17 +858,15 @@ describe("talking", () => {
     type("half a question");
     fireEvent.keyDown(field(), { code: "Space", key: " ", shiftKey: true });
     await go();
-    expect([isOpen(), line(), words()]).toEqual([false, "voice", "Listening"]);
-    voice({ type: "line", text: "connecting" });
-    expect(words()).toBe("Connecting…");
+    expect([isOpen(), line(), words()]).toEqual([false, "voice", "Connecting…"]);
     voice({ type: "line", text: "open" });
     voice({ type: "heard", text: "what is left" });
     expect(words()).toBe("what is left");
     voice({ type: "state", text: "speaking" });
     voice({ type: "said", text: "Two tables are done. The third still needs its last column." });
-    expect(words()).toBe("…still needs its last column.");
+    expect(words()).toBe("Two tables are done. The third still needs its last column.");
     // A press on the line opens the whole answer under it, and the line stays where it is.
-    one("#line")!.click();
+    one("#talk")!.click();
     await go();
     expect([line(), more().includes("Two tables are done.")]).toEqual(["voice", true]);
     daemon.voiceStop.mockRejectedValue(new Error("no June"));
@@ -880,13 +878,19 @@ describe("talking", () => {
   it("says what keeps June from hearing, and that the line is lost for good", async () => {
     const { voice, send } = await bar();
     const { store } = await import("./main");
-    const { send: put } = await import("./store");
+    const { send: put, sound } = await import("./store");
     store.dispatch(put({ kind: "voiceOn", id: "v1" }));
     const says = (type: DaemonEvent["type"], text = "") => (voice({ type, text }), words());
     says("line", "open");
-    expect(says("nothing_heard")).toBe("I hear sound but no words yet.");
-    expect(says("mic", "quiet")).toBe("I hear sound but no words yet.");
-    expect(says("heard", "hello")).toBe("You are very quiet. Come closer.");
+    // The sound goes to the picture without the store, and only this session's.
+    const heard: number[] = [];
+    const drawn = store.getState();
+    sound.levels((l) => void heard.push(l.mic));
+    voice({ type: "level", detail: '{"mic":0.5,"speaker":0}' });
+    send({ id: "mic-test", type: "level", detail: '{"mic":0.9,"speaker":0}' });
+    expect([heard, store.getState() === drawn]).toEqual([[0.5], true]);
+    expect(says("mic", "quiet")).toBe("You are very quiet. Come closer.");
+    expect(says("heard", "hello")).toBe("hello");
     expect(says("mic", "silent")).toBe("No sound from the microphone.");
     expect(says("mic", "muted")).toBe("The microphone is muted.");
     says("mic", "ok");
@@ -933,7 +937,7 @@ describe("talking", () => {
     fireEvent.keyDown(field(), { key: "Escape" });
     expect(space()).toBe(false);
     await go();
-    expect([daemon.startDictation.mock.calls.length, line(), words()]).toEqual([1, "voice", "Listening"]);
+    expect([daemon.startDictation.mock.calls.length, line(), words()]).toEqual([1, "voice", undefined]);
     space();
     await go();
     expect([field().value, document.activeElement === field()]).toEqual(["a few words", true]);

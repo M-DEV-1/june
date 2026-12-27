@@ -6,7 +6,6 @@ import { isJobLive, jobGoal, parseActDetail } from "./shared/job";
 import { THEME_KEY, themeChoice, type Theme } from "./shared/theme";
 import type { DaemonEvent, Evidence, Notice, Spend } from "./shared/wire";
 import type { MatterRow } from "./daemon";
-import { renderLevelEvent, type LevelDetail } from "./waveform";
 
 
 /** One tool call's row in the live step list. Opened by the "tool" event that starts it (name is the daemon's tool name, detail is that event's Detail — the argument summary, e.g. a quoted query) and closed by the next "tool" event, which sets finishedAt and nothing else: the finish event's own Detail is just a generic result word ("done", "3 hits") that the row's icon already conveys by turning into a check, so there is nothing worth overwriting the label with. error is set instead of finishedAt completing normally when the daemon's whole ask fails while this step was still open, so its spinner has something to turn into besides a check. */
@@ -78,8 +77,6 @@ export type View = {
   voice?: string;
   /** What that session is doing; "idle" whenever `voice` is empty. */
   voiceState?: VoiceState;
-  /** The daemon's last "level" reading for this session, {mic, speaker} each 0-1 (see renderLevelEvent in waveform.ts), undefined whenever `voice` is empty. The dot wave reads it on its own clock. */
-  voiceLevel?: LevelDetail;
   /** The connection to the voice model, straight from the daemon's "line" events, and whether it has been down for longer than the daemon keeps what is said (LINE_KEEPS_MS). */
   voiceLine?: VoiceLine;
   voiceLineLate?: boolean;
@@ -654,8 +651,7 @@ export function step(
           matters: patchCurrent(view, { turns: clean }),
           voice: event.id,
           voiceState: "listening",
-          voiceLevel: undefined,
-          voiceLine: undefined,
+          voiceLine: "connecting",
           voiceLineLate: false,
           voiceBack: undefined,
           voiceMic: undefined,
@@ -678,7 +674,6 @@ export function step(
           matters: blank ? patchCurrent(view, { turns: turns.slice(0, -1) }) : view.matters,
           voice: "",
           voiceState: "idle",
-          voiceLevel: undefined,
           hint: "",
         },
       };
@@ -755,10 +750,6 @@ export function step(
           view: { ...view, voiceState: (ev.text as VoiceState) || "listening" },
         };
       }
-
-      // Ticks in every 50ms while a session runs; the dot wave reads it without a full re-render.
-      if (ev.type === "level")
-        return { view: { ...view, voiceLevel: renderLevelEvent(ev.detail ?? "") } };
 
       if (ev.type === "line") {
         const back = ev.text === "open" && view.voiceLine === "reconnecting" ? (view.voiceLineLate ? "late" : "kept") : undefined;

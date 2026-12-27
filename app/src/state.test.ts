@@ -414,14 +414,6 @@ describe("voice", () => {
     expect(v.voiceState).toBe("listening");
   });
 
-  it("a malformed level reading is stored as silence rather than thrown", () => {
-    const v = step(live(), {
-      kind: "voiceEvent",
-      ev: { id: "voice-1", type: "level", detail: "not json" },
-    }).view;
-    expect(v.voiceLevel).toEqual({ mic: 0, speaker: 0 });
-  });
-
   // The daemon ends the session itself when the user says "stop", and this event is the only thing that tells the window about it.
   it("an idle state event ends the session", () => {
     const v = say(live(), "state", "idle");

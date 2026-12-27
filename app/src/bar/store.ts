@@ -16,7 +16,8 @@ import type { JuneState } from "../shared/faces";
 import type { DaemonEvent, Notice } from "../shared/wire";
 import { LINE_KEEPS_MS, NOTICE_MS, noticeActionLine, placeholderMatter, step, stepLabel, type Event, type VoiceState, type View } from "../state";
 import { stageLacks, stepStage, stepTell, type Ready, type Stage } from "../step";
-import { renderLevelEvent, type LevelDetail } from "../waveform";
+import { renderLevelEvent } from "../waveform";
+import { createLevels } from "./wave";
 
 /** How long the pointer rests on the bar before it says what is going on, before it opens on something that waits, and is away before it closes, in milliseconds. */
 const PEEK_MS = 60;
@@ -109,7 +110,6 @@ export interface Hover {
   actId?: string;
   dictateId?: string;
   dictateStopping: boolean;
-  dictateLevel?: LevelDetail;
   /** The voice session folded the bar over half a typed question. */
   resume: boolean;
   seenAt: number;
@@ -233,7 +233,6 @@ const slice = createSlice({
     backOffered: (s, a: PayloadAction<boolean>) => void (s.back = a.payload),
     dictateNamed: (s, a: PayloadAction<string | undefined>) => void (s.dictateId = a.payload),
     dictateStops: (s, a: PayloadAction<boolean>) => void (s.dictateStopping = a.payload),
-    dictateHeard: (s, a: PayloadAction<LevelDetail>) => void (s.dictateLevel = a.payload),
     resumes: (s) => void (s.resume = true),
     pageShown: (s, a: PayloadAction<number>) => void (s.seenAt = a.payload),
   },
@@ -289,8 +288,8 @@ export interface Line {
   more: number;
 }
 
-/** The sound now, the owner's and June's. A new object is a new reading. */
-export const levelNow = (s: Hover) => (s.view.voice ? s.view.voiceLevel : s.dictateLevel);
+/** The sound of the talk or the dictation, 20 readings a second, which go past the store straight to the picture. */
+export const sound = createLevels();
 
 /** The lines on which the pointer resting opens what waits. */
 const OPENS = ["trouble", "notice", "waits", "answer"];
@@ -470,8 +469,9 @@ export const onEvent = (ev: DaemonEvent): Run => (dispatch, get) => {
     case "act":
       return void (s.actId && ev.id === s.actId && dispatch(send({ kind: "daemonEvent", ev })));
   }
-  if (s.view.voice && ev.id === s.view.voice) return dispatch(send({ kind: "voiceEvent", ev }));
-  if (ev.type === "level") return void (s.view.dictating && dispatch(h.dictateHeard(renderLevelEvent(ev.detail ?? ""))));
+  const talks = !!s.view.voice && ev.id === s.view.voice;
+  if (ev.type === "level") return void ((talks || s.view.dictating) && sound.tell(renderLevelEvent(ev.detail ?? "")));
+  if (talks) return dispatch(send({ kind: "voiceEvent", ev }));
   // Only the question this window waits on is answered here; until the daemon has named it, its events wait.
   if (s.view.state !== "asking") return;
   if (ev.id && s.ask.pending) return void dispatch(h.askEarly(ev));
@@ -810,7 +810,10 @@ export const toggleVoice = (): Run<Promise<void>> => async (dispatch, get) => {
   if (!get().up) return;
   try {
     const id = await daemon.voiceStart();
-    if (id) dispatch(send({ kind: "voiceOn", id }));
+    if (!id) return;
+    dispatch(send({ kind: "voiceOn", id }));
+    // What the session said before its id came is read once.
+    await dispatch(syncVoice());
   } catch (e) {
     dispatch(h.troubled({ says: e instanceof Error ? e.message : String(e) }));
     if (!get().open) dispatch(open(false));

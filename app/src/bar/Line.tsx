@@ -1,13 +1,13 @@
 /** June's one line at the top of the screen: her face and what is going on while it is closed, the line to type on while it is open, and the talk while she listens. */
 
-import { useCallback, useEffect, useRef, useState } from "react";
-import { shallowEqual, useStore } from "react-redux";
+import { useEffect, useRef, useState } from "react";
+import { shallowEqual } from "react-redux";
 
 import { face, type JuneState } from "../shared/faces";
 import { TELL } from "../step";
 import { still, useHover, useRun } from "./hooks";
-import { again, answered, continueInJune, endDictation, goBack, h, lastTurn, levelNow, open, selectCard, selectLine, setUpTalking, stopCall, stopJob, stopVoice, submit, takeKeys, toggleVoice, type, undo, type Hover, type Line as Says } from "./store";
-import { Talk, type Hears } from "./Talk";
+import { again, answered, continueInJune, endDictation, goBack, h, lastTurn, open, selectCard, selectLine, setUpTalking, sound, stopCall, stopJob, stopVoice, submit, takeKeys, toggleVoice, type, undo, type Line as Says } from "./store";
+import { Talk } from "./talk";
 
 /** The shortest and longest time between two blinks of a June at rest, and how long one takes, in milliseconds. */
 const BLINK_EVERY_MS = [16000, 25000];
@@ -130,29 +130,20 @@ function Field() {
 /** Feeds the talk from the store. A dictation is heard in the same place, with nobody at its other end. */
 function Talks() {
   const run = useRun();
-  const store = useStore<Hover>();
   const talking = useHover((s) => {
-    const turn = s.view.voice ? lastTurn(s) : undefined;
-    const { voiceState = "listening", voiceLine: line, voiceLineLate: lineLate, voiceBack: back, voiceMic: mic, voiceNothingHeard: nothingHeard } = s.view;
-    return s.view.voice ? { state: voiceState, line, lineLate, back, mic, nothingHeard, heard: turn?.q ?? "", said: turn?.a ?? "" } : { state: "listening" as const, heard: "", said: "" };
+    const { voice, voiceState = "idle", voiceLine: line, voiceLineLate: lineLate, voiceBack: back, voiceMic: mic, voiceNothingHeard: nothingHeard } = s.view;
+    if (!voice) return { state: s.dictateStopping ? ("writing" as const) : ("dictating" as const), heard: "", said: "" };
+    const turn = lastTurn(s);
+    return { state: voiceState === "idle" ? ("listening" as const) : voiceState, line, lineLate, back, mic, nothingHeard, heard: turn?.q ?? "", said: turn?.a ?? "" };
   }, shallowEqual);
-  // Twenty readings a second go past React, straight to the picture.
-  const levels = useCallback((hear: Hears) => {
-    let last = levelNow(store.getState());
-    if (last) hear(last);
-    return store.subscribe(() => {
-      const now = levelNow(store.getState());
-      if (now && now !== last) hear((last = now));
-    });
-  }, [store]);
-  return <Talk {...talking} levels={levels} onStop={() => void run(store.getState().view.voice ? stopVoice() : endDictation())} />;
+  return <Talk {...talking} levels={sound.levels} onStop={() => void run("line" in talking ? stopVoice() : endDictation())} />;
 }
 
 export function Line() {
   const run = useRun();
   const opened = useHover((s) => s.open);
   const line = useHover(selectLine, shallowEqual);
-  if (line.id === "voice") return <div id="line" className="talk" data-state="voice" onClick={() => opened || run(open(false))}><Talks /></div>;
+  if (line.id === "voice") return <div id="talk" data-state="voice" onClick={() => opened || run(open(false))}><Talks /></div>;
   if (opened) return <div id="line" data-state="open"><Field /></div>;
   return <div id="line" className={line.words ? "" : "dim"} data-state={line.id} onClick={() => run(open(true))}><Closed line={line} /></div>;
 }
