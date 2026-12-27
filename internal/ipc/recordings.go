@@ -35,14 +35,14 @@ func RecordingRoutes(ctx context.Context, mux *http.ServeMux, auth func(http.Han
 		}
 		util.WriteJSON(w, map[string]any{"lines": out})
 	}))
-	// Answers a WAV of recorder.PieceLength from the second ?from names, shorter at the end of the recording 204 past it, and 503 with the reason when nothing could be heard.
+	// Answers a WAV of recorder.PieceLength from the second ?from names, shorter at the end of the recording and 204 past it. The first piece of a play is asked for with ?start=1, and gets 503 with the reason when nothing could be heard.
 	mux.HandleFunc("GET /recordings/{name}/sound", auth(func(w http.ResponseWriter, r *http.Request) {
 		from, err := strconv.ParseUint(r.URL.Query().Get("from"), 10, 24)
 		if err != nil {
 			http.Error(w, "from must be a second in the recording", http.StatusBadRequest)
 			return
 		}
-		if !hasOutput() {
+		if r.URL.Query().Get("start") == "1" && !hasOutput() {
 			http.Error(w, "This computer has no sound output, so nothing can be heard.", http.StatusServiceUnavailable)
 			return
 		}

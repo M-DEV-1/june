@@ -36,7 +36,7 @@ export function useSound(recording: string): { at?: number; play: (from: number)
       const out = (mine.out = new AudioContext());
       let next = from;
       let ends = 0;
-      for (let bytes = await recordingSound(recording, next); on() && bytes; bytes = await recordingSound(recording, next)) {
+      for (let bytes = await recordingSound(recording, next, true); on() && bytes; bytes = await recordingSound(recording, next, false)) {
         if (typeof bytes === "string") {
           stop();
           dispatch(ui.noticed({ text: bytes, kind: "info" }));

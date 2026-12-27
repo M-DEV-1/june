@@ -98,15 +98,17 @@ func TestRecordingRoutes(t *testing.T) {
 		if resp.StatusCode != c.want {
 			t.Errorf("%s %s answered %d, want %d", c.method, c.path, resp.StatusCode, c.want)
 		}
-	} // With nothing to play through, the window is told so and gets no sound.
+	}
+	// With nothing to play through, the window is told so when a play starts, and the pieces after it are not asked about again.
 	output = false
-	resp, err := srv.Client().Get(srv.URL + "/recordings/2026-01-02T03-04-05/sound?from=0")
-	if err != nil {
-		t.Fatal(err)
+	for query, want := range map[string]int{"start=1&from=30": http.StatusServiceUnavailable, "from=40": http.StatusNotFound} {
+		resp, err := srv.Client().Get(srv.URL + "/recordings/2026-01-02T03-04-05/sound?" + query)
+		if err != nil {
+			t.Fatal(err)
+		}
+		resp.Body.Close()
+		if resp.StatusCode != want {
+			t.Errorf("%s with no output answered %d, want %d", query, resp.StatusCode, want)
+		}
 	}
-	resp.Body.Close()
-	if resp.StatusCode != http.StatusServiceUnavailable {
-		t.Errorf("sound with no output answered %d, want 503", resp.StatusCode)
-	}
-
 }
