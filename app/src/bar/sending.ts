@@ -155,7 +155,8 @@ export const goBack = (): Run => (dispatch) => {
   dispatch(h.backOffered(false));
   desk.back();
 };
-export const answerInWords = (to: To): Run => (dispatch) => {
+export const answerInWords = (to: To): Run => (dispatch, get) => {
+  if (!get().open) dispatch(open(true));
   dispatch(h.troubled(undefined));
   dispatch(h.aimed(to));
   void dispatch(takeKeys());

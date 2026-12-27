@@ -104,12 +104,13 @@ function StepPart({ item, stage }: { item: string; stage: Stage }) {
   );
 }
 
-/** Gives the line to the card in front, for an answer in the owner's own words. */
-function Words() {
+/** Gives the line to a card, the one in front where none is given, for an answer in the owner's own words. */
+function Words({ of }: { of?: Box }) {
   const run = useRun();
-  const card = useHover(selectCard);
+  const front = useHover(selectCard);
+  const card = of ?? front;
   const to = answersTo(card);
-  return to && <button type="button" onClick={() => run(answerInWords(to))}>{IN_WORDS}</button>;
+  return to && <button type="button" onClick={(e) => (e.stopPropagation(), run(answerInWords(to)))}>{IN_WORDS}</button>;
 }
 
 /** What can be pressed on a card. Input: the thing it is about, its question, and the text that goes when Send is pressed. */
@@ -122,12 +123,15 @@ function Replies({ id, question, notice, draft = "", replies }: { id: string; qu
 }
 
 /** What the pill asks when it has grown by itself: one thing, what a press on it would send or run, and the buttons that do it. A press beside them opens the bar on it. */
-export function Asks({ asked: { id, card: { lead, question, step }, notice } }: { asked: Asked }) {
+export function Asks({ asked: { id, card, notice } }: { asked: Asked }) {
   const run = useRun();
+  const { lead, question, step } = card;
   const need = question?.need;
-  const seen = need?.allow ? question?.asked : (question?.draft ?? (need ? "" : question?.where));
   // Going somewhere else is not offered here.
   const replies = question?.replies.filter((r) => !["open", "default", "link"].includes(r.key)) ?? [];
+  // With no answer ready to press, the owner's own words are the answer, and then the question stands in full.
+  const words = card.answers && !replies.some((r) => r.look !== "later");
+  const seen = need?.allow || words ? question?.asked : (question?.draft ?? (need ? "" : question?.where));
   return (
     <Deaf on={[id]} uncalled>
       <div id="line" className="pill asks" data-state="asks" onClick={() => run(open(false))}>
@@ -135,7 +139,7 @@ export function Asks({ asked: { id, card: { lead, question, step }, notice } }: 
         <section aria-live="polite" aria-label={question?.text ?? lead}>
           <h1 dir="auto">{question?.text ?? lead}</h1>
           {seen && <p className={need?.allow ? "cmd" : "about"} dir="auto">{seen}</p>}
-          {step ? <div onClick={(e) => e.stopPropagation()}><StepPart item={step.item} stage={step.stage} /></div> : question && <div className="row"><Replies id={id} question={question} notice={notice} draft={question.draft} replies={replies} /></div>}
+          {step ? <div onClick={(e) => e.stopPropagation()}><StepPart item={step.item} stage={step.stage} /></div> : question && <div className="row">{words && <Words of={card} />}<Replies id={id} question={question} notice={notice} draft={question.draft} replies={replies} /></div>}
         </section>
       </div>
     </Deaf>

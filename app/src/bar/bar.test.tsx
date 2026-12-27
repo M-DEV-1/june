@@ -456,7 +456,7 @@ describe("the window", () => {
     await hotkey();
     // The window to go back to is noted before the terminal comes up.
     expect(went).toEqual(["remember"]);
-    await work([row("job:n", "Tabs?")]);
+    await work([row("job:n", "Tabs?", { asks: false })]);
     expect(line()).toBe("waits");
     expect(isOpen()).toBe(false);
   });
@@ -594,7 +594,7 @@ describe("a conversation on the bar", () => {
     send({ type: "answer", text: "A spreadsheet." });
     send({ type: "done" });
     // It comes before what was waiting already.
-    await work([row("job:a", "Ship it?")]);
+    await work([row("job:a", "Ship it?", { asks: false })]);
     expect(words()).toBe("June has your answer.");
     await work([]);
     await hotkey();
@@ -688,7 +688,7 @@ describe("what waits", () => {
     const says = () => [words(), said(), pictures().join()];
     expect(says()).toEqual([undefined, "Nila asks about the oven. 2 more", "rest"]);
     // It is news of now: a list that changed while the bar was closed is what it says.
-    await work([row("job:b", "Ship B?")]);
+    await work([row("job:b", "Ship B?", { asks: false })]);
     expect(says()).toEqual([undefined, "Ship B?", "rest"]);
     notice("Record it?", { actions: [{ key: "open", label: "Open it" }] });
     await go();
@@ -755,7 +755,7 @@ describe("what waits", () => {
     daemon.workList.mockImplementation(async () => {
       setTimeout(() => send({ type: "work", detail: "{}" }), 100);
       await new Promise((r) => setTimeout(r, 300));
-      return paged([row("job:a", "Ship it?")]) as never;
+      return paged([row("job:a", "Ship it?", { asks: false })]) as never;
     });
     send({ type: "work", detail: "{}" });
     await go(400);
@@ -1252,7 +1252,7 @@ describe("the pointer", () => {
     await go(1000);
     expect([isOpen(), words(), pictures()]).toEqual([false, undefined, ["rest"]]);
     pointer("pointerleave");
-    await work([row("job:a", "Ship it?")]);
+    await work([row("job:a", "Ship it?", { asks: false })]);
     pointer("pointerenter");
     await go(290);
     expect(isOpen()).toBe(false);
@@ -1386,7 +1386,7 @@ describe("the pill asking by itself", () => {
   it("does what its button says, with the wait in which it can be taken back, and a press beside the buttons opens the bar on it", async () => {
     const { daemon, work } = await bar({ list: [row("job:old", "Old?")] });
     await work([row("job:old", "Old?"), fresh("job:a")], ["Ship"]);
-    await go(SETTLED + 100);
+    await go(1000);
     press("Ship");
     expect([line(), said(), button("Undo") !== undefined]).toEqual(["sending", "Sending to a: Ship", true]);
     await go(3100);
@@ -1405,7 +1405,7 @@ describe("the pill asking by itself", () => {
     const session = (id: string, over: Partial<WorkRow>) => fresh(`session:${id}`, { asks: false, resume: "x", dir: "/d", ...over });
     await work([fresh("job:old"), session("a", {})], ["Ship"]);
     expect(line()).toBe("waits");
-    await work([fresh("job:old"), session("b", { say: true, last_at: new Date(Date.now() - 60_000).toISOString() })], ["Ship"]);
+    await work([fresh("job:old"), session("b", { say: true, asks: false, last_at: new Date(Date.now() - 60_000).toISOString() })], ["Ship"]);
     expect(line()).toBe("waits");
     notice("Morning brief", { actions: [{ key: "default", label: "Open in June" }] });
     await go();
@@ -1413,6 +1413,25 @@ describe("the pill asking by itself", () => {
     // The same session with an answer to press does.
     await work([session("c", { say: true })], ["Ship"]);
     expect(asks()).toBe("Ship session:c?");
+  });
+
+  it("asks a session's question that has no answer ready, and gives the line and the keyboard to the owner's own words", async () => {
+    const { daemon, did, work } = await bar();
+    await work([]);
+    const list = paged([fresh("session:tide", { asks: false, say: true, resume: "x", dir: "/d", question: "Which name should the table have?" })]);
+    list.page.parts[0].text = "The tide table";
+    daemon.workList.mockResolvedValue(list as never);
+    await work();
+    expect([asks(), one(".asks .about")?.textContent, all(".asks .row button").map((b) => b.textContent)]).toEqual(["The tide table", "Which name should the table have?", ["Answer in words", "Not now"]]);
+    await go(1000);
+    did.length = 0;
+    press("Answer in words");
+    await go();
+    expect([isOpen(), one(".to")?.textContent, document.activeElement === field(), did.includes("raise")]).toEqual([true, "To tide:", true, true]);
+    type("Harbour tides");
+    enter();
+    await go(3100);
+    expect(daemon.post).toHaveBeenCalledWith("/work/session%3Atide/say", expect.objectContaining({ text: "Harbour tides" }));
   });
 
   it("does not come in a call, while June talks or while the owner is busy, and comes after", async () => {
