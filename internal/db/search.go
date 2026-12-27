@@ -66,9 +66,15 @@ func (h MemoryHit) Excerpt(maxRunes int) string {
 // Episode hits name the window they came from, so the model can tell captures of different projects apart.
 // The content is cut to maxRunes around the matched words (see Excerpt).
 func FormatHit(h MemoryHit, maxRunes int) string {
+	label, body := hitParts(h, maxRunes)
+	return label + body
+}
+
+// hitParts is a hit's line in two: the label the model reads and the row's own words.
+func hitParts(h MemoryHit, maxRunes int) (label, body string) {
 	content := h.Excerpt(maxRunes)
 	if h.Source == "note" {
-		return fmt.Sprintf("[note] %s%s", noteDate(h), content)
+		return "[note] " + noteDate(h), content
 	}
 	src := h.Source
 	if src == "" {
@@ -78,7 +84,7 @@ func FormatHit(h MemoryHit, maxRunes int) string {
 	if h.Source == "thread" && h.RefID > 0 {
 		src = fmt.Sprintf("thread#%d", h.RefID)
 	}
-	label := src
+	label = src
 	// Past the first day the age carries the date and clock time, so the model need not work out which day or hour a row is from.
 	if age := formatRelativeAge(h.CreatedAt); age != "" {
 		if time.Since(h.CreatedAt) >= 24*time.Hour {
@@ -88,13 +94,12 @@ func FormatHit(h MemoryHit, maxRunes int) string {
 	}
 	// Content leads and the window follows in brackets, so the model reads what was said before where.
 	if h.Source == "episode" && (h.App != "" || h.Title != "") {
-		line := fmt.Sprintf("[%s] %s (%s — %s)", label, content, h.App, h.Title)
+		content = fmt.Sprintf("%s (%s — %s)", content, h.App, h.Title)
 		if h.ImagePath != "" {
-			line += " [img]"
+			content += " [img]"
 		}
-		return line
 	}
-	return fmt.Sprintf("[%s] %s", label, content)
+	return "[" + label + "] ", content
 }
 
 // formatRelativeAge renders how long ago t was, in the coarsest unit that's still informative ("3d ago", "5h ago", "2m ago") — "" for a zero/unknown time, so FormatHit can skip the suffix entirely rather than print a meaningless age.
@@ -126,42 +131,66 @@ type EvidenceSource struct {
 	ID    int64  `json:"id"`
 	Title string `json:"title"`
 	When  string `json:"when"`
+	// Body is how many bytes at the end of the hit's text are the row's own words, after the label the model reads.
+	Body int `json:"body"`
 }
 
-// evidenceSourceOf builds the EvidenceSource for one hit straight from its own fields.
+// titleMarks are what a title cannot hold inside a source tag, whose end is found by its braces.
+var titleMarks = strings.NewReplacer("{", "", "}", "")
+
+// headingOf is the heading a note opens with, "" for a note that opens with its text.
+func headingOf(content string) string {
+	first, _, _ := strings.Cut(strings.TrimSpace(content), "\n")
+	if !strings.HasPrefix(first, "#") {
+		return ""
+	}
+	return strings.Trim(first, "#* \r")
+}
+
+// evidenceSourceOf builds the EvidenceSource for one hit straight from its own fields. A note has no title of its own, so its heading is taken.
 func evidenceSourceOf(h MemoryHit) EvidenceSource {
 	when := ""
 	if !h.CreatedAt.IsZero() {
 		when = h.CreatedAt.Format(time.RFC3339)
 	}
-	return EvidenceSource{Kind: h.Source, ID: h.RefID, Title: h.Title, When: when}
+	title := h.Title
+	if title == "" && h.Source == "note" {
+		title = titleMarks.Replace(headingOf(h.Content))
+	}
+	return EvidenceSource{Kind: h.Source, ID: h.RefID, Title: title, When: when}
 }
 
 // withSourceTag appends a machine-parseable `{"source":{...}}` suffix to an already-rendered hit line, so a caller can trace the line back to the stored row it came from without re-querying. Falls back to the line unchanged if marshalling somehow fails — the tag is provenance, not the content, so its absence must not break the line it was decorating.
-func withSourceTag(line string, h MemoryHit) string {
+func withSourceTag(label, body string, h MemoryHit) string {
+	source := evidenceSourceOf(h)
+	source.Body = len(body)
 	tag, err := json.Marshal(struct {
 		Source EvidenceSource `json:"source"`
-	}{evidenceSourceOf(h)})
+	}{source})
 	if err != nil {
-		return line
+		return label + body
 	}
-	return line + " " + string(tag)
+	return label + body + " " + string(tag)
 }
 
 // FormatHitWithSource is FormatHit plus a source tag (see withSourceTag) — used by tool results that feed the caller's Evidence trail (query_memory, recall). Plain FormatHit stays untouched for context that can reach a spoken reply (handshake inject, focus lookup), which must never carry raw JSON into what gets read aloud.
 func FormatHitWithSource(h MemoryHit, maxRunes int) string {
-	return withSourceTag(FormatHit(h, maxRunes), h)
+	label, body := hitParts(h, maxRunes)
+	return withSourceTag(label, body, h)
 }
 
 // FormatNoteHitWithSource is FormatNoteHit plus a source tag (see withSourceTag), for the same reason FormatHitWithSource exists.
 func FormatNoteHitWithSource(h MemoryHit, maxRunes int) string {
-	return withSourceTag(FormatNoteHit(h, maxRunes), h)
+	return withSourceTag(noteLabel(h), h.Excerpt(maxRunes), h)
 }
 
 // FormatNoteHit renders a note hit as "[note#N] …", because revise needs the id. The content is excerpted as in FormatHit.
 func FormatNoteHit(h MemoryHit, maxRunes int) string {
-	return fmt.Sprintf("[note#%d] %s%s", h.RefID, noteDate(h), h.Excerpt(maxRunes))
+	return noteLabel(h) + h.Excerpt(maxRunes)
 }
+
+// noteLabel is what the model reads before a note's own words: its id and its date.
+func noteLabel(h MemoryHit) string { return fmt.Sprintf("[note#%d] %s", h.RefID, noteDate(h)) }
 
 // noteDate tells the model how old a note is: when a fact was last confirmed, or when anything else was filed. It is "" when unknown.
 func noteDate(h MemoryHit) string {

@@ -232,7 +232,8 @@ func evidenceFromToolHops(hops []ToolHop) []Evidence {
 				pending = append(pending, line)
 				continue
 			}
-			excerpt := strings.TrimSpace(strings.Join(append(pending, line[:loc[0]]), "\n"))
+			// One space stands between the hit's text and its tag.
+			excerpt := strings.TrimSuffix(strings.Join(append(pending, line[:loc[0]]), "\n"), " ")
 			pending = nil
 			var wrapped struct {
 				Source db.EvidenceSource `json:"source"`
@@ -240,12 +241,16 @@ func evidenceFromToolHops(hops []ToolHop) []Evidence {
 			if err := json.Unmarshal([]byte(line[loc[0]:loc[1]]), &wrapped); err != nil {
 				continue
 			}
+			// Only the row's own words are shown to the owner, without the label the model reads before them.
+			if from := len(excerpt) - wrapped.Source.Body; wrapped.Source.Body > 0 && from > 0 {
+				excerpt = strings.ToValidUTF8(excerpt[from:], "")
+			}
 			out = append(out, Evidence{
 				Kind:    wrapped.Source.Kind,
 				ID:      wrapped.Source.ID,
 				Title:   wrapped.Source.Title,
 				When:    wrapped.Source.When,
-				Excerpt: excerpt,
+				Excerpt: strings.TrimSpace(excerpt),
 			})
 			if len(out) >= evidenceLimit {
 				return out

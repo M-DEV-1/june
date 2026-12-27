@@ -8,6 +8,7 @@ import (
 	"fmt"
 	"log/slog"
 	"net/http"
+	"regexp"
 	"sort"
 	"strconv"
 	"strings"
@@ -355,21 +356,39 @@ func (s *Server) newID() string {
 	return fmt.Sprintf("ask-%d", s.nextID.Add(1))
 }
 
-// evidenceFor maps a finished turn's evidence rows to the items carried on its answer event, in the agent's order. Input: the turn trace. Output: one item per evidence row with the title (or the kind when the row has no title), a meta line of kind and date, and the excerpt as the body; an empty non-nil list when there is none so the JSON stays [].
+// evidenceFor maps a finished turn's evidence rows to the items carried on its answer event, in the agent's order. Input: the turn trace. Output: one item per evidence row with the title and a meta line of kind and day, or the kind as the title and the day beside it when the row has none, and the excerpt in plain words as the body; an empty non-nil list when there is none so the JSON stays [].
 func evidenceFor(trace agent.TurnTrace) []EvidenceItem {
 	items := make([]EvidenceItem, 0, len(trace.Evidence))
 	for _, e := range trace.Evidence {
-		title := e.Title
+		title, meta := e.Title, []string{e.Kind}
 		if title == "" {
-			title = e.Kind
+			title, meta = strings.ToUpper(e.Kind[:min(1, len(e.Kind))])+e.Kind[min(1, len(e.Kind)):], nil
 		}
-		meta := e.Kind
-		if e.When != "" {
-			meta += " · " + e.When
+		if at, err := time.Parse(time.RFC3339, e.When); err == nil {
+			meta = append(meta, at.Local().Format("2 Jan 2006"))
+		} else if e.When != "" {
+			meta = append(meta, e.When)
 		}
-		items = append(items, EvidenceItem{Title: title, Meta: meta, Body: e.Excerpt})
+		items = append(items, EvidenceItem{Title: title, Meta: strings.Join(meta, " · "), Body: plainQuote(e.Excerpt, e.Title)})
 	}
 	return items
+}
+
+// quoteMarks are the markdown marks a stored note is written with: a heading's at the start of a line, and those around bold words and code.
+var quoteMarks = regexp.MustCompile("(?m)^[ \\t]*#{1,6}[ \\t]+|\\*\\*|__|`")
+
+// plainQuote is a row's words as the owner reads them. Input: the stored text and the title shown above it. Output: its lines without markdown marks, without empty lines and without the title said again.
+func plainQuote(text, title string) string {
+	var lines []string
+	for line := range strings.Lines(quoteMarks.ReplaceAllString(text, "")) {
+		if line = strings.TrimSpace(line); line != "" && line != title {
+			lines = append(lines, line)
+		}
+	}
+	if len(lines) == 0 {
+		return text
+	}
+	return strings.Join(lines, "\n")
 }
 
 // shownBytes caps what the box said, which is a lead, one question and its choices.
