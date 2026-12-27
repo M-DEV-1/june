@@ -313,11 +313,19 @@ func (a *Agent) runTool(ctx context.Context, name string, args map[string]any) s
 		return strings.Join(lines, "\n")
 
 	case "observe_screen":
-		app, title, nodes, err := a.observe(ctx)
+		id, note, errText := a.askedWindow(ctx, args)
+		if errText != "" {
+			return errText
+		}
+		observe := a.observe
+		if id != 0 {
+			observe = func(ctx context.Context) (string, string, []act.Node, error) { return a.observeWindow(ctx, id) }
+		}
+		app, title, nodes, err := observe(ctx)
 		if err != nil {
 			slog.Warn("observe_screen failed", "error", err)
 			if !inJob(ctx) && !errors.Is(err, tracker.ErrPaused) {
-				return toolError("could not list the screen: " + err.Error() + "; call look to see it as a picture")
+				return toolError("could not list the screen: "+err.Error()+"; call look to see it as a picture") + note
 			}
 			return toolError("could not look at the screen: " + err.Error())
 		}
@@ -326,11 +334,11 @@ func (a *Agent) runTool(ctx context.Context, name string, args map[string]any) s
 		previous := a.lastScreen(ctx)
 		if len(items) == 0 {
 			a.rememberScreen(ctx, items, screenSnapshot{app: app, title: title})
-			return app + " · " + title + "\n(nothing actionable is showing)" + frameOnlyNote(inJob(ctx))
+			return app + " · " + title + "\n(nothing actionable is showing)" + frameOnlyNote(inJob(ctx)) + note
 		}
 		lines := strings.Split(act.Format(items), "\n")
 		a.rememberScreen(ctx, items, screenSnapshot{app: app, title: title, lines: lines})
-		return observeResult(app, title, lines, previous, inJob(ctx))
+		return observeResult(app, title, lines, previous, inJob(ctx)) + note
 
 	case "look":
 		if inJob(ctx) {
@@ -339,16 +347,24 @@ func (a *Agent) runTool(ctx context.Context, name string, args map[string]any) s
 		if a.capture == nil {
 			return toolError("this session cannot see the screen")
 		}
-		shot, err := a.capture(ctx)
+		id, note, errText := a.askedWindow(ctx, args)
+		if errText != "" {
+			return errText
+		}
+		capture := a.capture
+		if id != 0 {
+			capture = func(ctx context.Context) (tracker.Capture, error) { return a.captureWindow(ctx, id) }
+		}
+		shot, err := capture(ctx)
 		if err != nil {
 			slog.Warn("look failed", "error", err)
-			return toolError("could not take a picture of the screen: " + err.Error())
+			return toolError("could not take a picture of the screen: "+err.Error()) + note
 		}
 		// There is no count of looks: a video, a loading page or a window redrawing itself changes with nothing done in between, and a screen nobody touched does not, so the only look turned away is one at the very picture the model already has.
 		if !recordLook(ctx, shot) {
-			return unchangedLookMarker + ", so the picture you already have is what is showing; act on it, or wait_for a change"
+			return unchangedLookMarker + ", so the picture you already have is what is showing; act on it, or wait_for a change" + note
 		}
-		return fmt.Sprintf("here is the picture, %d wide and %d high. Its top-left corner is %d,%d on the screen and one of its pixels is %.2f screen pixels, so point at things in it with its own coordinates and draw will put them back on the screen for you.", shot.W, shot.H, shot.X, shot.Y, shot.Scale)
+		return fmt.Sprintf("here is the picture, %d wide and %d high. Its top-left corner is %d,%d on the screen and one of its pixels is %.2f screen pixels, so point at things in it with its own coordinates and draw will put them back on the screen for you.", shot.W, shot.H, shot.X, shot.Y, shot.Scale) + note
 
 	case "point_at":
 		it, errText := a.seenItem(ctx, args)

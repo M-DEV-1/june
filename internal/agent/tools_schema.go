@@ -82,14 +82,24 @@ func toolDefinitions() []*genai.Tool {
 			{
 				Behavior:    genai.BehaviorNonBlocking,
 				Name:        "observe_screen",
-				Description: "List the window in front: its app and title, then every clickable or readable element showing, numbered, with its position. Call it before point_at and whenever asked what is on screen.",
-				Parameters:  &genai.Schema{Type: genai.TypeObject},
+				Description: "List a window: its app and title, then every clickable or readable element showing, numbered, with its position. Names the other open windows too. Call it before point_at and whenever asked what is on screen.",
+				Parameters: &genai.Schema{
+					Type: genai.TypeObject,
+					Properties: map[string]*genai.Schema{
+						"window": {Type: genai.TypeString, Description: "Words of its title or app, on any screen. Default: the one in front"},
+					},
+				},
 			},
 			{
 				Behavior:    genai.BehaviorNonBlocking,
 				Name:        "look",
-				Description: "See the window in front as a picture, for what observe_screen cannot list: video, photos, games, drawings, maps, charts, or a frame-only window. It photographs that window's frame, not the whole screen, so the size changes when the front window changes. The result gives the picture's size and place; read points off it in its own coordinates, and only points inside it.",
-				Parameters:  &genai.Schema{Type: genai.TypeObject},
+				Description: "See a window as a picture, for what observe_screen cannot list: video, photos, drawings, maps, charts, or a frame-only window. The result names the other open windows. Points in it use its own coordinates.",
+				Parameters: &genai.Schema{
+					Type: genai.TypeObject,
+					Properties: map[string]*genai.Schema{
+						"window": {Type: genai.TypeString, Description: "Words of its title or app, on any screen. Default: the one in front"},
+					},
+				},
 			},
 			{
 				Behavior:    genai.BehaviorNonBlocking,
