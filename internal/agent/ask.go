@@ -66,6 +66,8 @@ type TurnTrace struct {
 	Evidence  []Evidence
 	Answer    string
 	Duration  time.Duration
+	// Connecting is how long a voice ask took before its question was sent, and FirstWord and LastWord how long after that June's first and last words came, 0 when she said none.
+	Connecting, FirstWord, LastWord time.Duration
 	// Narration is the text the model wrote in rounds that also called tools, kept for the trace but never shown as the answer.
 	Narration []string
 	// Usage is what the turn cost in tokens, as the provider counted it, summed over every round of the tool loop.
@@ -962,6 +964,9 @@ func capError(hops []ToolHop) error {
 	return &StepCapError{Msg: where + " Say continue and I will carry on from there."}
 }
 
+// voiceQuiet is how long a voice ask waits for the end of a turn, or for June to add to what she said before a tool call.
+const voiceQuiet = 8 * time.Second
+
 func (a *Agent) askVoice(ctx context.Context, model string, history []*genai.Content, question string) (TurnTrace, error) {
 	start := time.Now()
 	now := start
@@ -1015,7 +1020,11 @@ func (a *Agent) askVoice(ctx context.Context, model string, history []*genai.Con
 		return tr, fmt.Errorf("ask voice: live connect: %w", err)
 	}
 	defer session.Close()
+	// Receive does not watch ctx, so a turn that never ends is cut off by hanging up.
+	defer context.AfterFunc(ctx, func() { session.Close() })()
+	ctx = WithPictureSender(ctx, a.sessionPictureSender(session))
 
+	tr.Connecting = time.Since(start)
 	if err := session.SendClientContent(genai.LiveSendClientContentParameters{
 		Turns: withHistory(history, buildTurnContent(now, nil, question)),
 	}); err != nil {
@@ -1026,6 +1035,10 @@ func (a *Agent) askVoice(ctx context.Context, model string, history []*genai.Con
 	var answer strings.Builder
 	// toolRounds also stands in for how many model turns the session produced, since a Live turn that ran tools resumes once per tool round; Rounds is set from it wherever this function hands the trace back.
 	toolRounds, spent, screen := 0, 0, ""
+	// heard is how much June had said when the last tool result was sent. quiet hangs up when she adds nothing after it.
+	heard := 0
+	quiet := time.AfterFunc(time.Hour, func() { session.Close() })
+	defer quiet.Stop()
 	for {
 		if ctx.Err() != nil {
 			tr.Answer = strings.TrimSpace(answer.String())
@@ -1052,6 +1065,11 @@ func (a *Agent) askVoice(ctx context.Context, model string, history []*genai.Con
 		tr.Usage.addLive(msg.UsageMetadata)
 		if msg.ServerContent != nil {
 			if ot := msg.ServerContent.OutputTranscription; ot != nil && ot.Text != "" {
+				tr.LastWord = time.Since(start) - tr.Connecting
+				if tr.FirstWord == 0 {
+					tr.FirstWord = tr.LastWord
+				}
+				quiet.Reset(time.Hour)
 				answer.WriteString(ot.Text)
 			}
 			if msg.ServerContent.ModelTurn != nil {
@@ -1094,11 +1112,20 @@ func (a *Agent) askVoice(ctx context.Context, model string, history []*genai.Con
 				tr.Usage.Rounds, tr.Duration = toolRounds+1, time.Since(start)
 				return tr, fmt.Errorf("ask voice: tool response: %w", err)
 			}
+			heard = answer.Len()
+			quiet.Reset(time.Hour)
 			continue
 		}
-		if msg.ServerContent != nil && (msg.ServerContent.TurnComplete || msg.ServerContent.GenerationComplete) {
-			// A turn that only issued tool calls ends with its own TurnComplete before the tool response has been answered. Returning there reported an empty answer for every question that used a tool (seen 2026-09-03: eight of ten). Wait for the turn that carries speech.
-			if toolRounds > 0 && strings.TrimSpace(answer.String()) == "" {
+		// GenerationComplete comes first and the turn's token count only with the TurnComplete after it.
+		if msg.ServerContent != nil && msg.ServerContent.GenerationComplete && answer.Len() > heard {
+			quiet.Reset(voiceQuiet)
+		}
+		if msg.ServerContent != nil && msg.ServerContent.TurnComplete {
+			// The turn that called a tool ends with its own TurnComplete before June has answered from the result, with or without a "let me check" in it. The turn with the answer comes after it.
+			if toolRounds > 0 && answer.Len() == heard {
+				if heard > 0 {
+					quiet.Reset(voiceQuiet)
+				}
 				continue
 			}
 			tr.Answer = strings.TrimSpace(answer.String())

@@ -1,0 +1,71 @@
+package agent
+
+import (
+	"bytes"
+	"context"
+	"encoding/base64"
+	"net/http"
+	"net/http/httptest"
+	"strings"
+	"testing"
+	"time"
+
+	"june/internal/config"
+
+	"github.com/gorilla/websocket"
+)
+
+// A voice ask that calls a tool must send the look's picture down the session, wait past the "let me look" turn for the answer that follows the tool result, and count the tokens of every round.
+func TestAskVoiceAnswersFromTheToolResult(t *testing.T) {
+	shot := flatPNG()
+	sawPicture := false
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		conn, err := (&websocket.Upgrader{}).Upgrade(w, r, nil)
+		if err != nil {
+			t.Error(err)
+			return
+		}
+		defer conn.Close()
+		send := func(msgs ...string) {
+			for _, m := range msgs {
+				if err := conn.WriteMessage(websocket.TextMessage, []byte(m)); err != nil {
+					t.Error(err)
+				}
+			}
+		}
+		for {
+			_, body, err := conn.ReadMessage()
+			if err != nil {
+				return
+			}
+			switch text := string(body); {
+			case strings.Contains(text, `"setup"`):
+				send(`{"setupComplete":{}}`)
+			case strings.Contains(text, `"clientContent"`) || strings.Contains(text, `"client_content"`):
+				send(`{"serverContent":{"outputTranscription":{"text":"Let me look."}}}`, `{"toolCall":{"functionCalls":[{"id":"1","name":"look","args":{}}]}}`)
+			case strings.Contains(text, base64.StdEncoding.EncodeToString(shot)):
+				sawPicture = true
+			case strings.Contains(text, "here is the picture"):
+				send(`{"serverContent":{"generationComplete":true}}`, `{"serverContent":{"turnComplete":true},"usageMetadata":{"promptTokenCount":10}}`,
+					`{"serverContent":{"outputTranscription":{"text":" It is grey."}}}`, `{"serverContent":{"generationComplete":true}}`,
+					`{"serverContent":{"turnComplete":true},"usageMetadata":{"promptTokenCount":20}}`)
+			}
+		}
+	}))
+	defer srv.Close()
+	t.Setenv("GOOGLE_GEMINI_BASE_URL", "ws"+strings.TrimPrefix(srv.URL, "http"))
+
+	a := desktopAgent(t, &fakeDesktop{app: "Image Viewer", title: "a.png", pixels: bytes.Clone(shot)})
+	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	defer cancel()
+	tr, err := a.AskWith(ctx, ChannelVoice, config.Live31Model, nil, "What colour is it?")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if tr.Answer != "Let me look. It is grey." || tr.Usage.InputTokens != 30 || !sawPicture {
+		t.Errorf("answer %q, %d tokens in, picture sent %v; want the whole answer, 30 and true", tr.Answer, tr.Usage.InputTokens, sawPicture)
+	}
+	if tr.FirstWord <= 0 || tr.LastWord < tr.FirstWord {
+		t.Errorf("first word after %s and last after %s", tr.FirstWord, tr.LastWord)
+	}
+}
