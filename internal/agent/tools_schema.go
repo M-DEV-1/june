@@ -422,15 +422,10 @@ func toolDefinitions() []*genai.Tool {
 				},
 			},
 			{
-				Behavior: genai.BehaviorNonBlocking,
-				Name:     "action_items",
-				Description: "List what the user still owes, the things they agreed to do in a meeting and have not " +
-					"closed. Use this for any question about outstanding work, owed tasks, commitments, what is on " +
-					"their plate, or what they need to do. Do not use query_memory for those: an action item's text " +
-					"is the task itself and shares no words with the question, so searching for it finds meetings " +
-					"about meetings instead. This reads the list directly. Each result carries its id, so revise " +
-					"can close one straight afterwards.",
-				Parameters: &genai.Schema{Type: genai.TypeObject, Properties: map[string]*genai.Schema{}},
+				Behavior:    genai.BehaviorNonBlocking,
+				Name:        "action_items",
+				Description: "List what the user still has to do: the tasks on their list and what they agreed to in meetings, open ones only. Each carries the reference revise takes.",
+				Parameters:  &genai.Schema{Type: genai.TypeObject, Properties: map[string]*genai.Schema{}},
 			},
 			{
 				Behavior: genai.BehaviorNonBlocking,

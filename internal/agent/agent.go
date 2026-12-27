@@ -50,6 +50,8 @@ type ContextReader interface {
 	DeleteUserTask(ctx context.Context, id int64) error
 	// OpenActionItems backs the action_items tool (tools.go). "What do I owe?" is a question about a column, not about meaning: the rows say "[open/normal] Zemna Braxen — check out develop-essentials-api", which shares no words with the question and sits nowhere near it in embedding space. Asked through query_memory it returned ten summaries about attending meetings and not one action item, so the structural query gets its own door.
 	OpenActionItems(ctx context.Context) ([]memory.ActionItem, error)
+	// UserTasks backs action_items too: a task saved with add_task is a row of its own and no action item.
+	UserTasks(ctx context.Context) ([]db.UserTask, error)
 	// EpisodesForThread backed the retired thread_evidence tool. No tool calls it now; left on the interface rather than rippling its removal into the store.
 	EpisodesForThread(ctx context.Context, threadID int64, limit int) ([]db.Episode, error)
 	// UpdateThreadState backs the "revise" tool's thread path (tools.go). Threads live in their own table with their own semantics — a subject plus a state summary — so a note edit cannot reach them, and a thread whose summary merged two unrelated things was unfixable until this existed.

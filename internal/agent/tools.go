@@ -1046,19 +1046,25 @@ func (a *Agent) runTool(ctx context.Context, name string, args map[string]any) s
 			slog.Error("action_items: read failed", "error", err)
 			return toolError("could not read the action items")
 		}
-		if len(items) == 0 {
-			return "nothing outstanding, no open action items"
+		tasks, err := a.brain.UserTasks(ctx)
+		if err != nil {
+			slog.Error("action_items: read failed", "error", err)
+			return toolError("could not read the tasks")
 		}
-		var b strings.Builder
-		// Open items never expire by design — "an owed task does not stop being owed" — so the list only grows, and it is prompt text like any other tool result.
-		if len(items) > maxToolRows {
-			items = items[:maxToolRows]
+		var lines []string
+		for _, t := range tasks {
+			if !t.Done {
+				lines = append(lines, fmt.Sprintf("[task#%d] %s", t.ID, t.Title))
+			}
 		}
 		for _, it := range items {
-			// The id leads so revise can close one without a second lookup, and the source meeting trails so the model can say where a task came from.
-			fmt.Fprintf(&b, "[note#%d] %s\n", it.NoteID, it.Note())
+			lines = append(lines, fmt.Sprintf("[note#%d] %s", it.NoteID, it.Note()))
 		}
-		return strings.TrimRight(b.String(), "\n")
+		if len(lines) == 0 {
+			return "nothing outstanding"
+		}
+		// Open items never expire by design — "an owed task does not stop being owed" — so the list only grows, and it is prompt text like any other tool result.
+		return strings.Join(lines[:min(len(lines), maxToolRows)], "\n")
 
 	case "code_job":
 		return a.codeJob(ctx, args)

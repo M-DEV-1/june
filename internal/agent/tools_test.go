@@ -237,6 +237,10 @@ func (b *toolTestBrain) OpenActionItems(ctx context.Context) ([]memory.ActionIte
 	return b.openActions, b.openActionsErr
 }
 
+func (b *toolTestBrain) UserTasks(ctx context.Context) ([]db.UserTask, error) {
+	return nil, nil
+}
+
 func (b *toolTestBrain) SetActionStatus(ctx context.Context, id int64, status string) error {
 	b.actionID, b.actionStatus = id, status
 	return b.actionErr
@@ -723,6 +727,27 @@ func TestExecuteTool_ActionItemsListsWhatIsOwed(t *testing.T) {
 	got := NewAgent(nil, nil, brain, nil, "").ExecuteTool(context.Background(), "action_items", map[string]any{})
 	if !strings.Contains(got, "[note#41]") || !strings.Contains(got, "push the route planning branch") {
 		t.Errorf("got %q, want the item with its id", got)
+	}
+}
+
+// A task saved with add_task is on the list action_items reads until it is ticked done.
+func TestExecuteTool_ActionItemsListsAddedTasks(t *testing.T) {
+	ctx, store := context.Background(), dbtest.Open(t)
+	a := NewAgent(nil, nil, store, nil, "")
+	a.AllowEvalWrites()
+	a.executeTool(ctx, "add_task", map[string]any{"title": "Order new clay"})
+	tasks, err := store.UserTasks(ctx)
+	if err != nil || len(tasks) != 1 {
+		t.Fatalf("tasks %v, %v", tasks, err)
+	}
+	if got, want := a.executeTool(ctx, "action_items", nil), fmt.Sprintf("[task#%d] Order new clay", tasks[0].ID); got != want {
+		t.Errorf("got %q, want %q", got, want)
+	}
+	if err := store.SetUserTaskDone(ctx, tasks[0].ID, true); err != nil {
+		t.Fatal(err)
+	}
+	if got := a.executeTool(ctx, "action_items", nil); strings.Contains(got, "clay") {
+		t.Errorf("a done task is still listed: %q", got)
 	}
 }
 
