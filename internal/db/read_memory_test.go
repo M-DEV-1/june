@@ -48,15 +48,16 @@ func TestReadMemory_PartsHoldTheWholeText(t *testing.T) {
 	}
 	r := rand.New(rand.NewSource(3))
 	for range 50 {
-		hits, total := make([]MemoryHit, 1+r.Intn(10)), 0
+		hits, total, all := make([]MemoryHit, 1+r.Intn(10)), 0, 0
 		for i := range hits {
-			hits[i].Content = strings.Repeat("a", 1+r.Intn(9000))
+			hits[i].Content = strings.Repeat("a", 1+r.Intn(3000))
+			all += len(hits[i].Content)
 		}
 		for _, n := range ShareRunes(hits, 8000) {
 			total += n
 		}
-		if total > 8000 {
-			t.Errorf("%d hits share %d runes", len(hits), total)
+		if want := min(all, 8000); total != want {
+			t.Errorf("%d hits share %d runes, want %d", len(hits), total, want)
 		}
 	}
 }
@@ -64,7 +65,7 @@ func TestReadMemory_PartsHoldTheWholeText(t *testing.T) {
 // An excerpt holds every place a long text answers the query, and a capture with no text of its own is labelled as a title.
 func TestExcerpt_HoldsEveryMatch(t *testing.T) {
 	filler := strings.Repeat("nothing to see here. ", 100)
-	for places := 1; places <= maxPassages; places++ {
+	for places := 1; places <= 4; places++ {
 		h := MemoryHit{Source: "episode", RefID: 1, App: "Browser", Title: "Chat", Query: "kiln", Content: filler}
 		for i := range places {
 			h.Content += fmt.Sprintf("the kiln answer%d. ", i) + filler

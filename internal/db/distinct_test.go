@@ -182,7 +182,8 @@ func TestRecallSubject_ReadsCapturesAsSearchDoes(t *testing.T) {
 	if _, err := s.UpsertThread(ctx, memory.ThreadUpdate{Subject: "Mirelle Quade", Kind: "project", State: "building a kiln"}); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := s.LogEpisode(ctx, "Browser", "Mirelle Quade", prose(r, 1200)+" the kiln opens at six "+prose(r, 100)); err != nil {
+	id, err := s.LogEpisode(ctx, "Browser", "Mirelle Quade", prose(r, 1200)+" the kiln opens at six "+prose(r, 100))
+	if err != nil {
 		t.Fatal(err)
 	}
 	for i := range 40 {
@@ -190,12 +191,44 @@ func TestRecallSubject_ReadsCapturesAsSearchDoes(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	hits, err := s.RecallSubject(ctx, "Mirelle Quade kiln", 6)
+	hits, err := s.RecallSubject(ctx, "Mirelle Quade", 6)
 	if err != nil {
 		t.Fatal(err)
 	}
-	if len(hits) != 3 || hits[0].Source != "thread" || !strings.Contains(strings.Join(FormatHits(hits, 8000), "\n"), "the kiln opens at six") {
-		t.Errorf("got %d hits: %.300q", len(hits), FormatHits(hits, 8000))
+	if len(hits) != 3 || hits[0].Source != "thread" || !slices.ContainsFunc(hits, func(h MemoryHit) bool { return h.Source == "episode" && h.RefID == id }) {
+		t.Errorf("got %.300q, want the thread, the capture and one title", FormatHits(hits, 8000))
+	}
+}
+
+// A capture found by meaning is left out when a newer one found by its words holds all of it, not just the passage that was found.
+func TestSearch_ComparesWholeCapturesAcrossSearches(t *testing.T) {
+	ctx := context.Background()
+	for _, tail := range []string{"", "\nonly in the older one"} {
+		s := newStore(t)
+		older := prose(rand.New(rand.NewSource(6)), 600)
+		if _, err := s.LogEpisode(ctx, "Browser", "Chat", older+tail); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := s.LogEpisode(ctx, "Browser", "Chat", older+"\nthe kiln is hot"); err != nil {
+			t.Fatal(err)
+		}
+		useVectors(t, s, fakeHybridEmbedder{})
+		hits, err := s.HybridSearch(ctx, "kiln", "", 10)
+		if err != nil {
+			t.Fatal(err)
+		}
+		want := 1
+		if tail != "" {
+			want = 2
+		}
+		if len(hits) != want {
+			t.Errorf("tail %q: %d hits, want %d", tail, len(hits), want)
+		}
+		for _, h := range hits {
+			if h.RefID == 1 && h.Length != len(older+tail) {
+				t.Errorf("the older capture is said to be %d long, want %d", h.Length, len(older+tail))
+			}
+		}
 	}
 }
 
