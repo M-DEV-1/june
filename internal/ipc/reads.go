@@ -17,6 +17,7 @@ import (
 
 	"june/internal/db"
 	"june/internal/memory"
+	"june/internal/recorder"
 	"june/internal/tracker"
 	"june/internal/util"
 )
@@ -80,14 +81,20 @@ type Attendee struct {
 	HeardOnly bool   `json:"heard_only"`
 }
 
-// Meeting is one recorded meeting on GET /meetings.
+// Meeting is one recorded meeting on GET /meetings. Recording names what is kept of it on disk, "" when nothing is, and is what the /recordings routes take. State says why it has no minutes (see recorder.StateWriting and the ones beside it), "" when it has them; one that never had any has its recording's name for an id and no title.
 type Meeting struct {
-	ID        string     `json:"id"`
-	Title     string     `json:"title"`
-	When      string     `json:"when"`
-	DurationS int        `json:"duration_s"`
-	Minutes   string     `json:"minutes"`
-	Attendees []Attendee `json:"attendees"`
+	ID            string     `json:"id"`
+	Title         string     `json:"title"`
+	When          string     `json:"when"`
+	DurationS     int        `json:"duration_s"`
+	Minutes       string     `json:"minutes"`
+	Attendees     []Attendee `json:"attendees"`
+	Recording     string     `json:"recording"`
+	State         string     `json:"state"`
+	HasTranscript bool       `json:"has_transcript"`
+	HasSound      bool       `json:"has_sound"`
+	CanRetry      bool       `json:"can_retry"`
+	Why           string     `json:"why"` // what went wrong with the minutes in one sentence, "" when nothing did
 }
 
 // Fact is one hit on GET /memory/search. Archived is true for a row consolidation replaced, which is kept out of ordinary search and only ever surfaced here.
@@ -355,29 +362,59 @@ func (s *Server) Today(w http.ResponseWriter, r *http.Request) {
 	util.WriteJSON(w, TodayView{Brief: brief, Timeline: timeline})
 }
 
-// Meetings handles GET /meetings: the last 30 recorded meetings, newest first, each with its minutes verbatim and the attendees read out of them.
+// Meetings handles GET /meetings: the last 30 recorded meetings, newest first, each with its minutes verbatim and the attendees read out of them, and the recordings that have no minutes among them.
 func (s *Server) Meetings(w http.ResponseWriter, r *http.Request) {
 	notes, err := s.store.NotesOfKindSince(r.Context(), meetingNoteKind, time.Time{})
 	if err != nil {
 		fail(w, err, http.StatusInternalServerError)
 		return
 	}
-	// Notes arrive in the order they were filed, which is not the order the meetings ran in: a recording deferred to mains or recovered by the startup sweep is written up long after the call. Sorting before the cap makes this the 30 most recent meetings rather than the 30 most recently written up.
-	sort.SliceStable(notes, func(i, j int) bool { return meetingStart(notes[i]).After(meetingStart(notes[j])) })
-	if len(notes) > meetingsCap {
-		notes = notes[:meetingsCap]
+	type row struct {
+		at      time.Time
+		meeting Meeting
 	}
-	meetings := make([]Meeting, 0, len(notes))
-	for _, n := range notes {
+	rows := make([]row, 0, len(notes))
+	byNote := make(map[int64]int, len(notes))
+	for i, n := range notes {
 		minutes := minutesWithoutDurationMarker(n.Content)
-		meetings = append(meetings, Meeting{
+		at := meetingStart(n)
+		byNote[n.ID] = i
+		rows = append(rows, row{at, Meeting{
 			ID:        strconv.FormatInt(n.ID, 10),
 			Title:     minutesTitle(minutes),
-			When:      rfc3339(meetingStart(n)),
+			When:      rfc3339(at),
 			Minutes:   minutes,
 			DurationS: meetingDurationSeconds(n.Content),
 			Attendees: minutesAttendees(minutes),
-		})
+		}})
+	}
+	if s.Recordings != nil {
+		for _, rec := range s.Recordings() {
+			i, noted := byNote[rec.NoteID]
+			if !noted {
+				// One that was filed and has no note any more is one the owner deleted.
+				if rec.State == "" || rec.NoteID != 0 {
+					continue
+				}
+				i = len(rows)
+				rows = append(rows, row{rec.StartedAt, Meeting{ID: rec.Name, When: rfc3339(rec.StartedAt), DurationS: int(rec.Duration.Seconds())}})
+			}
+			m := &rows[i].meeting
+			m.Recording, m.State, m.HasTranscript, m.HasSound, m.CanRetry = rec.Name, rec.State, rec.HasTranscript, rec.HasSound, rec.CanRetry
+			// A note filed for a recording that has no minutes says only that they failed, which State says already.
+			if rec.State != "" {
+				m.Title, m.Minutes, m.Attendees = "", "", []Attendee{}
+				if rec.State == recorder.StateNoMinutes && rec.Failure != "" {
+					m.Why = errorReason(rec.Failure)
+				}
+			}
+		}
+	}
+	// Notes arrive in the order they were filed, which is not the order the meetings ran in: a recording deferred to mains or recovered by the startup sweep is written up long after the call. Sorting before the cap makes this the 30 most recent meetings rather than the 30 most recently written up.
+	sort.SliceStable(rows, func(i, j int) bool { return rows[i].at.After(rows[j].at) })
+	meetings := make([]Meeting, 0, meetingsCap)
+	for _, row := range rows[:min(len(rows), meetingsCap)] {
+		meetings = append(meetings, row.meeting)
 	}
 	util.WriteJSON(w, map[string]any{"meetings": meetings})
 }

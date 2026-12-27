@@ -973,17 +973,8 @@ func TestRecorder_GivesUpOnARecordingThatKeepsFailing(t *testing.T) {
 	if calls != maxProcessAttempts {
 		t.Errorf("the summariser was called %d times, want the cap of %d", calls, maxProcessAttempts)
 	}
-	store.mu.Lock()
-	notes, kinds := append([]string(nil), store.notes...), append([]string(nil), store.kinds...)
-	store.mu.Unlock()
-	if len(notes) != 1 {
-		t.Fatalf("giving up filed %d notes, want exactly one so the meeting shows in the list", len(notes))
-	}
-	if kinds[0] != noteKind {
-		t.Errorf("the note was filed as kind %q, want %q so GET /meetings picks it up", kinds[0], noteKind)
-	}
-	if !strings.Contains(notes[0], "gpt-5.5") {
-		t.Errorf("the note does not say why the recording failed: %q", notes[0])
+	if recs := r.Recordings(); len(recs) != 1 || recs[0].State != StateNoMinutes || !recs[0].CanRetry {
+		t.Errorf("the list has %+v, want the recording as one whose minutes could not be written, with a way to try again", recs)
 	}
 }
 

@@ -250,17 +250,18 @@ function unquote(s: string): string {
 /** Per-tool-name icon kind and label template. template gets the step's Detail already unquoted, and returns "" to mean "print the bare verb" for a tool whose Detail carries nothing worth splicing in (click, scroll_to, type_text and point_at currently send no argument summary on the daemon side — see toolActivitySummary in internal/agent/tools.go — so those always fall back to the bare verb today; the template is still written to use the detail if a future daemon change starts sending one). Unlisted tool names fall back to stepLabel's own generic wording. */
 const TOOL_STEP = new Map<
   string,
-  { icon: string; verb: string; template?: (detail: string) => string }
+  { icon: string; verb: string; did: string; template?: (detail: string) => string }
 >([
-  ["observe_screen", { icon: "look", verb: "Looking at the screen" }],
+  ["observe_screen", { icon: "look", verb: "Looking at the screen", did: "looked at the screen" }],
   // look takes the picture that observe_screen reads, so it says the same thing rather than printing its own name; two of them in a row fold into one row (see applyToolEvent).
-  ["look", { icon: "look", verb: "Looking at the screen" }],
-  ["show_marks", { icon: "look", verb: "Marking the screen" }],
+  ["look", { icon: "look", verb: "Looking at the screen", did: "looked at the screen" }],
+  ["show_marks", { icon: "look", verb: "Marking the screen", did: "marked the screen" }],
   [
     "point_at",
     {
       icon: "point",
       verb: "Pointing at the screen",
+      did: "pointed at the screen",
       template: (d) => (d ? `Pointing at ${d}` : ""),
     },
   ],
@@ -269,6 +270,7 @@ const TOOL_STEP = new Map<
     {
       icon: "click",
       verb: "Clicking",
+      did: "clicked",
       template: (d) => (d ? `Clicking ${d}` : ""),
     },
   ],
@@ -277,25 +279,27 @@ const TOOL_STEP = new Map<
     {
       icon: "scroll",
       verb: "Scrolling",
+      did: "scrolled",
       template: (d) => (d ? `Scrolling to ${d}` : ""),
     },
   ],
   [
     "type_text",
-    { icon: "type", verb: "Typing", template: (d) => (d ? `Typing ${d}` : "") },
+    { icon: "type", verb: "Typing", did: "typed", template: (d) => (d ? `Typing ${d}` : "") },
   ],
-  ["save_note", { icon: "note", verb: "Saving a note" }],
-  ["revise", { icon: "note", verb: "Fixing a note" }],
-  ["action_items", { icon: "note", verb: "Checking action items" }],
+  ["save_note", { icon: "note", verb: "Saving a note", did: "saved a note" }],
+  ["revise", { icon: "note", verb: "Fixing a note", did: "fixed a note" }],
+  ["action_items", { icon: "note", verb: "Checking action items", did: "checked action items" }],
   [
     "personal_context",
-    { icon: "note", verb: "Checking what I know about you" },
+    { icon: "note", verb: "Checking what I know about you", did: "checked what I know about you" },
   ],
   [
     "query_memory",
     {
       icon: "search",
       verb: "Searching memory",
+      did: "searched memory",
       template: (d) => (d ? `Searching memory for ${d}` : ""),
     },
   ],
@@ -304,6 +308,7 @@ const TOOL_STEP = new Map<
     {
       icon: "search",
       verb: "Recalling",
+      did: "looked back at your day",
       template: (d) => (d ? `Recalling ${d}` : ""),
     },
   ],
@@ -312,6 +317,7 @@ const TOOL_STEP = new Map<
     {
       icon: "search",
       verb: "Searching",
+      did: "searched my records",
       template: (d) => (d ? `Searching for ${d}` : ""),
     },
   ],
@@ -320,6 +326,7 @@ const TOOL_STEP = new Map<
     {
       icon: "search",
       verb: "Looking that up",
+      did: "looked it up",
       template: (d) => (d ? `Looking up ${d}` : ""),
     },
   ],
@@ -328,6 +335,7 @@ const TOOL_STEP = new Map<
     {
       icon: "open",
       verb: "Opening a page",
+      did: "opened a page",
       template: (d) => (d ? `Opening ${d}` : ""),
     },
   ],
@@ -336,18 +344,30 @@ const TOOL_STEP = new Map<
     {
       icon: "step",
       verb: "Reading a file",
+      did: "read a file",
       template: (d) => (d ? `Reading ${d}` : ""),
     },
   ],
-  ["end_conversation", { icon: "step", verb: "Saying goodbye" }],
+  ["end_conversation", { icon: "step", verb: "Saying goodbye", did: "said goodbye" }],
   [
     "list_files",
     {
       icon: "step",
       verb: "Listing files",
+      did: "listed files",
       template: (d) => (d ? `Listing ${d}` : ""),
     },
   ],
+  ["open_app", { icon: "open", verb: "Opening an app", did: "opened an app" }],
+  ["switch_window", { icon: "open", verb: "Switching windows", did: "switched windows" }],
+  ["click_at", { icon: "click", verb: "Clicking", did: "clicked" }],
+  ["scroll_at", { icon: "scroll", verb: "Scrolling", did: "scrolled" }],
+  ["press_key", { icon: "type", verb: "Pressing a key", did: "pressed a key" }],
+  ["wait_for", { icon: "look", verb: "Waiting for the screen", did: "waited for the screen" }],
+  ["draw", { icon: "point", verb: "Drawing on the screen", did: "drew on the screen" }],
+  ["add_task", { icon: "note", verb: "Adding a task", did: "added a task" }],
+  ["do", { icon: "step", verb: "Starting a job", did: "started a job" }],
+  ["code_job", { icon: "step", verb: "Starting a coding job", did: "started a coding job" }],
 ]);
 
 /** The plain-English label for one step's row: "Looking at the screen", "Clicking Reload", "Searching memory for venue". Input: the tool's name and the step's Detail (its argument summary, quoted by the daemon). Output: the label, falling back to the tool's own name, spaces for underscores, for one this card has no wording for. */
@@ -355,6 +375,12 @@ export function stepLabel(name: string, detail: string): string {
   const meta = TOOL_STEP.get(name);
   if (!meta) return name.replace(/_/g, " ");
   return meta.template?.(unquote(detail)) || meta.verb;
+}
+
+/** What June did for one answer, in plain words and each thing once: "Searched memory, looked at the screen". Input: the names of the tools it used. Output: the line, "" when there is nothing to say; a tool with no words here is left out. */
+export function toolsDid(names: string[]): string {
+  const line = [...new Set(names.flatMap((n) => TOOL_STEP.get(n)?.did ?? []))].join(", ");
+  return line.charAt(0).toUpperCase() + line.slice(1);
 }
 
 // now defaults to the real clock so every existing call site (send in bar/store.ts) needs no change; tests pass it explicitly so a step's elapsed time is deterministic instead of racing the test's own wall clock.

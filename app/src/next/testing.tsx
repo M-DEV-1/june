@@ -39,6 +39,13 @@ export function stubBrowser(): void {
     },
   );
   vi.stubGlobal(
+    "IntersectionObserver",
+    class {
+      observe() {}
+      disconnect() {}
+    },
+  );
+  vi.stubGlobal(
     "EventSource",
     class {
       close() {}

@@ -1,8 +1,7 @@
 mod overlay;
 
 use std::path::PathBuf;
-#[cfg(target_os = "linux")]
-use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use tauri::{utils::config::Csp, AppHandle, Emitter, Manager};
 
 /// The WM_CLASS instance name the overlay window carries. It has to be the StartupWMClass of the hidden june-overlay.desktop entry the daemon writes (overlayDesktopEntry in cmd/desktop_entry_linux.go), because that match is what files the overlay under an application of its own instead of under June's dock entry.
@@ -326,20 +325,51 @@ fn ensure_window(app: &AppHandle, label: &str) -> Option<tauri::WebviewWindow> {
 /// How long a new main window waits for its page to place it before it is shown as it is.
 const PLACED_WITHIN: std::time::Duration = std::time::Duration::from_secs(1);
 
-/// Shows the main app window and puts the focus on it, creating it first if it was closed. A new one is shown by `placed`, or after PLACED_WITHIN. Input: the app handle. Output: nothing.
+/// Whether a new main window is still to be shown. Its page also loads out of sight, after the window was closed, and must not show it then.
+static OPENING: AtomicBool = AtomicBool::new(false);
+
+/// Whether the main window asks for the keyboard again when it comes on the screen.
+static ASKS: AtomicBool = AtomicBool::new(false);
+
+/// How long a closed main window is kept ready out of sight before its memory is given back.
+const KEPT_FOR: std::time::Duration = std::time::Duration::from_secs(600);
+
+/// How many times the main window was closed, so that only the last closing ends it.
+static CLOSED: AtomicU64 = AtomicU64::new(0);
+
+/// Hides the main window with its page loaded afresh, so opening it again shows it at once, and destroys it when it is not opened within KEPT_FOR.
+fn keep_ready(window: &tauri::Window) {
+    OPENING.store(false, Ordering::SeqCst);
+    let closing = CLOSED.fetch_add(1, Ordering::SeqCst) + 1;
+    let app = window.app_handle().clone();
+    if let Some(w) = app.get_webview_window("app") {
+        let _ = w.reload();
+    }
+    std::thread::spawn(move || {
+        std::thread::sleep(KEPT_FOR);
+        let handle = app.clone();
+        let _ = app.run_on_main_thread(move || {
+            if let Some(w) = handle.get_webview_window("app").filter(|w| CLOSED.load(Ordering::SeqCst) == closing && !w.is_visible().unwrap_or(true)) {
+                let _ = w.destroy();
+            }
+        });
+    });
+}
+
+/// Shows the main app window and puts the focus on it, creating it first if it is not there. A new one is shown by `placed`, or after PLACED_WITHIN. Input: the app handle. Output: nothing.
 fn open_app(app: &AppHandle) {
     let new = app.get_webview_window("app").is_none();
     let Some(w) = ensure_window(app, "app") else {
         return;
     };
-    // A key pressed while a new window is on its way makes the desktop refuse it the keyboard, so it asks again the first time it is on the screen, and never on a later return to it.
+    // A key pressed while the window is on its way makes the desktop refuse it the keyboard, so it asks again once it is on the screen, and never on a later return to it.
+    ASKS.store(!w.is_visible().unwrap_or(false), Ordering::SeqCst);
     #[cfg(target_os = "linux")]
     if let (true, Ok(gtk_win)) = (new, w.gtk_window()) {
         use gtk::prelude::WidgetExtManual;
         let shown = w.clone();
-        let asked = std::cell::Cell::new(false);
         gtk_win.connect_map_event(move |_, _| {
-            if !asked.replace(true) {
+            if ASKS.swap(false, Ordering::SeqCst) {
                 to_front(&shown);
             }
             gtk::glib::Propagation::Proceed
@@ -348,6 +378,7 @@ fn open_app(app: &AppHandle) {
     if !new {
         return reveal(&w);
     }
+    OPENING.store(true, Ordering::SeqCst);
     let app = app.clone();
     std::thread::spawn(move || {
         std::thread::sleep(PLACED_WITHIN);
@@ -363,10 +394,10 @@ fn reveal(w: &tauri::WebviewWindow) {
     let _ = w.show();
 }
 
-/// Tauri command: the main window's page has put the window where it was, so it can be seen. Input: the page's background, which the window has until the page is drawn. One that is on the screen already is left alone.
+/// Tauri command: the main window's page has put the window where it was, so it can be seen. Input: the page's background, which the window has until the page is drawn. One that is on the screen already, or was closed, is left alone.
 #[tauri::command]
 fn placed(app: AppHandle, background: Option<tauri::window::Color>) {
-    if let Some(w) = app.get_webview_window("app").filter(|w| !w.is_visible().unwrap_or(false)) {
+    if let Some(w) = app.get_webview_window("app").filter(|_| OPENING.swap(false, Ordering::SeqCst)) {
         let _ = w.set_background_color(background);
         reveal(&w);
     }
@@ -824,12 +855,13 @@ pub fn run() {
             overlay_layout,
             hotkey_status
         ])
-        // Closing the app window destroys it to free its memory, and closing any other window hides it.
+        // Closing a window hides it, and the app window is destroyed later to free its memory.
         .on_window_event(|window, event| {
             if let tauri::WindowEvent::CloseRequested { api, .. } = event {
-                if window.label() != "app" {
-                    api.prevent_close();
-                    let _ = window.hide();
+                api.prevent_close();
+                let _ = window.hide();
+                if window.label() == "app" {
+                    keep_ready(window);
                 }
             }
             // A resize is the first moment the drawing layer has a real window behind it, and it is also every moment GTK could have handed the layer an input region back, so the region is emptied again each time.

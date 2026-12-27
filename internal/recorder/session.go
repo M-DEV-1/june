@@ -43,6 +43,16 @@ func failedAttempts(dir string) int {
 	return n
 }
 
+// failedReason is the error the last attempt at a recording ended with, "" when it did not fail. markOutcome writes it as the paragraphs between the first two and the last.
+func failedReason(dir string) string {
+	b, err := os.ReadFile(filepath.Join(dir, failedMarker))
+	parts := strings.Split(strings.TrimSpace(string(b)), "\n\n")
+	if err != nil || len(parts) < 4 {
+		return ""
+	}
+	return strings.Join(parts[2:len(parts)-1], "\n\n")
+}
+
 // noteIDFile is the file in a recording directory holding the id of the note its minutes were filed under, so summarising the same recording again corrects that note instead of filing a second copy of the meeting.
 const noteIDFile = "note-id.txt"
 
@@ -206,18 +216,18 @@ func modTime(path string) time.Time {
 	return info.ModTime()
 }
 
-// markOutcome records how an attempt at processing a recording ended: a success clears any failure marker, a failure writes one holding the error, the time and how many attempts have now failed, which keeps the sweep off this recording for failureRetryAfter and off it for good once the count reaches maxProcessAttempts. Input: the recording directory and the error the attempt returned, nil on success. Output: how many attempts have now failed, 0 on success — failing to write the marker is logged, since it only costs a wasted retry.
-func markOutcome(dir string, err error) int {
+// markOutcome records how an attempt at processing a recording ended: a success clears any failure marker, a failure writes one holding the error, the time and how many attempts have now failed, which keeps the sweep off this recording for failureRetryAfter and off it for good once the count reaches maxProcessAttempts. Input: the recording directory and the error the attempt returned, nil on success. Failing to write the marker is logged, since it only costs a wasted retry.
+func markOutcome(dir string, err error) {
 	path := filepath.Join(dir, failedMarker)
 	if err == nil {
 		if rmErr := os.Remove(path); rmErr != nil && !os.IsNotExist(rmErr) {
 			slog.Warn("could not clear the failure marker of a recording that has now been processed", "dir", dir, "error", rmErr)
 		}
-		return 0
+		return
 	}
 	// A recording with no speech in it already has its own marker saying so, and unfinished() stops on that one first.
 	if util.Exists(filepath.Join(dir, noSpeechMarker)) {
-		return 0
+		return
 	}
 	attempts := failedAttempts(dir) + 1
 	next := "June will try again in about an hour. Delete this file to have it try again straight away."
@@ -228,7 +238,6 @@ func markOutcome(dir string, err error) int {
 	if wErr := os.WriteFile(path, []byte(note), 0o644); wErr != nil {
 		slog.Warn("could not record why processing a recording failed", "dir", dir, "error", wErr)
 	}
-	return attempts
 }
 
 // meetingDurationPrefix opens the machine-readable line fileMinutes appends to a meeting note's stored content, after the minutes text. GET /meetings (internal/ipc/reads.go) parses it back out and strips it before the minutes ever reach the window, so the user never sees it.

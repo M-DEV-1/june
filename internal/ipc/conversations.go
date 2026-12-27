@@ -206,9 +206,9 @@ func turnViews(turns []db.Turn) []TurnView {
 func errorReason(text string) string {
 	switch askSentence(errors.New(text), text) {
 	case askQuotaSpent, askTooFast:
-		return "The model's quota is spent (429)."
+		return "The model's allowance is used up for now."
 	case askOverloaded:
-		return "The model was overloaded (503)."
+		return "The model was too busy to answer."
 	case askTooLong:
 		return "The model took too long."
 	case askNoKey:
@@ -226,9 +226,9 @@ func errorReason(text string) string {
 	lower := strings.ToLower(text)
 	switch {
 	case strings.Contains(lower, "resource_exhausted"):
-		return "The model's quota is spent (429)."
+		return "The model's allowance is used up for now."
 	case strings.Contains(lower, "unavailable"):
-		return "The model was overloaded (503)."
+		return "The model was too busy to answer."
 	default:
 		return "The model could not answer."
 	}

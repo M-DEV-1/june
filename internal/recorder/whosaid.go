@@ -363,11 +363,16 @@ func samplesAt(path string, at, n int) ([]float64, error) {
 	if err != nil && !errors.Is(err, io.EOF) {
 		return nil, err
 	}
-	out := make([]float64, got/2)
+	return samplesOf(raw[:got]), nil
+}
+
+// samplesOf turns s16le bytes into samples.
+func samplesOf(raw []byte) []float64 {
+	out := make([]float64, len(raw)/2)
 	for i := range out {
 		out[i] = float64(int16(binary.LittleEndian.Uint16(raw[i*2:])))
 	}
-	return out, nil
+	return out
 }
 
 // likeness is how closely two equally long runs of samples match whatever their loudness, from -1 to 1.

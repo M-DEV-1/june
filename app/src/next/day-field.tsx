@@ -7,7 +7,7 @@ import { isoDay } from "./format";
 
 /** How far apart the dots are in pixels, and the hour the day starts at when nothing was seen earlier. */
 const [PITCH, FIRST_HOUR] = [8, 6];
-/** How often the pointer is followed, how often the sun moves on, and how long a window has kept its size before it is drawn again, in milliseconds. */
+/** How often the pointer is followed, how often the sun moves on, and how often at most a window that changes size is drawn again, in milliseconds. */
 const [POINTER_MS, SUN_MS, SETTLED_MS] = [83, 60_000, 100];
 /** How many dots of light the sun has around it, how many columns apart two lamps stand at least, and how many minutes a stretch is. */
 const [HALO, APART, STRETCH_MIN] = [13, 5, 10];
@@ -18,12 +18,17 @@ type Hill = { goal: number; tops: number[]; near: number };
 /** A fixed number from 0 to 1 for each dot, the same every time, for the stars. */
 const scatter = (c: number, r: number) => (((Math.sin(c * 127.1 + r * 311.7) * 43758.5) % 1) + 1) % 1;
 
+/** The picture itself, and how each of its dots was last drawn. Both outlive the page, so coming back shows the picture at once and only the dots that changed are drawn. */
+const picture = document.createElement("canvas");
+picture.ariaHidden = "true";
+let drawn: string[] = [];
+
 /** Something that waits for the owner: its item, when it began to wait, and its subject in a few words. */
 export type Wait = { id: string; at: string; subject: string };
 
 /** Draws the day as a still picture: it is drawn when what it shows changes and once a minute, and nothing on it moves by itself. Input: today's stretches and an earlier day's, the goals, what waits for the owner and which of those is in front, how many more wait than have a lamp, the goal that is open, whether the page's words need room so the hills stand lower, and what to do when a goal's hill, a waiting thing's lamp or the lamp for the rest is pressed. Output: a canvas that fills its parent, a small one for the sun, a lamp to press for each waiting thing, and a small line of words that follows the pointer. */
 export function DayField({ day, goals, waits, more = 0, front, open, low = false, onPick, onFront, onMore, className = "" }: { day: Day[]; goals: { id: string; name: string }[]; waits: Wait[]; more?: number; front?: string; open?: string; low?: boolean; onPick: (goal: string) => void; onFront: (item: string) => void; onMore: () => void; className?: string }) {
-  const canvas = useRef<HTMLCanvasElement>(null);
+  const place = useRef<HTMLDivElement>(null);
   const sunCanvas = useRef<HTMLCanvasElement>(null);
   const words = useRef<HTMLParagraphElement>(null);
   const lamps = useRef<(HTMLButtonElement | null)[]>([]);
@@ -56,10 +61,12 @@ export function DayField({ day, goals, waits, more = 0, front, open, low = false
     if (waits[next]) onFront(waits[next].id);
   };
   useEffect(() => {
-    const cv = canvas.current!;
+    const cv = picture;
+    if (cv.parentElement !== place.current) place.current!.prepend(cv);
     let [cols, rows, land, nowCol, first, each, far] = [0, 0, 0, 0, 0, 1, ""];
     let hills: Hill[] = [];
     let beacons: number[] = [];
+    let lit: number[] = [];
     let ink: Record<string, string> = {};
     let sun = { c: 0, r: 0, low: 0, night: false };
     let hover = -1;
@@ -77,9 +84,12 @@ export function DayField({ day, goals, waits, more = 0, front, open, low = false
       const k = devicePixelRatio || 1;
       [cols, rows] = [Math.floor(box.width / PITCH), Math.floor(box.height / PITCH)];
       if (cols < 4 || rows < 4 || !cv.getContext("2d")) return void (cols = 0);
-      [cv.width, cv.height] = [cols * PITCH * k, rows * PITCH * k];
-      cv.style.width = `${cols * PITCH}px`;
-      cv.style.height = `${rows * PITCH}px`;
+      // As wide as the window, since a new size clears it and the rail coming or going would then draw every dot again.
+      const [wide, high] = [Math.max(cols, Math.floor(innerWidth / PITCH)) * PITCH, rows * PITCH];
+      if (cv.width !== Math.floor(wide * k) || cv.height !== Math.floor(high * k)) {
+        [cv.width, cv.height, cv.style.width, cv.style.height] = [wide * k, high * k, `${wide}px`, `${high}px`];
+        drawn = [];
+      }
       const style = getComputedStyle(document.documentElement);
       ink = Object.fromEntries(["v", "a", "s", "dot"].map((q) => [q, style.getPropertyValue(`--px-${q}`)]));
       const now = new Date();
@@ -123,12 +133,12 @@ export function DayField({ day, goals, waits, more = 0, front, open, low = false
       const ridge = Math.max(...hills.map((h) => h.tops[nowCol]));
       // The sun is always seen whole, also at the edges.
       sun = { c: Math.min(cols - 6, Math.max(5, nowCol)), r: Math.round(rows - ridge - 4 - height * rows * 0.08), low: night ? 0 : 1 - height, night };
-      place();
+      placeLamps();
     };
     /** How many dots above the lower edge a waiting thing's lamp stands. */
     const lampAt = (b: number) => Math.round(Math.max(...hills.map((h) => top(h, b))) + 3);
     /** Puts each lamp's button over its dots. */
-    const place = () => beacons.forEach((b, n) => lamps.current[n] && (lamps.current[n]!.style.transform = `translate(${(b + 0.5) * PITCH - 16}px, ${(rows - lampAt(b) + 0.5) * PITCH - 16}px)`));
+    const placeLamps = () => beacons.forEach((b, n) => lamps.current[n] && (lamps.current[n]!.style.transform = `translate(${(b + 0.5) * PITCH - 16}px, ${(rows - lampAt(b) + 0.5) * PITCH - 16}px)`));
     /** The first and last column where a goal's hill stands above the ground. */
     const span = (goal: number) => {
       const tops = hills.find((h) => h.goal === goal)?.tops ?? [];
@@ -146,8 +156,8 @@ export function DayField({ day, goals, waits, more = 0, front, open, low = false
         return [a, "v", 0.34];
       }
       // The lamp of the thing in front is the brightest, the one for the rest is a ring, and amber is only ever a lamp.
-      for (const [n, b] of beacons.entries()) {
-        const d = Math.abs(c - b) + Math.abs(rows - r - lampAt(b));
+      for (let n = 0; n < beacons.length; n++) {
+        const d = Math.abs(c - beacons[n]) + Math.abs(rows - r - lit[n]);
         const first = waits[n]?.id === live.current.front;
         if (d <= 1 && (d || waits[n])) return [(d ? 0.45 : 1) * (first ? 1 : 0.6), "a", first ? 0.4 : 0.34];
       }
@@ -159,20 +169,24 @@ export function DayField({ day, goals, waits, more = 0, front, open, low = false
       if (sun.night && r < rows * 0.6 && (c > cols * 0.62 || r > rows * 0.45) && scatter(c, r) > 0.995) return [0.2 + 0.3 * scatter(r, c), "dot", 0.2];
       return [0.03 + 0.05 * (r / rows) ** 2, "dot", 0.22];
     };
-    /** Draws the dots of one part of the picture again, and nothing outside it. */
+    /** Draws the dots of one part of the picture that no longer look as they were last drawn. */
     const paint = (c0 = 0, r0 = 0, c1 = cols - 1, r1 = rows - 1) => {
       const g = cv.getContext("2d");
       if (!g || cols < 4 || document.hidden) return;
       [c0, r0, c1, r1] = [Math.max(0, c0), Math.max(0, r0), Math.min(cols - 1, c1), Math.min(rows - 1, r1)];
       const k = devicePixelRatio || 1;
       g.setTransform(k, 0, 0, k, 0, 0);
-      g.clearRect(c0 * PITCH, r0 * PITCH, (c1 - c0 + 1) * PITCH, (r1 - r0 + 1) * PITCH);
+      lit = beacons.map(lampAt);
       // One small fill for each dot, since WebKit takes seven times as long over one large path of them all.
       let was = "";
       for (let c = c0; c <= c1; c++)
         for (let r = r0; r <= r1; r++) {
           const [a, q, size] = scene(c, r);
           const look = `rgba(${ink[q]},${Math.min(1, a).toFixed(2)})`;
+          const at = c * rows + r;
+          if (drawn[at] === look + size) continue;
+          if (drawn[at]) g.clearRect(c * PITCH, r * PITCH, PITCH, PITCH);
+          drawn[at] = look + size;
           if (look !== was) g.fillStyle = was = look;
           g.beginPath();
           g.arc((c + 0.5) * PITCH, (r + 0.5) * PITCH, PITCH * size, 0, 7);
@@ -203,8 +217,10 @@ export function DayField({ day, goals, waits, more = 0, front, open, low = false
         }
     };
     /** Draws everything anew from the day and the time now. A hidden window is drawn when it is shown again. */
+    let begun = false;
     const draw = () => {
       if (document.hidden) return;
+      begun = true;
       build();
       paint();
       paintSun();
@@ -215,7 +231,7 @@ export function DayField({ day, goals, waits, more = 0, front, open, low = false
       // Over a lamp the words are the lamp's own, set by its button.
       if (Date.now() - last < POINTER_MS || cols < 4 || (e.target as Element).closest?.("[data-lamp]")) return;
       last = Date.now();
-      const box = cv.getBoundingClientRect();
+      const box = cv.parentElement!.getBoundingClientRect();
       const [c, r] = [Math.floor((e.clientX - box.left) / PITCH), Math.floor((e.clientY - box.top) / PITCH)];
       const wasOver = hover;
       const point = c >= 0 && c < cols && r >= 0 && r < rows && free(e);
@@ -237,7 +253,7 @@ export function DayField({ day, goals, waits, more = 0, front, open, low = false
     };
     repaint.current = (lampsOnly) => {
       if (lampsOnly) return beacons.forEach((b) => paint(b - 1, rows - lampAt(b) - 1, b + 1, rows - lampAt(b) + 1));
-      place();
+      placeLamps();
       paint();
       paintSun();
     };
@@ -247,11 +263,14 @@ export function DayField({ day, goals, waits, more = 0, front, open, low = false
     document.addEventListener("visibilitychange", draw);
     document.addEventListener("pointermove", move);
     document.addEventListener("click", press);
+    // A new size is drawn right after its first frame, and while it goes on changing no oftener than every SETTLED_MS.
     let settling: ReturnType<typeof setTimeout> | undefined;
-    const sized = typeof ResizeObserver === "function" ? new ResizeObserver(() => {
-            clearTimeout(settling);
-            if (Math.floor(cv.parentElement!.clientWidth / PITCH) !== cols || Math.floor(cv.parentElement!.clientHeight / PITCH) !== rows) settling = setTimeout(draw, SETTLED_MS);
-          }) : undefined;
+    const fit = () => {
+      if (settling || !begun || (Math.floor(cv.parentElement!.clientWidth / PITCH) === cols && Math.floor(cv.parentElement!.clientHeight / PITCH) === rows)) return;
+      settling = setTimeout(() => ((settling = undefined), fit()), SETTLED_MS);
+      drawing = requestAnimationFrame(draw);
+    };
+    const sized = typeof ResizeObserver === "function" ? new ResizeObserver(fit) : undefined;
     sized?.observe(cv.parentElement!);
     const themed = new MutationObserver(draw);
     themed.observe(document.documentElement, { attributeFilter: ["data-theme"] });
@@ -268,8 +287,7 @@ export function DayField({ day, goals, waits, more = 0, front, open, low = false
     };
   }, [key]);
   return (
-    <div className={`absolute inset-0 overflow-hidden ${className}`}>
-      <canvas ref={canvas} aria-hidden="true" />
+    <div ref={place} className={`absolute inset-0 overflow-hidden ${className}`}>
       <canvas ref={sunCanvas} aria-hidden="true" className="pointer-events-none absolute top-0 left-0" />
       {waits.map((w, n) => (
         <button key={w.id} ref={(el) => void (lamps.current[n] = el)} type="button" data-lamp aria-label={`Waits for you: ${w.subject}`} aria-current={w.id === front} className="absolute top-0 left-0 z-10 size-8 rounded-full outline-none focus-visible:ring-2 focus-visible:ring-ring" onClick={() => onFront(w.id)} onKeyDown={(e) => step(e, n)} onPointerEnter={() => peek(n, true)} onPointerLeave={() => peek(n, false)} onFocus={() => peek(n, true)} onBlur={() => peek(n, false)} />

@@ -199,6 +199,7 @@ func registerDaemonRoutes(mux *http.ServeMux, d routeDependencies) {
 	mux.HandleFunc("/meetings/{id}", auth(ipcServer.Meeting)) // DELETE removes a meeting whose write-up is not worth keeping
 	mux.HandleFunc("/meetings/live", auth(ipc.MeetingLive(meetingRecorder)))
 	mux.HandleFunc("/meetings/live/stop", auth(ipc.MeetingStop(meetingRecorder)))
+	ipc.RecordingRoutes(d.ctx, mux, auth, meetingRecorder)
 	mux.HandleFunc("/memory/search", authAsking(ipcServer.MemorySearch))
 	mux.HandleFunc("/people", auth(ipcServer.People))
 	mux.HandleFunc("/people/{name}", auth(ipcServer.Person)) // DELETE takes a person out of personal context

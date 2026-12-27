@@ -703,6 +703,11 @@ export function streamMiddleware(open: typeof events = events) {
             api.dispatch(juneApi.util.invalidateTags(["Work"]));
             return;
           }
+          // A recording's write-up has started or ended.
+          if (ev.type === "meetings") {
+            api.dispatch(juneApi.util.invalidateTags(["Meeting", "Task"]));
+            return;
+          }
           if (ev.type === "lifecycle") {
             const typed = api as unknown as { dispatch: AppDispatch; getState: () => RootState };
             const d = detailOf(ev.detail);

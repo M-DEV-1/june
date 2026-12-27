@@ -295,6 +295,12 @@ export function taskDetail(task: Task): string {
   return task.source === "noticed" ? `from ${detail}` : detail;
 }
 
+/** A moment in a recording. Input: seconds from its start. Output: "1:05", or "1:02:05" past an hour. */
+export function clockIn(seconds: number): string {
+  const [h, m, s] = [Math.floor(seconds / 3600), Math.floor(seconds / 60) % 60, String(Math.floor(seconds % 60)).padStart(2, "0")];
+  return h ? `${h}:${String(m).padStart(2, "0")}:${s}` : `${m}:${s}`;
+}
+
 /** Says how long a meeting ran. Input: its length in seconds. Output: "28 min", "1 h 07", or "" when the recording never reported a length, so a row says nothing rather than "0 min". */
 export function meetingLength(seconds: number): string {
   if (!Number.isFinite(seconds) || seconds <= 0) return "";

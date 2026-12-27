@@ -19,6 +19,7 @@ import (
 	"june/internal/codejob"
 	"june/internal/db"
 	"june/internal/obs"
+	"june/internal/recorder"
 	"june/internal/tracker"
 	"june/internal/util"
 )
@@ -263,7 +264,9 @@ type Server struct {
 	Prepare func(ctx context.Context, question string, links []string) (agent.TurnTrace, error)
 	// ReviewPulls starts the reviews of what waits for the owner, for a habit whose instruction ends in pulls.Offer; nil starts none.
 	ReviewPulls func()
-	asker       Asker
+	// Recordings lists the recordings on disk for GET /meetings; nil lists only the meetings with minutes.
+	Recordings func() []recorder.Recording
+	asker      Asker
 	// brains are the askers a POST /ask can name in its "brain" field (codex, for one); a name not here is refused, and an empty name uses asker.
 	brains  map[string]Asker
 	store   *db.Store

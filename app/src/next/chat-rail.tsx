@@ -1,5 +1,6 @@
 /** The rail beside a wide thread: a live job's plan and spend while one is running, or otherwise what the reply being read called and what it read. */
 
+import { toolsDid } from "../state";
 import { useJobQuery, type Turn } from "./api";
 import { isJobLive } from "../shared/job";
 import { costLine } from "./format";
@@ -28,13 +29,13 @@ function JobRail({ job }: { job: JobRun }) {
   );
 }
 
-/** What the reply being read puts in the rail: the tools it called and the quotes behind it. Input: the turn. Output: the rail. */
+/** What the reply being read puts in the rail: what June did for it and the quotes behind it. Input: the turn. Output: the rail. */
 function AnswerRail({ showing }: { showing: Turn }) {
-  const tools = (showing.tools ?? []).filter(Boolean);
+  const did = toolsDid(showing.tools ?? []);
   const quotes = showing.evidence ?? [];
   return (
     <Rail label="What this answer is built on">
-      {tools.length ? <RailBlock title="What it did">{tools.join(", ")}</RailBlock> : null}
+      {did ? <RailBlock title="What June did">{did}</RailBlock> : null}
       {quotes.length ? (
         <RailBlock title={`What it read (${quotes.length})`}>
           <Quotes evidence={quotes} compact />

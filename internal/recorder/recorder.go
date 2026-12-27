@@ -67,6 +67,8 @@ type Recorder struct {
 	mainBrainMu sync.RWMutex
 	// stateObservers are called after a recording starts or stops. The tray menu registers its redraw here, because the label reading "Start meeting recording" is wrong the moment anything other than the tray itself starts one — and since June began offering to record when it notices a call, that is the common case rather than a corner of it. The daemon registers the "recording" announce the window draws from here too, which is why it is a list: a single slot let the tray's registration replace the daemon's, and the window never heard a recording start.
 	stateObservers []func()
+	// writeUpObservers are called when a recording's write-up starts and when it ends, however it ended. The daemon tells the window with one. observersMu guards them too.
+	writeUpObservers []func()
 	// observersMu guards stateObservers, which the tray adds to from its own goroutine while the meeting watcher may already be starting a recording. It is not mu, because the observers themselves call Active, which takes mu.
 	observersMu sync.Mutex
 
@@ -336,9 +338,19 @@ func (r *Recorder) AddStateObserver(fn func()) {
 }
 
 // stateChanged tells every observer that a recording started or stopped.
-func (r *Recorder) stateChanged() {
+func (r *Recorder) stateChanged() { r.tell(&r.stateObservers) }
+
+// AddWriteUpObserver registers a function to call whenever a recording's write-up starts or ends.
+func (r *Recorder) AddWriteUpObserver(fn func()) {
 	r.observersMu.Lock()
-	observers := slices.Clone(r.stateObservers)
+	defer r.observersMu.Unlock()
+	r.writeUpObservers = append(r.writeUpObservers, fn)
+}
+
+// tell calls every observer in one of the lists above, outside the lock.
+func (r *Recorder) tell(list *[]func()) {
+	r.observersMu.Lock()
+	observers := slices.Clone(*list)
 	r.observersMu.Unlock()
 	for _, fn := range observers {
 		fn()
@@ -648,17 +660,14 @@ func (r *Recorder) process(ctx context.Context, s *session) (err error) {
 	if !r.claim(s.dir) {
 		return nil
 	}
+	defer r.tell(&r.writeUpObservers)
 	defer r.release(s.dir)
-	// How this attempt ended is recorded next to the recording, because on disk a recording that failed to summarise looks exactly like one that was never summarised at all. The attempt that reaches the cap also files a note, so a recording nobody is going to retry says so in the meetings list rather than only in the log.
-	// The context is captured here because the timeout one below replaces it, and by the time this runs that one is cancelled.
-	outer := ctx
+	r.tell(&r.writeUpObservers)
+	// How this attempt ended is recorded next to the recording, which is where the sweep and the meetings list read it.
 	defer func() {
 		// Transcripts not being installed is not this recording failing, and counting it would spend the recording's retries while the user has not yet installed them; the sweep waits for the install instead (see pickup).
-		if errors.Is(err, ErrTranscriptionMissing) {
-			return
-		}
-		if attempts := markOutcome(s.dir, err); err != nil && attempts >= maxProcessAttempts {
-			r.fileGivenUp(outer, s, err)
+		if !errors.Is(err, ErrTranscriptionMissing) {
+			markOutcome(s.dir, err)
 		}
 	}()
 
@@ -731,13 +740,6 @@ func trimPreamble(text string) string {
 		return text
 	}
 	return text[i+1:]
-}
-
-// fileGivenUp files the note that puts a recording the sweep has stopped retrying into the meetings list, where GET /meetings reads notes of this kind. Without it the only trace of a recording that never became minutes is an hourly error line in the log. Input: the store's own context, the recording's session and the error its last attempt returned. Output: none — the note is best effort, like every other write in this sweep, and filing it through fileMinutes means a later retry that succeeds replaces it in place rather than adding a second note for the same meeting.
-func (r *Recorder) fileGivenUp(ctx context.Context, s *session, cause error) {
-	text := fmt.Sprintf("# Meeting\n\n**Could not be summarised**\n\nJune tried %d times to turn this recording into minutes and has stopped. The audio is still in %s — delete %s in there to have it try again.\n\nLast error: %v\n", maxProcessAttempts, s.dir, failedMarker, cause)
-	slog.Warn("giving up on a meeting recording after too many failed attempts", "dir", s.dir, "attempts", maxProcessAttempts, "error", cause)
-	r.fileMinutes(ctx, s.dir, text, s.startedAt, s.stoppedAt)
 }
 
 // fileMinutes puts a recording's minutes into memory. If the recording was filed before, the note it was filed under is corrected in place; otherwise the minutes are filed as a new note and its id written to noteIDFile so the next run corrects this one. The minutes' action items are also lifted into their own tracked rows, which is what lets a thing somebody agreed to do outlive the few days the minutes themselves are read in. Input: the recording directory, the minutes text, and when the meeting started and stopped. Output: the id of the note the minutes are filed under, which is the meeting's id in the window's Meetings screen, or 0 when memory refused them — that is logged and shrugged off, because minutes.md on disk is the copy that matters.
