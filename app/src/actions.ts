@@ -61,8 +61,8 @@ export function verdictOf(review: Review): { says: string; points: string[]; res
   return { says: [VERDICTS[verdict] ?? "The review did not finish", why].filter(Boolean).join(": "), points: fixes.slice(0, 3).map((f) => f.breaks), rest: more.filter(Boolean).join("\n") };
 }
 
-/** What is shown once words have gone, which names where they went, since another card has taken the place by then. */
-export const sentTo = (item: { title?: string }, text: string): string => (item.title ? `Sent to ${item.title}: ${text}` : `Sent: ${text}`);
+/** What is shown while words are on their way and once they have gone, which names where they go, since another card has taken the place by then. */
+export const sentTo = (item: { title?: string }, text: string, verb: "Sending" | "Sent" = "Sent"): string => (item.title ? `${verb} to ${item.title}: ${text}` : `${verb}: ${text}`);
 
 /** How long something others would see at once waits before it goes, so it can be taken back, in milliseconds. */
 export const HOLD_MS = 3000;

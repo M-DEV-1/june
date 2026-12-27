@@ -102,6 +102,8 @@ export interface Hover {
   /** What the owner's first question was asked under. */
   said: Said;
   sending?: Sending;
+  /** What cannot be taken back any more and has not been answered yet. */
+  going: Sending[];
   /** The items something is on its way to, which do not wait for the owner. */
   out: string[];
   told: string;
@@ -124,10 +126,36 @@ export interface Hover {
   seenAt: number;
 }
 
+/** The localStorage key under which the words that have not arrived are kept, for a page or a June that ends before they do. */
+const UNSENT_KEY = "june-unsent";
+/** Keeps what has not arrived, in the words the owner reads if June ends now. What was still held never went and can be sent with a press; of what had left nobody knows. */
+function keepUnsent({ unsent, going, sending }: Hover): void {
+  const name = (s: Sending) => s.need.title || s.need.line;
+  const kept: Unsent[] = [
+    ...unsent,
+    ...going.map((s) => ({ id: nanoid(), text: s.text, says: s.text ? `June closed while sending to ${name(s)}. Look there before you send it again.` : `June closed during this, so look whether it went: ${s.says}.` })),
+    ...(sending ? [{ id: nanoid(), text: sending.text, says: sending.text ? `Not sent to ${name(sending)}, since June closed first.` : `June closed before this was done: ${sending.says}.`, again: sending.text ? { ...sending, grasped: false } : undefined }] : []),
+  ];
+  try {
+    if (kept.length) localStorage.setItem(UNSENT_KEY, JSON.stringify(kept));
+    else localStorage.removeItem(UNSENT_KEY);
+  } catch {
+    /* storage blocked */
+  }
+}
+function keptUnsent(): Unsent[] {
+  try {
+    const kept: unknown = JSON.parse(localStorage.getItem(UNSENT_KEY) ?? "[]");
+    return Array.isArray(kept) ? kept.filter((u) => u?.id && typeof u.says === "string" && typeof u.text === "string") : [];
+  } catch {
+    return [];
+  }
+}
+
 const initialState = (): Hover => ({
   view: { matters: [placeholderMatter()], current: 0, input: "", state: "empty", dictating: false, hint: "", voice: "", voiceState: "idle" },
   misses: 0, items: [], page: null, jobs: [], announced: false, summoned: false, open: false, keys: false, held: false, over: false, peek: false, pressing: false, leftPressing: false,
-  drafts: {}, steps: 0, talking: false, said: { text: "", item: "", question: "" }, out: [], told: "", unsent: [], refusals: {}, waiting: [], back: false,
+  drafts: {}, steps: 0, talking: false, said: { text: "", item: "", question: "" }, out: [], told: "", going: [], unsent: keptUnsent(), refusals: {}, waiting: [], back: false,
   ask: { n: 0, pending: false, early: [] }, dictateStopping: false, calling: 0, resume: false, seenAt: pageSeen(),
 });
 
@@ -227,7 +255,11 @@ const slice = createSlice({
       s.sending = undefined;
     },
     /** From here it cannot be taken back. */
-    leaves: (s) => void (s.sending = undefined),
+    leaves(s) {
+      if (s.sending) s.going.push(s.sending);
+      s.sending = undefined;
+    },
+    arrived: (s, a: PayloadAction<string>) => void (s.going = s.going.filter((x) => x.need.id !== a.payload)),
     /** The daemon took it, or the owner put it off. */
     settled(s, { payload: p }: PayloadAction<{ id: string; told?: string }>) {
       if (s.page) s.page.needs = without(s.page.needs ?? [], p.id);
@@ -266,7 +298,7 @@ export const answered = (s: Hover) => {
 const mine = (s: Hover) => s.talking || onAir(s);
 /** A talk or a dictation has the line. */
 export const onAir = (s: Hover) => s.calling > 0 || !!s.view.voice || !!s.view.dictating;
-export const selectAway = (s: Hover) => !!s.call && s.announced && !s.summoned && !s.sending && !onAir(s);
+export const selectAway = (s: Hover) => !!s.call && s.announced && !s.summoned && !s.sending && !s.going.length && !onAir(s);
 
 /** What needs the owner, in the daemon's order, without what they have just dealt with. */
 export const selectNeeds = createSelector([(s: Hover) => s.items, (s: Hover) => s.page, (s: Hover) => s.out, (s: Hover) => s.refusals, (s: Hover) => s.kept], (items, page, out, refusals, kept) => {
@@ -316,7 +348,8 @@ export function selectLine(s: Hover): Line {
   const doing = turn?.steps?.filter((x) => !x.error).slice(-1)[0];
   const now = doing ? stepLabel(doing.name, doing.detail) : (turn?.q ?? "");
   const needs = selectNeeds(s);
-  if (s.sending) return line("sending", "done", s.sending.says);
+  const going = s.sending ?? s.going[0];
+  if (going) return line("sending", "thinking", going.says);
   if (onAir(s)) return line("voice", "listening");
   if (s.trouble) return line("trouble", "refused", s.trouble.says, { lamp: "a" });
   if (s.told) return line("told", "done", s.told);
@@ -643,7 +676,7 @@ const holdSend = (need: Need, text: string, by: Sending["by"], typed = false): R
   dispatch(letGo());
   if (get().sending) void dispatch(sendNow());
   const at = Date.now();
-  const says = by === "approve" ? approving(need.review!) : by === "allow" ? `Allowing it for ${called(need)}` : sentTo(need, text);
+  const says = by === "approve" ? approving(need.review!) : by === "allow" ? `Allowing it for ${called(need)}` : sentTo(need, text, "Sending");
   dispatch(h.holding({ need, text, by, typed, says, at }));
   dispatch(close());
   // The page may go away meanwhile, and then nothing is sent.
@@ -683,8 +716,9 @@ const sendNow = (): Run<Promise<void>> => async (dispatch, get) => {
   const { need } = sending;
   dispatch(h.leaves());
   const r = await deliver(sending);
+  dispatch(h.arrived(need.id));
   if (r.refused) dispatch(h.refused(need));
-  if (r.done) dispatch(h.settled({ id: need.id, told: r.says === sending.says ? "" : r.says }));
+  if (r.done) dispatch(h.settled({ id: need.id, told: r.says || sentTo(need, sending.text) }));
   await dispatch(sync());
   dispatch(h.came(need.id));
   if (r.done) return;
@@ -946,6 +980,7 @@ export function createHover() {
       }
     },
   });
+  auto.startListening({ predicate: (_a, now, was) => now.sending !== was.sending || now.going !== was.going || now.unsent !== was.unsent, effect: (_a, api: Api) => keepUnsent(api.getState()) });
   // What is in front stays in front, so nothing takes the place of what the owner is reading.
   auto.startListening({ predicate: (_a, s) => s.open && s.front !== selectFront(s), effect: (_a, api: Api) => void api.dispatch(h.fronted(selectFront(api.getState()))) });
   // News that waited shows once the owner is done here.

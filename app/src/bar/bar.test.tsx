@@ -75,11 +75,12 @@ afterEach(() => {
 });
 
 /** Draws the bar with a shell that notes what it is asked to do. */
-async function bar({ list = [], replies = null, passes = true, shell: over = {} }: { list?: WorkRow[]; replies?: string[] | null; passes?: boolean; shell?: Partial<Shell> } = {}) {
+async function bar({ list = [], replies = null, passes = true, shell: over = {}, stored = {} }: { list?: WorkRow[]; replies?: string[] | null; passes?: boolean; shell?: Partial<Shell>; stored?: Record<string, string> } = {}) {
   vi.resetModules();
   // Every stand-in answers as it is written above again.
   vi.resetAllMocks();
   localStorage.clear();
+  Object.entries(stored).forEach(([key, value]) => localStorage.setItem(key, value));
   document.body.innerHTML = `<div id="root"></div>`;
   const daemon = vi.mocked(await import("../daemon"));
   const listed = (rows: WorkRow[], says: string[] | null = replies) => daemon.workList.mockResolvedValue(paged(rows, says) as never);
@@ -157,7 +158,7 @@ describe("who gets the words", () => {
     expect(button("Enter sends to login")).toBeDefined();
     enter();
     await go(2900);
-    expect([isOpen(), line(), words()]).toEqual([false, "sending", "Sent to login: after lunch"]);
+    expect([isOpen(), line(), words()]).toEqual([false, "sending", "Sending to login: after lunch"]);
     expect(daemon.jobAnswer).not.toHaveBeenCalled();
     await go(200);
     expect(daemon.jobAnswer.mock.calls).toEqual([["login", "after lunch", "Ship <it>?"]]);
@@ -280,7 +281,7 @@ describe("who gets the words", () => {
     listed([]);
     await go(3100);
     expect(daemon.jobAnswer.mock.calls).toEqual([["a", "yes", "Ship it?"], ["a", "yes", "Ship it?"]]);
-    expect(line()).toBe("rest");
+    expect(words()).toBe("Sent to a: yes");
   });
 
   it("stays when it did not go, whatever else is done here, until the owner puts it away", async () => {
@@ -313,6 +314,51 @@ describe("who gets the words", () => {
     await go(SETTLED);
     press("Put away");
     expect(kept()).toEqual(["after lunch"]);
+  });
+
+  it("is said to be sent only once it was, and what June's end cut off is shown after it and never goes by itself", async () => {
+    let { daemon, hotkey } = await bar({ list: [row("job:a", "Ship it?")] });
+    const answer = async (text: string) => {
+      await hotkey();
+      press("Answer in words");
+      type(text);
+      enter();
+      await go(1000);
+    };
+    const kept = () => ({ ...localStorage });
+    const key = "june-unsent";
+    await answer("taken back");
+    expect([words(), kept()[key]]).toEqual(["Sending to a: taken back", expect.stringContaining("taken back")]);
+    press("Undo");
+    expect(kept()[key]).toBeUndefined();
+    let arrive = (_: boolean) => {};
+    daemon.jobAnswer.mockImplementationOnce(() => new Promise((done) => (arrive = done)));
+    enter();
+    await go(1000);
+    const held = kept();
+    await go(3000);
+    // It has left and June has not said yet whether it arrived, so nothing can be taken back.
+    expect([words(), button("Undo")]).toEqual(["Sending to a: taken back", undefined]);
+    const left = kept();
+    arrive(true);
+    await go();
+    expect([words(), kept()[key]]).toEqual(["Sent to a: taken back", undefined]);
+    end();
+    vi.useRealTimers();
+
+    ({ daemon, hotkey } = await bar({ stored: left }));
+    await go(9000);
+    expect([daemon.jobAnswer.mock.calls.length, words(), button("Try again")]).toEqual([0, "June closed while sending to a. Look there before you send it again.", undefined]);
+    end();
+    vi.useRealTimers();
+
+    ({ daemon, hotkey } = await bar({ stored: held }));
+    await go(9000);
+    expect([daemon.jobAnswer.mock.calls.length, words()]).toEqual([0, "Not sent to a, since June closed first."]);
+    press("Try again");
+    await go(3100);
+    expect(daemon.jobAnswer.mock.calls).toEqual([["a", "taken back", "Ship it?"]]);
+    expect(kept()[key]).toBeUndefined();
   });
 
   it("says why a session did not take an answer, and nothing about trying again when that is unknown", async () => {
@@ -714,7 +760,7 @@ describe("what goes to somebody", () => {
     await go(SETTLED);
     press("Send");
     await go(2900);
-    expect([isOpen(), words(), daemon.draftPress.mock.calls.length]).toEqual([false, "Sent to Asha: Yes, at two.", 1]);
+    expect([isOpen(), words(), daemon.draftPress.mock.calls.length]).toEqual([false, "Sending to Asha: Yes, at two.", 1]);
     listed([draft(2), draft(3)]);
     await go(200);
     expect(daemon.draftPress.mock.calls).toEqual([["draft:1", "reply", "Yes,\nat two."], ["draft:1", "send", "Yes, at two."]]);

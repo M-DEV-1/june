@@ -101,8 +101,8 @@ function Closed({ line }: { line: Says }) {
       </button>
       <span className="sr" role="status">{words}</span>
       {id === "record" && call && <Clock since={call.startedAt} />}
-      <Deaf on={(id === "sending" && [sending]) || (id === "record" && [id]) || (stops && [stops.id]) || (id === "trouble" && [trouble]) || (wayBack && [back])}>
-        {id === "sending" && <Held />}
+      <Deaf on={(sending && [sending]) || (id === "record" && [id]) || (stops && [stops.id]) || (id === "trouble" && [trouble]) || (wayBack && [back])}>
+        {sending && <Held />}
         {id === "record" && press("Stop", "quiet", () => run(stopCall()), "Stop recording")}
         {stops && press("Stop", "quiet", () => run(stopJob(stops.id)), "Stop what June is doing")}
         {id === "trouble" && trouble?.again && press("Try again", "well", () => run(again(trouble)))}
