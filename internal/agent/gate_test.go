@@ -111,8 +111,10 @@ func TestNothingIsCommittedOnAPageWithoutAYes(t *testing.T) {
 		if got := run("type_text", map[string]any{"n": at("Text"), "text": "hi", "commits": "nothing"}); !strings.HasPrefix(got, "typed ") {
 			t.Fatal(got)
 		}
-		if got := run("press_key", map[string]any{"keys": "Tab", "commits": "nothing"}); !strings.HasPrefix(got, "pressed ") {
-			t.Fatal(got)
+		for _, keys := range []string{"ArrowLeft", "page_down", "Tab"} {
+			if got := run("press_key", map[string]any{"keys": keys, "commits": "nothing"}); !strings.HasPrefix(got, "pressed ") {
+				t.Fatal(got)
+			}
 		}
 		for _, keys := range []string{"Enter", "return", "space", "Shift+space", " ", "\r", "\n", "Ctrl+Enter"} {
 			if got := run("press_key", map[string]any{"keys": keys, "commits": commits}); strings.HasPrefix(got, "pressed ") {
