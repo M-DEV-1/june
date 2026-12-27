@@ -154,7 +154,8 @@ function Talks() {
     if (s.calling && !voice) return { state: "listening" as const, line: "connecting" as const, heard: "", said: "" };
     if (!voice) return { state: s.dictateStopping ? ("writing" as const) : ("dictating" as const), heard: "", said: "" };
     const turn = lastTurn(s);
-    return { state: voiceState === "idle" ? ("listening" as const) : voiceState, line, lineLate, back, mic, nothingHeard, step: !turn?.a && turn?.tools?.length ? stepLabel(turn.tools[turn.tools.length - 1], "") : undefined, heard: turn?.q ?? "", said: turn?.a ?? "" };
+    const did = turn?.steps?.[turn.steps.length - 1];
+    return { state: voiceState === "idle" ? ("listening" as const) : voiceState, line, lineLate, back, mic, nothingHeard, step: !turn?.a && did ? stepLabel(did.name, did.detail) : undefined, heard: turn?.q ?? "", said: turn?.a ?? "" };
   }, shallowEqual);
   return <Talk {...talking} onStop={() => void run("line" in talking ? stopVoice() : endDictation())} />;
 }

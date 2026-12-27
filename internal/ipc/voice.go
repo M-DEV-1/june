@@ -540,7 +540,7 @@ func (v *VoiceSession) watch(ctx context.Context, id string, run voiceRunner, pl
 			if tool.Phase == agent.ToolStarted {
 				thinking = true
 				settle()
-				v.emit(id, "tool", tool.Name)
+				v.hub.broadcast(Event{ID: id, Type: "tool", Text: tool.Name, Detail: tool.ArgsSummary, Evidence: []EvidenceItem{}, Actions: []ActionItem{}})
 			} else if tool.Phase == agent.ToolFinished {
 				v.hub.broadcast(Event{ID: id, Type: "tool", Text: tool.Name, Failed: tool.Err, Evidence: []EvidenceItem{}, Actions: []ActionItem{}})
 			}

@@ -357,10 +357,10 @@ const TOOL_STEP = new Map<
   ["code_job", { icon: "step", verb: "Starting a coding job", did: "started a coding job" }],
 ]);
 
-/** The plain-English label for one step's row: "Looking at the screen", "Clicking Reload", "Searching memory for venue". Input: the tool's name and the step's Detail (its argument summary, quoted by the daemon). Output: the label, falling back to the tool's own name, spaces for underscores, for one this card has no wording for. */
+/** The plain-English label for one step's row: "Looking at the screen", "Clicking Reload", "Searching memory for venue". Input: the tool's name and the step's Detail (its argument summary, quoted by the daemon). Output: the label, "Using" and the tool's own name, spaces for underscores, for one this card has no wording for. */
 export function stepLabel(name: string, detail: string): string {
   const meta = TOOL_STEP.get(name);
-  if (!meta) return name.replace(/_/g, " ");
+  if (!meta) return `Using ${name.replace(/_/g, " ")}`;
   return meta.template?.(unquote(detail)) || meta.verb;
 }
 
@@ -712,6 +712,7 @@ export function step(
           turns[turns.length - 1] = {
             ...last,
             tools: [...(last.tools ?? []), text],
+            steps: applyToolEvent(last.steps ?? [], ev, now),
           };
           break;
 

@@ -1108,6 +1108,9 @@ describe("talking", () => {
     voice({ type: "state", text: "thinking" });
     voice({ type: "tool", text: "look" });
     expect([words(), pictures()]).toEqual(["Looking at the screen", ["ponder"]]);
+    voice({ type: "tool", text: "look" });
+    voice({ type: "tool", text: "query_memory", detail: '"tide tables"' });
+    expect(words()).toBe("Searching memory for tide tables");
     voice({ type: "state", text: "speaking" });
     voice({ type: "said", text: "Two tables are done. The third still needs its last column." });
     expect(words()).toBe("Two tables are done. The third still needs its last column.");
