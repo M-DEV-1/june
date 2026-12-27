@@ -1587,6 +1587,24 @@ describe("the pill asking by itself", () => {
     looks.mockRestore();
   });
 
+  it("knows the pointer while it goes on moving, with one question to the desktop at a time", async () => {
+    let [open, most, asked] = [0, 0, 0];
+    const { store } = await bar({ shell: { pointer: async () => {
+      [open, asked] = [open + 1, asked + 1];
+      most = Math.max(most, open);
+      await new Promise((r) => setTimeout(r, 30));
+      open--;
+      return ON;
+    } } });
+    asked = 0;
+    pointer("pointerenter");
+    for (let i = 0; i < 10; i++) {
+      fireEvent.pointerMove(one("#surface")!);
+      await go(10);
+    }
+    expect([store.getState().over, most, asked]).toEqual([true, 1, 1]);
+  });
+
   it("folds although the page is told of a pointer that is not there, and stays for one that comes", async () => {
     let at = { x: 960, y: 900 };
     const { work } = await bar({ shell: { pointer: async () => at } });

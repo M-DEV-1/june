@@ -129,11 +129,20 @@ export function Bar({ onSize }: { onSize: () => void }) {
     onSize();
     if (getState().over && !getState().leftPressing && seen.current && !inside.current(seen.current)) run(h.left());
   }), [onSize, run, getState, seen]);
-  // Under a surface that grows, WebKit tells of a pointer where it last saw one, which may have left since. So an arrival counts once the desktop says so too, and each move is looked at until one does.
-  const arrival = useRef(0);
-  const arrive = () => {
-    const mine = ++arrival.current;
-    void desk.over().then((there) => there && mine === arrival.current && run(h.entered()));
+  // Under a surface that grows, WebKit tells of a pointer where it last saw one, which may have left since. So an arrival counts once the desktop says so too. Each move asks again until then, one question at a time, and a leaving makes the answer worthless.
+  const leavings = useRef(0);
+  const asking = useRef(false);
+  const moved = useRef(false);
+  const arrive = async () => {
+    moved.current = true;
+    if (asking.current) return;
+    asking.current = true;
+    while (moved.current && !getState().over) {
+      moved.current = false;
+      const before = leavings.current;
+      if ((await desk.over().catch(() => true)) && before === leavings.current) run(h.entered());
+    }
+    asking.current = false;
   };
   useEffect(() => {
     if (!tall) return;
@@ -148,8 +157,8 @@ export function Bar({ onSize }: { onSize: () => void }) {
       data-settling={settling || undefined}
       hidden={away}
       onPointerEnter={arrive}
-      onPointerMove={() => getState().over || arrive()}
-      onPointerLeave={() => (arrival.current++, setTall(0), run(h.left()))}
+      onPointerMove={arrive}
+      onPointerLeave={() => (leavings.current++, setTall(0), run(h.left()))}
       // The mouse never gives a button the keyboard, so a space typed after a press cannot press what has come up in its place.
       onMouseDown={(e) => (e.target as HTMLElement).closest("button, summary") && e.preventDefault()}
       onKeyDown={(e) => {
