@@ -174,10 +174,10 @@ func TestRaiser_NoExtensionMeansUnavailable(t *testing.T) {
 	}
 }
 
-// TestRaiser_ListParsesTheWindowsTheExtensionReports proves List turns the extension's JSON string into the Window slice the caller reads: every field named, in the order the extension put them in.
+// TestRaiser_ListParsesTheWindowsTheExtensionReports proves List turns the extension's JSON string into the Window slice the caller reads: every field named, the top one first, which the extension puts last.
 func TestRaiser_ListParsesTheWindowsTheExtensionReports(t *testing.T) {
 	addr := startPrivateBus(t)
-	ext := &fakeExtension{listJSON: `[{"id":1,"pid":1234,"wm_class":"brave-browser","title":"Brave · News","focused":true},{"id":2,"pid":5678,"wm_class":"Slack","title":"Slack · General","focused":false}]`}
+	ext := &fakeExtension{listJSON: `[{"id":1,"pid":1234,"wm_class":"brave-browser","title":"Brave · News","focused":true},{"id":2,"pid":5678,"wm_class":"Slack","title":"Slack · General","focused":false,"showing":true}]`}
 	serveFakeExtension(t, addr, ext)
 	t.Setenv("DBUS_SESSION_BUS_ADDRESS", addr)
 	r, err := New()
@@ -192,8 +192,8 @@ func TestRaiser_ListParsesTheWindowsTheExtensionReports(t *testing.T) {
 		t.Fatalf("List: %v", err)
 	}
 	want := []Window{
+		{ID: 2, Pid: 5678, WmClass: "Slack", Title: "Slack · General", Focused: false, Showing: true},
 		{ID: 1, Pid: 1234, WmClass: "brave-browser", Title: "Brave · News", Focused: true},
-		{ID: 2, Pid: 5678, WmClass: "Slack", Title: "Slack · General", Focused: false},
 	}
 	if len(got) != len(want) {
 		t.Fatalf("List = %+v, want %+v", got, want)

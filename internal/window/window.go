@@ -13,4 +13,6 @@ type Window struct {
 	Y int `json:"y"`
 	W int `json:"width"`
 	H int `json:"height"`
+	// Showing is whether it is on the workspace in view and not minimised; false from an extension older than the one that reports it.
+	Showing bool `json:"showing"`
 }

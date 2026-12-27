@@ -133,8 +133,9 @@ func describe(hwnd, fg uintptr) (Window, bool) {
 	if hr, _, _ := procDwmGetWindowAttribute.Call(hwnd, dwmwaExtendedFrameBounds, uintptr(unsafe.Pointer(&b)), unsafe.Sizeof(b)); hr != 0 {
 		procGetWindowRect.Call(hwnd, uintptr(unsafe.Pointer(&b)))
 	}
+	iconic, _, _ := procIsIconic.Call(hwnd)
 	return Window{
-		ID: int64(hwnd), Pid: pid, WmClass: programName(pid), Title: title, Focused: hwnd == fg,
+		ID: int64(hwnd), Pid: pid, WmClass: programName(pid), Title: title, Focused: hwnd == fg, Showing: iconic == 0,
 		X: int(b.Left), Y: int(b.Top), W: int(b.Right - b.Left), H: int(b.Bottom - b.Top),
 	}, true
 }
