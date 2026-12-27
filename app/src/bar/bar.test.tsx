@@ -1598,6 +1598,18 @@ describe("the pill asking by itself", () => {
     }
   });
 
+  it("closes an open bar when the pointer came and its leaving is never told", async () => {
+    const { store } = await bar({ list: [row("job:a", "Ship a?")] });
+    pointer("pointerenter");
+    await go(400);
+    pointer("pointerleave");
+    pointer("pointerenter");
+    await go(100);
+    real = AWAY;
+    await go(1000);
+    expect([isOpen(), store.getState().over]).toEqual([false, false]);
+  });
+
   it("knows the pointer while it goes on moving, with one question to the desktop at a time", async () => {
     let [open, most, asked] = [0, 0, 0];
     const { store } = await bar({ shell: { pointer: async () => {

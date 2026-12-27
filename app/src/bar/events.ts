@@ -159,7 +159,7 @@ export function createHover() {
       const get = api.getState;
       if (get().leftPressing) return;
       api.cancelActiveListeners();
-      if (h.entered.match(action) && !get().open) {
+      if (h.entered.match(action)) {
         await api.delay(HOVER_OPEN_MS);
         // A pointer that only passed by may have left without the page being told.
         if (!(await api.pause(desk.over().catch(() => true)))) return void api.dispatch(h.left());
