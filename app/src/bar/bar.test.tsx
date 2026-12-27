@@ -1581,6 +1581,23 @@ describe("the pill asking by itself", () => {
 });
 
 describe("what the pill says", () => {
+  it("offers a prepared reply that did not go once more, but not one that is gone or reads otherwise by now", async () => {
+    for (const [now, offered] of [["Yes, at one.", true], ["Yes, at two.", false], ["", false]] as const) {
+      const { daemon, listed, work } = await bar();
+      const draft = (text: string) => [row("draft:1", "Lunch?", { draft: text, asks: false, last_at: new Date(Date.now() + 5000).toISOString() })];
+      await work([]);
+      await work(draft("Yes, at one."));
+      await go(1000);
+      daemon.draftPress.mockResolvedValue(undefined);
+      press("Send");
+      listed(now ? draft(now) : []);
+      await go(3100);
+      expect([now, line(), button("Try again") !== undefined]).toEqual([now, "trouble", offered]);
+      end();
+      vi.useRealTimers();
+    }
+  });
+
   it("counts one job as one", async () => {
     const { code } = await bar();
     for (const [id, state] of [["a", "running"], ["b", "running"], ["a", "done"]]) code(id, state);

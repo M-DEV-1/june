@@ -81,7 +81,7 @@ async function deliver({ need, text, by }: Sending): Promise<{ done: boolean; sa
   // Which session it was is said too, since its words may stand under another card.
   const named = (r: Awaited<ReturnType<typeof say>>) => (r.done ? r : { ...r, says: `${called(need)}: ${r.says}` });
   if (by === "allow") return named(await allow(need, posted));
-  if (by === "draft") return (await daemon.draftPress(need.id, "send", text)) !== undefined ? { done: true, says: "" } : { done: false, says: "Could not send it. It may have changed." };
+  if (by === "draft") return (await daemon.draftPress(need.id, "send", text)) !== undefined ? { done: true, says: "" } : { done: false, says: "Could not send it. It may have changed.", back: true };
   if (need.source === "session") return named(await say(need, text, posted));
   return (await daemon.jobAnswer(barwork.jobOf(need), text, need.question)) ? { done: true, says: "" } : { done: false, says: `Could not send to ${called(need)}.`, back: true };
 }
@@ -101,7 +101,9 @@ const sendNow = (): Run<Promise<void>> => async (dispatch, get) => {
   // An answer to a question that is no longer asked is not offered again.
   const asked = selectNeeds(get()).find((n) => n.id === need.id);
   const stale = need.source === "job" && sending.by === "words" && asked?.question !== need.question;
-  dispatch(notSent(stale ? `${called(need)} is not asking that any more, so nothing was sent.` : r.says, sending.text, r.back && !stale ? sending : undefined));
+  // A reply that is off the list or reads otherwise by now may have gone, or is not what the owner saw.
+  const same = sending.by !== "draft" || asked?.draft === sending.text;
+  dispatch(notSent(stale ? `${called(need)} is not asking that any more, so nothing was sent.` : r.says, sending.text, r.back && !stale && same ? sending : undefined));
 };
 
 /** Says why something did not go, and keeps its words. */
