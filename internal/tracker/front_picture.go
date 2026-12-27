@@ -4,7 +4,6 @@ import (
 	"bytes"
 	"context"
 	"errors"
-	"fmt"
 	"hash/maphash"
 	"image"
 	"image/draw"
@@ -24,9 +23,11 @@ type deskWindow struct {
 	parts  []image.Rectangle
 	// above is whether it is kept on top of the others, and helper whether it is a window the taskbar leaves out and that belongs to no other.
 	above, helper bool
-	// pid is the process it belongs to, front whether it is the one in use, and hidden whether it is minimised or on another workspace. Only deskWindows fills these.
-	pid           uint32
-	front, hidden bool
+	// pid is the process it belongs to, front whether it is the one in use, hidden whether it is minimised or on another workspace, and unsure whether nothing says if it is hidden. Only deskWindows fills these.
+	pid                   uint32
+	front, hidden, unsure bool
+	// overlay is whether it is the clear window June draws on, over every screen.
+	overlay bool
 }
 
 // withParent joins a dialog and the window it belongs to into one: the parent's application, both titles, or a private parent's alone so that it is still known as private, and the rectangle around both. A blocked dialog keeps its own application, so it is still refused.
@@ -81,8 +82,8 @@ func mayPicture(front deskWindow, showing []deskWindow) (string, image.Rectangle
 	if err := blockedErr(front.app, front.name); err != nil {
 		return "", image.Rectangle{}, err
 	}
-	if over := blockedOver(front, showing); over != "" {
-		return "", image.Rectangle{}, fmt.Errorf("%s is on the screen where the picture would be, and I don't look at it, so I took no picture", over)
+	if blockedOver(front, showing) != "" {
+		return "", image.Rectangle{}, errors.New("something I don't look at is on the screen where the picture would be, so I took no picture")
 	}
 	if front.id != 0 && (front.app == "" || front.rect.Empty()) {
 		return "", image.Rectangle{}, errFrontUnknown

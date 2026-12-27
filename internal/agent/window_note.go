@@ -16,8 +16,8 @@ const (
 	maxTitleRunes   = 80
 )
 
-// askedWindow finds the window a look or observe_screen call is about. Input: the call's context and its arguments. Output: the window's ID, 0 for the one in front; what to add to the result, which names the other open windows; and a tool error when no window, or more than one, has the words asked for. A job hears only of the window in front.
-func (a *Agent) askedWindow(ctx context.Context, args map[string]any) (int64, string, string) {
+// askedWindow finds the window a look or observe_screen call is about. Input: the call's context and its arguments. Output: the window, nil for the one in front; what to add to the result, which names the other open windows; and a tool error when no window, or more than one, has the words asked for. A job hears only of the window in front.
+func (a *Agent) askedWindow(ctx context.Context, args map[string]any) (*tracker.OpenWindow, string, string) {
 	words, _ := args["window"].(string)
 	var open []tracker.OpenWindow
 	if a.windows != nil && !inJob(ctx) {
@@ -26,21 +26,21 @@ func (a *Agent) askedWindow(ctx context.Context, args map[string]any) (int64, st
 	at := slices.IndexFunc(open, func(w tracker.OpenWindow) bool { return w.Front })
 	if len(appWords(words)) > 0 {
 		if len(open) == 0 {
-			return 0, "", toolError("the open windows cannot be listed here, so only the one in front can be looked at; leave window out")
+			return nil, "", toolError("the open windows cannot be listed here, so only the one in front can be looked at; leave window out")
 		}
 		fit := matchWindows(open, words)
 		if len(fit) == 0 {
-			return 0, "", toolError(fmt.Sprintf("no open window is called %q", words)) + windowsNote(open, -1)
+			return nil, "", toolError(fmt.Sprintf("no open window is called %q", words)) + windowsNote(open, -1)
 		}
 		if len(fit) > 1 {
-			return 0, "", toolError(fmt.Sprintf("more than one open window is called %q; add more of its title, or its screen", words)) + windowsNote(fit, -1)
+			return nil, "", toolError(fmt.Sprintf("more than one open window is called %q; add more of its title, or its screen", words)) + windowsNote(fit, -1)
 		}
 		at = slices.IndexFunc(open, func(w tracker.OpenWindow) bool { return w.ID == fit[0].ID })
 	}
 	if at < 0 || open[at].Front {
-		return 0, windowsNote(open, at), ""
+		return nil, windowsNote(open, at), ""
 	}
-	return open[at].ID, windowsNote(open, at), ""
+	return &open[at], windowsNote(open, at), ""
 }
 
 // matchWindows finds the windows that have every word asked for in their title or in the line that names them (see windowLine). Output: those windows, or only the ones whose whole title or application is what was asked for when there are any.
@@ -71,9 +71,12 @@ func windowsNote(open []tracker.OpenWindow, at int) string {
 	hint, lines := "", []string{}
 	if at >= 0 {
 		lines = append(lines, "This window: "+windowLine(open[at]))
-		if !open[at].Front && open[at].Seen < 1 {
+		if !open[at].Front && !open[at].Unsure && open[at].Seen < 1 {
 			hint = "\nOnly part of this window can be seen, or none; open_app brings a window to the front."
 		}
+	}
+	if open[0].Unsure {
+		hint = "\nWhich of the windows can be seen is not known, because June's desktop extension is older than June; logging out and in again updates it."
 	}
 	others := slices.Clone(open)
 	if at >= 0 {
@@ -105,6 +108,8 @@ func windowLine(w tracker.OpenWindow) string {
 	switch {
 	case w.Front:
 		return line + ", in front"
+	case w.Unsure:
+		return line
 	case w.Seen >= 1:
 		return line + ", in full view"
 	case w.Seen > 0:

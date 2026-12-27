@@ -7,6 +7,7 @@ import (
 	"image"
 
 	"github.com/jezek/xgb"
+	"github.com/jezek/xgb/xproto"
 
 	"june/internal/act"
 	"june/internal/window"
@@ -43,7 +44,8 @@ var deskWindows = func(ctx context.Context) ([]deskWindow, error) {
 	var all []deskWindow
 	for _, w := range list {
 		name := privateLooks.title(w.WmClass, windowID{w.Pid, w.ID}, w.Title, func() string { return shellTitle(ctx, w.ID) })
-		all = append(all, deskWindow{id: uintptr(w.ID), pid: w.Pid, app: w.WmClass, name: name, rect: image.Rect(w.X, w.Y, w.X+w.W, w.Y+w.H), front: w.Focused, hidden: !w.Showing})
+		all = append(all, deskWindow{id: uintptr(w.ID), pid: w.Pid, app: w.WmClass, name: name, rect: image.Rect(w.X, w.Y, w.X+w.W, w.Y+w.H),
+			front: w.Focused, hidden: w.Showing != nil && !*w.Showing, unsure: w.Showing == nil, overlay: w.Instance == overlayInstance})
 	}
 	return all, nil
 }
@@ -77,7 +79,11 @@ func readWindow(ctx context.Context, w deskWindow) ([]act.Node, error) {
 	}
 	ctx, cancel := context.WithTimeout(ctx, observeTimeout)
 	defer cancel()
-	ref, app, alone, ok := onBus(ctx, bus.conn, w.pid, w.name)
+	pid := w.pid
+	if pid == 0 && sessionBackend() == backendX11 {
+		pid, _ = withX(xTimeout, func(conn *xgb.Conn) (uint32, error) { return xPid(conn, xproto.Window(w.id)), nil })
+	}
+	ref, app, alone, ok := onBus(ctx, bus.conn, pid, w.name)
 	if !ok {
 		return nil, fmt.Errorf("%s does not say what is in that window", w.app)
 	}

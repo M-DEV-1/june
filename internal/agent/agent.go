@@ -163,10 +163,10 @@ type Agent struct {
 	// capture takes the picture the look tool sends the model: tracker.CaptureFront in production, a fake in tests. nil means this session cannot see the screen, and look says so.
 	// What one ask's looks leave behind — the newest picture, whether it has been handed to the model, how many it has taken and what they cost — lives on an askLookState carried on the ask's own context (see withAskLookState in tools.go), not here, so two asks running at once never share one screenshot.
 	capture func(ctx context.Context) (tracker.Capture, error)
-	// windows lists the open windows, and captureWindow and observeWindow are capture and observe for one of them by its ID. windows is nil when nothing can list them.
+	// windows lists the open windows, and captureWindow and observeWindow are capture and observe for one it listed. windows is nil when nothing can list them.
 	windows       func(ctx context.Context) ([]tracker.OpenWindow, error)
-	captureWindow func(ctx context.Context, id int64) (tracker.Capture, error)
-	observeWindow func(ctx context.Context, id int64) (app, title string, nodes []act.Node, err error)
+	captureWindow func(ctx context.Context, w tracker.OpenWindow) (tracker.Capture, error)
+	observeWindow func(ctx context.Context, w tracker.OpenWindow) (app, title string, nodes []act.Node, err error)
 	// doAction and scrollTo act on the screen for the click and scroll_to tools (type_text goes through the input session, see UsePortalInput): the tracker's in production, fakes in tests.
 	doAction func(ctx context.Context, ref string) (string, error)
 	scrollTo func(ctx context.Context, ref string) error

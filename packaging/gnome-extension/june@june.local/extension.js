@@ -133,7 +133,7 @@ export default class JuneWindowRaiserExtension extends Extension {
         invocation.return_value(new GLib.Variant('(b)', [raised]));
     }
 
-    // Lists every open window. Actors whose meta_window is null — one mid-creation, or a helper the compositor owns — are left out, because reading one would throw and take Available, which calls this, down with it. Input: the invocation. Output: none; a JSON string encoding an array of {id, pid, wm_class, title, focused, x, y, width, height, showing}, x to height being the window's frame in logical screen pixels and showing whether it is on the workspace in view and not minimised, one entry per open window from the bottom up, is returned over the bus if the caller is allowed.
+    // Lists every open window. Actors whose meta_window is null — one mid-creation, or a helper the compositor owns — are left out, because reading one would throw and take Available, which calls this, down with it. Input: the invocation. Output: none; a JSON string encoding an array of {id, pid, wm_class, wm_class_instance, title, focused, x, y, width, height, showing}, x to height being the window's frame in logical screen pixels and showing whether it is on the workspace in view and not minimised, one entry per open window from the bottom up, is returned over the bus if the caller is allowed.
     ListAsync(params, invocation) {
         if (!callerIsJune(invocation)) {
             return;
@@ -149,6 +149,7 @@ export default class JuneWindowRaiserExtension extends Extension {
                     id: win.get_id(),
                     pid: win.get_pid(),
                     wm_class: win.get_wm_class(),
+                    wm_class_instance: win.get_wm_class_instance(),
                     title: win.get_title(),
                     focused: win.has_focus(),
                     x: frame.x,

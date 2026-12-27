@@ -13,6 +13,8 @@ type Window struct {
 	Y int `json:"y"`
 	W int `json:"width"`
 	H int `json:"height"`
-	// Showing is whether it is on the workspace in view and not minimised; false from an extension older than the one that reports it.
-	Showing bool `json:"showing"`
+	// Instance is the instance half of its WM_CLASS, empty on Windows.
+	Instance string `json:"wm_class_instance"`
+	// Showing is whether it is on the workspace in view and not minimised, nil from an extension older than the one that reports it.
+	Showing *bool `json:"showing"`
 }

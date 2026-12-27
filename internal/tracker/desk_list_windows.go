@@ -27,6 +27,7 @@ var deskWindows = func(context.Context) ([]deskWindow, error) {
 		if winListable(h) {
 			w := readDeskWindow(h, trimExe(winOf(h).exe))
 			w.front, w.hidden = h == front.hwnd, winIconic(h)
+			w.overlay = IsJuneWindow(w.app, w.name) && winExStyle(h)&wsExTransparent != 0
 			all = append(all, w)
 		}
 	}

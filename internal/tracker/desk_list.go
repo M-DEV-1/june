@@ -18,6 +18,11 @@ type OpenWindow struct {
 	Screen int
 	// Seen is the share of the window that can be seen now, 0 for one that is covered, minimised or on another workspace.
 	Seen float64
+	// Unsure is set when nothing says whether the window is minimised, so Seen says nothing either.
+	Unsure bool
+	// desk is every window as it was when this one was listed, and at is its place there.
+	desk []deskWindow
+	at   int
 }
 
 // OpenWindows lists the windows on every screen, the top one first, without June's own and without any that is off limits.
@@ -32,7 +37,7 @@ func OpenWindows(ctx context.Context) ([]OpenWindow, error) {
 		if w.helper || w.name == "" || IsJuneWindow(w.app, w.name) || offLimits(w.app, w.name) != "" {
 			continue
 		}
-		out = append(out, OpenWindow{ID: int64(w.id), App: w.app, Title: w.name, Front: w.front, Screen: screenOf(w.rect, mons), Seen: seenShare(all, i)})
+		out = append(out, OpenWindow{ID: int64(w.id), App: w.app, Title: w.name, Front: w.front, Screen: screenOf(w.rect, mons), Seen: seenShare(all, i, mons), Unsure: w.unsure, desk: all, at: i})
 	}
 	return out, nil
 }
@@ -51,70 +56,86 @@ func readableDesk(ctx context.Context) ([]deskWindow, error) {
 // errWindowGone answers for a window that closed and for one that is off limits, so that neither is told from the other.
 var errWindowGone = errors.New("that window is not open any more")
 
-// findOpen finds a window from OpenWindows again. Output: every window, the top one first, and the place of this one among them, or errWindowGone.
-func findOpen(ctx context.Context, id int64) ([]deskWindow, int, error) {
-	all, err := readableDesk(ctx)
-	if err != nil {
-		return nil, 0, err
-	}
-	i := slices.IndexFunc(all, func(w deskWindow) bool { return int64(w.id) == id })
-	if i < 0 || offLimits(all[i].app, all[i].name) != "" {
-		return nil, 0, errWindowGone
-	}
-	return all, i, nil
-}
-
-// CaptureWindow is CaptureFront for a window from OpenWindows, which stays where it is. It is refused when nothing of the window can be seen or a window that is off limits lies over it.
-func CaptureWindow(ctx context.Context, id int64) (Capture, error) {
+// CaptureWindow is CaptureFront for a window OpenWindows just listed, which stays where it is. It is refused when nothing of the window can be seen or a window that is off limits lies over it. That is judged on the list the window came with before the picture, and on a fresh one after it.
+func CaptureWindow(ctx context.Context, w OpenWindow) (Capture, error) {
+	all, i := w.desk, w.at
 	return captureAt(ctx, func(ctx context.Context) (string, image.Rectangle, error) {
-		all, i, err := findOpen(ctx, id)
-		if err != nil {
-			return "", image.Rectangle{}, err
+		if all == nil {
+			var err error
+			if all, err = readableDesk(ctx); err != nil {
+				return "", image.Rectangle{}, err
+			}
+			i = slices.IndexFunc(all, func(now deskWindow) bool { return int64(now.id) == w.ID })
 		}
-		w := all[i]
-		if seenShare(all, i) == 0 {
-			return "", image.Rectangle{}, errors.New("nothing of that window can be seen now: it is covered, minimised or on another workspace")
-		}
-		showing := slices.DeleteFunc(slices.Clone(all), func(w deskWindow) bool { return w.hidden })
-		if blockedOver(w, showing) != "" {
-			return "", image.Rectangle{}, errors.New("something I don't look at lies over part of that window")
-		}
-		return mayPicture(w, showing)
+		desk := all
+		all = nil
+		return mayPictureOpen(desk, i)
 	})
 }
 
-// ObserveWindow is Observe for a window from OpenWindows, in front or not.
-func ObserveWindow(ctx context.Context, id int64) (app, title string, nodes []act.Node, err error) {
-	all, i, err := findOpen(ctx, id)
-	if err != nil {
-		return "", "", nil, err
+// mayPictureOpen is mayPicture for the i-th window of the desktop, -1 for one that has closed.
+func mayPictureOpen(all []deskWindow, i int) (string, image.Rectangle, error) {
+	if i < 0 || offLimits(all[i].app, all[i].name) != "" {
+		return "", image.Rectangle{}, errWindowGone
 	}
-	nodes, err = readWindow(ctx, all[i])
-	return all[i].app, all[i].name, nodes, err
+	if all[i].unsure {
+		return "", image.Rectangle{}, errors.New("nothing says whether that window shows")
+	}
+	if seenShare(all, i, screens()) == 0 {
+		return "", image.Rectangle{}, errors.New("nothing of that window can be seen now: it is covered, minimised or on another workspace")
+	}
+	return mayPicture(all[i], slices.DeleteFunc(slices.Clone(all), func(w deskWindow) bool { return w.hidden }))
 }
 
-// seenShare is the share of the i-th window that no window above it covers. Input: the windows, the top one first. June's own are left out because she draws on a clear one over every screen.
-func seenShare(all []deskWindow, i int) float64 {
+// ObserveWindow is Observe for a window OpenWindows just listed, in front or not.
+func ObserveWindow(ctx context.Context, w OpenWindow) (app, title string, nodes []act.Node, err error) {
+	if Paused() {
+		return "", "", nil, ErrPaused
+	}
+	if w.desk == nil || offLimits(w.App, w.Title) != "" {
+		return "", "", nil, errWindowGone
+	}
+	nodes, err = readWindow(ctx, w.desk[w.at])
+	return w.App, w.Title, nodes, err
+}
+
+// seenShare is the share of the i-th window that is on a screen and not covered by a window above it. Input: the windows, the top one first, and the screens, none when nothing says where they are. The window June draws on is clear, so it covers nothing.
+func seenShare(all []deskWindow, i int, mons []image.Rectangle) float64 {
 	w := all[i]
-	if w.hidden || w.rect.Empty() {
+	if w.hidden || w.unsure || w.rect.Empty() {
 		return 0
 	}
 	left := []image.Rectangle{w.rect}
-	for _, over := range all[:i] {
-		if over.hidden || IsJuneWindow(over.app, over.name) {
-			continue
+	if len(mons) > 0 {
+		left = nil
+	}
+	for k, m := range mons {
+		// Two screens may show the same place, which counts once.
+		left = append(left, uncovered([]image.Rectangle{w.rect.Intersect(m)}, mons[:k])...)
+	}
+	var over []image.Rectangle
+	for _, o := range all[:i] {
+		if !o.hidden && !o.overlay {
+			over = append(over, o.rect)
 		}
-		var rest []image.Rectangle
-		for _, r := range left {
-			rest = append(rest, without(r, over.rect)...)
-		}
-		left = rest
 	}
 	area := 0
-	for _, r := range left {
+	for _, r := range uncovered(left, over) {
 		area += r.Dx() * r.Dy()
 	}
 	return float64(area) / float64(w.rect.Dx()*w.rect.Dy())
+}
+
+// uncovered is what is left of some rectangles once others are taken out of them.
+func uncovered(left, over []image.Rectangle) []image.Rectangle {
+	for _, cut := range over {
+		var rest []image.Rectangle
+		for _, r := range left {
+			rest = append(rest, without(r, cut)...)
+		}
+		left = rest
+	}
+	return left
 }
 
 // without is what is left of r once cut is taken out of it, in up to four pieces.

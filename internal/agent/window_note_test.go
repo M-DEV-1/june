@@ -28,13 +28,13 @@ func TestLookAndObserve_AnyOpenWindow(t *testing.T) {
 	}
 	a.capture = func(context.Context) (tracker.Capture, error) { return shot("front") }
 	a.observe = func(context.Context) (string, string, []act.Node, error) { return list("front") }
-	a.captureWindow = func(_ context.Context, id int64) (tracker.Capture, error) {
-		if id == 3 {
+	a.captureWindow = func(_ context.Context, w tracker.OpenWindow) (tracker.Capture, error) {
+		if w.ID == 3 {
 			return tracker.Capture{}, errors.New("nothing of that window can be seen now")
 		}
 		return shot("other")
 	}
-	a.observeWindow = func(context.Context, int64) (string, string, []act.Node, error) { return list("other") }
+	a.observeWindow = func(context.Context, tracker.OpenWindow) (string, string, []act.Node, error) { return list("other") }
 	for _, c := range []struct {
 		words, from string
 		hears       []string
@@ -61,5 +61,13 @@ func TestLookAndObserve_AnyOpenWindow(t *testing.T) {
 		if got := a.executeTool(ctx, "observe_screen", map[string]any{"window": c.words}); c.from != "" && (!strings.Contains(got, c.from+" · ") || !strings.Contains(got, c.hears[0])) {
 			t.Errorf("observe_screen of %q = %q", c.words, got)
 		}
+	}
+}
+
+// A desk that cannot say which windows show is not reported as one where none does.
+func TestWindowsNote_UnknownIsNotHidden(t *testing.T) {
+	note := windowsNote([]tracker.OpenWindow{{ID: 1, App: "Terminal", Title: "build", Front: true, Unsure: true}, {ID: 2, App: "Browser", Title: "Page", Unsure: true}}, 1)
+	if strings.Contains(note, "covered") || strings.Contains(note, "in view") || !strings.Contains(note, "older than June") {
+		t.Errorf("note = %q", note)
 	}
 }

@@ -313,13 +313,13 @@ func (a *Agent) runTool(ctx context.Context, name string, args map[string]any) s
 		return strings.Join(lines, "\n")
 
 	case "observe_screen":
-		id, note, errText := a.askedWindow(ctx, args)
+		other, note, errText := a.askedWindow(ctx, args)
 		if errText != "" {
 			return errText
 		}
 		observe := a.observe
-		if id != 0 {
-			observe = func(ctx context.Context) (string, string, []act.Node, error) { return a.observeWindow(ctx, id) }
+		if other != nil {
+			observe = func(ctx context.Context) (string, string, []act.Node, error) { return a.observeWindow(ctx, *other) }
 		}
 		app, title, nodes, err := observe(ctx)
 		if err != nil {
@@ -347,13 +347,13 @@ func (a *Agent) runTool(ctx context.Context, name string, args map[string]any) s
 		if a.capture == nil {
 			return toolError("this session cannot see the screen")
 		}
-		id, note, errText := a.askedWindow(ctx, args)
+		other, note, errText := a.askedWindow(ctx, args)
 		if errText != "" {
 			return errText
 		}
 		capture := a.capture
-		if id != 0 {
-			capture = func(ctx context.Context) (tracker.Capture, error) { return a.captureWindow(ctx, id) }
+		if other != nil {
+			capture = func(ctx context.Context) (tracker.Capture, error) { return a.captureWindow(ctx, *other) }
 		}
 		shot, err := capture(ctx)
 		if err != nil {

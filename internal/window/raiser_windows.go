@@ -134,8 +134,9 @@ func describe(hwnd, fg uintptr) (Window, bool) {
 		procGetWindowRect.Call(hwnd, uintptr(unsafe.Pointer(&b)))
 	}
 	iconic, _, _ := procIsIconic.Call(hwnd)
+	showing := iconic == 0
 	return Window{
-		ID: int64(hwnd), Pid: pid, WmClass: programName(pid), Title: title, Focused: hwnd == fg, Showing: iconic == 0,
+		ID: int64(hwnd), Pid: pid, WmClass: programName(pid), Title: title, Focused: hwnd == fg, Showing: &showing,
 		X: int(b.Left), Y: int(b.Top), W: int(b.Right - b.Left), H: int(b.Bottom - b.Top),
 	}, true
 }

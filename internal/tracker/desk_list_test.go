@@ -55,15 +55,15 @@ func TestOpenWindows_LeavesOutWhatIsOffLimits(t *testing.T) {
 			if err != nil || len(got) != 1 || got[0].ID != 1 || got[0].Screen != 2 {
 				t.Errorf("%s window %s: listed %+v, %v; want only the page, on screen 2", name, c.where, got, err)
 			}
-			if _, err := CaptureWindow(context.Background(), 1); (err == nil) != c.seen {
+			if _, err := CaptureWindow(context.Background(), OpenWindow{ID: 1}); (err == nil) != c.seen {
 				t.Errorf("%s window %s: picture of the page: %v", name, c.where, err)
 			} else if err != nil && strings.Contains(err.Error(), off.app) {
 				t.Errorf("the refusal names it: %v", err)
 			}
-			if _, err := CaptureWindow(context.Background(), 2); err == nil {
+			if _, err := CaptureWindow(context.Background(), OpenWindow{ID: 2}); err == nil {
 				t.Errorf("a %s window was pictured", name)
 			}
-			if _, _, _, err := ObserveWindow(context.Background(), 2); err != errWindowGone {
+			if _, _, _, err := ObserveWindow(context.Background(), OpenWindow{ID: 2, App: off.app, Title: off.name}); err != errWindowGone {
 				t.Errorf("a %s window was read: %v", name, err)
 			}
 		}
@@ -85,7 +85,11 @@ func TestOpenWindows_SaysWhatShows(t *testing.T) {
 		"half covered":      {[]deskWindow{over("Terminal", 0, 0, 400, 500), page}, 0.5},
 		"a hole in it":      {[]deskWindow{over("Terminal", 350, 100, 450, 300), page}, 0.75},
 		"covered by two":    {[]deskWindow{over("Terminal", 300, 0, 400, 400), over("Editor", 400, 0, 500, 400), page}, 0},
-		"under June's bar":  {[]deskWindow{over("june", 0, 0, 600, 500), page}, 1},
+		"under the drawing": {[]deskWindow{{id: 2, app: "June", name: "June", rect: image.Rect(0, 0, 600, 500), overlay: true}, page}, 1},
+		"not told":          {[]deskWindow{{id: 1, app: "Browser", name: "Page", rect: r, unsure: true}}, 0},
+		"under June's page": {[]deskWindow{over("june", 300, 0, 500, 300), page}, 0.25},
+		"off every screen":  {[]deskWindow{{id: 1, app: "Browser", name: "Page", rect: r.Add(image.Pt(200, 0))}}, 0.5},
+		"over both screens": {[]deskWindow{{id: 1, app: "Browser", name: "Page", rect: r.Sub(image.Pt(100, 0))}}, 1},
 		"above the others":  {[]deskWindow{page, over("Terminal", 0, 0, 600, 500)}, 1},
 		"minimised":         {[]deskWindow{{id: 1, app: "Browser", name: "Page", rect: r, hidden: true}}, 0},
 		"under a minimised": {[]deskWindow{{id: 2, app: "Editor", name: "x", rect: r, hidden: true}, page}, 1},
@@ -102,12 +106,37 @@ func TestOpenWindows_SaysWhatShows(t *testing.T) {
 		if slices.ContainsFunc(got, func(w OpenWindow) bool { return w.App == "june" }) {
 			t.Errorf("%s: June's own window is listed", name)
 		}
-		shot, err := CaptureWindow(context.Background(), 1)
+		at := c.all[slices.IndexFunc(c.all, func(w deskWindow) bool { return w.id == 1 })].rect.Min
+		shot, err := CaptureWindow(context.Background(), OpenWindow{ID: 1})
 		if (err == nil) != (c.seen > 0) {
 			t.Errorf("%s: picture: %v", name, err)
 		}
-		if x, y := shot.ToScreen(0, 0); err == nil && (x != r.Min.X || y != r.Min.Y) {
-			t.Errorf("%s: the picture starts at %d,%d, want %v", name, x, y, r.Min)
+		if x, y := shot.ToScreen(0, 0); err == nil && (x != at.X || y != at.Y) {
+			t.Errorf("%s: the picture starts at %d,%d, want %v", name, x, y, at)
+		}
+	}
+}
+
+// A private window that comes over the page while the picture is taken is only on the second list, and the picture is dropped. The first list is the one the page came with, so one picture reads one more.
+func TestCaptureWindow_ReadsTheDeskAgainAfterThePicture(t *testing.T) {
+	page := deskWindow{id: 1, app: "Browser", name: "Page", rect: image.Rect(0, 0, 300, 300)}
+	private := deskWindow{id: 2, app: "firefox", name: "Secret — Mozilla Firefox Private Browsing", rect: image.Rect(200, 200, 400, 400)}
+	for _, comes := range []bool{false, true} {
+		fakeWindows(t, page)
+		open, err := OpenWindows(context.Background())
+		if err != nil {
+			t.Fatal(err)
+		}
+		reads := 0
+		deskWindows = func(context.Context) ([]deskWindow, error) {
+			reads++
+			if comes {
+				return []deskWindow{private, page}, nil
+			}
+			return []deskWindow{page}, nil
+		}
+		if _, err := CaptureWindow(context.Background(), open[0]); (err != nil) != comes || reads != 1 {
+			t.Errorf("private window comes %v: %v after %d reads, want one", comes, err, reads)
 		}
 	}
 }

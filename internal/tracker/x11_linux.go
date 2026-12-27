@@ -250,6 +250,15 @@ func xShowing(conn *xgb.Conn) ([]deskWindow, error) {
 	return showing, nil
 }
 
+// overlayInstance is the instance half of the WM_CLASS that OVERLAY_WM_CLASS_INSTANCE in app/src-tauri/src/lib.rs gives the window June draws on.
+const overlayInstance = "june-overlay"
+
+// xPid is the process a window says it belongs to, 0 when it does not.
+func xPid(conn *xgb.Conn, win xproto.Window) uint32 {
+	pid, _ := xNumbers(conn, win, "_NET_WM_PID")
+	return append(pid, 0)[0]
+}
+
 // readXWindow reads one window, leaving empty what the window does not answer.
 func readXWindow(conn *xgb.Conn, root, win xproto.Window) deskWindow {
 	readName := func() string {
@@ -262,10 +271,12 @@ func readXWindow(conn *xgb.Conn, root, win xproto.Window) deskWindow {
 	// WM_CLASS is two null-terminated strings: instance\0class\0
 	if parts := splitNull(x11RawProp(conn, win, "WM_CLASS", "STRING")); len(parts) > 0 {
 		w.app = parts[min(1, len(parts)-1)]
+		w.overlay = parts[0] == overlayInstance
 	}
-	pid, _ := xNumbers(conn, win, "_NET_WM_PID")
-	w.pid = append(pid, 0)[0]
-	w.name = privateLooks.title(w.app, windowID{w.pid, win}, w.name, readName)
+	if chromiumApp.MatchString(w.app) {
+		w.pid = xPid(conn, win)
+		w.name = privateLooks.title(w.app, windowID{w.pid, win}, w.name, readName)
+	}
 	// Only a dialog names a parent. The root window stands for "every window of the program", which is no parent to picture.
 	if parent, _ := xNumbers(conn, win, "WM_TRANSIENT_FOR"); len(parent) > 0 && parent[0] != uint32(root) && parent[0] != uint32(win) {
 		w.parent = uintptr(parent[0])

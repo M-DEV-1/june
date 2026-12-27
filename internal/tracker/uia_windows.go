@@ -256,6 +256,7 @@ var (
 	gwOwner         = uintptr(4)
 	wsCaption       = uint32(0x00C00000)
 	wsExTopmost     = uint32(0x8)
+	wsExTransparent = uint32(0x20)
 	wsExToolWindow  = uint32(0x80)
 	wsExNoActivate  = uint32(0x08000000)
 	winEnumMu       sync.Mutex

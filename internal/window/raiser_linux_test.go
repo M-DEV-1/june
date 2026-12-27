@@ -7,6 +7,7 @@ import (
 	"context"
 	"fmt"
 	"os/exec"
+	"reflect"
 	"sync"
 	"testing"
 	"time"
@@ -191,16 +192,12 @@ func TestRaiser_ListParsesTheWindowsTheExtensionReports(t *testing.T) {
 	if err != nil {
 		t.Fatalf("List: %v", err)
 	}
+	yes := true
 	want := []Window{
-		{ID: 2, Pid: 5678, WmClass: "Slack", Title: "Slack · General", Focused: false, Showing: true},
+		{ID: 2, Pid: 5678, WmClass: "Slack", Title: "Slack · General", Focused: false, Showing: &yes},
 		{ID: 1, Pid: 1234, WmClass: "brave-browser", Title: "Brave · News", Focused: true},
 	}
-	if len(got) != len(want) {
-		t.Fatalf("List = %+v, want %+v", got, want)
-	}
-	for i := range want {
-		if got[i] != want[i] {
-			t.Errorf("List[%d] = %+v, want %+v", i, got[i], want[i])
-		}
+	if !reflect.DeepEqual(got, want) {
+		t.Errorf("List = %+v, want %+v", got, want)
 	}
 }
