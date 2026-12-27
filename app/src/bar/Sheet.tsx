@@ -15,7 +15,7 @@ import { Dots } from "./Dots";
 import { useHover, useRun, useTall } from "./hooks";
 import { Deaf, Going } from "./Line";
 import { next } from "./events";
-import { askJune, askNext, open } from "./june";
+import { askJune, askNext, open, takeKeys } from "./june";
 import { doneTalking, pressNotice } from "./notices";
 import { again, answerInWords, answersTo, pauseJob, pressNeed, pressStep, stopCall, stopJob } from "./sending";
 import { selectCard, selectPlace } from "./shown";
@@ -77,7 +77,7 @@ function Answer({ turn, asking, others }: { turn: Turn; asking: boolean; others:
 function Draft({ id, text, label }: { id: string; text: string; label: string }) {
   const run = useRun();
   const field = useTall(text);
-  return <textarea ref={field} rows={1} dir="auto" aria-label={label} value={text} onPointerDown={() => run(h.keyed())} onChange={(e) => run(h.drafted({ id, text: e.target.value }))} />;
+  return <textarea ref={field} rows={1} dir="auto" aria-label={label} value={text} onPointerDown={() => void run(takeKeys())} onChange={(e) => run(h.drafted({ id, text: e.target.value }))} />;
 }
 
 /** A step June can take: its button, her words while it runs, then what it made, or why it could not be done. */

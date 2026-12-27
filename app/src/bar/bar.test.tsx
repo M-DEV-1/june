@@ -1306,6 +1306,20 @@ describe("the pointer", () => {
     expect(isOpen()).toBe(false);
   });
 
+  it("gives the keyboard to a reply that is pressed on a bar the pointer opened, and leaves the caret there", async () => {
+    const { did, store } = await bar({ list: [row("draft:1", "Lunch?", { title: "Asha", draft: "Yes.", asks: false })] });
+    pointer("pointerenter");
+    await go(400);
+    expect([isOpen(), did.filter((d) => d === "raise")]).toEqual([true, []]);
+    const reply = one("#more textarea")!;
+    fireEvent.pointerDown(reply);
+    await go();
+    // The browser moves the caret with the mousedown that follows.
+    reply.focus();
+    await go(1000);
+    expect([did.filter((d) => d === "raise").length, store.getState().keys, document.activeElement === reply]).toEqual([1, true, true]);
+  });
+
   it("does not fold the bar while a button is held, and every way a press can end lets it go", async () => {
     const { leave } = await bar({ list: [row("job:a", "Ship it?")] });
     const away = { clientX: 5000, clientY: 5000 };
