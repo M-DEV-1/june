@@ -3,6 +3,7 @@ package db
 import (
 	"context"
 	"fmt"
+	"math"
 	"math/rand"
 	"slices"
 	"strings"
@@ -288,6 +289,41 @@ func TestSearch_ARowFoundBothWaysCountsForBoth(t *testing.T) {
 			if len(hits) == 0 || hits[0].RefID != id || len(hits[0].Near) == 0 || len(slices.Compact(slices.Sorted(slices.Values(hits[0].Near)))) != len(hits[0].Near) || !strings.Contains(hits[0].Near[0], "the side door") || !strings.Contains(hits[0].Content, hits[0].Near[0]) {
 				t.Errorf("%d others, %d words before: the capture is not first with its passage", others, before)
 			}
+		}
+	}
+}
+
+// A capture is found by its meaning although a short note scores far above it, and shows each of its passages that is close.
+func TestSearch_ACloseNoteDoesNotHideCaptures(t *testing.T) {
+	ctx := context.Background()
+	for score := float32(0.6); score < 1; score += 0.1 {
+		s := newStore(t)
+		r := rand.New(rand.NewSource(13))
+		if _, err := s.LogNote(ctx, "the old date", "fact"); err != nil {
+			t.Fatal(err)
+		}
+		id, err := s.LogEpisode(ctx, "Browser", "Mirelle Quade", prose(r, 400)+" first door "+prose(r, 600)+" second door "+prose(r, 400))
+		if err != nil {
+			t.Fatal(err)
+		}
+		useVectors(t, s, embedFunc(func(text string) []float32 {
+			switch {
+			case strings.Contains(text, " door "):
+				return []float32{score, float32(math.Sqrt(float64(1 - score*score))), 0}
+			case strings.Contains(text, "w"), strings.Contains(text, "Quade"):
+				return []float32{0, 0, 1}
+			}
+			return []float32{1, 0, 0}
+		}))
+		hits, err := s.HybridSearch(ctx, "question", "", 10)
+		if err != nil {
+			t.Fatal(err)
+		}
+		at := slices.IndexFunc(hits, func(h MemoryHit) bool { return h.Source == "episode" && h.RefID == id })
+		if at < 0 {
+			t.Errorf("a capture scoring %.1f is not among %d hits", score, len(hits))
+		} else if got := hits[at].Excerpt(4000); !strings.Contains(got, "first door") || !strings.Contains(got, "second door") {
+			t.Errorf("a capture scoring %.1f does not show both passages", score)
 		}
 	}
 }

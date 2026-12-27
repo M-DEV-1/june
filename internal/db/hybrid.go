@@ -94,7 +94,7 @@ const (
 	lexicalListSize = 10
 )
 
-// vectorSimilarityBand is how far below the best hit's cosine similarity a vector hit may sit and still enter fusion. Real similarities on this store span roughly 0.58-0.69, so the index's absolute floor alone drops nothing and junk rides in alongside genuine matches. Tune against real queries.
+// vectorSimilarityBand is how far below the cosine similarity of the best hit of its source a vector hit may sit and still enter fusion. Real similarities on this store span roughly 0.58-0.69, so the index's absolute floor alone drops nothing and junk rides in alongside genuine matches. Tune against real queries.
 const vectorSimilarityBand = 0.06
 
 // inPlaceholders renders the "?, ?, ?" list and the matching argument slice for an IN clause over n ids. Input: the ids. Output: the placeholder text and the ids as query arguments, so one query can replace a lookup run once per candidate.
@@ -348,9 +348,14 @@ func (s *Store) vectorCandidates(ctx context.Context, query string, since, until
 		at    int
 	}
 	seen := map[passage]found{}
+	best := map[string]float64{}
 	for _, m := range matches {
-		if m.score < max(floor, matches[0].score-vectorSimilarityBand) {
-			break
+		// A short note scores far above any long capture, so a hit is held against the best of its own source.
+		if _, ok := best[m.source]; !ok {
+			best[m.source] = m.score
+		}
+		if m.score < max(floor, best[m.source]-vectorSimilarityBand) {
+			continue
 		}
 		id := passage{source: m.source, refID: m.refID}
 		f, ok := seen[id]
