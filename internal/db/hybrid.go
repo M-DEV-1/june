@@ -192,7 +192,9 @@ func (s *Store) hybridSearch(ctx context.Context, query, domainFilter string, si
 		return nil, nil
 	}
 
-	// The search by meaning takes the longest, so it runs beside the full-text ones.
+	// The search by meaning takes the longest, so it runs beside the full-text ones, and stops when this function returns without it.
+	ctx, cancel := context.WithCancel(ctx)
+	defer cancel()
 	var vector []rrfCandidate
 	var vectorErr error
 	vectorDone := make(chan struct{})

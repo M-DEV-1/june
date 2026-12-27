@@ -260,6 +260,34 @@ func TestSearch_BarelyMatchingWindowsComeAfterASecondFullMatch(t *testing.T) {
 	}
 }
 
+// A search that fails early stops the search by meaning it had started.
+func TestSearch_AnErrorStopsTheSearchByMeaning(t *testing.T) {
+	s := newStore(t)
+	useVectors(t, s, fakeHybridEmbedder{})
+	stopped := make(chan struct{})
+	s.SetEmbedder(waitingEmbedder(stopped))
+	if _, err := s.db.Exec(`DROP TABLE memory_fts`); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := s.HybridSearch(context.Background(), "kiln", "", 10); err == nil {
+		t.Fatal("the search did not fail")
+	}
+	select {
+	case <-stopped:
+	case <-time.After(5 * time.Second):
+		t.Error("the embedding went on after the search had failed")
+	}
+}
+
+// waitingEmbedder works until it is cancelled, and then closes itself.
+type waitingEmbedder chan struct{}
+
+func (w waitingEmbedder) Embed(ctx context.Context, _, _ string) ([]float32, error) {
+	<-ctx.Done()
+	close(w)
+	return nil, ctx.Err()
+}
+
 // embedFunc makes an embedder of a function.
 type embedFunc func(text string) []float32
 
