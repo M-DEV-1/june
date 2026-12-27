@@ -147,20 +147,19 @@ const noName = "the control has no readable name"
 
 // why says what about the step commits the owner to something by the screen alone, or "" when nothing does.
 func (s step) why() string {
-	last := s.keys[strings.LastIndex(s.keys, "+")+1:]
-	presses := s.how == "click" || s.how == "key" && pressesFocused(s.keys)
-	enters := s.enter || s.how == "key" && (strings.EqualFold(last, "enter") || strings.EqualFold(last, "return"))
+	pressing := s.how == "click" || s.how == "key" && pressesFocused(s.keys)
+	enters := s.enter || s.how == "key" && presses(s.keys, "enter", "return")
 	typing := typingPlaces[s.item.Role]
 	switch {
-	case (presses || s.how == "type") && irreversible(s.item, s.window, s.how == "type"):
+	case (pressing || s.how == "type") && irreversible(s.item, s.window, s.how == "type"):
 		return "it looks like it cannot be undone"
 	case enters && typing && !s.item.Search && s.item.Role != "search box" && !s.addressBar:
 		return "Enter in a text field can send it"
-	case (presses || enters) && !typing && strings.TrimSpace(s.item.Label) == "":
+	case (pressing || enters) && !typing && strings.TrimSpace(s.item.Label) == "":
 		return noName
-	case (presses || enters) && !typing && s.item.Default:
+	case (pressing || enters) && !typing && s.item.Default:
 		return "it is the dialog's default button"
-	case s.how == "key" && !typing && strings.EqualFold(last, "delete"):
+	case s.how == "key" && !typing && presses(s.keys, "delete"):
 		return "Delete outside a text field removes things"
 	}
 	return ""

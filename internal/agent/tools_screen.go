@@ -17,6 +17,7 @@ import (
 
 	"june/internal/act"
 	"june/internal/browser"
+	"june/internal/input"
 	"june/internal/tracker"
 	"june/internal/window"
 )
@@ -724,28 +725,17 @@ func (a *Agent) inputDevice(ctx context.Context) (InputDevice, string) {
 	return dev, ""
 }
 
-// pressesFocused reports whether a key press acts on the control that has keyboard focus rather than moving around or editing text. Input: the key or chord press_key was given. Output: true for Enter or Return with any modifiers or none, and for a bare Space, all of which press what is focused and so go through the click's stop line; false for everything else.
+// pressesFocused reports whether a key press acts on the control that has keyboard focus rather than moving around or editing text. Input: the key or chord press_key was given. Output: true for Enter, Return or Space with any modifiers or none, all of which press what is focused and so go through the click's stop line; false for everything else.
 // Enter carrying a modifier counts because Ctrl+Enter is Send in Slack, Teams and Gmail, which are the applications this engine is most likely to be driving; a chord this is wrong about costs a consent question, and one it misses sends a message nothing checked.
-func pressesFocused(keys string) bool {
-	parts := strings.Split(strings.ToLower(strings.TrimSpace(keys)), "+")
-	switch strings.TrimSpace(parts[len(parts)-1]) {
-	case "enter", "return":
-		return true
-	case "space":
-		return len(parts) == 1
-	}
-	return false
+func pressesFocused(keys string) bool { return presses(keys, "enter", "return", "space") }
+
+// presses reports whether a key or chord presses one of the named keys, wherever in it they stand, since "Enter+Shift" presses Enter too.
+func presses(keys string, names ...string) bool {
+	return slices.ContainsFunc(input.KeyNames(keys), func(k string) bool { return slices.Contains(names, k) })
 }
 
 // movesFocus reports whether a key press moves keyboard focus off whatever the last click focused: Tab, Shift+Tab and the arrows, whatever modifiers they carry. Input: the key or chord press_key was given. Output: true for those keys, which leave this session unable to say what is focused, false for everything else.
-func movesFocus(keys string) bool {
-	parts := strings.Split(strings.ToLower(strings.TrimSpace(keys)), "+")
-	switch strings.TrimSpace(parts[len(parts)-1]) {
-	case "tab", "up", "down", "left", "right":
-		return true
-	}
-	return false
-}
+func movesFocus(keys string) bool { return presses(keys, "tab", "up", "down", "left", "right") }
 
 // picturePoint reads the x and y a click_at or scroll_at was given and turns them into the point on the screen they name. Input: the tool's arguments, whose x and y are coordinates in the picture the last look took. Output: the screen point, or a tool error when either is missing or no look stands behind them.
 func (a *Agent) picturePoint(ctx context.Context, args map[string]any) (int, int, string) {

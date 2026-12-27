@@ -36,7 +36,8 @@ func (t *Tab) PressKey(ctx context.Context, keys string) error {
 	}
 	k, ok := namedKeys[strings.TrimPrefix(strings.ToLower(name), "arrow")]
 	if !ok {
-		if len([]rune(name)) != 1 {
+		// A space or a line break presses keys that have a name, and the gate knows them by it.
+		if len([]rune(name)) != 1 || name <= " " {
 			return fmt.Errorf("there is no key called %q", name)
 		}
 		k.key, k.code, k.text = name, int(strings.ToUpper(name)[0]), name

@@ -14,6 +14,15 @@ func keyPart(p string) string {
 	return keyName.Replace(strings.ToLower(strings.TrimSpace(p)))
 }
 
+// KeyNames is every key a chord presses, in the order they go down, by the names the key tables hold. Input: the chord as the model wrote it, such as "Ctrl+ En_ter". Output: "ctrl" and "enter".
+func KeyNames(chord string) []string {
+	names := strings.Split(chord, "+")
+	for i, p := range names {
+		names[i] = keyPart(p)
+	}
+	return names
+}
+
 // Windows virtual-key codes (WinUser.h) that the tables below and the text typing need by name.
 const (
 	vkBack     uint16 = 0x08
