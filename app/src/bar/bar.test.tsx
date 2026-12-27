@@ -1524,6 +1524,26 @@ describe("a bar the owner has turned away from", () => {
     }
   });
 
+  it("stays behind a text field's own menu, and folds at the next press or window after it", async () => {
+    let outside = () => {};
+    await bar({ shell: { onPressOutside: (run) => (outside = run) } });
+    const lose = () => window.dispatchEvent(new Event("blur"));
+    for (const [after, turn] of [["a press", () => outside()], ["a window", lose], ["a press with the menu's end untold", () => outside()]] as const) {
+      pointer("pointerenter");
+      one("#line")!.click();
+      await go(400);
+      fireEvent.contextMenu(field());
+      lose();
+      pointer("pointerleave");
+      await go(5000);
+      expect(isOpen(), after).toBe(true);
+      if (!after.endsWith("untold")) window.dispatchEvent(new Event("focus"));
+      turn();
+      await go(1000);
+      expect(isOpen(), after).toBe(false);
+    }
+  });
+
   it("waits for a slow desktop to give the keyboard, and gives back one that comes after it was closed", async () => {
     let raised = () => {};
     const { did, hotkey } = await bar({ shell: { raise: () => new Promise((r) => (raised = r)) } });

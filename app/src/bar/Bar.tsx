@@ -51,6 +51,9 @@ function useKeys() {
   }, [run, getState]);
 }
 
+/** How soon after a right click on a text field its menu has taken the keyboard, in milliseconds. */
+const MENU_MS = 300;
+
 /** Follows the main mouse button. A press can end without its release being told here, so everything that shows it is over ends it. Output: where the pointer was last seen. */
 function usePress(over: (at?: { clientX: number; clientY: number }) => boolean) {
   const run = useRun();
@@ -58,6 +61,8 @@ function usePress(over: (at?: { clientX: number; clientY: number }) => boolean) 
   const seen = useRef<{ clientX: number; clientY: number }>(undefined);
   useEffect(() => {
     const stop = new AbortController();
+    // When a text field's menu came up. It takes the keyboard at once and gives it back however it is closed, so that is no leaving.
+    let menu = -Infinity;
     const on = <K extends keyof WindowEventMap>(type: K, heard: (e: WindowEventMap[K]) => void) => window.addEventListener(type, heard, { capture: true, signal: stop.signal });
     // What came during the press shows once its click has been handled.
     const end = (e?: Partial<MouseEvent>) => {
@@ -69,13 +74,13 @@ function usePress(over: (at?: { clientX: number; clientY: number }) => boolean) 
     on("pointermove", (e) => void ((seen.current = e), e.buttons === 0 && end(e)));
     on("pointercancel", end);
     // Without capture only the window's own blur is heard, and none of a field's.
-    window.addEventListener("blur", () => run(blurred()), { signal: stop.signal });
+    window.addEventListener("blur", () => Date.now() - menu < MENU_MS || run(blurred()), { signal: stop.signal });
     // A keyboard that comes after the bar has closed is given back.
     window.addEventListener("focus", () => getState().open || desk.release(), { signal: stop.signal });
     // Dragging words already selected would become the system's own drag, which ends the press without saying so.
     on("dragstart", (e) => e.preventDefault());
     // A right click brings the browser's own menu only on a text field.
-    on("contextmenu", (e) => ((e.target as HTMLElement).closest?.("textarea") || e.preventDefault(), end(e)));
+    on("contextmenu", (e) => ((e.target as HTMLElement).closest?.("textarea") ? (menu = Date.now()) : e.preventDefault(), end(e)));
     return () => stop.abort();
   }, [run, over, getState]);
   return seen;
