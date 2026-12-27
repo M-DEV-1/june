@@ -291,13 +291,16 @@ test("a refused answer says nothing was sent, beside the question the job asks n
 });
 
 test("a press moves a question out of the way before the daemon answers, and a refusal brings it back", async () => {
-  renderApp({ work: [ask], page: page("One is stuck", part(ask)) }, { place: "work" });
+  const other = item("job:j2", { state: "needs_you", source: "job", title: "Parser", question: "Merge?", asks: true });
+  renderApp({ work: [ask, other], page: page("Two wait", part(ask), part(other)) }, { place: "work" });
   const press = await screen.findByRole("button", { name: "Not now" });
   const daemon = globalThis.fetch;
   let refuse = () => {};
   vi.stubGlobal("fetch", (r: Request) => (r.url.endsWith("/mark") ? new Promise<Response>((done) => (refuse = () => done(new Response("no", { status: 500 })))) : daemon(r)));
   await userEvent.click(press);
-  await waitFor(() => expect(screen.queryByRole("article")).toBeNull());
+  // The pointer is on a button of the next question when the refusal comes.
+  expect(await screen.findByRole("heading", { name: "About Parser" })).toBeTruthy();
+  await userEvent.hover(screen.getByRole("button", { name: "Not now" }));
   refuse();
   expect(await screen.findByRole("heading", { name: "About Export" })).toBeTruthy();
   expect(await screen.findByText("Could not change that item")).toBeTruthy();

@@ -33,7 +33,7 @@ const UNDO_MS = 20000;
 /** How long after the pointer last moved over something that can be pressed the page may change again, in milliseconds. */
 const HAND_RESTS_MS = 3000;
 
-/** What to draw: the newest list and page, held back while the owner is typing or pointing at something, unless an item that needs them has changed, and never while the page shows nothing that waits. */
+/** What to draw: the newest list and page, held back while the owner is typing or pointing at something, unless an item that needs them has changed or come, and never while the page shows nothing that waits. */
 function useCalmWork(data: Work | undefined) {
   const [shown, setShown] = useState<Work>();
   // The words in the field are the store's, so a field emptied by sending is empty here too.
@@ -46,7 +46,9 @@ function useCalmWork(data: Work | undefined) {
     // A page that shows nothing waiting has nothing a change could disturb, so it never holds anything back.
     const waits = shown?.items.some((i) => i.state === "needs_you");
     const holds = shown?.items.every((i) => i.state !== "needs_you" || data.items.some((d) => d.id === i.id && d.state === i.state && d.question === i.question && d.draft === i.draft));
-    if (waits && holds && (typing || pointing)) return;
+    // One that came, or came back after a refused press, is shown at once.
+    const came = data.items.some((d) => d.state === "needs_you" && !shown?.items.some((i) => i.id === d.id && i.state === "needs_you"));
+    if (waits && holds && !came && (typing || pointing)) return;
     setShown(data);
   }, [data, shown, typing, pointing]);
   const hand = {
