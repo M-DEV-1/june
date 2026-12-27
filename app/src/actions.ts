@@ -16,8 +16,12 @@ export type Action = { key: string; label: string; look: "yes" | "" | "later" };
 export type Posted = { status: number; text: string };
 type Post = (path: string, body?: object) => Promise<Posted>;
 
-/** What a surface says when words are sent after the thing they were begun under has left the front. */
-export const NOT_IN_FRONT = "The question those words were for is no longer in front, so nothing was sent";
+/** What a surface says when words are sent to something that no longer asks what they answer. */
+export const notWaiting = (name: string): string => `${name} is not waiting for this any more, so nothing was sent.`;
+
+/** The button that gives the field to the thing in front, and what the empty field says then. */
+export const IN_WORDS = "Answer in words";
+export const YOUR_REPLY = "Your reply, or Esc for June";
 
 /** What comes before a suggested answer's words in its button's key. */
 const REPLY = "reply:";
@@ -89,6 +93,9 @@ export const holding = (key: string): boolean => held.has(key);
 
 /** What a surface says while an approval waits. */
 export const approving = (review: Review): string => `Approving #${review.number}`;
+
+/** What a surface says while a press on Allow waits. */
+export const allowing = (name: string): string => `Allowing it for ${name}`;
 
 /** Approves a review's pull request. Output: whether it was approved, the sentence to say either way, and whether the daemon refused it as it stands, so pressing again would not help. */
 export async function approve(review: Review, post: Post): Promise<{ done: boolean; says: string; refused?: boolean }> {

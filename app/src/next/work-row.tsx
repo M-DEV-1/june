@@ -1,20 +1,53 @@
 /** One item on the Work page: the line that names it, what can be done about it, and what is behind it. */
 
-import { actionsFor, allow, cannotReach, approve, approving, replyOf, say, sentTo } from "../actions";
+import { actionsFor, allow, allowing, approve, approving, cannotReach, IN_WORDS, replyOf, say, sentTo, type Action, type Posted } from "../actions";
 import { useState, type ReactNode } from "react";
 import { ChevronRight } from "lucide-react";
 
 import { Button } from "@/components/ui/button";
-import { Input } from "@/components/ui/input";
 import { Textarea } from "@/components/ui/textarea";
 import { errorStatus, useActDraftMutation, useAnswerCodeMutation, useOpenWorkMutation, useStepWorkMutation, useStopCodeMutation, type WorkItem } from "./api";
 import { waited } from "./format";
 import { useOpenLink } from "./parts";
 import { ui, useAppDispatch } from "./store";
+import type { Ready } from "../step";
 import { WorkingDots } from "./working-dots";
 
-/** What an item can do to the page: put a mark on itself, keep the answer being typed for it, and say that one was sent. */
-export type Hands = { mark: (item: WorkItem, mark: "done" | "hidden") => void; answered: (item: WorkItem, words: string) => void; /** Puts an item out of the way while something about it waits to go, with the words to say and what sends it once it can no longer be taken back. */ held: (item: WorkItem, words: string, go: () => void) => void; /** Puts an item back in front after what waited did not go. */ back: (item: WorkItem) => void; /** Says something in the page's status line without moving anything. */ told: (words: string) => void; drafts: Record<string, string | undefined>; draft: (id: string, text?: string) => void };
+/** What came of something sent: whether it went, the sentence to say, and whether typed words go back to the field. */
+type Went = { done: boolean; says: string; back?: boolean };
+
+/** What an item can do to the page: put a mark on itself, say that it was dealt with, send something to a person or a session, take the field for an answer in the owner's words, say something in the status line, and keep a reply that is being changed. */
+export type Hands = {
+  mark: (item: WorkItem, mark: "done" | "hidden") => void;
+  answered: (item: WorkItem, words: string) => void;
+  /** Waits HOLD_MS with Undo, with the item out of the way, and then sends. Input: the item, the words to say meanwhile, what sends it, and the words when they were typed, which go back to the field when they do not go. */
+  send: (item: WorkItem, words: string, go: () => Promise<Went>, typed?: string) => void;
+  /** Gives the field on the page to an item, or to June's own step on it when that lacks something. */
+  aim: (item: WorkItem, lacks?: Ready) => void;
+  told: (words: string) => void;
+  drafts: Record<string, string | undefined>;
+  draft: (id: string, text?: string) => void;
+};
+
+/** The way this page posts to the daemon for the shared send functions. Input: the status a taken post counts as. Output: the post, which gives the status, or 0 when nothing answered, and the answer's text. */
+export function usePosted(taken = 204): (path: string, body?: object) => Promise<Posted> {
+  const [post] = useStepWorkMutation();
+  return (path, body) =>
+    post({ path, body })
+      .unwrap()
+      .then(() => ({ status: taken, text: "" }), (e) => ({ status: errorStatus(e) ?? 0, text: typeof e?.data === "string" ? e.data : "" }));
+}
+
+/** Sends an answer, pressed or typed, to the session or the job that asked, with the question the owner saw. */
+export function useReply(hands: Hands): (item: WorkItem, words: string, typed?: boolean) => void {
+  const posted = usePosted();
+  const [answer] = useAnswerCodeMutation();
+  const toJob = (item: WorkItem, words: string): Promise<Went> =>
+    answer({ id: jobId(item), text: words, question: item.question ?? "" })
+      .unwrap()
+      .then(() => ({ done: true, says: sentTo(item, words) }), (e) => ({ done: false, back: true, says: errorStatus(e) === 409 ? "It is not asking that any more, so nothing was sent." : "Could not send that answer." }));
+  return (item, words, typed) => hands.send(item, sentTo(item, words, "Sending"), () => (item.source === "session" ? say(item, words, posted) : toJob(item, words)), typed ? words : undefined);
+}
 
 export const jobId = (item: WorkItem) => item.id.replace(/^job:/, "");
 export const folder = (dir = "") => dir.split(/[\\/]/).filter(Boolean).pop() ?? "";
@@ -34,121 +67,50 @@ export function Press({ open, onPress, className = "", running, children }: { op
   );
 }
 
-/** The buttons of a finished review or of a session, as the one rule for what can be pressed gives them: approve or copy the note, answer the session, open it, open the pull request, or put it off. A note can be changed before it is copied. */
-function Pressed({ item, replies, hands, field }: { item: WorkItem; replies: string[]; hands: Hands; field: boolean }) {
+/** The buttons of a finished review, a session or a job that asks, as the one rule for what can be pressed gives them: approve or copy the note, answer with a choice or in words, open it, open the pull request, or put it off. A note can be changed before it is copied. */
+function Pressed({ item, replies, hands }: { item: WorkItem; replies: string[]; hands: Hands }) {
   const dispatch = useAppDispatch();
   const openLink = useOpenLink();
   const [open] = useOpenWorkMutation();
-  const [post, { isLoading }] = useStepWorkMutation();
+  const posted = usePosted();
+  const reply = useReply(hands);
   const { actions, answers, note } = actionsFor(item, replies);
-  const reply = (to: WorkItem, words: string, going = say(to, words, posted)) => going.then((r) => (r.done ? hands.answered(to, r.says) : tell(r.says), r));
   const [text, setText] = useState(note);
   const [copied, setCopied] = useState(false);
-  const posted = (path: string, body?: object) => post({ path, body }).unwrap().then(() => ({ status: 204, text: "" }), (e) => ({ status: errorStatus(e) ?? 0, text: typeof e?.data === "string" ? e.data : "" }));
   const tell = (says: string) => dispatch(ui.noticed({ text: says, kind: "error" }));
   const press = async (key: string) => {
     const words = replyOf(key);
     if (key === "") return hands.mark(item, "hidden");
     if (key === "link") return openLink(item.review?.url ?? item.pr ?? "");
     if (key === "copy") return navigator.clipboard.writeText(text).then(() => (setCopied(true), hands.told("Copied")), () => tell("Could not copy"));
-    if (key === "approve" && item.review) {
-      // An approval is seen by others at once, so it waits as on the pill: the review steps aside, and comes back when it is taken back or does not go.
-      const review = item.review;
-      return hands.held(item, approving(review), () => void approve(review, posted).then((r) => (r.done ? hands.answered(item, r.says) : (hands.back(item), tell(r.says)))));
-    }
+    // What others would see at once waits as on the bar, and can be taken back.
+    if (key === "approve" && item.review) return hands.send(item, approving(item.review), () => approve(item.review!, posted));
+    if (key === "allow") return hands.send(item, allowing(item.title), () => allow(item, posted));
     if (words !== undefined) return reply(item, words);
-    if (key === "allow") return reply(item, "", allow(item, posted));
     return open(item.id)
       .unwrap()
       .then(() => dispatch(ui.noticed({ text: "Opened in your terminal", kind: "info" })))
       .catch((e) => dispatch(errorStatus(e) === 409 ? ui.noticed({ text: `It is open in a terminal in ${folder(item.dir)}, and June could not bring that window forward`, kind: "info" }) : ui.noticed({ text: "Could not open it", kind: "error" })));
   };
+  const shown = actions.filter((a) => a.key !== "" || item.state === "needs_you");
+  const button = (a: Action) => (
+    <Button key={a.key} variant={a.look === "later" ? "ghost" : "secondary"} className={a.look === "later" ? "h-10 px-2 text-base font-normal text-muted-foreground" : `${PILL} ${a.look === "yes" ? MAIN : ""}`} onClick={() => void press(a.key)}>
+      {a.key === "copy" && copied ? "Copied" : a.label}
+    </Button>
+  );
   return (
     <div className="flex flex-col gap-3 py-1">
       {note ? <Textarea value={text} onChange={(e) => (setText(e.target.value), setCopied(false))} aria-label="The note" className="max-h-64 px-3 text-base md:text-base" /> : null}
       {item.source === "session" && !item.say && item.state === "needs_you" ? <p className="text-base text-muted-foreground">{cannotReach(item)}</p> : null}
       <div className="flex flex-wrap items-center gap-2">
-        {actions
-          .filter((a) => a.key !== "" || item.state === "needs_you")
-          .map((a) => (
-            <Button key={a.key} variant={a.look === "later" ? "ghost" : "secondary"} className={a.look === "later" ? "h-10 px-2 text-base font-normal text-muted-foreground" : `${PILL} ${a.look === "yes" ? MAIN : ""}`} disabled={isLoading && a.look !== "later"} onClick={() => void press(a.key)}>
-              {a.key === "copy" && copied ? "Copied" : a.label}
-            </Button>
-          ))}
-      </div>
-      {/* Words are cleared once they may have arrived, so a second Enter cannot type them twice. */}
-      {field && answers ? <Field item={item} hands={hands} placeholder="Your answer, then Enter" busy={isLoading} send={(to, words) => reply(to, words).then((r) => r.done || !r.back)} /> : null}
-    </div>
-  );
-}
-
-/** The field under a row for a typed answer. The words go with the question they were begun under, so the daemon refuses them when it has changed, and after a refusal they are for the question shown now. `send` says whether to clear them. */
-function Field({ item, hands, placeholder, busy, send }: { item: WorkItem; hands: Hands; placeholder: string; busy: boolean; send: (to: WorkItem, words: string) => Promise<boolean> }) {
-  const text = hands.drafts[item.id] ?? "";
-  const under = `asked:${item.id}`;
-  return (
-    <form
-      onSubmit={(e) => {
-        e.preventDefault();
-        if (!text.trim() || busy) return;
-        void send({ ...item, question: hands.drafts[under] ?? item.question }, text.trim()).then((clear) => {
-          hands.draft(under);
-          if (clear) hands.draft(item.id);
-        });
-      }}
-    >
-      <Input
-        value={text}
-        onChange={(e) => {
-          if (!text) hands.draft(under, item.question ?? "");
-          hands.draft(item.id, e.target.value);
-        }}
-        aria-label={`Answer for ${item.title}`}
-        placeholder={placeholder}
-        className="h-10 px-3 text-base md:text-base"
-      />
-    </form>
-  );
-}
-
-/** Sends an answer, pressed or typed, to the job that asked, with the question the owner saw. Output: the way to send one, which says whether the job took it and tells the owner when it did not, and whether one is on its way. */
-export function useAnswer(hands: Hands): [send: (item: WorkItem, said: string) => Promise<boolean>, busy: boolean] {
-  const dispatch = useAppDispatch();
-  const [answer, { isLoading }] = useAnswerCodeMutation();
-  const send = (item: WorkItem, said: string) =>
-    answer({ id: jobId(item), text: said.trim(), question: item.question ?? "" })
-      .unwrap()
-      .then(
-        () => {
-          hands.draft(item.id);
-          hands.answered(item, sentTo(item, said.trim()));
-          return true;
-        },
-        (e) => {
-          dispatch(ui.noticed({ text: errorStatus(e) === 409 ? "The job is not asking that any more, so nothing was sent" : "Could not send that answer", kind: "error" }));
-          return false;
-        },
-      );
-  return [send, isLoading];
-}
-
-/** The answers June suggests for a job's question, each sent when pressed, the way to put it off, and one field for any other answer. */
-function Answer({ item, replies, hands, field }: { item: WorkItem; replies: string[]; hands: Hands; field: boolean }) {
-  const [answer, isLoading] = useAnswer(hands);
-  const send = (said: string) => void (!isLoading && answer(item, said));
-  return (
-    <div className="flex flex-col gap-3 py-1">
-      <div className="flex flex-wrap items-center gap-2">
-        {replies.map((r, n) => (
-          <Button key={r} variant="secondary" className={`${PILL} ${n === 0 ? MAIN : ""}`} disabled={isLoading} onClick={() => send(r)}>
-            {r}
+        {shown.filter((a) => a.look !== "later").map(button)}
+        {answers ? (
+          <Button variant="secondary" className={`${PILL} ${shown[0]?.look === "yes" ? "" : MAIN}`} onClick={() => hands.aim(item)}>
+            {IN_WORDS}
           </Button>
-        ))}
-        <Button variant="ghost" className="h-10 px-2 text-base font-normal text-muted-foreground" onClick={() => hands.mark(item, "hidden")}>
-          Not now
-        </Button>
+        ) : null}
+        {shown.filter((a) => a.look === "later").map(button)}
       </div>
-      {field ? <Field item={item} hands={hands} placeholder={replies.length > 0 ? "Or type your answer, then Enter" : "Your answer, then Enter"} busy={isLoading} send={answer} /> : null}
     </div>
   );
 }
@@ -159,6 +121,7 @@ function Draft({ item, hands }: { item: WorkItem; hands: Hands }) {
   const [act, { isLoading }] = useActDraftMutation();
   const id = item.id.split(":")[1];
   const text = hands.drafts[item.id] ?? item.draft ?? "";
+  const refused = (e: unknown) => (errorStatus(e) === 409 ? "That has changed since you read it, so nothing was sent" : "Could not do that");
   const press = async (action: "send" | "yes" | "no", words: string) => {
     try {
       // The daemon sends only the reply it holds, on one line, so a changed one is stored first. What it stored differently is shown and waits for another press.
@@ -171,16 +134,13 @@ function Draft({ item, hands }: { item: WorkItem; hands: Hands }) {
         }
       }
       const go = () => act({ id, action, reply: action === "send" ? text : "" }).unwrap();
-      const refused = (e: unknown) => dispatch(ui.noticed({ text: errorStatus(e) === 409 ? "That has changed since you read it, so nothing was sent" : "Could not do that", kind: "error" }));
-      // A reply that goes out waits as on the pill, and can be taken back; a yes or a no goes at once.
-      if (action === "send") {
-        return hands.held(item, `Sending: ${text}`, () => void go().then(() => (hands.draft(item.id), hands.answered(item, words)), (e) => (hands.back(item), refused(e))));
-      }
+      // A reply that goes out waits as on the bar, and can be taken back; a yes or a no goes at once.
+      if (action === "send") return hands.send(item, `Sending: ${text}`, () => go().then(() => (hands.draft(item.id), { done: true, says: words }), (e) => ({ done: false, says: refused(e) })));
       await go();
       hands.draft(item.id);
       hands.answered(item, words);
     } catch (e) {
-      dispatch(ui.noticed({ text: errorStatus(e) === 409 ? "That has changed since you read it, so nothing was sent" : "Could not do that", kind: "error" }));
+      dispatch(ui.noticed({ text: refused(e), kind: "error" }));
     }
   };
   const chat = item.source === "chat";
@@ -205,7 +165,7 @@ const prepared = (item: WorkItem) => item.source === "draft" || item.source === 
 const own = (item: WorkItem) => item.source === "task" || item.source === "meeting";
 
 /** The one thing to do about an item, or nothing when it asks for nothing. */
-export function Act({ item, replies = [], hands, field = true }: { item: WorkItem; replies?: string[]; hands: Hands; field?: boolean }) {
+export function Act({ item, replies = [], hands }: { item: WorkItem; replies?: string[]; hands: Hands }) {
   if (prepared(item)) return item.state === "needs_you" || item.state === "set_aside" ? <Draft item={item} hands={hands} /> : null;
   if (own(item) && item.state !== "done")
     return (
@@ -213,8 +173,7 @@ export function Act({ item, replies = [], hands, field = true }: { item: WorkIte
         Mark done
       </Button>
     );
-  if (item.asks) return <Answer item={item} replies={replies} hands={hands} field={field} />;
-  return (item.review || item.resume || item.source === "session") && item.state !== "done" ? <Pressed item={item} replies={replies} hands={hands} field={field} /> : null;
+  return (item.asks || item.review || item.resume || item.source === "session") && item.state !== "done" ? <Pressed item={item} replies={replies} hands={hands} /> : null;
 }
 
 /** What is behind an item: where it comes from, and the ways to put it away. */

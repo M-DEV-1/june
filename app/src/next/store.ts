@@ -3,11 +3,12 @@
 import { configureStore, createAction, createListenerMiddleware, createSlice, isAnyOf, type PayloadAction } from "@reduxjs/toolkit";
 import { useDispatch, useSelector } from "react-redux";
 
-import { MIC_TEST_ID, events, juneApi, keyRefused } from "./api";
+import { MIC_TEST_ID, events, juneApi, keyRefused, type WorkItem } from "./api";
 import type { DaemonEvent, Evidence, Notice, Spend } from "../shared/wire";
 import { isJobLive, parseActDetail } from "../shared/job";
 import { jobStateWord, noticeActionMessage } from "./format";
 import type { Theme } from "../shared/theme";
+import type { Ready } from "../step";
 
 export type { Theme };
 
@@ -19,6 +20,9 @@ export type Place = "work" | "chats" | "tasks" | "days" | "meetings" | "settings
 
 /** What each searchable list is being filtered by. Empty strings mean the whole list shows. */
 export type Queries = { chats: string; tasks: string; days: string; meetings: string };
+
+/** An item the owner answers in words. `name` is who gets them, and `lacks` what June's own step on it made when the words are for that. */
+export type WorkTo = { name: string; item: WorkItem; lacks?: Ready };
 
 /** What is on screen: the place showing, what is selected in each list, what each search field and each composer holds, which replies have their sources unfolded, whether the jump-to palette is up, the one line saying a write did not go through, and the layout flag. */
 type UiState = {
@@ -41,6 +45,10 @@ type UiState = {
   openRails: string[];
   /** The item picked on the Work page. */
   workId?: string;
+  /** Who gets the words typed on the Work page when it is not June: the item with the question the owner saw, or June's own step on it when that came back lacking something. */
+  workTo?: WorkTo;
+  /** Answers that did not go, oldest first, until the field is free for them. */
+  workUnsent: { to: WorkTo; words: string }[];
   /** The conversation opened for a task that had none of its own, by task id. A task June noticed in a meeting is a note, not a row the daemon can hang a conversation off, and there is no route that ties the two together, so the window remembers the pairing for as long as it is open and reuses it rather than opening a second conversation on the next question. */
   taskChats: Record<string, string>;
   paletteOpen: boolean;
@@ -64,6 +72,7 @@ const initialUi: UiState = {
   ask: {},
   newTask: "",
   taskChats: {},
+  workUnsent: [],
   openRails: [],
   paletteOpen: false,
 };
@@ -103,6 +112,19 @@ const uiSlice = createSlice({
     /** Puts one item in front on the Work page, or lets go of it. */
     workPicked(s, a: PayloadAction<string | undefined>) {
       s.workId = a.payload;
+    },
+    /** The owner pressed "Answer in words" on an item, or gave the field back to June. */
+    workAimed(s, a: PayloadAction<WorkTo | undefined>) {
+      s.workTo = a.payload;
+    },
+    /** An answer did not go, so its words come back to the field. */
+    workReturned: (s, a: PayloadAction<{ to: WorkTo; words: string }>) => void s.workUnsent.push(a.payload),
+    /** Puts the oldest returned answer in the field, for whom it was. */
+    workRetaken(s) {
+      const back = s.workUnsent.shift();
+      if (!back) return;
+      s.workTo = back.to;
+      s.ask[DRAFT_CHAT] = back.words;
     },
     /** Selects one task, which is the one the composer at the foot of the page talks to. */
     taskOpened(s, a: PayloadAction<string>) {

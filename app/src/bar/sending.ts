@@ -2,7 +2,7 @@
 
 import { nanoid } from "@reduxjs/toolkit";
 
-import { allow, approve, approving, HOLD_MS, say, sentTo } from "../actions";
+import { allow, allowing, approve, approving, HOLD_MS, notWaiting, say, sentTo } from "../actions";
 import * as barwork from "../barwork";
 import type { Need } from "../barwork";
 import type { Box } from "../box";
@@ -27,7 +27,7 @@ export const submit = (fresh = false): Run => (dispatch, get) => {
   const { to } = s;
   if (fresh || !to) return dispatch(askJune(text, fresh));
   // The words stay on the line for whom they were typed.
-  if ("need" in to && !selectNeeds(s).some((n) => n.id === to.need.id)) return void dispatch(h.troubled({ says: `${to.name} is not waiting for this any more, so nothing was sent.` }));
+  if ("need" in to && !selectNeeds(s).some((n) => n.id === to.need.id)) return void dispatch(h.troubled({ says: notWaiting(to.name) }));
   dispatch(send({ kind: "type", value: "" }));
   if ("need" in to) return dispatch(holdSend(to.need, text, "words", true));
   dispatch(h.aimed(undefined));
@@ -50,7 +50,7 @@ const holdSend = (need: Need, text: string, by: Sending["by"], typed = false): R
   dispatch(letGo());
   if (get().sending) void dispatch(sendNow());
   const at = Date.now();
-  const says = by === "approve" ? approving(need.review!) : by === "allow" ? `Allowing it for ${called(need)}` : sentTo(need, text, "Sending");
+  const says = by === "approve" ? approving(need.review!) : by === "allow" ? allowing(called(need)) : sentTo(need, text, "Sending");
   dispatch(h.holding({ need, text, by, typed, says, at }));
   dispatch(close());
   // The page may go away meanwhile, and then nothing is sent.

@@ -1,11 +1,11 @@
 /** The Work page, what the window opens on: the one thing that needs the owner, as the daemon names it (see WorkPage in api.ts), with its answer under it, and everything else behind one press. */
 
-import { hold, holding, NOT_IN_FRONT, say, verdictOf } from "../actions";
+import { actionsFor, hold, holding, notWaiting, verdictOf, YOUR_REPLY } from "../actions";
 import { useEffect, useRef, useState } from "react";
 
 import { Button } from "@/components/ui/button";
 import { useSidebar } from "@/components/ui/sidebar";
-import { errorStatus, useChangeHabitMutation, useHabitsQuery, useMarkWorkMutation, useNameGoalMutation, useStepWorkMutation, useWorkQuery, type PageGoal, type PagePart, type Work, type WorkItem } from "./api";
+import { useChangeHabitMutation, useHabitsQuery, useMarkWorkMutation, useNameGoalMutation, useWorkQuery, type PageGoal, type PagePart, type Work, type WorkItem } from "./api";
 import { Composer } from "./chat-composer";
 import { Blank, Scroller, MEASURE, useOpenLink } from "./parts";
 import { needs as needing } from "../barwork";
@@ -13,12 +13,12 @@ import { askedParts, boxModel, boxSaid, DEAF_MS, needsYou, pullNumber, type Said
 import { DayField } from "./day-field";
 import { markPageSeen } from "../shared/seen";
 import { Step } from "./step";
-import { stageLacks, stepStage, stepTell, TELL, type Ready } from "../step";
+import { stageLacks, stepStage, stepTell, TELL } from "../step";
 import { Face, useJuneState } from "./face";
 import { isJobLive } from "../shared/job";
 import { SidebarNotice } from "./sidebar";
 import { DRAFT_CHAT, ui, useAppDispatch, useAppSelector } from "./store";
-import { Act, folder, MAIN, QUIET, Row, useAnswer, type Hands } from "./work-row";
+import { Act, folder, MAIN, QUIET, Row, usePosted, useReply, type Hands } from "./work-row";
 import { WorkingDots } from "./working-dots";
 
 /** How far back the page looks at first and when asked for more, in days. */
@@ -144,6 +144,7 @@ function Rest({ work, items, open, onOpen, onAll, hands }: { work: Work; items: 
             part={step}
             onDone={() => items.has(step.item) && hands.mark(items.get(step.item)!, "done")}
             onLater={() => items.has(step.item) && hands.mark(items.get(step.item)!, "hidden")}
+            onTell={(lacks) => items.has(step.item) && hands.aim(items.get(step.item)!, lacks)}
           />
         </div>
       ) : null}
@@ -199,13 +200,13 @@ function Front({ part, item, hands }: { part: PagePart; item: WorkItem; hands: H
       ) : null}
       {stepStage(part) ? (
         <div className="mt-3">
-          <Step part={part} second onDone={() => hands.mark(item, "done")} />
+          <Step part={part} second onDone={() => hands.mark(item, "done")} onTell={(lacks) => hands.aim(item, lacks)} />
         </div>
       ) : null}
       {/* The answers on the left, the project and pull request small on the right. */}
       <div className={`mt-3 flex gap-3 ${item.review ? "flex-col items-stretch" : "items-end justify-between"}`}>
         <div className="min-w-0 flex-1">
-          <Act item={item} replies={part.replies} hands={hands} field={false} />
+          <Act item={item} replies={part.replies} hands={hands} />
         </div>
         <p className={`flex shrink-0 gap-2 truncate pb-2 text-ui text-muted-foreground ${item.review ? "" : "max-w-[45%]"}`}>
           <span>{folder(item.dir) || (item.title === part.text ? "" : item.title)}</span>
@@ -297,24 +298,33 @@ export function WorkScreen() {
     }, said?.undo && !notice && !told ? UNDO_MS : STATUS_MS);
     return () => clearTimeout(gone);
   }, [notice, told, said, dispatch]);
-  // What waits to go is out of the way until it has gone or come back.
-  const [away, setAway] = useState<string[]>([]);
-  const back = (item: WorkItem) => {
-    setAway((all) => all.filter((id) => id !== item.id));
+  // What was sent is out of the way until it comes back, or until the list has changed after it went.
+  const [away, setAway] = useState<{ id: string; went?: boolean }[]>([]);
+  useEffect(() => setAway((all) => (all.some((a) => a.went) ? all.filter((a) => !a.went) : all)), [shown]);
+  // What did not go is in front again, with its words in the field when they were typed.
+  const back = (item: WorkItem, typed?: string) => {
+    setAway((all) => all.filter((a) => a.id !== item.id));
     setCleared((all) => all.filter((c) => c.item.id !== item.id));
+    dispatch(ui.workPicked(item.id));
+    if (typed) dispatch(ui.workReturned({ to: { name: item.title, item }, words: typed }));
   };
   const hands: Hands = {
-    held: (item, words, go) => {
+    send: (item, words, go, typed) => {
       const undo = hold(item.id, () => {
         // From here it cannot be taken back, so Undo goes before it does.
         setCleared((all) => all.map((c) => (c.item.id === item.id ? { item, words } : c)));
-        go();
+        void go().then((r) => {
+          setAway((all) => all.map((a) => (a.id === item.id ? { ...a, went: true } : a)));
+          if (r.done) return hands.answered(item, r.says);
+          back(item, r.back ? typed : undefined);
+          dispatch(ui.noticed({ text: `${item.review ? `#${item.review.number} ` : ""}${item.title}: ${r.says}`, kind: "error" }));
+        });
       });
       if (!undo) return;
-      setAway((all) => [...all, item.id]);
-      clear({ item, words, undo: () => holding(item.id) && (undo(), back(item)) });
+      setAway((all) => [...all, { id: item.id }]);
+      clear({ item, words, undo: () => holding(item.id) && (undo(), back(item, typed)) });
     },
-    back,
+    aim: (item, lacks) => dispatch(ui.workAimed({ name: lacks ? "June" : item.title, item, lacks })),
     told: (words) => {
       dispatch(ui.noticed(undefined));
       setTold(words);
@@ -329,43 +339,42 @@ export function WorkScreen() {
     draft: (id, text) => setDrafts((d) => ({ ...d, [id]: text })),
   };
 
-  const items = new Map([...(shown?.items ?? []), ...deskJobs].map((i) => [i.id, i]));
-  const waiting = needing([...items.values()], shown?.page).filter((n) => !away.includes(n.id) && !holding(n.id));
+  const items = new Map([...(shown?.items ?? []), ...deskJobs].filter((i) => !away.some((a) => a.id === i.id) && !holding(i.id)).map((i) => [i.id, i]));
+  const waiting = needing([...items.values()], shown?.page);
   // What was picked in the bar is in front, and otherwise the first that needs the owner.
   // Words being typed stay with the thing they were begun under, unless another is picked.
   const typed = useAppSelector((s) => Boolean(s.ui.ask[DRAFT_CHAT]));
-  const begun = useRef<{ picked?: string; id?: string; said?: Said; answers?: WorkItem; lacks?: { item: string; ready: Ready } }>({});
-  // Words that came back after a refusal are loose: until the owner types on, they are for whatever is in front.
-  const loose = useRef(false);
-  const under = typed && !loose.current && begun.current.picked === picked ? begun.current : undefined;
+  const begun = useRef<{ picked?: string; id?: string; said?: Said }>({});
+  const under = typed && begun.current.picked === picked ? begun.current : undefined;
   const need = waiting.find((n) => n.id === (under?.id ?? picked)) ?? waiting[0];
   const part = shown?.page.parts.find((p) => p.item === need?.id);
   const front = part && items.get(part.item);
-  // What is in front, as the box would say it, goes with what is typed.
-  const box = shown && boxModel({ needs: front && need ? [need] : [], page: shown.page });
-  // A step that came back lacking something, on the thing in front or at rest, takes the words as what was missing and runs again in its place.
-  const stepped = front ? part : shown?.page.parts.find((p) => stepStage(p));
-  const stage = stepped && stepStage(stepped);
-  // A question that takes an answer is answered by the words themselves. What the words are for is settled when they are begun.
-  const bind = () => (begun.current = { picked, id: front?.id, said: box && boxSaid(box), answers: box?.answers ? front : undefined, lacks: stepped && stageLacks(stage) ? { item: stepped.item, ready: stage.ready } : undefined });
-  if (!under) bind();
-  const [answer] = useAnswer(hands);
-  const { answers: asked, lacks } = begun.current;
-  // The words are an answer only to the question they were begun under, and only while that one is still in front.
-  const toJob = async (words: string) => {
-    if (asked && front?.id === asked.id && asked.source === "session") return say(asked, words, (path, body) => postStep({ path, body }).unwrap().then(() => ({ status: 204, text: "" }), (e) => ({ status: errorStatus(e) ?? 0, text: typeof e?.data === "string" ? e.data : "" }))).then((r) => (r.done ? hands.answered(asked, r.says) : dispatch(ui.noticed({ text: r.says, kind: "error" })), r.done || !r.back));
-    if (asked && front?.id === asked.id) return answer(asked, words);
-    dispatch(ui.noticed({ text: NOT_IN_FRONT, kind: "error" }));
-    return false;
+  // What is in front, as the box would say it, goes with what is typed to June, unless the list stands in its place.
+  const box = shown && !all && boxModel({ needs: front && need ? [need] : [], page: shown.page });
+  if (!under) begun.current = { picked, id: front?.id, said: box ? boxSaid(box) : undefined };
+  // Typed words go to June, whatever is shown, unless "Answer in words" was pressed on an item. Then they go to it, and only while it still asks what the owner saw.
+  const to = useAppSelector((s) => s.ui.workTo);
+  const asks = to && items.get(to.item.id);
+  const stillAsks = to?.lacks ? stageLacks(stepStage(shown?.page.parts.find((p) => p.item === to.item.id) ?? { item: to.item.id })) : asks && asks.question === to?.item.question && actionsFor(asks).answers;
+  // With no words begun there is nothing to keep for something that has gone.
+  useEffect(() => {
+    if (to && shown && !typed && !stillAsks) dispatch(ui.workAimed(undefined));
+  }, [to, shown, typed, stillAsks, dispatch]);
+  // An answer that came back waits for other words to leave the field, so the two are never sent as one.
+  const unsent = useAppSelector((s) => s.ui.workUnsent.length > 0);
+  useEffect(() => {
+    if (unsent && !typed && !to) dispatch(ui.workRetaken());
+  }, [unsent, typed, to, dispatch]);
+  const reply = useReply(hands);
+  const posted = usePosted(202);
+  const given = async (words: string) => {
+    if (!to) return;
+    dispatch(ui.workAimed(undefined));
+    const says = to.lacks ? await stepTell(to.item.id, to.lacks, words, posted) : stillAsks ? reply(to.item, words, true) : notWaiting(to.name);
+    if (!says) return;
+    dispatch(ui.noticed({ text: says, kind: "error" }));
+    dispatch(ui.workReturned({ to, words }));
   };
-  const [postStep] = useStepWorkMutation();
-  // After any refusal the words are back in the field, and from there they are for what is in front now, as the field's own label says.
-  const given = (words: string) => (asked ? toJob(words) : tell(words)).then((took) => (took || (loose.current = true), took));
-  const tell = (words: string) =>
-    stepTell(lacks!.item, lacks!.ready, words, (path, body) => postStep({ path, body }).unwrap().then(() => ({ status: 202, text: "" }), (e) => ({ status: errorStatus(e) ?? 0, text: typeof e?.data === "string" ? e.data : "" }))).then((says) => {
-      if (says) dispatch(ui.noticed({ text: says, kind: "error" }));
-      return !says;
-    });
   // Another thing that takes the front's place is not pressed by a click meant for the one before.
   const place = useRef<{ id?: string; at: number }>({ at: 0 });
   if (front?.id !== place.current.id) place.current = { id: front?.id, at: place.current.id ? Date.now() : 0 };
@@ -395,8 +404,19 @@ export function WorkScreen() {
     return () => window.removeEventListener("keydown", key);
   }, []);
 
+  const status = (
+    <p role="status" className="flex min-h-8 items-center gap-1 text-base text-muted-foreground">
+      {!notice && (told || last) ? <span className="truncate">{told || last?.words}</span> : null}
+      {!notice && last?.undo ? (
+        <Button variant="ghost" className="h-8 shrink-0 px-2 text-base" onClick={last.undo}>
+          Undo
+        </Button>
+      ) : null}
+    </p>
+  );
+
   return (
-    <div data-pane className="group relative flex h-full min-h-0 flex-col" {...hand} onInputCapture={() => (loose.current = false)}>
+    <div data-pane className="group relative flex h-full min-h-0 flex-col" {...hand}>
       {shown && !down ? (
         <DayField
           day={shown.day ?? []}
@@ -469,26 +489,21 @@ export function WorkScreen() {
               ) : (
                 <Rest work={shown} items={items} open={goal} onOpen={setGoal} onAll={() => setAll(true)} hands={hands} />
               )}
-              <p role="status" className="flex min-h-8 items-center gap-1 text-base text-muted-foreground">
-                {!notice && (told || last) ? <span className="truncate">{told || last?.words}</span> : null}
-                {!notice && last?.undo ? (
-                  <Button variant="ghost" className="h-8 shrink-0 px-2 text-base" onClick={last.undo}>
-                    Undo
-                  </Button>
-                ) : null}
-              </p>
+              {all ? null : status}
             </div>
           </>
         )}
       </Scroller>
+      {/* A long list would hide the way back under it. */}
+      {all ? <div className={`${COLUMN} shrink-0`}>{status}</div> : null}
       {/* The rail says these itself while it is open. */}
       {!menuOpen && (liveNotice || notice) ? (
         <div className="mx-auto w-full max-w-sm shrink-0 p-2">
           <SidebarNotice live={liveNotice} notice={notice} now={new Date()} />
         </div>
       ) : null}
-      {/* The same box as a new chat, always there. Under a question that takes an answer it is the answer, sent the words were begun under; anything else typed goes to June with the question in front. */}
-      <Composer draftKey={DRAFT_CHAT} fresh wide={false} railed={false} placeholder={asked ? "Your answer" : lacks ? TELL : undefined} said={begun.current.said} instead={asked || lacks ? given : undefined} />
+      {/* The same box as a new chat, always there. Its words go to June with what is in front, unless it names somebody else. */}
+      <Composer draftKey={DRAFT_CHAT} fresh wide={false} railed={false} placeholder={to ? (to.lacks ? TELL : YOUR_REPLY) : undefined} said={begun.current.said} instead={to ? given : undefined} to={to} onLeave={() => dispatch(ui.workAimed(undefined))} />
     </div>
   );
 }

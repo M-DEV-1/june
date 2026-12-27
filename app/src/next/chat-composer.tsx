@@ -45,7 +45,7 @@ function useSend({
   context?: string;
   said?: Said;
   start?: () => Promise<string | undefined>;
-  instead?: (words: string) => Promise<boolean>;
+  instead?: (words: string) => Promise<void>;
   fresh: boolean;
   draft: string;
   job?: JobRun;
@@ -62,11 +62,10 @@ function useSend({
     // Words that were not taken go back in the field, in front of anything typed since, so neither is lost.
     const giveBack = () => dispatch((put, get) => void put(ui.asked({ conversationId: key, text: [question, (get() as RootState).ui.ask[key]].filter(Boolean).join(" ") })));
 
-    // Where the field is the answer to something, the words go there and not to June, and come back when they were not taken.
+    // Where the field is the answer to something, the words go there and not to June.
     if (instead) {
       dispatch(ui.asked({ conversationId: key, text: "" }));
-      if (!(await instead(question))) giveBack();
-      return;
+      return instead(question);
     }
 
     // A stuck job's one question is answered by whatever the composer sends next, not asked as a fresh question of the daemon's own model.
@@ -305,6 +304,8 @@ export function Composer({
   said,
   start,
   instead,
+  to,
+  onLeave,
   wide = false,
   railed = false,
   fresh = false,
@@ -319,8 +320,12 @@ export function Composer({
   /** What stands above the box that the words may be an answer to. */
   said?: Said;
   start?: () => Promise<string | undefined>;
-  /** What the words do in place of an ask, for a field that answers something directly. It says whether they were taken. */
-  instead?: (words: string) => Promise<boolean>;
+  /** What the words do in place of an ask, for a field that answers something directly. */
+  instead?: (words: string) => Promise<void>;
+  /** Who gets the words when it is not June, said in front of them. A new one takes the keyboard. */
+  to?: { name: string };
+  /** Escape on an empty box that names somebody, which gives it back to June. */
+  onLeave?: () => void;
   wide?: boolean;
   /** Whether the thread above this composer has a rail beside it. When it has, the composer reserves the same width so it sits under the words rather than under the middle of the pane; when it has not, it is the same single centred column the thread is. */
   railed?: boolean;
@@ -339,7 +344,7 @@ export function Composer({
   const { dictating, notice: dictateNotice, toggle: toggleDictate, stopWaiting } = useDictation(key);
 
   // A conversation that is opened, from the bar's box or the list, has its field ready for the next words.
-  useEffect(() => box.current?.focus(), [conversationId]);
+  useEffect(() => box.current?.focus(), [conversationId, to]);
 
   // The box is as tall as what is in it, up to a third of the window, after which it scrolls. WebKitGTK has no field-sizing, so the height is measured rather than declared: reset to nothing first, or a line that was deleted would leave the box tall.
   useEffect(() => {
@@ -413,6 +418,11 @@ export function Composer({
               ) : null}
             </>
           )}
+          {to ? (
+            <span dir="auto" className="flex max-w-[40%] shrink-0 self-start py-1.5 pl-2 text-lead font-medium text-muted-foreground md:text-ui" title={to.name}>
+              <span className="truncate">To {to.name}</span>:
+            </span>
+          ) : null}
           <Textarea
             ref={box}
             rows={1}
@@ -422,7 +432,7 @@ export function Composer({
             readOnly={dictating === "listening"}
             aria-busy={Boolean(dictating)}
             placeholder={ready ? placeholder : idle}
-            aria-label="Ask June"
+            aria-label={to ? `To ${to.name}` : "Ask June"}
             className="min-h-0 resize-none border-0 bg-transparent px-2 py-1.5 text-lead font-medium shadow-none focus-visible:border-0 focus-visible:ring-0 disabled:bg-transparent dark:bg-transparent dark:disabled:bg-transparent"
             onChange={(e) =>
               key &&
@@ -445,7 +455,12 @@ export function Composer({
               // Escape gives up the draft — straight away when it is one line, because there is barely anything to lose, and behind a confirm once it runs past one, so a longer draft is not thrown away by a stray keypress. Handled here rather than left to fall through to the window's own Escape, which knows nothing about what is half-typed in this box.
               //
               // While a dictation is open, or its words are still being transcribed, it belongs to the dictation instead: the box is read-only or editable rather than disabled, so it takes the keypress and would stop it here, on its way to the document listener above that is the only thing that ends a recording or stops waiting on one — wiping the very text the transcript was about to be added to and leaving the microphone open.
-              if (e.key !== "Escape" || dictating || !key || !draft) return;
+              if (e.key !== "Escape" || dictating || !key) return;
+              if (!draft && to) {
+                e.stopPropagation();
+                onLeave?.();
+              }
+              if (!draft) return;
               if (draft.includes("\n") && !window.confirm("Clear this draft?"))
                 return;
               e.stopPropagation();

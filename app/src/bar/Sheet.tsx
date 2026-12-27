@@ -3,7 +3,7 @@
 import { useEffect, useRef, type ReactNode } from "react";
 import { shallowEqual } from "react-redux";
 
-import { cannotReach, replyOf } from "../actions";
+import { cannotReach, IN_WORDS, replyOf } from "../actions";
 import type { Box } from "../box";
 import { markdown } from "../markdown";
 import { isJobLive } from "../shared/job";
@@ -104,7 +104,7 @@ function Words() {
   const run = useRun();
   const card = useHover(selectCard);
   const to = answersTo(card);
-  return to && <button type="button" onClick={() => run(answerInWords(to))}>Answer in words</button>;
+  return to && <button type="button" onClick={() => run(answerInWords(to))}>{IN_WORDS}</button>;
 }
 
 /** The one thing in front, with what can be pressed on it. While the line is for it, the line is its only answer. */

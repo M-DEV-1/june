@@ -3,15 +3,16 @@
 import { useState } from "react";
 
 import { Button } from "@/components/ui/button";
-import { AT_WORK, stepPress, stepStage } from "../step";
+import { IN_WORDS } from "../actions";
+import { AT_WORK, stageLacks, stepPress, stepStage, type Ready } from "../step";
 import { errorStatus, useStepWorkMutation, type PagePart } from "./api";
 import { MAIN, QUIET } from "./work-row";
 import { WorkingDots } from "./working-dots";
 
 const PILL = "h-auto min-h-10 rounded-full px-4 py-2 text-base whitespace-normal";
 
-/** One step. Input: the page's part, whether another button on the card is the first one, and what Done and Not now do. Output: nothing for a part without a step; otherwise the filled button, then June's dots with the step's words, then her note and the text with Copy and Done, or one sentence and a way to try again. */
-export function Step({ part, second = false, onDone, onLater }: { part: PagePart; second?: boolean; onDone: () => void; onLater?: () => void }) {
+/** One step. Input: the page's part, whether another button on the card is the first one, and what Done, Not now and an answer in words do. Output: nothing for a part without a step; otherwise the filled button, then June's dots with the step's words, then her note and the text with Copy and Done, or one sentence and a way to try again. */
+export function Step({ part, second = false, onDone, onLater, onTell }: { part: PagePart; second?: boolean; onDone: () => void; onLater?: () => void; onTell: (lacks: Ready) => void }) {
   const [post] = useStepWorkMutation();
   // Counts presses, so the stage is read again as soon as one is made.
   const [, setPressed] = useState(0);
@@ -46,6 +47,11 @@ export function Step({ part, second = false, onDone, onLater }: { part: PagePart
           {stage.ready.text ? (
             <Button variant="secondary" className={PILL} onClick={onDone}>
               Done
+            </Button>
+          ) : null}
+          {stageLacks(stage) ? (
+            <Button variant="secondary" className={PILL} onClick={() => onTell(stage.ready)}>
+              {IN_WORDS}
             </Button>
           ) : null}
           {later}

@@ -1,5 +1,5 @@
 // @vitest-environment jsdom
-import { HOLD_MS } from "../actions";
+import { HOLD_MS, holding } from "../actions";
 import { act, cleanup, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { afterEach, expect, test, vi } from "vitest";
@@ -12,15 +12,27 @@ import { ui } from "./store";
 import { renderApp } from "./testing";
 import { STATUS_MS } from "./work";
 
-afterEach(() => {
+afterEach(async () => {
   cleanup();
+  // What a test left waiting to go is kept outside the page, so it would still be out of the way in the next one.
+  while (["job:j1", "session:s1", "review:1", "draft:7"].some(holding)) await new Promise((r) => setTimeout(r, 50));
   vi.unstubAllGlobals();
 });
 
 const at = new Date(Date.now() - 60_000).toISOString();
 const item = (id: string, over: Partial<WorkItem> = {}): WorkItem => ({ id, state: "in_progress", source: "session", title: id, last_at: new Date(Date.now() - 3600_000).toISOString(), ...over });
 const ask = item("job:j1", { state: "needs_you", source: "job", title: "Export", question: "Tabs?", asks: true, dir: "/code/harbour" });
+const session = item("session:s1", { state: "needs_you", title: "Tide fix", question: "Merge it?", say: true, resume: "claude --resume s1", dir: "/code/tide" });
 const part = (i: WorkItem, over: Partial<PagePart> = {}): PagePart => ({ text: `About ${i.title}`, item: i.id, tier: "now", why: ["blocks", "Stopped until you answer"], ...over });
+
+const JUNE = "Ask June, or give it something to do";
+const press = async (name: string | RegExp) => userEvent.click(await screen.findByRole("button", { name }));
+const gone = (left: () => void) => waitFor(left, { timeout: HOLD_MS + 2000 });
+/** Answers the requests a test names itself, and leaves the rest to the fake daemon. */
+const daemonBut = (own: (url: string, request: Request) => Response | undefined | Promise<Response | undefined>) => {
+  const daemon = globalThis.fetch;
+  vi.stubGlobal("fetch", async (request: Request) => (await own(request.url, request.clone() as Request)) ?? daemon(request));
+};
 
 /** A page whose parts for now are what needs the owner, as the daemon names them. */
 const page = (lead: string, ...parts: PagePart[]): WorkPage => ({ at, lead, parts, needs: parts.filter((p) => p.tier === "now").map((p) => p.item) });
@@ -36,7 +48,7 @@ test("the count is how many can be gone through, one at a time, and it goes down
   await userEvent.click(screen.getByRole("button", { name: "Use tabs" }));
   expect(await screen.findByRole("heading", { name: "About Parser" })).toBeTruthy();
   expect(screen.getByText(/^One needs you/)).toBeTruthy();
-  expect(screen.getByText("Sent to Export: Use tabs")).toBeTruthy();
+  expect(screen.getByText("Sending to Export: Use tabs")).toBeTruthy();
   // A second click right after belonged to the one before.
   await userEvent.click(screen.getByRole("button", { name: "Not now" }));
   expect(screen.getByRole("heading", { name: "About Parser" })).toBeTruthy();
@@ -57,18 +69,60 @@ test("a session's question is opened in the terminal with one press, and is then
   expect(await screen.findByText("Nothing needs you")).toBeTruthy();
 });
 
-test("a suggested answer goes to the job, and the one field on the page is where an answer is typed", async () => {
+test("an answer, pressed or in words, waits three seconds with Undo and then goes with the question the owner saw", { timeout: 30000 }, async () => {
   const { calls } = renderApp({ work: [ask], page: page("One is stuck", part(ask, { replies: ["Use tabs"] })) }, { place: "work" });
-  await userEvent.click(await screen.findByRole("button", { name: "Use tabs" }));
-  await waitFor(() => expect(calls).toContainEqual({ method: "POST", path: "/jobs/j1/answer", body: { text: "Use tabs", question: "Tabs?" } }));
+  await press("Use tabs");
+  expect(await screen.findByText("Sending to Export: Use tabs")).toBeTruthy();
+  expect(calls.some((c) => c.path === "/jobs/j1/answer")).toBe(false);
+  await gone(() => expect(calls).toContainEqual({ method: "POST", path: "/jobs/j1/answer", body: { text: "Use tabs", question: "Tabs?" } }));
+  expect(await screen.findByText("Sent to Export: Use tabs")).toBeTruthy();
   cleanup();
   const typed = renderApp({ work: [ask], page: page("One is stuck", part(ask)) }, { place: "work" });
-  await userEvent.type(await screen.findByPlaceholderText("Your answer"), "Tabs, please{Enter}");
-  // The words are the answer: they go to the job with the question it asked, the owner stays on the page, and June is not asked.
-  await waitFor(() => expect(typed.calls).toContainEqual({ method: "POST", path: "/jobs/j1/answer", body: { text: "Tabs, please", question: "Tabs?" } }));
-  expect(await screen.findByText("Sent to Export: Tabs, please")).toBeTruthy();
+  await press("Answer in words");
+  // The field says who gets the words and has the keyboard.
+  const field = screen.getByRole("textbox", { name: "To Export" }) as HTMLTextAreaElement;
+  expect(screen.getByText("To Export")).toBeTruthy();
+  expect(document.activeElement).toBe(field);
+  await userEvent.keyboard("Tabs, please{Enter}");
+  expect(await screen.findByText("Sending to Export: Tabs, please")).toBeTruthy();
+  expect(screen.queryByText("To Export")).toBeNull();
+  // Undo puts the item in front and the words in the field, for whom they were.
+  await press("Undo");
+  expect(await screen.findByRole("heading", { name: "About Export" })).toBeTruthy();
+  await waitFor(() => expect(field.value).toBe("Tabs, please"));
+  expect(screen.getByText("To Export")).toBeTruthy();
+  await new Promise((r) => setTimeout(r, HOLD_MS + 200));
+  expect(typed.calls.some((c) => c.path === "/jobs/j1/answer")).toBe(false);
+  await userEvent.type(field, "{Enter}");
+  await gone(() => expect(typed.calls).toContainEqual({ method: "POST", path: "/jobs/j1/answer", body: { text: "Tabs, please", question: "Tabs?" } }));
   expect(typed.calls.some((c) => c.path === "/ask")).toBe(false);
-  expect(screen.queryByRole("textbox", { name: "Answer for Export" })).toBeNull();
+});
+
+test("typed words go to June, whatever is shown, and to an item only after Answer in words on it", async () => {
+  const told = (calls: { method: string; path: string; body?: unknown }[]) => calls.filter((c) => c.method === "POST" && (c.path === "/ask" || /(answer|say)$/.test(c.path)));
+  const asked = async (before: () => Promise<unknown>) => {
+    const { calls } = renderApp({ work: [session, ask], page: page("", part(session), part(ask)) }, { place: "work" });
+    await screen.findByRole("heading", { name: "About Tide fix" });
+    await before();
+    await userEvent.type(screen.getByRole("textbox", { name: "Ask June" }), "When does the oven arrive{Enter}");
+    await waitFor(() => expect(told(calls).length).toBe(1));
+    cleanup();
+    return told(calls)[0] as { path: string; body: { item?: string } };
+  };
+  // A card in front goes along as what the words may be about.
+  const front = await asked(async () => {});
+  expect([front.path, front.body.item]).toEqual(["/ask", "session:s1"]);
+  // With everything open no card is on the screen, so none goes along.
+  const all = await asked(() => press("Everything"));
+  expect([all.path, all.body.item]).toEqual(["/ask", undefined]);
+  const left = await asked(async () => {
+    await press("Answer in words");
+    await userEvent.keyboard("half{Escape}");
+    expect(screen.getByText("To Tide fix")).toBeTruthy();
+    await userEvent.keyboard("{Escape}");
+    expect(screen.queryByText("To Tide fix")).toBeNull();
+  });
+  expect(left.path).toBe("/ask");
 });
 
 test("a step that lacks something takes the words typed on the page as what was missing, and opens no chat", async () => {
@@ -76,7 +130,8 @@ test("a step that lacks something takes the words typed on the page as what was 
   const lacking = part(task, { tier: "later", ready: { label: "Draft the reply", text: "", note: "I need the date of the walk-through.", at } });
   const app = renderApp({ work: [task], page: page("A quiet day", lacking) }, { place: "work" });
   const { calls, store } = app;
-  const field = await screen.findByPlaceholderText("Tell June what is missing");
+  await press("Answer in words");
+  const field = screen.getByPlaceholderText("Tell June what is missing");
   await userEvent.type(field, "Thursday at ten");
   // The page changes under the words: the step is offered afresh. They still go where they were begun.
   act(() => void store.dispatch(juneApi.util.updateQueryData("work", 7, (w) => void (w.page.parts[0].ready = null))));
@@ -87,7 +142,8 @@ test("a step that lacks something takes the words typed on the page as what was 
   // The same when the item is the one in front.
   const waits = { ...task, state: "needs_you" as const };
   const front = renderApp({ work: [waits], page: page("", { ...lacking, ready: { label: "Draft the reply", text: "", note: "I need the date.", at } }) }, { place: "work" });
-  await userEvent.type(await screen.findByPlaceholderText("Tell June what is missing"), "Friday{Enter}");
+  await press("Answer in words");
+  await userEvent.type(screen.getByPlaceholderText("Tell June what is missing"), "Friday{Enter}");
   await waitFor(() => expect(front.calls).toContainEqual({ method: "POST", path: "/work/task%3A3/step", body: { label: "Draft the reply", told: "Friday" } }));
   expect(front.calls.some((c) => c.path === "/ask")).toBe(false);
 });
@@ -121,7 +177,7 @@ test("more that waits is reached by one button under the card and by Left and Ri
   // While the draft holds words the keys do not step, wherever the focus is.
   await userEvent.keyboard("{ArrowRight}");
   await front("About Job 2");
-  const field = screen.getByPlaceholderText("Your answer");
+  const field = screen.getByPlaceholderText(JUNE);
   await userEvent.type(field, "Tabs");
   (field as HTMLElement).blur();
   await userEvent.keyboard("{ArrowRight}{ArrowLeft}{ArrowLeft}");
@@ -160,14 +216,21 @@ test("a finished review is approved or its note copied, and a session that takes
   expect(screen.queryByRole("button", { name: "Approve #7" })).toBeNull();
   vi.unstubAllGlobals();
   cleanup();
-  // An approval the daemon refuses brings the review back in front, with the reason.
-  const refusing = renderApp({ work: [ready], page: page("", part(ready)) }, { place: "work" });
-  const daemon = globalThis.fetch;
-  vi.stubGlobal("fetch", async (input: Request | string, init?: RequestInit) => ((typeof input === "string" ? input : input.url).endsWith("/approve") ? new Response("The pull request has new commits since the review.", { status: 409 }) : daemon(input, init)));
-  await userEvent.click(await screen.findByRole("button", { name: "Approve #7" }));
-  expect(await screen.findByText("The pull request has new commits since the review.", {}, { timeout: HOLD_MS + 2000 })).toBeTruthy();
-  expect(await screen.findByRole("button", { name: "Approve #7" })).toBeTruthy();
-  expect(refusing.calls.length).toBeGreaterThan(0);
+  // An approval the daemon refuses, and one taken back, stand in front again however many others wait, and the refusal names the pull request.
+  const others = [ask, item("job:j2", { state: "needs_you", source: "job", title: "Parser", question: "Merge?", asks: true })];
+  renderApp({ work: [...others, ready], page: page("", ...others.map((o) => part(o)), part(ready)) }, { place: "work" });
+  daemonBut((url) => (url.endsWith("/approve") ? new Response("The pull request has new commits since the review.", { status: 409 }) : undefined));
+  await press("2 more wait");
+  await screen.findByRole("heading", { name: "About Retry change" });
+  await new Promise((done) => setTimeout(done, DEAF_MS));
+  await press("Approve #7");
+  expect(await screen.findByRole("heading", { name: "About Export" })).toBeTruthy();
+  await press("Undo");
+  expect(await screen.findByRole("heading", { name: "About Retry change" })).toBeTruthy();
+  await new Promise((done) => setTimeout(done, DEAF_MS));
+  await press("Approve #7");
+  expect(await screen.findByText("#7 Retry change: The pull request has new commits since the review.", {}, { timeout: HOLD_MS + 2000 })).toBeTruthy();
+  expect(screen.getByRole("heading", { name: "About Retry change" })).toBeTruthy();
   vi.unstubAllGlobals();
   cleanup();
   const copied: string[] = [];
@@ -183,14 +246,15 @@ test("a finished review is approved or its note copied, and a session that takes
   const asks = item("session:s1", { state: "needs_you", title: "Tide fix", question: "Merge it?", resume: "claude --resume s1", dir: "/code/tide", say: true });
   const third = renderApp({ work: [asks], page: page("", part(asks, { replies: ["Yes, merge"] })) }, { place: "work" });
   await userEvent.click(await screen.findByRole("button", { name: "Yes, merge" }));
-  await waitFor(() => expect(third.calls).toContainEqual({ method: "POST", path: "/work/session%3As1/say", body: { text: "Yes, merge", question: "Merge it?" } }));
+  await gone(() => expect(third.calls).toContainEqual({ method: "POST", path: "/work/session%3As1/say", body: { text: "Yes, merge", question: "Merge it?" } }));
   expect(await screen.findByText("Sent to Tide fix: Yes, merge")).toBeTruthy();
   cleanup();
   // What it was refused is allowed by a press that carries only the question shown.
   const refused = { ...asks, question: "It wants to run this, and needs your yes:\nrm -r labels", allow: true };
   const fourth = renderApp({ work: [refused], page: page("", part(refused)) }, { place: "work" });
   await userEvent.click(await screen.findByRole("button", { name: "Allow" }));
-  await waitFor(() => expect(fourth.calls).toContainEqual({ method: "POST", path: "/work/session%3As1/allow", body: { question: refused.question } }));
+  expect(await screen.findByText("Allowing it for Tide fix")).toBeTruthy();
+  await gone(() => expect(fourth.calls).toContainEqual({ method: "POST", path: "/work/session%3As1/allow", body: { question: refused.question } }));
   expect(await screen.findByText("Allowed for Tide fix")).toBeTruthy();
   expect(fourth.calls.some((c) => c.path.endsWith("/say"))).toBe(false);
   cleanup();
@@ -198,85 +262,60 @@ test("a finished review is approved or its note copied, and a session that takes
   renderApp({ work: [{ ...asks, say: false }], page: page("", part(asks, { replies: ["Yes, merge"] })) }, { place: "work" });
   expect(await screen.findByRole("button", { name: "Open it" })).toBeTruthy();
   expect(screen.queryByRole("button", { name: "Yes, merge" })).toBeNull();
-  expect(screen.queryByPlaceholderText("Your answer")).toBeNull();
+  expect(screen.queryByRole("button", { name: "Answer in words" })).toBeNull();
   expect(screen.getByText("June cannot reach this session.")).toBeTruthy();
 });
 
-test("an answer typed under a row goes with the question it was begun under, and is cleared once it may have arrived", async () => {
-  const asks = item("session:s1", { state: "needs_you", title: "Tide fix", question: "Merge it?", say: true });
-  const { calls, store } = renderApp({ work: [asks], page: page("", part(asks)) }, { place: "work" });
-  await userEvent.click(await screen.findByRole("button", { name: "Everything" }));
-  await userEvent.click(screen.getByRole("button", { name: "Merge it?" }));
-  const field = screen.getByRole("textbox", { name: "Answer for Tide fix" }) as HTMLInputElement;
-  await userEvent.type(field, "Yes");
-  act(() => void store.dispatch(juneApi.util.updateQueryData("work", 7, (w) => void (w.items[0].question = "Delete it?"))));
-  const daemon = globalThis.fetch;
-  vi.stubGlobal("fetch", async (input: Request | string, init?: RequestInit) => {
-    const url = typeof input === "string" ? input : input.url;
-    if (url.includes("/work?")) return Response.json({ items: [{ ...asks, question: "Delete it?" }], page: page("", part(asks)) });
-    const sent = typeof input !== "string" && url.endsWith("/say") ? await input.clone().json() : undefined;
-    const done = await daemon(input, init);
-    // As the daemon does: an old question is refused, and here the send of a current one ends uncertain.
-    return sent ? new Response("June did not send that: the question changed.", { status: sent.question === "Delete it?" ? 500 : 409 }) : done;
-  });
+test("words for an item go with the question they were begun under, and to nothing once it asks something else or is gone", { timeout: 30000 }, async () => {
+  const { calls, store } = renderApp({ work: [session, ask], page: page("", part(session), part(ask)) }, { place: "work" });
+  const change = (to: (items: WorkItem[]) => void) => act(() => void store.dispatch(juneApi.util.updateQueryData("work", 7, (w) => to(w.items))));
+  // From a row of the list, with nothing of it in front.
+  await press("Everything");
+  await press("Merge it?");
+  await press("Answer in words");
+  await userEvent.keyboard("Yes");
+  const field = screen.getByRole("textbox", { name: "To Tide fix" }) as HTMLTextAreaElement;
+  change((items) => void (items[0].question = "Delete it?"));
+  expect(await screen.findAllByText("Delete it?")).toBeTruthy();
   await userEvent.type(field, "{Enter}");
-  expect(await screen.findByText("June did not send that: the question changed.")).toBeTruthy();
-  expect(field.value).toBe("Yes");
-  // Sent again it is for the question now shown, and words that may have arrived are not kept.
+  expect(await screen.findByText("Tide fix is not waiting for this any more, so nothing was sent.")).toBeTruthy();
+  await waitFor(() => expect(field.value).toBe("Yes"));
+  // Pressed again it is for what is asked now, with the same words.
+  await press("Answer in words");
+  change((items) => void items.splice(0, 1));
+  await waitFor(() => expect(screen.queryByText("Delete it?")).toBeNull());
   await userEvent.type(field, "{Enter}");
-  await waitFor(() => expect(field.value).toBe(""));
-  expect(calls.filter((c) => c.path.endsWith("/say")).map((c) => c.body)).toEqual([{ text: "Yes", question: "Merge it?" }, { text: "Yes", question: "Delete it?" }]);
+  await waitFor(() => expect(field.value).toBe("Yes"));
+  expect(screen.getByText("To Tide fix")).toBeTruthy();
+  expect(calls.some((c) => c.method === "POST")).toBe(false);
+  // With no words begun the field is June's again by itself.
+  await userEvent.clear(field);
+  await waitFor(() => expect(screen.queryByText("To Tide fix")).toBeNull());
 });
 
-test("a job's question with choices takes typed words from the one field on the page", async () => {
-  const { calls } = renderApp({ work: [ask], page: page("", part(ask, { replies: ["Use tabs"] })) }, { place: "work" });
-  await userEvent.type(await screen.findByPlaceholderText("Your answer"), "Neither{Enter}");
-  await waitFor(() => expect(calls).toContainEqual({ method: "POST", path: "/jobs/j1/answer", body: { text: "Neither", question: "Tabs?" } }));
-  expect(calls.some((c) => c.path === "/ask")).toBe(false);
-  expect(screen.queryByRole("textbox", { name: "Answer for Export" })).toBeNull();
-});
-
-test("words begun under one thing answer nothing once another has taken its place", async () => {
-  const other = item("job:j2", { state: "needs_you", source: "job", title: "Parser", question: "Merge?", asks: true });
-  const { calls, store } = renderApp({ work: [ask, other], page: page("", part(ask), part(other)) }, { place: "work" });
-  const field = await screen.findByPlaceholderText("Your answer");
-  await userEvent.type(field, "Tabs");
-  // The first is answered elsewhere, so the list comes back without it.
-  act(() => void store.dispatch(juneApi.util.updateQueryData("work", 7, (w) => void w.items.splice(0, 1))));
-  expect(await screen.findByRole("heading", { name: "About Parser" })).toBeTruthy();
-  await userEvent.type(field, "{Enter}");
-  // The question the words were for is gone from the front, so they answer nothing and stay in the field.
-  expect(await screen.findByText(/no longer in front, so nothing was sent/)).toBeTruthy();
-  expect(calls.some((c) => c.method === "POST" && (c.path.startsWith("/jobs/") || c.path === "/ask"))).toBe(false);
-  expect((field as HTMLTextAreaElement).value).toBe("Tabs");
-  // From the refusal on the words are for what is in front now, so the next Enter answers that.
-  await userEvent.type(field, "{Enter}");
-  await waitFor(() => expect(calls).toContainEqual({ method: "POST", path: "/jobs/j2/answer", body: { text: "Tabs", question: "Merge?" } }));
-});
-
-test("a typed answer the job refused is for the question it asks now when it is sent again", async () => {
-  renderApp({ work: [ask], page: page("One is stuck", part(ask)) }, { place: "work" });
-  const daemon = globalThis.fetch;
+test("an answer that did not go comes back with its reason and its words, but never into other words, unless it may have arrived", { timeout: 30000 }, async () => {
+  let status = 409;
   const sent: unknown[] = [];
-  vi.stubGlobal("fetch", async (input: Request | string, init?: RequestInit) => {
-    const url = typeof input === "string" ? input : input.url;
-    if (url.endsWith("/answer")) {
-      sent.push(typeof input === "string" ? JSON.parse(String(init?.body)) : await input.clone().json());
-      return new Response("it asks something else", { status: 409 });
-    }
-    // The job asks something else only once it has refused the first answer.
-    if (!url.includes("/work?") || sent.length === 0) return daemon(input, init);
-    return Response.json({ items: [{ ...ask, question: "Spaces?" }], page: page("", part(ask, { text: "It asks about spaces" })) });
-  });
-  const field = await screen.findByPlaceholderText("Your answer");
-  await userEvent.type(field, "Tabs{Enter}");
-  expect(await screen.findByText("It asks about spaces")).toBeTruthy();
-  await waitFor(() => expect((field as HTMLTextAreaElement).value).toBe("Tabs"));
+  renderApp({ work: [session], page: page("", part(session)) }, { place: "work" });
+  daemonBut(async (url, request) => (url.endsWith("/say") ? (sent.push(await request.json()), new Response("June did not send that.", { status })) : undefined));
+  await press("Answer in words");
+  const field = document.activeElement as HTMLTextAreaElement;
+  await userEvent.keyboard("Yes{Enter}");
+  await userEvent.type(field, "one more thing");
+  expect(await screen.findByText("Tide fix: June did not send that.", {}, { timeout: HOLD_MS + 2000 })).toBeTruthy();
+  expect(field.value).toBe("one more thing");
+  expect(screen.queryByText("To Tide fix")).toBeNull();
+  await userEvent.clear(field);
+  await waitFor(() => expect(field.value).toBe("Yes"));
+  expect(screen.getByText("To Tide fix")).toBeTruthy();
+  status = 500;
   await userEvent.type(field, "{Enter}");
-  await waitFor(() => expect(sent).toEqual([{ text: "Tabs", question: "Tabs?" }, { text: "Tabs", question: "Spaces?" }]));
+  expect(await screen.findByText("Tide fix: Look at the session before you send it again.", {}, { timeout: HOLD_MS + 2000 })).toBeTruthy();
+  expect(field.value).toBe("");
+  expect(sent).toEqual([{ text: "Yes", question: "Merge it?" }, { text: "Yes", question: "Merge it?" }]);
 });
 
-test("a refused answer says nothing was sent, beside the question the job asks now", async () => {
+test("a refused answer says nothing was sent, beside the question the job asks now", { timeout: 30000 }, async () => {
   renderApp({ work: [ask], page: page("One is stuck", part(ask, { replies: ["Use tabs"] })) }, { place: "work" });
   const daemon = globalThis.fetch;
   vi.stubGlobal("fetch", async (input: Request | string, init?: RequestInit) => {
@@ -286,8 +325,8 @@ test("a refused answer says nothing was sent, beside the question the job asks n
     return Response.json({ items: [{ ...ask, question: "Spaces?" }], page: page("", part(ask, { text: "It asks about spaces", replies: ["Use tabs"] })) });
   });
   await userEvent.click(await screen.findByRole("button", { name: "Use tabs" }));
-  expect(await screen.findByText("It asks about spaces")).toBeTruthy();
-  expect(await screen.findByText(/nothing was sent/)).toBeTruthy();
+  expect(await screen.findByText("It asks about spaces", {}, { timeout: HOLD_MS + 2000 })).toBeTruthy();
+  expect(await screen.findByText("Export: It is not asking that any more, so nothing was sent.")).toBeTruthy();
 });
 
 test("a press moves a question out of the way before the daemon answers, and a refusal brings it back", async () => {

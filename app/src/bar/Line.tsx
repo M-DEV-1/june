@@ -5,6 +5,7 @@ import { shallowEqual } from "react-redux";
 
 import { DEAF_MS } from "../box";
 import { face, type JuneState } from "../shared/faces";
+import { YOUR_REPLY } from "../actions";
 import { TELL } from "../step";
 import { still, useHover, useRun, useTall } from "./hooks";
 import { continueInJune, open, setUpTalking, takeKeys } from "./june";
@@ -135,7 +136,7 @@ function Field() {
     if (keys) box.current?.focus();
   }, [keys, box]);
   const name = to?.name ?? "June";
-  const says = hint || (down ? "June stopped." : question ? "Your answer" : to ? ("step" in to ? TELL : "Your reply, or Esc for June") : asking ? "Ask something else" : talking ? "Ask a follow-up" : "Ask or tell June");
+  const says = hint || (down ? "June stopped." : question ? "Your answer" : to ? ("step" in to ? TELL : YOUR_REPLY) : asking ? "Ask something else" : talking ? "Ask a follow-up" : "Ask or tell June");
   // The place at the end of the line says who gets the words, and what else can be done while there are none.
   const end: [string, () => unknown] | undefined = down || hint ? undefined : input || to ? [to ? "Enter sends" : "Enter sends to June", () => run(submit())] : asking ? undefined : read && !failed && thread ? ["Continue in June", () => run(continueInJune())] : canTalk === false ? ["Set up talking", () => run(setUpTalking())] : ["Shift+Space to talk", () => run(toggleVoice())];
   return (
