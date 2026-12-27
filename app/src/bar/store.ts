@@ -2,7 +2,7 @@
 
 import { configureStore, createListenerMiddleware, createSelector, createSlice, isAnyOf, nanoid, type PayloadAction, type ThunkAction, type UnknownAction } from "@reduxjs/toolkit";
 
-import { allow, approve, approving, HOLD_MS, NOT_IN_FRONT, say, sentTo, type Posted } from "../actions";
+import { allow, approve, approving, HOLD_MS, say, sentTo, type Posted } from "../actions";
 import { OPEN_AT_KEY } from "../app/state";
 import * as barwork from "../barwork";
 import type { Need } from "../barwork";
@@ -629,10 +629,8 @@ export const submit = (fresh = false): Run => (dispatch, get) => {
   if (s.up === false) return void dispatch(connect());
   const { to } = s;
   if (fresh || !to) return dispatch(askJune(text, fresh));
-  if ("need" in to && !selectNeeds(s).some((n) => n.id === to.need.id)) {
-    dispatch(h.aimed(undefined));
-    return void dispatch(h.troubled({ says: `${NOT_IN_FRONT}.` }));
-  }
+  // The words stay on the line for whom they were typed; Escape gives the line back to June.
+  if ("need" in to && !selectNeeds(s).some((n) => n.id === to.need.id)) return void dispatch(h.troubled({ says: `${to.name} is not waiting for this any more, so nothing was sent. Esc gives the line back to June.` }));
   dispatch(send({ kind: "type", value: "" }));
   if ("need" in to) return dispatch(holdSend(to.need, text, "words", true));
   dispatch(h.aimed(undefined));

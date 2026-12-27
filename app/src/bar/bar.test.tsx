@@ -243,10 +243,16 @@ describe("who gets the words", () => {
     await work([row("job:b", "Ship B?")]);
     // The words are still for A while they are typed, and the line and the question say so.
     expect([one(".to")?.textContent, head()]).toEqual(["To a:", "Ship A?"]);
-    enter();
-    await go(4000);
-    expect(daemon.jobAnswer).not.toHaveBeenCalled();
-    expect(more()).toContain("no longer in front, so nothing was sent");
+    // However often Enter is pressed, words for A never go to June or to B.
+    for (let i = 0; i < 2; i++) {
+      enter();
+      await go(4000);
+      expect([daemon.jobAnswer.mock.calls, daemon.ask.mock.calls]).toEqual([[], []]);
+      expect(more()).toContain("a is not waiting for this any more, so nothing was sent.");
+      expect([field().value, one(".to")?.textContent, head()]).toEqual(["yes", "To a:", "Ship A?"]);
+    }
+    fireEvent.keyDown(field(), { key: "Escape" });
+    await go();
     expect([field().value, one(".to"), head()]).toEqual(["yes", null, "Ship B?"]);
   });
 
