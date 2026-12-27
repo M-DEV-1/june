@@ -334,25 +334,27 @@ static ASKS: AtomicBool = AtomicBool::new(false);
 /// How long a closed main window is kept ready out of sight before its memory is given back.
 const KEPT_FOR: std::time::Duration = std::time::Duration::from_secs(600);
 
-/// How many times the main window was closed, so that only the last closing ends it.
+/// How long a closed main window keeps the page it was closed with. An answer pressed just before waits 3 seconds for Undo and then for the daemon, which gives a call to GitHub a minute, and both the wait and the refusal are in that page.
+const ANSWERED_WITHIN: std::time::Duration = std::time::Duration::from_secs(65);
+
+/// How many times the main window was closed, so that only what the last closing began is done to it.
 static CLOSED: AtomicU64 = AtomicU64::new(0);
 
-/// Hides the main window with its page loaded afresh, so opening it again shows it at once, and destroys it when it is not opened within KEPT_FOR.
+/// Keeps a closed main window ready, so opening it again shows it at once: its page is loaded afresh after ANSWERED_WITHIN, and the window is destroyed after KEPT_FOR. Neither is done once it was opened again.
 fn keep_ready(window: &tauri::Window) {
     OPENING.store(false, Ordering::SeqCst);
     let closing = CLOSED.fetch_add(1, Ordering::SeqCst) + 1;
     let app = window.app_handle().clone();
-    if let Some(w) = app.get_webview_window("app") {
-        let _ = w.reload();
-    }
     std::thread::spawn(move || {
-        std::thread::sleep(KEPT_FOR);
-        let handle = app.clone();
-        let _ = app.run_on_main_thread(move || {
-            if let Some(w) = handle.get_webview_window("app").filter(|w| CLOSED.load(Ordering::SeqCst) == closing && !w.is_visible().unwrap_or(true)) {
-                let _ = w.destroy();
-            }
-        });
+        for (wait, last) in [(ANSWERED_WITHIN, false), (KEPT_FOR - ANSWERED_WITHIN, true)] {
+            std::thread::sleep(wait);
+            let handle = app.clone();
+            let _ = app.run_on_main_thread(move || {
+                if let Some(w) = handle.get_webview_window("app").filter(|w| CLOSED.load(Ordering::SeqCst) == closing && !w.is_visible().unwrap_or(true)) {
+                    let _ = if last { w.destroy() } else { w.reload() };
+                }
+            });
+        }
     });
 }
 
