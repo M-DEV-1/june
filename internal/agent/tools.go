@@ -856,6 +856,9 @@ func (a *Agent) runTool(ctx context.Context, name string, args map[string]any) s
 		if job.Goal == "" && (job.ID == "" || job.Answer == "") {
 			return toolError("do needs the whole job in one goal, in the user's own words")
 		}
+		if _, owner := ctx.Value(shownItemKey{}).([2]string); job.Answer != "" && !owner {
+			return toolError("a job is answered only when they have just asked for it")
+		}
 		if a.RunJob == nil {
 			return toolError("this session cannot start a job, so work the screen a step at a time instead")
 		}

@@ -143,3 +143,17 @@ func TestNothingIsForgottenUnasked(t *testing.T) {
 		}
 	}
 }
+
+// A job's question is answered only in a turn the owner started.
+func TestAJobIsNotAnsweredUnasked(t *testing.T) {
+	a := NewAgent(nil, nil, &toolTestBrain{}, nil, "")
+	answered := 0
+	a.RunJob = func(context.Context, JobRequest) (string, error) { answered++; return "Sent.", nil }
+	args := map[string]any{"id": "3", "answer": "yes"}
+	if a.executeTool(t.Context(), "do", args); answered != 0 {
+		t.Error("June answered her own job's question")
+	}
+	if a.executeTool(WithShownItem(t.Context(), "", ""), "do", args); answered != 1 {
+		t.Error("the owner's answer did not reach the job")
+	}
+}
