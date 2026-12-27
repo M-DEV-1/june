@@ -78,9 +78,11 @@ export const letGo = (): Run => (dispatch, get) => void (get().sending?.grasped 
 /** Gives it to the daemon. Output: whether it went, the sentence to say, and whether it may be tried again as it was. */
 async function deliver({ need, text, by }: Sending): Promise<{ done: boolean; says: string; back?: boolean; refused?: boolean }> {
   if (by === "approve") return approve(need.review!, posted);
-  if (by === "allow") return allow(need, posted);
+  // Which session it was is said too, since its words may stand under another card.
+  const named = (r: Awaited<ReturnType<typeof say>>) => (r.done ? r : { ...r, says: `${called(need)}: ${r.says}` });
+  if (by === "allow") return named(await allow(need, posted));
   if (by === "draft") return (await daemon.draftPress(need.id, "send", text)) !== undefined ? { done: true, says: "" } : { done: false, says: "Could not send it. It may have changed." };
-  if (need.source === "session") return say(need, text, posted);
+  if (need.source === "session") return named(await say(need, text, posted));
   return (await daemon.jobAnswer(barwork.jobOf(need), text, need.question)) ? { done: true, says: "" } : { done: false, says: `Could not send to ${called(need)}.`, back: true };
 }
 

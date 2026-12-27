@@ -379,7 +379,7 @@ describe("who gets the words", () => {
     press("Merge");
     await go(3100);
     expect(daemon.post.mock.calls.filter(([p]) => p.endsWith("/say"))).toEqual([["/work/session%3Atide/say", { text: "Merge", question: "Merge it?" }]]);
-    expect([words(), button("Try again")]).toEqual(["Look at the session before you send it again.", undefined]);
+    expect([words(), button("Try again")]).toEqual(["tide: Look at the session before you send it again.", undefined]);
   });
 
   it("is the step in front when it lacks something, and June runs it again with them", async () => {
@@ -739,6 +739,19 @@ describe("what waits", () => {
       end();
       vi.useRealTimers();
     }
+  });
+
+  it("shows although something changes during every read", async () => {
+    const { daemon, send } = await bar();
+    expect(line()).toBe("rest");
+    daemon.workList.mockImplementation(async () => {
+      setTimeout(() => send({ type: "work", detail: "{}" }), 100);
+      await new Promise((r) => setTimeout(r, 300));
+      return paged([row("job:a", "Ship it?")]) as never;
+    });
+    send({ type: "work", detail: "{}" });
+    await go(400);
+    expect(line()).toBe("waits");
   });
 
   it("is put off with Not now, which the daemon is told, and is not asked again", async () => {
