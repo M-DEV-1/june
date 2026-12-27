@@ -37,10 +37,10 @@ type rrfCandidate struct {
 	domain     string // "" if untagged
 	app, title string
 	createdAt  time.Time
-	near       string  // the passage of content closest to the query in meaning, "" when it was not found that way
-	window     string  // see windowOf
-	missing    int     // how many of the query's words it lacks, 0 when it was found by its meaning
-	score      float64 // set by reciprocalRankFusion
+	near       []string // the passages of content close to the query in meaning, the closest first
+	window     string   // see windowOf
+	missing    int      // how many of the query's words it lacks, 0 when it was found by its meaning
+	score      float64  // set by reciprocalRankFusion
 }
 
 // reciprocalRankFusion merges any number of pre-ranked lists (rank 1 = best within that list) into one ranking. A candidate scores the sum of 1/(k+rank) over the lists it appears in, and keeps the fields of the first of them.
@@ -55,10 +55,11 @@ func reciprocalRankFusion(k int, lists ...[]rrfCandidate) []rrfCandidate {
 				at[c.passage] = j
 				c.score = 0
 				out = append(out, c)
+			} else {
+				out[j].missing = min(out[j].missing, c.missing)
+				out[j].near = append(out[j].near, c.near...)
 			}
 			out[j].score += 1.0 / float64(k+i+1)
-			out[j].missing = min(out[j].missing, c.missing)
-			out[j].near = cmp.Or(out[j].near, c.near)
 		}
 	}
 	sortByScore(out)
@@ -341,41 +342,47 @@ func (s *Store) vectorCandidates(ctx context.Context, query string, since, until
 		return nil, err
 	}
 	var out []rrfCandidate
-	seen := map[passage]bool{}
+	type found struct {
+		row   sourceRow
+		texts []string
+		at    int
+	}
+	seen := map[passage]found{}
 	for _, m := range matches {
 		if m.score < max(floor, matches[0].score-vectorSimilarityBand) {
 			break
 		}
-		// A row counts once, by its nearest passage.
-		if id := (passage{source: m.source, refID: m.refID}); seen[id] {
-			continue
-		} else {
-			seen[id] = true
-		}
-		row, err := readSourceRow(ctx, s.db, m.source, m.refID)
-		if err != nil {
-			return nil, err
+		id := passage{source: m.source, refID: m.refID}
+		f, ok := seen[id]
+		if !ok {
+			row, err := readSourceRow(ctx, s.db, m.source, m.refID)
+			if err != nil {
+				return nil, err
+			}
+			f = found{row, row.passages(), -1}
 		}
 		// A row edited or deleted since the scan no longer has this passage.
-		texts := row.passages()
-		if m.chunk >= len(texts) {
-			continue
+		if m.chunk < len(f.texts) {
+			if f.at < 0 {
+				f.at = len(out)
+				out = append(out, rrfCandidate{
+					passage:   id,
+					content:   f.row.whole(),
+					window:    windowOf(f.row.source, f.row.app, f.row.title),
+					domain:    f.row.domain,
+					app:       f.row.app,
+					title:     f.row.title,
+					createdAt: f.row.created,
+				})
+			}
+			// A passage opens with lines that name its window, which the row's text does not have.
+			near, more := f.texts[m.chunk], true
+			for more && !strings.Contains(out[f.at].content, near) {
+				_, near, more = strings.Cut(near, "\n")
+			}
+			out[f.at].near = append(out[f.at].near, near)
 		}
-		// A passage opens with lines that name its window, which the row's text does not have.
-		near, more := texts[m.chunk], true
-		for more && !strings.Contains(row.whole(), near) {
-			_, near, more = strings.Cut(near, "\n")
-		}
-		out = append(out, rrfCandidate{
-			passage:   passage{source: m.source, refID: m.refID},
-			content:   row.whole(),
-			near:      near,
-			domain:    row.domain,
-			app:       row.app,
-			title:     row.title,
-			createdAt: row.created,
-			window:    windowOf(row.source, row.app, row.title),
-		})
+		seen[id] = f
 	}
 	return out, nil
 }

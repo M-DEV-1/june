@@ -103,7 +103,7 @@ func TestExcerpt_ShowsThePassageFoundByMeaning(t *testing.T) {
 				for i := range wordPlaces {
 					parts[(part+2+3*i)%10] += fmt.Sprintf(" kiln place%d ", i)
 				}
-				h := MemoryHit{Source: "episode", Query: "kiln", Near: near, Content: strings.Join(parts, " ") + prose(r, 700)}
+				h := MemoryHit{Source: "episode", Query: "kiln", Near: []string{near}, Content: strings.Join(parts, " ") + prose(r, 700)}
 				got := h.Excerpt(budget)
 				if !strings.Contains(got, "the side door") {
 					t.Errorf("budget %d, %d word places, part %d: the passage is missing", budget, wordPlaces, part)
@@ -117,9 +117,25 @@ func TestExcerpt_ShowsThePassageFoundByMeaning(t *testing.T) {
 			}
 		}
 	}
+	// Passages that overlap each other and the places with the word are shown once.
+	var words []string
+	for i := range 2000 {
+		words = append(words, fmt.Sprintf("n%d", i))
+	}
+	words[500] = "kiln"
+	h := MemoryHit{Source: "episode", Query: "kiln", Content: strings.Join(words, " "), Near: []string{strings.Join(words[450:600], " "), strings.Join(words[580:700], " ")}}
+	for _, budget := range []int{600, 1500, 4000} {
+		seen := map[string]bool{}
+		for _, w := range strings.Fields(h.Excerpt(budget)) {
+			if seen[w] && len(w) == 4 {
+				t.Errorf("budget %d shows %s twice", budget, w)
+			}
+			seen[w] = true
+		}
+	}
 	// A passage longer than half the budget has all of it when no word matches.
 	near := prose(r, 200)
-	if got := (MemoryHit{Source: "episode", Query: "kiln", Near: near, Content: prose(r, 500) + " " + near + " " + prose(r, 500)}).Excerpt(len(near)); got != "…"+near {
+	if got := (MemoryHit{Source: "episode", Query: "kiln", Near: []string{near}, Content: prose(r, 500) + " " + near + " " + prose(r, 500)}).Excerpt(len(near)); got != "…"+near {
 		t.Errorf("the passage was cut to %d of %d", len(got), len(near))
 	}
 }

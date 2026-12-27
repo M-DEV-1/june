@@ -285,7 +285,7 @@ func TestSearch_ARowFoundBothWaysCountsForBoth(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
-			if len(hits) == 0 || hits[0].RefID != id || !strings.Contains(hits[0].Near, "the side door") || !strings.Contains(hits[0].Content, hits[0].Near) {
+			if len(hits) == 0 || hits[0].RefID != id || len(hits[0].Near) == 0 || len(slices.Compact(slices.Sorted(slices.Values(hits[0].Near)))) != len(hits[0].Near) || !strings.Contains(hits[0].Near[0], "the side door") || !strings.Contains(hits[0].Content, hits[0].Near[0]) {
 				t.Errorf("%d others, %d words before: the capture is not first with its passage", others, before)
 			}
 		}
