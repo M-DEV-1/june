@@ -92,7 +92,7 @@ export async function stopDictation(id: string): Promise<string> {
   return (body.text ?? "").trim();
 }
 
-/** How long one read of the card may take before it is given up on, in milliseconds. /context reads the focused window through AT-SPI and can block for seconds; the window is already on screen by the time these run (see open in bar/store.ts), so giving up costs a question without its screen rather than a hover that never appears. */
+/** How long one read of the card may take before it is given up on, in milliseconds. /context reads the focused window through AT-SPI and can block for seconds; the window is already on screen by the time these run (see open in bar/june.ts), so giving up costs a question without its screen rather than a hover that never appears. */
 const READ_TIMEOUT_MS = 3000;
 
 /** Reads a JSON body from the daemon under READ_TIMEOUT_MS. Input: the path to GET. Output: the parsed body, or null when the daemon answered with an error, could not be reached, or did not answer in time. */
@@ -167,24 +167,10 @@ export function events(onEvent: (ev: DaemonEvent) => void): () => void {
 }
 
 export type ContextInfo = { app: string; title: string; text: string };
-export type MatterRow = {
-  id: string;
-  title: string;
-  kind: "action" | "thread" | "meeting";
-  status: "open" | "done" | "watching";
-  when: string;
-  detail: string;
-};
 
 /** Fetches what the user is currently looking at. Input: none. Output: the app, window title and visible text, or null on any failure (no daemon, bad response, network error, or no answer inside READ_TIMEOUT_MS). */
 export async function context(): Promise<ContextInfo | null> {
   return readJson<ContextInfo>("/context");
-}
-
-/** Fetches the daemon's list of open matters. Input: none. Output: the matter rows, or null on any failure. */
-export async function matters(): Promise<MatterRow[] | null> {
-  const body = await readJson<{ matters: MatterRow[] }>("/matters");
-  return body ? body.matters : null;
 }
 
 /** The work list, or null on any failure. */

@@ -9,7 +9,6 @@ import {
   type Matter,
   type View,
 } from "./state";
-import type { MatterRow } from "./daemon";
 import { THEME_KEY } from "./shared/theme";
 import type { DaemonEvent, Notice } from "./shared/wire";
 
@@ -305,85 +304,6 @@ describe("jobStarted and act daemon events", () => {
   });
 });
 
-describe("mattersLoaded", () => {
-  function row(partial: Partial<MatterRow> = {}): MatterRow {
-    return {
-      id: "a",
-      title: "a",
-      kind: "action",
-      status: "open",
-      when: "2026-09-04T09:00:00Z",
-      detail: "",
-      ...partial,
-    };
-  }
-
-  it("keeps the current index valid when the list shrinks", () => {
-    const v = view({
-      matters: [matter({ id: "a" }), matter({ id: "b" })],
-      current: 1,
-    });
-    const { view: next } = step(v, {
-      kind: "mattersLoaded",
-      rows: [row({ id: "a" })],
-    });
-    expect(next.current).toBe(0);
-  });
-
-  it("keeps one placeholder matter when the daemon lists none, so the next question still has somewhere to go", () => {
-    const v = view({
-      matters: [matter({ id: "now" })],
-      input: "what changed?",
-    });
-    const { view: emptied } = step(v, { kind: "mattersLoaded", rows: [] });
-    expect(emptied.matters.length).toBe(1);
-    const { view: asked, effect } = step(emptied, { kind: "submit" });
-    expect(asked.matters[0].turns.map((t) => t.q)).toEqual(["what changed?"]);
-    expect(effect?.kind).toBe("ask");
-  });
-
-  // The list is read again every time the hover is shown. It used to keep only questions still waiting for an answer, so asking something, switching to another window to check on it and coming back threw the answer away.
-  it("keeps an answered exchange through a reload", () => {
-    const v = view({
-      matters: [matter({ id: "a", turns: [{ q: "q", a: "an answer" }] })],
-      state: "answered",
-    });
-    const { view: next } = step(v, {
-      kind: "mattersLoaded",
-      rows: [row({ id: "a" })],
-    });
-    expect(next.matters[0].turns).toEqual([{ q: "q", a: "an answer" }]);
-    expect(next.state).toBe("answered");
-  });
-
-  it("keeps the same matter open when the reload returns the list in a different order", () => {
-    // "a" is the one on screen (current points at it by index 1); the reload comes back with "a" first, so a raw index carried across the merge would land on "b" instead.
-    const v = view({
-      matters: [matter({ id: "b" }), matter({ id: "a" })],
-      current: 1,
-    });
-    const { view: next } = step(v, {
-      kind: "mattersLoaded",
-      rows: [row({ id: "a" }), row({ id: "b" })],
-    });
-    expect(next.matters[next.current].id).toBe("a");
-  });
-
-  it("keeps a matter that is mid-question instead of replacing it from the row", () => {
-    const asking = matter({
-      id: "a",
-      title: "a",
-      turns: [{ q: "is the venue sorted?", a: "" }],
-    });
-    const v = view({ matters: [asking], current: 0 });
-    const { view: next } = step(v, {
-      kind: "mattersLoaded",
-      rows: [row({ id: "a", title: "renamed" })],
-    });
-    expect(next.matters).toEqual([asking]);
-  });
-});
-
 describe("dictation", () => {
   it("dictated puts the trimmed text in the input and closes the listening look", () => {
     const held = step(view(), { kind: "dictating" }).view;
@@ -508,15 +428,13 @@ describe("notice", () => {
     expect(next.matters).toEqual(asking.matters);
   });
 
-  it("a second notice replaces the first and starts its timer again", () => {
+  it("a second notice replaces the first", () => {
     let v = step(view(), {
       kind: "notice",
       notice: brief
     }).view;
-    v = step(v, { kind: "noticeHold" }).view;
     v = step(v, { kind: "notice", notice: close }).view;
     expect(v.notice).toEqual(close);
-    expect(v.noticeHeld).toBe(false);
   });
 
   it("the follow-up to a press leaves the card that came after it", () => {
@@ -524,16 +442,6 @@ describe("notice", () => {
     const pressed = { ...brief, action: "open" };
     expect(step(next, { kind: "notice", notice: pressed }).view.notice).toEqual(close);
     expect(step(next, { kind: "notice", notice: { ...close, action: "open" } }).view.notice).toBeUndefined();
-  });
-
-  // The time is counted in bar/store.ts, but a timer that fires while the pointer is over the card must not be what takes it away: reading it is the reason it is being held.
-  it("noticeGone leaves a held card up", () => {
-    let v = step(view(), {
-      kind: "notice",
-      notice: brief
-    }).view;
-    v = step(v, { kind: "noticeHold" }).view;
-    expect(step(v, { kind: "noticeGone" }).view.notice).toEqual(brief);
   });
 
   // A notice may name its own answers instead of the usual Done/snooze set, so the reducer has to carry them from the wire to the card unchanged, and hand the pressed key back for the POST.

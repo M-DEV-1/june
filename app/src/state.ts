@@ -1,11 +1,10 @@
-/** Pure state model for the window. No DOM here: bar/store.ts keeps the View and runs the effects. */
+/** Pure state model for the window. No DOM here: bar/store.ts keeps the View and bar/june.ts runs the effects. */
 
 import { truncateAtWord } from "./shared/errorline";
 import { nameOf, noticeActionSuffix } from "./shared/notice";
 import { isJobLive, jobGoal, parseActDetail } from "./shared/job";
 import { THEME_KEY, themeChoice, type Theme } from "./shared/theme";
 import type { DaemonEvent, Evidence, Notice, Spend } from "./shared/wire";
-import type { MatterRow } from "./daemon";
 
 
 /** One tool call's row in the live step list. Opened by the "tool" event that starts it (name is the daemon's tool name, detail is that event's Detail — the argument summary, e.g. a quoted query) and closed by the next "tool" event, which sets finishedAt and nothing else: the finish event's own Detail is just a generic result word ("done", "3 hits") that the row's icon already conveys by turning into a check, so there is nothing worth overwriting the label with. error is set instead of finishedAt completing normally when the daemon's whole ask fails while this step was still open, so its spinner has something to turn into besides a check. */
@@ -44,9 +43,6 @@ export type Matter = {
   id: string;
   title: string;
   turns: Turn[];
-  /** Carried straight from the daemon's /matters row, drives the pill's ✓ (done) or status word (watching). */
-  status?: "open" | "done" | "watching";
-  kind?: "action" | "thread" | "meeting";
 };
 
 type ViewState = "empty" | "asking" | "answered";
@@ -88,10 +84,6 @@ export type View = {
   voiceNothingHeard?: boolean;
   /** The notice card showing right now, undefined when none is. It is nothing to do with the ask on the rest of the card: a notice arriving mid-question leaves that question exactly as it was. */
   notice?: Notice;
-  /** Whether the pointer is over the notice, which pauses its six-second timer: a card being read must not be taken away mid-sentence. */
-  noticeHeld?: boolean;
-  /** Whether the one-time "Live voice started" hint has already been shown this window session. Space alone starts dictation and Shift+Space starts a live voice session, so a slipped modifier can open one without meaning to; the hint only fires the first time, so it teaches the state without repeating on every toggle. */
-  voiceHintShown?: boolean;
   /** The daemon's conversation the hover's questions are being appended to, undefined until the first question has opened one. Sent with every later ask, which is what gives the model the earlier turns to refer to; see askConversation. */
   conversationId?: string;
   /** When that conversation was last used, as a millisecond clock reading. The thread lapses CONVERSATION_MS after this, counted from the last question or answer rather than from when the window was dismissed. */
@@ -107,9 +99,7 @@ export type Event =
   | { kind: "asked"; conversationId: string }
   /** The daemon's reply to POST /act: the job id, attached to the turn "do:" opened so later "act" events can be matched to it. */
   | { kind: "jobStarted"; id: string }
-  | { kind: "answered"; patch: Partial<Matter> }
   | { kind: "daemonEvent"; ev: DaemonEvent }
-  | { kind: "mattersLoaded"; rows: MatterRow[] }
   | { kind: "dictating" }
   | { kind: "dictated"; text: string }
   | { kind: "dictationFailed"; text?: string }
@@ -122,12 +112,9 @@ export type Event =
   | { kind: "notice"; notice: Notice }
   /** One of the card's own buttons pressed: "done", "hour", "evening", "tomorrow" or "open". */
   | { kind: "noticeAct"; act: string }
-  | { kind: "noticeHold" }
-  | { kind: "noticeRelease" }
-  | { kind: "noticeGone" }
-  | { kind: "noticeClick" };
+  | { kind: "noticeGone" };
 
-/** How long a notice stays on screen before it goes by itself, in milliseconds. Long enough to read three lines, short enough that a card the user is not interested in is gone before it becomes something to dismiss. The timer itself runs in bar/store.ts; the pointer being over the card pauses it (see noticeHeld). */
+/** How long a notice stays on screen before it goes by itself, in milliseconds. Long enough to read three lines, short enough that a card the user is not interested in is gone before it becomes something to dismiss. The timer itself runs in bar/events.ts, and the pointer being over the bar pauses it. */
 export const NOTICE_MS = 10000;
 
 /** The one-line text a notice whose action is set shows instead of its usual title and body: "Snoozed until 18:00" for one snoozed from its own desktop notification's buttons, "Snoozed until tomorrow 09:00" once the snooze crosses midnight, or "Done" for one dismissed outright. Input: the notice, and the current moment, used only to tell whether until falls on today. Output: the line, or undefined for a notice with no action, which draws exactly as it always has . */
@@ -383,7 +370,7 @@ export function toolsDid(names: string[]): string {
   return line.charAt(0).toUpperCase() + line.slice(1);
 }
 
-// now defaults to the real clock so every existing call site (send in bar/store.ts) needs no change; tests pass it explicitly so a step's elapsed time is deterministic instead of racing the test's own wall clock.
+// now defaults to the real clock so every existing call site (send in bar/june.ts) needs no change; tests pass it explicitly so a step's elapsed time is deterministic instead of racing the test's own wall clock.
 export function step(
   view: View,
   event: Event,
@@ -469,15 +456,6 @@ export function step(
           matters: patchPendingTurn(view, {
             job: { id: event.id, state: "planning", startedAt: now },
           }),
-        },
-      };
-
-    case "answered":
-      return {
-        view: {
-          ...view,
-          matters: patchCurrent(view, event.patch),
-          state: "answered",
         },
       };
 
@@ -607,47 +585,6 @@ export function step(
       }
     }
 
-    case "mattersLoaded": {
-      // Anything with something on screen survives the reload, answered or not, until the thread lapses. The list is read again every time the hover is shown, and while it kept only questions still waiting for an answer, asking something, switching to another window to check on it and coming back threw the whole exchange away.
-      // The lapse is the same CONVERSATION_MS the daemon side already used to decide which thread a question joins (see askConversation): once the thread has been quiet that long the card opens clean, so a hotkey press an hour later is a fresh start with nothing to dismiss. A question still waiting for its answer is never dropped, however long it has taken. Ctrl+Enter clears it before then.
-      const lapsed =
-        view.conversationAt !== undefined && now - view.conversationAt > CONVERSATION_MS;
-      const isMidQuestion = (m: Matter) =>
-        m.turns.length > 0 && (!lapsed || m.turns[m.turns.length - 1].a === "");
-      const openId = view.matters[view.current]?.id;
-      const kept = view.matters.filter(isMidQuestion);
-      const fresh = event.rows
-        .filter((r) => !kept.some((m) => m.id === r.id))
-        .map((r): Matter => ({
-          id: r.id,
-          title: r.title,
-          turns: [],
-          status: r.status,
-          kind: r.kind,
-        }));
-      // A daemon with nothing open still leaves the placeholder, because submit appends the next question to the current matter and an empty list would swallow it.
-      const listed = [...kept, ...fresh];
-      const matters = listed.length ? listed : [placeholderMatter()];
-      // The matter on screen is found again by id, not by carrying its old numeric index across the merge: kept and fresh can come back in a different order than view.matters was in, and a raw index would then point at whichever matter now sits at that position instead of the one the user had open.
-      const byId = matters.findIndex((m) => m.id === openId);
-      const current =
-        byId >= 0
-          ? byId
-          : matters.length === 0
-            ? 0
-            : Math.min(view.current, matters.length - 1);
-      // Reloading the list drops any matter that is not mid-question, so a matter with no turns left has nothing on screen to be answering: the view goes back to empty instead of keeping the last answer's state.
-      const hasTurns = (matters[current]?.turns.length ?? 0) > 0;
-      return {
-        view: {
-          ...view,
-          matters,
-          current,
-          state: hasTurns ? view.state : "empty",
-        },
-      };
-    }
-
     case "dictating":
       return { view: { ...view, dictating: true, hint: "" } };
 
@@ -666,8 +603,6 @@ export function step(
       return { view: { ...view, hint: event.text } };
 
     case "voiceOn": {
-      // The hint only fires the first time a live session starts in this window: a slipped Shift+Space needs to be caught once, not announced every single time voice turns on.
-      const hint = view.voiceHintShown ? "" : "Live voice started";
       // A blank turn, so the session does not open on the last one's words. A typed question still waiting has to stay last, since its answer goes to the last turn.
       const turns = currentMatter(view)?.turns ?? [];
       const clean = view.state === "asking" ? turns : [...turns, { q: "", a: "" }];
@@ -683,8 +618,7 @@ export function step(
           voiceMic: undefined,
           voiceNothingHeard: false,
           dictating: false,
-          hint,
-          voiceHintShown: true,
+          hint: "",
         },
       };
     }
@@ -693,7 +627,6 @@ export function step(
       const turns = currentMatter(view)?.turns ?? [];
       const last = turns[turns.length - 1];
       const blank = last && !last.q && !last.a && !last.tools;
-      // Clears the "Live voice started" hint too, if it is still up: the resting look shows no hint, only ever the standing placeholder.
       return {
         view: {
           ...view,
@@ -711,45 +644,11 @@ export function step(
       if (event.notice.action && view.notice && nameOf(view.notice) !== nameOf(event.notice)) return { view };
       // A follow-up whose action has no line of its own is an answer to a button the notice named for itself ("dropped", "record"): it only says the card is dealt with, so the card goes.
       if (event.notice.action && noticeActionLine(event.notice, new Date()) === undefined)
-        return { view: { ...view, notice: undefined, noticeHeld: false } };
-      return {
-        view: {
-          ...view,
-          notice: event.notice,
-          noticeHeld: false,
-        },
-      };
-
-    case "noticeHold":
-      return { view: { ...view, noticeHeld: true } };
-
-    case "noticeRelease":
-      return { view: { ...view, noticeHeld: false } };
+        return { view: { ...view, notice: undefined } };
+      return { view: { ...view, notice: event.notice } };
 
     case "noticeGone":
-      // The pointer being over the card is what pauses its timer, and a timer armed before the pointer arrived can still fire; a held card stays up until it is let go.
-      // A card that asked a question is the exception: its answer window closes on the daemon's clock whatever the pointer is doing, so holding it open would leave a button that answers "Could not do that".
-      if (view.noticeHeld && !view.notice?.expires) return { view };
-      return {
-        view: {
-          ...view,
-          notice: undefined,
-          noticeHeld: false,
-        },
-      };
-
-    case "noticeClick": {
-      const notice = view.notice;
-      if (!notice) return { view };
-      return {
-        view: {
-          ...view,
-          notice: undefined,
-          noticeHeld: false,
-        },
-        effect: { kind: "openNotice", place: notice.place, id: notice.id },
-      };
-    }
+      return { view: { ...view, notice: undefined } };
 
     case "noticeAct": {
       const notice = view.notice;
@@ -757,7 +656,7 @@ export function step(
       // Open is the click the card has always answered, and it takes the card down because it leaves for the app window. "default" is the same button under the name the desktop gives a press on the notification body, which is the key the daemon's own Open carries (actionOpen in internal/proactive/notify.go); posting it back would be refused, since opening a window is not something the daemon can do for the card.
       if (event.act === "open" || event.act === "default")
         return {
-          view: { ...view, notice: undefined, noticeHeld: false },
+          view: { ...view, notice: undefined },
           effect: { kind: "openNotice", place: notice.place, id: notice.id },
         };
       // Done and the snoozes go to the daemon and leave the card standing, because the daemon can refuse them (a store it cannot write answers 500) and a card dropped at the press would show a refusal as done. The daemon's follow-up event, the same notice with its action filled in, is what replaces it with the one-line confirmation, and the six-second timer takes it away if nothing comes back.
