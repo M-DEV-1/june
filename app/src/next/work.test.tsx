@@ -1,6 +1,6 @@
 // @vitest-environment jsdom
 import { HOLD_MS } from "../actions";
-import { act, cleanup, screen, waitFor, within } from "@testing-library/react";
+import { act, cleanup, screen, waitFor, within, fireEvent } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { afterEach, expect, test, vi } from "vitest";
 
@@ -202,7 +202,8 @@ test("a finished review is approved or its note copied, and a session that takes
   // It waits, out of the way, and can be taken back: then the review is in front again and nothing was sent.
   expect(await screen.findByText("Approving #7")).toBeTruthy();
   expect(screen.queryByRole("button", { name: "Approve #7" })).toBeNull();
-  await userEvent.click(screen.getByRole("button", { name: "Undo" }));
+  // Undo counts from the moment it is pressed down.
+  fireEvent.pointerDown(screen.getByRole("button", { name: "Undo" }), { button: 0 });
   expect(await screen.findByRole("button", { name: "Approve #7" })).toBeTruthy();
   await new Promise((r) => setTimeout(r, HOLD_MS + 200));
   expect(first.calls.some((c) => c.path === "/reviews/1/approve")).toBe(false);

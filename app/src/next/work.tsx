@@ -372,11 +372,12 @@ export function WorkScreen() {
     return () => window.removeEventListener("keydown", key);
   }, []);
 
-  const line = (key: string, words?: string, undo?: () => void) => (
+  /** One line of what was done. Input: its words, what Undo does, and what counts from the moment the button is pressed down, however long it is held. */
+  const line = (key: string, words?: string, undo?: () => void, atOnce?: () => void) => (
     <p key={key} className="flex min-h-8 items-center gap-1">
       <span className="truncate">{words}</span>
       {undo ? (
-        <Button variant="ghost" className="h-8 shrink-0 px-2 text-base" onClick={undo}>
+        <Button variant="ghost" className="h-8 shrink-0 px-2 text-base" onPointerDown={(e) => e.button === 0 && atOnce?.()} onKeyDown={(e) => e.key === " " && atOnce?.()} onClick={undo}>
           Undo
         </Button>
       ) : null}
@@ -401,7 +402,12 @@ export function WorkScreen() {
           </div>
         </div>
       ))}
-      {out.filter((o) => o.stage !== "went").map((o) => line(o.item.id, o.words, o.stage === "held" ? () => dispatch(ui.workTakenBack(o.item.id)) : undefined))}
+      {out
+        .filter((o) => o.stage !== "went")
+        .map((o) => {
+          const back = o.stage === "held" ? () => void dispatch(ui.workTakenBack(o.item.id)) : undefined;
+          return line(o.item.id, o.words, back, back);
+        })}
       {notice ? null : told ? line("told", told) : last ? line("marked", last.words, () => restore(last.item)) : null}
     </div>
   );
