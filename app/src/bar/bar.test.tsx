@@ -1087,6 +1087,27 @@ describe("talking", () => {
     expect([field().value, document.activeElement === field(), more().includes("stopped while")]).toEqual(["half a question", true, false]);
   });
 
+  it("says why nothing came of a press to talk or to dictate", async () => {
+    const { daemon, hotkey } = await bar();
+    await hotkey();
+    const keys = { talk: () => fireEvent.keyDown(field(), { code: "Space", key: " ", shiftKey: true }), dictate: () => fireEvent.keyDown(field(), { code: "Space", key: " " }) };
+    const said = async (press: () => unknown) => {
+      press();
+      await go();
+      const says = one(".trouble")?.textContent;
+      await hotkey();
+      await hotkey();
+      return [says, one(".trouble"), line()];
+    };
+    // The daemon went without the bar having noticed yet, then it was seen to be gone.
+    daemon.voiceStart.mockResolvedValue(null as never);
+    expect(await said(keys.talk)).toEqual(["June is not running, so she cannot hear you.", null, "open"]);
+    daemon.probe.mockResolvedValue(false);
+    await go(32_000);
+    for (const press of [keys.talk, keys.dictate]) expect(await said(press)).toEqual(["June is not running, so she cannot hear you.", null, "open"]);
+    expect([daemon.voiceStart.mock.calls.length, daemon.startDictation.mock.calls.length]).toEqual([1, 0]);
+  });
+
   it("types what is dictated: Space on an empty line starts it, a second one ends it, and in an answer to somebody it is a space", async () => {
     const { daemon, hotkey, listed } = await bar();
     listed([row("job:a", "Ship it?")]);

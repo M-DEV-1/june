@@ -603,12 +603,13 @@ const startJob = (goal: string): Run<Promise<void>> => async (dispatch) => {
   dispatch(send({ kind: "jobStarted", id }));
 };
 
-/** Says a sentence as the failed answer of the question that waits, or as trouble when none does. */
-const offline = (says: string): Run => (dispatch, get) => {
-  if (get().view.state === "asking") return dispatch(send({ kind: "daemonEvent", ev: { id: "", type: "error", text: says, evidence: [] } }));
+/** Says what could not be done, on an open bar so it is seen. */
+const tell = (says: string): Run => (dispatch, get) => {
   dispatch(h.troubled({ says }));
   if (!get().open) dispatch(open(false));
 };
+/** Says a sentence as the failed answer of the question that waits, or as trouble when none does. */
+const offline = (says: string): Run => (dispatch, get) => dispatch(get().view.state === "asking" ? send({ kind: "daemonEvent", ev: { id: "", type: "error", text: says, evidence: [] } }) : tell(says));
 
 /** The conversation is done with: what waits comes back. */
 export const doneTalking = (): Run => (dispatch) => {
@@ -862,23 +863,28 @@ export const closedElsewhere = (closed: (n: Notice) => boolean): Run => (dispatc
 
 /* Talking and dictating. */
 
+/** Says why a press to talk or to dictate did nothing, and looks for June again. */
+const unheard = (): Run => (dispatch) => {
+  dispatch(tell("June is not running, so she cannot hear you."));
+  void dispatch(connect());
+};
 /** Starts a live voice session, or ends the one that runs. */
 export const toggleVoice = (): Run<Promise<void>> => async (dispatch, get) => {
   if (get().view.voice || get().calling) return dispatch(stopVoice());
-  if (!get().up) return;
+  if (!get().up) return dispatch(unheard());
   const at = Date.now();
   dispatch(h.calls(at));
   try {
     const id = await daemon.voiceStart();
-    if (!id || get().calling !== at) return;
+    if (get().calling !== at) return;
+    if (!id) return dispatch(unheard());
     dispatch(send({ kind: "voiceOn", id }));
     // What the session said before its id came is read once.
     await dispatch(syncVoice());
   } catch (e) {
     // Stopping it before it had begun is also told as an error.
     if (get().calling !== at) return;
-    dispatch(h.troubled({ says: e instanceof Error ? e.message : String(e) }));
-    if (!get().open) dispatch(open(false));
+    dispatch(tell(e instanceof Error ? e.message : String(e)));
   } finally {
     if (get().calling === at) dispatch(h.calls(0));
   }
@@ -901,7 +907,8 @@ const VOICE_TYPING: Record<string, string> = {
 
 /** Opens the microphone for typed words, once the daemon has said that voice typing is there at all. */
 export const dictate = (): Run => (dispatch, get) => {
-  if (!get().up || get().view.voice || starting) return;
+  if (get().view.voice || starting) return;
+  if (!get().up) return dispatch(unheard());
   dispatch(send({ kind: "dictating" }));
   const mine = (starting = daemon.voiceTypingState().then((state) => {
     if (state === "not_installed") throw new daemon.DictationRefused(VOICE_TYPING.not_installed);
