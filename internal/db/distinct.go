@@ -1,6 +1,7 @@
 package db
 
 import (
+	"cmp"
 	"slices"
 	"strings"
 	"unicode"
@@ -77,29 +78,23 @@ func distinctFirst(limit int, terms []string, cands []rrfCandidate) []rrfCandida
 	return spreadWindows(kept)[:min(limit, len(kept))]
 }
 
-// spreadWindows makes room for other windows when many captures of one match. Input: candidates best first. Output: the same ones, with the captures reordered among their own places: each window's best, then each one's second, and so on, and the weak ones last.
+// spreadWindows makes room for other windows when many captures of one match. Input: candidates best first. Output: the same ones, with the captures reordered among their own places: a capture comes later by one step for each better one of its window and for each word of the query it lacks, so that windows take turns but a bare match does not pass a second full one.
 func spreadWindows(cands []rrfCandidate) []rrfCandidate {
 	type capture struct {
 		rrfCandidate
-		better int
+		steps int
 	}
 	var captures []capture
 	var places []int
 	seen := map[string]int{}
 	for i, c := range cands {
 		if memory.KindOf(c.source) == memory.KindMoment {
-			captures, places = append(captures, capture{c, seen[c.window]}), append(places, i)
+			captures, places = append(captures, capture{c, seen[c.window] + c.missing}), append(places, i)
 			seen[c.window]++
 		}
 	}
 	slices.SortStableFunc(captures, func(a, b capture) int {
-		if a.weak != b.weak {
-			if b.weak {
-				return -1
-			}
-			return 1
-		}
-		return a.better - b.better
+		return cmp.Or(a.steps-b.steps, a.missing-b.missing)
 	})
 	for i, place := range places {
 		cands[place] = captures[i].rrfCandidate

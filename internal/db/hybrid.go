@@ -39,7 +39,7 @@ type rrfCandidate struct {
 	createdAt  time.Time
 	whole      string  // the row's whole text, of which content may be one passage
 	window     string  // see windowOf
-	weak       bool    // only one word of a longer query matched, in the title
+	missing    int     // how many of the query's words it lacks, 0 when it was found by its meaning
 	score      float64 // set by reciprocalRankFusion
 }
 
@@ -57,7 +57,7 @@ func reciprocalRankFusion(k int, lists ...[]rrfCandidate) []rrfCandidate {
 				out = append(out, c)
 			}
 			out[j].score += 1.0 / float64(k+i+1)
-			out[j].weak = out[j].weak && c.weak
+			out[j].missing = min(out[j].missing, c.missing)
 		}
 	}
 	sortByScore(out)
@@ -236,15 +236,16 @@ func (s *Store) hybridSearch(ctx context.Context, query, domainFilter string, si
 	}
 	// buildFTSMatch ORs the query's terms, so once the query has three or more, a hit holding only one of them is a coincidence unless that one is in its title, which says what the capture is of.
 	queryTerms := tokenizeQuery(query)
-	strong := func(c rrfCandidate) bool {
-		return len(queryTerms) < 3 || lexicalTermOverlap(c.title+" "+c.content, queryTerms) >= 2
-	}
-	lexical = slices.DeleteFunc(lexical, func(c rrfCandidate) bool { return otherDomain(c) || !strong(c) })
+	coincidence := func(c rrfCandidate) bool { return len(queryTerms) >= 3 && len(queryTerms)-c.missing < 2 }
+	lexical = slices.DeleteFunc(lexical, func(c rrfCandidate) bool {
+		c.missing = len(queryTerms) - lexicalTermOverlap(c.content, queryTerms)
+		return otherDomain(c) || coincidence(c)
+	})
 	lexical = distinctFirst(lexicalListSize, queryTerms, lexical)
 
-	// Full-text rank favours a short title over a long capture that holds more of the query, and many captures of one window over the one of another. So reading goes on until enough windows have a strong match.
+	// Full-text rank favours a short title over a long capture that holds more of the query, and many captures of one window over the one of another. So reading goes on until enough windows have a match that holds all of the query.
 	var episodes []rrfCandidate
-	strongWindows := map[string]bool{}
+	fullWindows := map[string]bool{}
 	err = s.eachEpisode(ctx, query, since, until, pool, func(h MemoryHit) bool {
 		c := rrfCandidate{
 			passage:   passage{source: h.Source, refID: h.RefID},
@@ -256,12 +257,12 @@ func (s *Store) hybridSearch(ctx context.Context, query, domainFilter string, si
 			title:     h.Title,
 			createdAt: h.CreatedAt,
 		}
-		c.weak = !strong(c)
-		if otherDomain(c) || c.weak && lexicalTermOverlap(c.title, queryTerms) == 0 {
+		c.missing = len(queryTerms) - lexicalTermOverlap(c.title+" "+c.content, queryTerms)
+		if otherDomain(c) || coincidence(c) && lexicalTermOverlap(c.title, queryTerms) == 0 {
 			return true
 		}
-		if !c.weak {
-			strongWindows[c.window] = true
+		if c.missing <= 0 {
+			fullWindows[c.window] = true
 		}
 		episodes = addDistinct(episodes, c, queryTerms)
 		// Comparing each capture with every other of its window is slow, and no more of one window can be shown than the list has places.
@@ -274,7 +275,7 @@ func (s *Store) hybridSearch(ctx context.Context, query, domainFilter string, si
 		if alike > lexicalListSize {
 			episodes = episodes[:len(episodes)-1]
 		}
-		return len(strongWindows) < lexicalListSize
+		return len(fullWindows) < lexicalListSize
 	})
 	if err != nil {
 		return nil, err

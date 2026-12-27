@@ -214,24 +214,75 @@ func TestSearch_OneWindowDoesNotCrowdOutTheRest(t *testing.T) {
 	}
 }
 
-// Captures change places only with captures: windows take turns, weak matches come last, and notes stay where they were.
+// The second capture of a chat that holds every word of the question is found although many windows hold two of them, by words alone and with the chat also near in meaning.
+func TestSearch_BarelyMatchingWindowsComeAfterASecondFullMatch(t *testing.T) {
+	ctx := context.Background()
+	r := rand.New(rand.NewSource(9))
+	for _, vectors := range []bool{false, true} {
+		for words := 3; words <= 6; words++ {
+			for _, windows := range []int{9, 10, 25, 60} {
+				s := newStore(t)
+				terms := make([]string, words)
+				for i := range terms {
+					terms[i] = fmt.Sprintf("term%c", 'a'+i)
+				}
+				question := strings.Join(terms, " ")
+				log := func(title, text string) (id int64) {
+					id, err := s.LogEpisode(ctx, "Browser", title, text)
+					if err != nil {
+						t.Fatal(err)
+					}
+					return id
+				}
+				log("Mirelle Quade", question+" chat "+prose(r, 300))
+				answer := log("Mirelle Quade", question+" chat "+prose(r, 900))
+				for i := range windows {
+					two := r.Perm(words)[:2]
+					log("page "+string(rune('a'+i%26))+string(rune('a'+i/26)), terms[two[0]]+" "+terms[two[1]]+" "+prose(r, 10))
+				}
+				if vectors {
+					useVectors(t, s, embedFunc(func(text string) []float32 {
+						if text == question || strings.Contains(text, " chat ") {
+							return []float32{1, 0, 0}
+						}
+						return []float32{0.6, 0.8, 0}
+					}))
+				}
+				hits, err := s.HybridSearchWindow(ctx, question, "", time.Time{}, time.Time{}, 10)
+				if err != nil {
+					t.Fatal(err)
+				}
+				if at := slices.IndexFunc(hits, func(h MemoryHit) bool { return h.RefID == answer }); at < 0 {
+					t.Errorf("vectors %v, %d words, %d windows: the second capture is not among %d hits", vectors, words, windows, len(hits))
+				}
+			}
+		}
+	}
+}
+
+// embedFunc makes an embedder of a function.
+type embedFunc func(text string) []float32
+
+func (f embedFunc) Embed(_ context.Context, _, text string) ([]float32, error) { return f(text), nil }
+
+// Captures change places only with captures: windows take turns, a missing word costs as much as a turn, and notes stay where they were.
 func TestSpreadWindows(t *testing.T) {
-	c := func(source string, id int64, window string, weak bool) rrfCandidate {
-		return rrfCandidate{passage: passage{source: source, refID: id}, window: window, weak: weak}
+	c := func(source string, id int64, window string, missing int) rrfCandidate {
+		return rrfCandidate{passage: passage{source: source, refID: id}, window: window, missing: missing}
 	}
 	var got []int64
 	for _, k := range spreadWindows([]rrfCandidate{
-		c("episode", 1, "chat", false), c("episode", 2, "chat", false), c("note", 3, "", false), c("episode", 4, "code", true),
-		c("note", 5, "", false), c("episode", 6, "chat", false), c("episode", 7, "mail", false), c("episode", 8, "mail", false),
+		c("episode", 4, "code", 2), c("episode", 9, "page", 1), c("episode", 1, "chat", 0), c("episode", 2, "chat", 0), c("note", 3, "", 0),
+		c("note", 5, "", 0), c("episode", 6, "chat", 0), c("episode", 7, "mail", 0), c("episode", 8, "mail", 0),
 	}) {
 		got = append(got, k.refID)
 	}
-	if want := []int64{1, 7, 3, 2, 5, 8, 6, 4}; !slices.Equal(got, want) {
+	if want := []int64{1, 7, 2, 8, 3, 5, 9, 6, 4}; !slices.Equal(got, want) {
 		t.Errorf("got %v, want %v", got, want)
 	}
 }
 
-// One word of a longer query finds a title only as a whole word, the rarest word first, and a title also found by its meaning is no weak match.
+// One word of a longer query finds a title only as a whole word, the rarest word first, and a title also found by its meaning is not held back.
 func TestSearch_TitleWords(t *testing.T) {
 	ctx := context.Background()
 	s := newStore(t)
@@ -265,11 +316,11 @@ func TestSearch_TitleWords(t *testing.T) {
 	if hits, err := s.HybridSearch(ctx, "art kiln absent1", "", 10); err != nil || len(hits) != 0 {
 		t.Errorf("art inside another word found %+v, %v", hits, err)
 	}
-	weak := rrfCandidate{passage: passage{source: "episode", refID: 1}, weak: true}
+	weak := rrfCandidate{passage: passage{source: "episode", refID: 1}, missing: 1}
 	found := weak
-	found.weak = false
-	if out := reciprocalRankFusion(rrfK, []rrfCandidate{weak}, []rrfCandidate{found}); out[0].weak {
-		t.Error("a capture found by its meaning is still a weak match")
+	found.missing = 0
+	if out := reciprocalRankFusion(rrfK, []rrfCandidate{weak}, []rrfCandidate{found}); out[0].missing != 0 {
+		t.Error("a capture found by its meaning still counts as missing words")
 	}
 }
 
