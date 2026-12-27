@@ -91,6 +91,9 @@ const notBack = "Its commits could not be brought into your repository, and are 
 // ErrBadRequest marks a job that cannot start as it was asked for, as opposed to a failure of the daemon's own.
 var ErrBadRequest = errors.New("bad code job request")
 
+// ErrTool means the coding tool is there and cannot be used as it is, for example because it is too old.
+var ErrTool = errors.New("the coding tool cannot be used")
+
 // Runner owns every code job of this daemon.
 type Runner struct {
 	store *db.Store
@@ -240,7 +243,7 @@ func (r *Runner) start(ctx context.Context, goal, dir, cli string, ask Ask, refs
 		return CodeJob{}, fmt.Errorf("%w: %w: it needs one of these coding tools installed: %s", ErrBadRequest, exec.ErrNotFound, strings.Join(Names(), ", "))
 	}
 	if err := checkLimits(ctx, cli); err != nil {
-		return CodeJob{}, fmt.Errorf("%w: %w", ErrBadRequest, err)
+		return CodeJob{}, fmt.Errorf("%w: %w: %w", ErrBadRequest, ErrTool, err)
 	}
 	repo, err := git(ctx, dir, "rev-parse", "--show-toplevel")
 	if err != nil {

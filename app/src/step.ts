@@ -53,12 +53,14 @@ export async function stepTell(item: string, made: Ready, told: string, post: (p
   return status === 422 && text.trim() ? text.trim() : status === 404 ? "June could not take that." : "June could not do that.";
 }
 
-/** What a press on a step does: asks the daemon to start the item's step, naming the label the owner saw, once however often it is pressed. Input: the item's id, the label that was pressed, and the surface's way to POST a path with a body, which gives the status it got or 0 when nothing answered. Output: true when there is nothing to complain of, which is a 202, or a 409 from a step that runs already, is done or has changed since, after which the surface reads the list again and shows what is there; false otherwise, when the button stands again. */
-export async function stepPress(item: string, label: string, post: (path: string, body: { label: string }) => Promise<number>): Promise<boolean> {
-  if ((pressed.get(item)?.until ?? 0) > Date.now()) return true;
+/** What a press on a step does: asks the daemon to start the item's step, naming the label the owner saw, once however often it is pressed. Input: the item's id, the label that was pressed, and the surface's way to POST a path with a body, which gives the status and the answer's text, or status 0 when nothing answered. Output: "" when there is nothing to complain of, which is a 202, or a 409 from a step that runs already, is done or has changed since, after which the surface reads the list again and shows what is there; otherwise the sentence that says why it did not start, when the button stands again. */
+export async function stepPress(item: string, label: string, post: (path: string, body: { label: string }) => Promise<{ status: number; text: string }>): Promise<string> {
+  if ((pressed.get(item)?.until ?? 0) > Date.now()) return "";
   pressed.set(item, { label, until: Infinity });
-  const status = await post(`/work/${encodeURIComponent(item)}/step`, { label }).catch(() => 0);
+  const { status, text } = await post(`/work/${encodeURIComponent(item)}/step`, { label }).catch(() => ({ status: 0, text: "" }));
   if (status === 202) pressed.set(item, { label, until: Date.now() + SETTLES_MS });
   else pressed.delete(item);
-  return status === 202 || status === 409;
+  if (status === 202 || status === 409) return "";
+  // The daemon's own sentence says why when it could not start; the other refusals are a program's words.
+  return status === 500 && text.trim() ? text.trim() : status === 404 ? "There is nothing left to do on that." : "June did not answer, so nothing was started.";
 }

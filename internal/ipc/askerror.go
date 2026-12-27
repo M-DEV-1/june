@@ -30,6 +30,7 @@ const (
 	askLocalDown            = "The model server on this computer is not answering. Start it, then ask again."
 	stepNoTool              = "No coding tool is installed that June can use for this."
 	stepNoSandbox           = "This computer blocks June's coding jobs. To fix it: code.claude.com/docs/en/sandbox-troubleshooting"
+	stepBadTool             = "June cannot use the coding tool on this computer as it is. Update it, then try again."
 	stepNoRepo              = "That project's folder is not a repository June can work in."
 	askNoNetwork            = "June cannot reach the model: this computer has no internet, or the model's service is not answering. Check the connection, then ask again."
 	askLoggedOut            = "This brain's login has expired. Open its app and sign in again, or pick another brain."
@@ -170,7 +171,7 @@ func localRefused(err error) bool {
 	return ok && addr.IP.IsLoopback()
 }
 
-// StepSentence names why a step June took for the owner failed, for the page and the notice. Input: the error of the step's ask or of starting its coding job. Output: one plain sentence, or "" when the failure is of no kind this file knows, so the caller says only that it could not be done. A coding job that cannot start says whether no coding tool is installed or the folder cannot be worked in.
+// StepSentence names why a step June took for the owner failed, for the page and the notice. Input: the error of the step's ask or of starting its coding job. Output: one plain sentence, or "" when the failure is of no kind this file knows, so the caller says only that it could not be done. A coding job that cannot start says whether no coding tool is installed, the one there cannot be used or the folder cannot be worked in.
 func StepSentence(err error) string {
 	if err == nil {
 		return ""
@@ -181,6 +182,9 @@ func StepSentence(err error) string {
 	if errors.Is(err, codejob.ErrBadRequest) {
 		if errors.Is(err, exec.ErrNotFound) {
 			return stepNoTool
+		}
+		if errors.Is(err, codejob.ErrTool) {
+			return stepBadTool
 		}
 		return stepNoRepo
 	}

@@ -136,6 +136,7 @@ func TestStepSentenceNamesTheKindOfFailure(t *testing.T) {
 		{wrap(codejob.ErrBadRequest), stepNoRepo},
 		{wrap(codejob.ErrNoSandbox, codejob.ErrBadRequest), stepNoSandbox},
 		{wrap(exec.ErrNotFound, codejob.ErrBadRequest), stepNoTool},
+		{wrap(codejob.ErrTool, codejob.ErrBadRequest), stepBadTool},
 		{errors.New(raw), ""},
 		{nil, ""},
 	}

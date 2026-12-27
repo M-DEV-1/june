@@ -6,10 +6,10 @@ import { allow, allowing, approve, approving, HOLD_MS, notWaiting, say, sentTo }
 import * as barwork from "../barwork";
 import type { Need } from "../barwork";
 import type { Box } from "../box";
-import { boxStep } from "../box-step";
+import { boxStep, posted } from "../box-step";
 import * as daemon from "../daemon";
 import { stageLacks, stepTell, type Stage } from "../step";
-import { askJune, close, connect, desk, open, posted, send, sync, takeKeys } from "./june";
+import { askJune, close, connect, desk, open, send, sync, takeKeys } from "./june";
 import { selectNeeds } from "./shown";
 import { h, type Run, type Sending, type To, type Unsent } from "./store";
 
@@ -171,9 +171,9 @@ export const pressStep = (act: string, item: string, stage: Stage): Run<Promise<
   const going = boxStep(act, item, stage);
   // A press shows at once.
   dispatch(h.stepped());
-  const ok = await going;
+  const says = await going;
   dispatch(h.stepped());
-  if (!ok) return void dispatch(h.troubled({ says: act === "copy" ? "Could not copy it." : "June could not do that." }));
+  if (says) return void dispatch(h.troubled({ says }));
   if (act === "copy") return void dispatch(h.copied(item));
   await dispatch(sync());
 };

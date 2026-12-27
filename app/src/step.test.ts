@@ -17,8 +17,8 @@ test("a part's step is offered, running, failed with its sentence, or ready, and
 
 test("two presses start one step, which counts as running until the page speaks", async () => {
   const p = part();
-  const post = vi.fn(async () => 202);
-  expect(await Promise.all([stepPress(p.item, "Draft the note", post), stepPress(p.item, "Draft the note", post)])).toEqual([true, true]);
+  const post = vi.fn(async () => ({ status: 202, text: "" }));
+  expect(await Promise.all([stepPress(p.item, "Draft the note", post), stepPress(p.item, "Draft the note", post)])).toEqual(["", ""]);
   expect(post).toHaveBeenCalledTimes(1);
   expect(post).toHaveBeenCalledWith(`/work/${encodeURIComponent(p.item)}/step`, { label: "Draft the note" });
   expect(stepStage(p)?.at).toBe("running");
@@ -29,11 +29,12 @@ test("two presses start one step, which counts as running until the page speaks"
 
 test("a step that runs already or has changed is no failure and shows what the page says, and one that could not start is offered again", async () => {
   const changed = part();
-  expect(await stepPress(changed.item, "x", async () => 409)).toBe(true);
+  expect(await stepPress(changed.item, "x", async () => ({ status: 409, text: "that step is running or already done" }))).toBe("");
   expect(stepStage(changed)?.at).toBe("offer");
-  for (const post of [async () => 404, async () => 500, async () => Promise.reject(new Error("down"))]) {
+  const why = "Update it, then try again.";
+  for (const [status, text, says] of [[404, "no step", "There is nothing left to do on that."], [500, why, why], [0, "", "June did not answer, so nothing was started."]] as const) {
     const p = part();
-    expect(await stepPress(p.item, "x", post)).toBe(false);
+    expect(await stepPress(p.item, "x", async () => (status ? { status, text } : Promise.reject(new Error("down"))))).toBe(says);
     expect(stepStage(p)?.at).toBe("offer");
   }
 });

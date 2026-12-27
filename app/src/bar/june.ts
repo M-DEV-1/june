@@ -1,6 +1,5 @@
 /** The bar and June: opening and closing it, whether the daemon is there, and asking her something. */
 
-import type { Posted } from "../actions";
 import { OPEN_AT_KEY } from "../app/state";
 import * as barwork from "../barwork";
 import { boxModel, boxSaid, boxShowsToRead } from "../box";
@@ -22,9 +21,6 @@ export const desk = {
   events: (run: (ev: DaemonEvent) => void): void => void daemon.events(run),
   token: async (): Promise<string | undefined> => undefined,
 };
-
-/** Posts to the daemon and gives the status and the answer's text, or status 0 when nothing answered. */
-export const posted = (path: string, body?: object): Promise<Posted> => daemon.post(path, body).then(async (r) => ({ status: r?.status ?? 0, text: (await r?.text().catch(() => "")) ?? "" }));
 
 /* Opening and closing. */
 
