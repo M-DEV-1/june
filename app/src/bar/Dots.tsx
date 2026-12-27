@@ -2,7 +2,7 @@
 
 import { useEffect, useLayoutEffect, useRef } from "react";
 
-import { dots, PITCH, QUIET, type Feed, type Picture } from "../pixels";
+import { dots, pauses, PITCH, QUIET, type Feed, type Picture } from "../pixels";
 import { still, useHover } from "./hooks";
 import { selectAway } from "./shown";
 import { sound } from "./talking";
@@ -34,7 +34,12 @@ export function Dots({ px, since, came, ...about }: { px: Picture; since?: numbe
   useLayoutEffect(() => paint.current());
   useEffect(() => {
     let timer = 0;
+    let quiet = false;
     const step = () => {
+      // Once the quiet thread is drawn it is left as it is until the next light, unless something waits and breathes.
+      const was = quiet;
+      quiet = px === "rest" && calm && !now.current.about.waits && pauses((Date.now() - now.current.since) / 1000);
+      if (quiet && was) return;
       now.current.mic = ease(now.current.mic, sound.now.mic);
       now.current.speaker = ease(now.current.speaker, sound.now.speaker);
       paint.current();

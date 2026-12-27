@@ -34,6 +34,15 @@ const wave = (c: number, n: number, r: number, level: number, t: number) => {
 };
 /** The light that moves through a row of dots all the time, and the breath of something that waits. */
 const thread = (c: number, t: number) => 0.26 + 0.44 * Math.max(0, Math.sin(t * 1.6 - c * 0.4));
+/** How long one light takes to come in at the first of the resting dots and go out at the last, and how long the dots are quiet after it, in seconds. */
+const [PASS, PAUSE] = [(10 * 0.4 + Math.PI) / 1.6, 5];
+/** Whether the resting thread is quiet, t seconds after it began, so there is nothing to draw. */
+export const pauses = (t: number) => t % (PASS + PAUSE) > PASS;
+/** The light that crosses the resting thread once and then waits. Each dot begins and ends at the quiet level, so nothing jumps. */
+const pass = (c: number, t: number) => {
+  const at = (t % (PASS + PAUSE)) * 1.6 - c * 0.4;
+  return 0.26 + 0.44 * (at > 0 && at < Math.PI ? Math.sin(at) : 0);
+};
 const breath = (c: number, t: number) => 0.7 + 0.3 * Math.sin(t * 2.6 - c);
 /** A ring that runs outward from the middle of a field of seven by seven. */
 const ring = (c: number, r: number, t: number) => Math.max(0.1, 1 - Math.abs(Math.hypot(c - MID, r - MID) - ((t * 2.4) % 5)) * 0.8);
@@ -53,7 +62,7 @@ export const D = {
   rest: [11, 1, (c, _r, t, { waits, touch }) => {
     const lit = touch ? Math.min(1, Math.max(0, (touch.ago * 40 - Math.abs(c - touch.dot) + 1) / 2)) : 0;
     if (c >= 11 - Math.min(3, waits)) return [Math.max(lit, breath(c, t)), "a"];
-    return [Math.max(lit, thread(c, t)), "v", lit * 0.6];
+    return [Math.max(lit, pass(c, t)), "v", lit * 0.6];
   }],
   /* The talk's first picture, then the ones with words beside them, which are one field so the words never move. */
   listen: [26, 7, (c, r, t, { mic }) => [wave(c, 26, r, mic, t), "you"]],

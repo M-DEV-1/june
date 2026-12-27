@@ -1334,23 +1334,25 @@ describe("the pointer", () => {
 });
 
 describe("the pill at rest", () => {
-  it("has its light moving all the time, and nothing is drawn while it is not on the screen", async () => {
+  it("has a light that crosses it every nine and a half seconds, and draws nothing in between or while it is not on the screen", async () => {
     const frames: string[] = [];
+    const at: number[] = [];
     let ink = "";
     const { getContext } = HTMLCanvasElement.prototype;
-    HTMLCanvasElement.prototype.getContext = (() => ({ setTransform() {}, clearRect: () => void frames.push(""), beginPath() {}, arc() {}, fill: () => void (frames[frames.length - 1] += ink), set fillStyle(v: string) { ink = v; } })) as never;
+    HTMLCanvasElement.prototype.getContext = (() => ({ setTransform() {}, clearRect: () => void (frames.push(""), at.push(Date.now())), beginPath() {}, arc() {}, fill: () => void (frames[frames.length - 1] += ink), set fillStyle(v: string) { ink = v; } })) as never;
     const dark = () => (document.documentElement.dataset.theme = "dark");
     dark();
     const { daemon, send } = await bar();
     for (const minutes of [0, 10]) {
       await go(minutes * 60_000);
-      frames.length = 0;
+      frames.length = at.length = 0;
       dark();
-      await go(4000);
-      // No two frames in a row are the same, and there are at most 8 a second.
-      expect(frames.length).toBeGreaterThan(28);
-      expect(frames.length).toBeLessThanOrEqual(33);
+      await go(28_500);
+      // In three rounds of it no two frames in a row are the same, there are at most 8 a second, and each round has its five quiet seconds.
+      expect(frames.length).toBeGreaterThan(3 * 34);
+      expect(frames.length).toBeLessThanOrEqual(3 * 38);
       expect(frames.every((f, i) => f !== frames[i - 1])).toBe(true);
+      expect(at.filter((ms, i) => ms - at[i - 1] > 4700).length).toBeGreaterThanOrEqual(2);
     }
     daemon.meetingLive.mockResolvedValue({ window: "Platform sync", started_at: new Date().toISOString() });
     send({ type: "recording", text: "on" });
@@ -1360,6 +1362,18 @@ describe("the pill at rest", () => {
     expect(frames.length).toBe(0);
     HTMLCanvasElement.prototype.getContext = getContext;
   });
+});
+
+it("keeps the amber of what waits breathing between two lights", async () => {
+  let drawn = 0;
+  const { getContext } = HTMLCanvasElement.prototype;
+  await bar({ list: [row("job:a", "Ship it?", { asks: false })] });
+  HTMLCanvasElement.prototype.getContext = (() => (drawn++, null)) as never;
+  await go(6000);
+  drawn = 0;
+  await go(3000);
+  expect(drawn).toBeGreaterThan(20);
+  HTMLCanvasElement.prototype.getContext = getContext;
 });
 
 describe("the pill asking by itself", () => {
@@ -1721,7 +1735,7 @@ describe("the light at rest", () => {
     const real = HTMLCanvasElement.prototype.getContext;
     HTMLCanvasElement.prototype.getContext = (() => (drawn++, null)) as never;
     const each = async (ms: number) => ((drawn = 0), await go(ms), drawn);
-    expect(await each(50_000)).toBeGreaterThan(300);
+    expect(await each(50_000)).toBeGreaterThan(180);
     daemon.presence.mockResolvedValue({ idle_ms: 181_000, full_screen: false });
     await go(60_000);
     expect(await each(60_000)).toBe(0);
