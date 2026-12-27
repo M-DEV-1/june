@@ -1433,7 +1433,7 @@ describe("the pill asking by itself", () => {
     flushSync(() => store.dispatch(put({ kind: "voiceOff" })));
     // The pointer is where it would grow, a key or a click came within two seconds, or a film fills the screen.
     for (const [over, ms, full] of [[true, 9000, false], [false, 1500, false], [false, 9000, true]] as const) {
-      at = over ? { x: 960 - 228, y: 60 } : { x: 960, y: 700 };
+      at = over ? { x: 960 - 238, y: 60 } : { x: 960, y: 700 };
       owner(ms, full);
       await go(5000);
       expect(line()).toBe("waits");
