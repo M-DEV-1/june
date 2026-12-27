@@ -13,6 +13,9 @@ import { blurred, dictate, endDictation, escape, h, released, selectAway, toggle
 /** How long the bar stays as tall as it was under the pointer after a press, in milliseconds. */
 const TALL_MS = 1200;
 
+/** Clears a field as if by hand, so Ctrl+Z brings the words back. Output: false where the page cannot do that. */
+const clear = (field: HTMLInputElement): boolean => (field.select(), document.execCommand?.("delete") === true);
+
 /** The keys that are heard wherever the focus is: Shift+Space talks, Space on an empty line for June dictates, Escape goes one step back. */
 function useKeys() {
   const run = useRun();
@@ -21,7 +24,11 @@ function useKeys() {
     // Heard first, since the hotkey can bring the window up and the next key land before the line has the focus.
     const heard = (e: KeyboardEvent) => {
       const on = e.target as HTMLElement;
-      if (e.key === "Escape" && !getState().view.dictating) return void (e.preventDefault(), run(escape()));
+      if (e.key === "Escape" && !getState().view.dictating) {
+        e.preventDefault();
+        const field = on.closest?.<HTMLInputElement>("#line input");
+        return void ((field?.value && clear(field)) || run(escape()));
+      }
       // A key typed into a reply belongs to it.
       if (on.matches?.("textarea")) return;
       if (e.code === "Space" && e.shiftKey) return void (e.preventDefault(), run(toggleVoice()));

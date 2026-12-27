@@ -251,9 +251,14 @@ describe("who gets the words", () => {
       expect(more()).toContain("a is not waiting for this any more, so nothing was sent.");
       expect([field().value, one(".to")?.textContent, head()]).toEqual(["yes", "To a:", "Ship A?"]);
     }
-    fireEvent.keyDown(field(), { key: "Escape" });
-    await go();
-    expect([field().value, one(".to"), head()]).toEqual(["yes", null, "Ship B?"]);
+    // Escape clears them first and gives the line back after that, so they are never left there for June.
+    const after = [];
+    for (let i = 0; i < 3; i++) {
+      fireEvent.keyDown(field(), { key: "Escape" });
+      await go();
+      after.push([field()?.value, one(".to")?.textContent, isOpen()]);
+    }
+    expect(after).toEqual([["", "To a:", true], ["", undefined, true], [undefined, undefined, false]]);
   });
 
   it("sends the answer with the question the owner saw, and does not offer it again for another", async () => {
@@ -1184,6 +1189,17 @@ describe("the pointer", () => {
     pointer("pointerleave");
     await go(1000);
     expect(isOpen()).toBe(true);
+  });
+
+  it("leaves the keyboard where it is, and the hotkey gives it to a bar that is open without it", async () => {
+    const { did, hotkey } = await bar({ list: [row("job:a", "Ship it?")] });
+    pointer("pointerenter");
+    await go(200);
+    expect([isOpen(), did.includes("raise")]).toEqual([true, false]);
+    await hotkey();
+    expect([isOpen(), did.includes("raise"), document.activeElement === field()]).toEqual([true, true, true]);
+    await hotkey();
+    expect(isOpen()).toBe(false);
   });
 
   it("does not fold the bar while a button is held, and every way a press can end lets it go", async () => {

@@ -406,7 +406,12 @@ export const close = (handing = false): Run => (dispatch, get) => {
   dispatch(h.closed());
   if (keys && !handing) desk.release();
 };
-export const hotkey = (): Run => (dispatch, get) => dispatch(get().open ? close() : open(true, get().call !== undefined));
+/** The hotkey opens the bar with the keyboard, gives the keyboard to one that is open without it, and closes one that has it. */
+export const hotkey = (): Run => (dispatch, get) => {
+  const { open: opened, keys, call } = get();
+  if (opened && !keys) return void dispatch(takeKeys());
+  dispatch(opened ? close() : open(true, call !== undefined));
+};
 /** The window lost the keyboard to another one. */
 export const blurred = (): Run => (dispatch, get) => {
   dispatch(released(false));
@@ -630,8 +635,8 @@ export const submit = (fresh = false): Run => (dispatch, get) => {
   if (s.up === false) return void dispatch(connect());
   const { to } = s;
   if (fresh || !to) return dispatch(askJune(text, fresh));
-  // The words stay on the line for whom they were typed; Escape gives the line back to June.
-  if ("need" in to && !selectNeeds(s).some((n) => n.id === to.need.id)) return void dispatch(h.troubled({ says: `${to.name} is not waiting for this any more, so nothing was sent. Esc gives the line back to June.` }));
+  // The words stay on the line for whom they were typed.
+  if ("need" in to && !selectNeeds(s).some((n) => n.id === to.need.id)) return void dispatch(h.troubled({ says: `${to.name} is not waiting for this any more, so nothing was sent.` }));
   dispatch(send({ kind: "type", value: "" }));
   if ("need" in to) return dispatch(holdSend(to.need, text, "words", true));
   dispatch(h.aimed(undefined));
@@ -646,10 +651,11 @@ export const type = (value: string): Run => (dispatch, get) => {
   if (get().view.hint) dispatch(send({ kind: "hint", text: "" }));
   dispatch(send({ kind: "type", value }));
 };
-/** Escape: the line goes back to June first, then the notice is closed, then the bar. */
+/** Escape: words on the line go first, then the line is June's again, then the notice is closed, then the bar. */
 export const escape = (): Run => (dispatch, get) => {
   const { to, view, front, calling } = get();
   if (view.voice || calling) return void dispatch(stopVoice());
+  if (view.input) return dispatch(type(""));
   if (to) return void dispatch(h.aimed(undefined));
   if (view.notice && front === NOTICE && !get().talking) dispatch(dropNotice(view.notice));
   dispatch(close());
