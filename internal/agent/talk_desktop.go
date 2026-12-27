@@ -43,7 +43,9 @@ func (a *Agent) UseDesktop(d Desktop) {
 	a.capture = func(context.Context) (tracker.Capture, error) { return d.Picture() }
 	a.windows = func(context.Context) ([]tracker.OpenWindow, error) { return d.Open(), nil }
 	a.captureWindow = func(_ context.Context, w tracker.OpenWindow) (tracker.Capture, error) { return d.CaptureWindow(w.ID) }
-	a.observeWindow = func(_ context.Context, w tracker.OpenWindow) (string, string, []act.Node, error) { return d.ObserveWindow(w.ID) }
+	a.observeWindow = func(_ context.Context, w tracker.OpenWindow) (string, string, []act.Node, error) {
+		return d.ObserveWindow(w.ID)
+	}
 	a.verify = func(_ context.Context, ref, role, label string, _, _, _, _ int) error {
 		n := node(ref)
 		return tracker.VerifyAgainst(n.Role, n.Label, role, label)
