@@ -41,8 +41,11 @@ func TestLookAndObserve_AnyOpenWindow(t *testing.T) {
 	}{
 		{"", "front", []string{`This window: "build"`, `- "Garden ideas - Brave" (brave-browser), screen 2, 60% in view`}},
 		{"terminal", "front", []string{`This window: "build"`}},
-		{"the Brave garden page", "other", []string{`This window: "Garden ideas`, "open_app brings", `- "build" (Terminal), screen 1, in front`}},
-		{"notes.txt", "", []string{"error:", "nothing of that window can be seen", `This window: "garden notes.txt"`, "open_app brings", `- "build"`}},
+		{"brave garden", "other", []string{`This window: "Garden ideas`, "open_app brings", "[quoted]", `- "build" (Terminal), screen 1, in front`}},
+		{"notes.txt", "", []string{"error:", "nothing of that window can be seen", `This window: "garden notes.txt"`, "open_app brings", "[quoted]", `- "build"`}},
+		{"garden spreadsheet", "", []string{"error:", `no open window is called "garden spreadsheet"`, `- "build"`, "Garden ideas"}},
+		{"garden", "", []string{"error:", "more than one", `"Garden ideas - Brave" (brave-browser), screen 2`, `"garden notes.txt" (Editor), screen 1`}},
+		{"build screen 1", "front", []string{`This window: "build"`}},
 		{"spreadsheet", "", []string{"error:", `no open window is called "spreadsheet"`, `- "build"`, "Garden ideas"}},
 	} {
 		ctx := withAskLookState(context.Background())
