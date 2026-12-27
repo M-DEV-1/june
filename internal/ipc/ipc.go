@@ -374,13 +374,16 @@ func evidenceFor(trace agent.TurnTrace) []EvidenceItem {
 	return items
 }
 
-// quoteMarks are the markdown marks a stored note is written with: a heading's at the start of a line, and those around bold words and code.
-var quoteMarks = regexp.MustCompile("(?m)^[ \\t]*#{1,6}[ \\t]+|\\*\\*|__|`")
+// quoteMarks are the markdown marks a stored note is written with that stand alone, a heading's at the start of a line and a line that fences code, and the pair around bold words. A pair of __ is left, since it also stands around names in code.
+var quoteMarks = regexp.MustCompile("(?m)^[ \\t]*#{1,6}[ \\t]+|^[ \\t]*```[^`\\n]*$|\\B\\*\\*(\\S(?:.*?\\S)?)\\*\\*\\B")
+
+// codeMarks are the pair around code in a line.
+var codeMarks = regexp.MustCompile("`([^`\\n]+)`")
 
 // plainQuote is a row's words as the owner reads them. Input: the stored text and the title shown above it. Output: its lines without markdown marks, without empty lines and without the title said again.
 func plainQuote(text, title string) string {
 	var lines []string
-	for line := range strings.Lines(quoteMarks.ReplaceAllString(text, "")) {
+	for line := range strings.Lines(codeMarks.ReplaceAllString(quoteMarks.ReplaceAllString(text, "$1"), "$1")) {
 		if line = strings.TrimSpace(line); line != "" && line != title {
 			lines = append(lines, line)
 		}
