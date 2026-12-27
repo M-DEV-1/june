@@ -1,12 +1,15 @@
 package db
 
 import (
+	"cmp"
 	"context"
 	"database/sql"
+	"errors"
 	"fmt"
 	"math"
 	"slices"
 	"strings"
+	"sync"
 	"time"
 )
 
@@ -97,19 +100,45 @@ func (s *Store) storeVectors(ctx context.Context, r sourceRow, vecs [][]float32,
 	return len(vecs), nil
 }
 
+// vectorScanners is how many parts of the vector table are read at the same time, each over its own connection.
+const vectorScanners = 4
+
 // nearest returns the n passages closest in meaning to query, nearest first, by comparing it with every stored vector. A since or until that is not zero keeps only rows dated inside that range.
 func (s *Store) nearest(ctx context.Context, query []float32, n int, since, until time.Time) ([]match, error) {
+	var last int64
+	if err := s.db.QueryRowContext(ctx, `SELECT IFNULL(MAX(rowid), 0) FROM memory_vectors`).Scan(&last); err != nil {
+		return nil, fmt.Errorf("scan vectors: %w", err)
+	}
+	// The query is rounded far more finely than the stored vectors, which leaves theirs as the only rounding error.
+	q := quantize(query, math.MaxInt16)
+	parts, errs := make([][]match, vectorScanners), make([]error, vectorScanners)
+	var wg sync.WaitGroup
+	for i := range vectorScanners {
+		wg.Go(func() {
+			parts[i], errs[i] = s.nearestBetween(ctx, q, n, since, until, last*int64(i)/vectorScanners, last*int64(i+1)/vectorScanners)
+		})
+	}
+	wg.Wait()
+	if err := errors.Join(errs...); err != nil {
+		return nil, err
+	}
+	out := slices.Concat(parts...)
+	slices.SortStableFunc(out, func(a, b match) int { return cmp.Compare(b.score, a.score) })
+	return out[:min(len(out), n)], nil
+}
+
+// nearestBetween is nearest over the vectors whose rowid is above after and at most upTo, for a query already quantized.
+func (s *Store) nearestBetween(ctx context.Context, q []int32, n int, since, until time.Time, after, upTo int64) ([]match, error) {
+	scan, args := `SELECT source, ref_id, chunk, vec FROM memory_vectors WHERE rowid > ? AND rowid <= ?`, []any{after, upTo}
 	var where []string
-	var args []any
 	if !since.IsZero() {
 		where, args = append(where, "created_at >= ?"), append(args, sqliteUTC(since))
 	}
 	if !until.IsZero() {
 		where, args = append(where, "created_at <= ?"), append(args, sqliteUTC(until))
 	}
-	scan := `SELECT source, ref_id, chunk, vec FROM memory_vectors`
 	if len(where) > 0 {
-		scan += ` WHERE (source, ref_id) IN (SELECT source, id FROM (` + allSourceRows + `) WHERE ` + strings.Join(where, " AND ") + `)`
+		scan += ` AND (source, ref_id) IN (SELECT source, id FROM (` + allSourceRows + `) WHERE ` + strings.Join(where, " AND ") + `)`
 	}
 	rows, err := s.db.QueryContext(ctx, scan, args...)
 	if err != nil {
@@ -117,8 +146,6 @@ func (s *Store) nearest(ctx context.Context, query []float32, n int, since, unti
 	}
 	defer rows.Close()
 
-	// The query is rounded far more finely than the stored vectors, which leaves theirs as the only rounding error.
-	q := quantize(query, math.MaxInt16)
 	var length float64
 	for _, x := range q {
 		length = math.Hypot(length, float64(x))

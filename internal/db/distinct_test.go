@@ -232,9 +232,9 @@ func TestSearch_ComparesWholeCapturesAcrossSearches(t *testing.T) {
 	}
 }
 
-// BenchmarkHybridSearchWindow_LargeStore is one search over 25,000 captures of which a fifth match.
+// BenchmarkHybridSearchWindow_LargeStore is one search over 25,000 captures of which a fifth match, without vectors and then with one for each of their 55,000 passages.
 func BenchmarkHybridSearchWindow_LargeStore(b *testing.B) {
-	s, err := New(":memory:")
+	s, err := New(b.TempDir() + "/db")
 	if err != nil {
 		b.Fatal(err)
 	}
@@ -272,4 +272,35 @@ func BenchmarkHybridSearchWindow_LargeStore(b *testing.B) {
 			}
 		})
 	}
+	near := nearVector(r, make([]float32, 768), 1)
+	s.SetEmbedder(oneVector(near))
+	if err := s.SetVectorIndex(context.Background(), len(near), 0.4); err != nil {
+		b.Fatal(err)
+	}
+	for id := range int64(25000) {
+		row, err := readSourceRow(context.Background(), s.db, "episode", id+1)
+		if err != nil {
+			b.Fatal(err)
+		}
+		vecs := make([][]float32, len(row.passages()))
+		for i := range vecs {
+			vecs[i] = nearVector(r, near, float64(1+2*min(id%5, 1)))
+		}
+		if _, err := s.storeVectors(context.Background(), row, vecs, len(near)); err != nil {
+			b.Fatal(err)
+		}
+	}
+	b.Run("vectors", func(b *testing.B) {
+		b.ReportAllocs()
+		for b.Loop() {
+			if _, err := s.HybridSearchWindow(context.Background(), "Mirelle Quade kiln", "", time.Time{}, time.Time{}, 10); err != nil {
+				b.Fatal(err)
+			}
+		}
+	})
 }
+
+// oneVector embeds every text as itself.
+type oneVector []float32
+
+func (v oneVector) Embed(context.Context, string, string) ([]float32, error) { return v, nil }
