@@ -84,7 +84,7 @@ function Closed({ line }: { line: Says }) {
   const call = useHover((s) => s.call);
   const job = useHover((s) => lastTurn(s)?.job);
   const back = useHover((s) => s.back);
-  const trouble = useHover((s) => s.trouble);
+  const trouble = useHover((s) => s.trouble ?? s.unsent[s.unsent.length - 1]);
   const sending = useHover((s) => s.sending?.at);
   const { id, words } = line;
   const press = (label: string, look: string, does: () => unknown, name = label) => <button type="button" className={look} aria-label={name} onClick={(e) => (e.stopPropagation(), does())}>{label}</button>;
@@ -105,7 +105,7 @@ function Closed({ line }: { line: Says }) {
         {id === "sending" && <Held />}
         {id === "record" && press("Stop", "quiet", () => run(stopCall()), "Stop recording")}
         {stops && press("Stop", "quiet", () => run(stopJob(stops.id)), "Stop what June is doing")}
-        {id === "trouble" && trouble?.again && press("Try again", "well", () => run(again()))}
+        {id === "trouble" && trouble?.again && press("Try again", "well", () => run(again(trouble)))}
         {wayBack && press("Back", "well", () => run(goBack()), "Back to the window before")}
       </Deaf>
     </>

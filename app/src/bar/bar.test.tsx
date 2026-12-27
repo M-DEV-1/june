@@ -283,6 +283,38 @@ describe("who gets the words", () => {
     expect(line()).toBe("rest");
   });
 
+  it("stays when it did not go, whatever else is done here, until the owner puts it away", async () => {
+    const { daemon, hotkey, work, ask } = await bar({ list: [row("job:a", "Ship A?"), row("job:b", "Ship B?")], replies: ["Ship"] });
+    daemon.jobAnswer.mockResolvedValueOnce(false).mockResolvedValueOnce(false);
+    await hotkey();
+    for (const text of ["not before noon", "after lunch"]) {
+      press("Answer in words");
+      type(text);
+      enter();
+      await go(3100);
+      await hotkey();
+      await go(SETTLED);
+    }
+    const kept = () => all(".trouble .mute").map((p) => p.textContent);
+    expect(kept()).toEqual(["not before noon", "after lunch"]);
+    fireEvent.keyDown(document.body, { key: "Escape" });
+    for (const crossing of ["pointerenter", "pointerleave"] as const) {
+      pointer(crossing);
+      await go(1000);
+    }
+    expect(line()).toBe("trouble");
+    await hotkey();
+    press("Ship");
+    await go(8000);
+    await work([row("job:b", "Ship B?")]);
+    await hotkey();
+    await ask("anything else?");
+    expect(kept()).toEqual(["not before noon", "after lunch"]);
+    await go(SETTLED);
+    press("Put away");
+    expect(kept()).toEqual(["after lunch"]);
+  });
+
   it("says why a session did not take an answer, and nothing about trying again when that is unknown", async () => {
     const { daemon, hotkey } = await bar({ list: [row("session:tide", "Merge it?", { say: true, asks: false })], replies: ["Merge"] });
     daemon.post.mockImplementation(async (path) => (path.endsWith("/say") ? new Response("", { status: 500 }) : new Response(null, { status: 204 })));

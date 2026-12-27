@@ -150,7 +150,7 @@ function useShown() {
   const now = useHover((s) => {
     const talk = s.talking || s.view.voice ? lastTurn(s) : undefined;
     const aimed = !talk && s.to && "need" in s.to ? s.to.need.id : undefined;
-    return { notice: s.view.notice, talk, voice: !!s.view.voice, asking: s.view.state === "asking", card: selectCard(s), front: selectFront(s), others: selectPlace(s).of, to: s.to, aimed, trouble: s.trouble, sending: s.sending, told: s.told, jobs: s.jobs, call: !!s.call };
+    return { notice: s.view.notice, talk, voice: !!s.view.voice, asking: s.view.state === "asking", card: selectCard(s), front: selectFront(s), others: selectPlace(s).of, to: s.to, aimed, trouble: s.trouble, unsent: s.unsent, sending: s.sending, told: s.told, jobs: s.jobs, call: !!s.call };
   }, shallowEqual);
   // Nothing changes between a button going down and coming up, or the press would have nothing to land on.
   const pressing = useHover((s) => s.pressing);
@@ -161,7 +161,7 @@ function useShown() {
 
 export function Sheet() {
   const run = useRun();
-  const { notice, talk, voice, asking, card, front, others, to, aimed, trouble, sending, told, jobs, call } = useShown();
+  const { notice, talk, voice, asking, card, front, others, to, aimed, trouble, unsent, sending, told, jobs, call } = useShown();
   const keys = useHover((s) => s.keys);
   // A pressed button may go with what it stood on; the line takes the keyboard the bar has, so typed words and Escape still reach it.
   useEffect(() => {
@@ -172,7 +172,7 @@ export function Sheet() {
   // All that is shown and sent counts, so nothing the daemon has changed takes a press meant for what stood here before.
   const on = talk ? [talk.at, asking, talk.failed, talk.job?.id, talk.job?.state] : card && [front, card, front === NOTICE && notice];
   if (voice && talk && !talk.q && !talk.a) return null;
-  if (!talk && !card && !trouble && !sending && !told && !call && running.length === 0) return null;
+  if (!talk && !card && !trouble && !unsent.length && !sending && !told && !call && running.length === 0) return null;
   return (
     <div id="more" role="dialog" aria-label="June" aria-live="polite">
       {sending && <p className="told"><span dir="auto">{sending.says}</span><Held /></p>}
@@ -182,14 +182,19 @@ export function Sheet() {
           : mine && mine.id !== front ? <section className="card"><h1 dir="auto">{mine.line}</h1><p className="asked" dir="auto">{mine.question}</p></section>
           : card && front && <Card key={[front, card.question?.need?.question, card.step?.stage.at].join()} card={card} id={front} aimed={aimed === front || (!!to && "step" in to && to.step.item === front)} />}
       </Deaf>
-      <Deaf on={[on, trouble, running.map((j) => j.id)]}>
-        {trouble && (
-          <div className="trouble" role="alert">
-            <p dir="auto">{trouble.says}</p>
-            {trouble.sending?.by === "words" && <p className="mute" dir="auto">{trouble.sending.text}</p>}
-            {trouble.again && <div className="row"><button type="button" onClick={() => run(again())}>Try again</button></div>}
+      <Deaf on={[on, trouble, unsent, running.map((j) => j.id)]}>
+        {[...(trouble ? [{ id: "", text: "", ...trouble }] : []), ...unsent].map((t) => (
+          <div key={t.id} className="trouble" role="alert">
+            <p dir="auto">{t.says}</p>
+            {t.text && <p className="mute" dir="auto">{t.text}</p>}
+            {(t.again || t.id) && (
+              <div className="row">
+                {t.again && <button type="button" onClick={() => run(again(t))}>Try again</button>}
+                {t.id && <button type="button" className="later" onClick={() => run(h.putAway(t.id))}>Put away</button>}
+              </div>
+            )}
           </div>
-        )}
+        ))}
         {told && <p className="told" role="status">{told}</p>}
         <Jobs jobs={running} />
         {call && !talk && <div className="row"><button type="button" onClick={() => void run(stopCall())}>Stop recording</button></div>}

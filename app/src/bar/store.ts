@@ -1,6 +1,6 @@
 /** The hover window's one store. Everything a person can see or do on June's bar lives here; the components draw it, and the thunks below are what a press, a key or a daemon event does. */
 
-import { configureStore, createListenerMiddleware, createSelector, createSlice, isAnyOf, type PayloadAction, type ThunkAction, type UnknownAction } from "@reduxjs/toolkit";
+import { configureStore, createListenerMiddleware, createSelector, createSlice, isAnyOf, nanoid, type PayloadAction, type ThunkAction, type UnknownAction } from "@reduxjs/toolkit";
 
 import { allow, approve, approving, HOLD_MS, NOT_IN_FRONT, say, sentTo, type Posted } from "../actions";
 import { OPEN_AT_KEY } from "../app/state";
@@ -50,11 +50,15 @@ export interface Sending {
   grasped?: boolean;
 }
 
-/** What could not be done, and what it was about when it can be tried again or its words must not be lost. */
+/** What could not be done, and what goes once more with Try again. */
 export interface Trouble {
   says: string;
-  sending?: Sending;
-  again?: boolean;
+  again?: Sending;
+}
+/** Words that did not reach whom they were for. They stay until the owner sends them, takes them back or puts them away. */
+export interface Unsent extends Trouble {
+  id: string;
+  text: string;
 }
 
 export interface Hover {
@@ -102,6 +106,7 @@ export interface Hover {
   out: string[];
   told: string;
   trouble?: Trouble;
+  unsent: Unsent[];
   /** The reviews whose approval the daemon refused, with the state of the pull request each was of. */
   refusals: Record<string, string>;
   /** The notices that came while the owner was busy here, oldest first. */
@@ -122,7 +127,7 @@ export interface Hover {
 const initialState = (): Hover => ({
   view: { matters: [placeholderMatter()], current: 0, input: "", state: "empty", dictating: false, hint: "", voice: "", voiceState: "idle" },
   misses: 0, items: [], page: null, jobs: [], announced: false, summoned: false, open: false, keys: false, held: false, over: false, peek: false, pressing: false, leftPressing: false,
-  drafts: {}, steps: 0, talking: false, said: { text: "", item: "", question: "" }, out: [], told: "", refusals: {}, waiting: [], back: false,
+  drafts: {}, steps: 0, talking: false, said: { text: "", item: "", question: "" }, out: [], told: "", unsent: [], refusals: {}, waiting: [], back: false,
   ask: { n: 0, pending: false, early: [] }, dictateStopping: false, calling: 0, resume: false, seenAt: pageSeen(),
 });
 
@@ -233,6 +238,8 @@ const slice = createSlice({
     refused: (s, { payload: n }: PayloadAction<Need>) => void (s.refusals[n.id] = headOf(n)),
     toldShown: (s) => void (s.told = ""),
     troubled: (s, a: PayloadAction<Trouble | undefined>) => void (s.trouble = a.payload),
+    unsentCame: (s, a: PayloadAction<Unsent>) => void s.unsent.push(a.payload),
+    putAway: (s, a: PayloadAction<string>) => void (s.unsent = s.unsent.filter((u) => u.id !== a.payload)),
     waits: (s, { payload: p }: PayloadAction<{ notice: Notice; first?: boolean }>) => void (p.first ? s.waiting.unshift(p.notice) : s.waiting.push(p.notice)),
     unwaited: (s, a: PayloadAction<string[]>) => void (s.waiting = s.waiting.filter((n) => !a.payload.includes(nameOf(n)))),
     backOffered: (s, a: PayloadAction<boolean>) => void (s.back = a.payload),
@@ -317,6 +324,8 @@ export function selectLine(s: Hover): Line {
   if (s.view.state === "asking") return line("thinking", "thinking", now);
   if (s.view.notice) return line("notice", "noticed", noticeActionLine(s.view.notice, new Date()) ?? s.view.notice.title, { lamp: "a", more: selectPlace(s).of - 1 });
   if (s.call) return line("record", "recording", s.call.name ? `Recording ${s.call.name}` : "Recording a call", { lamp: "r" });
+  const unsent = s.unsent[s.unsent.length - 1];
+  if (unsent) return line("trouble", "refused", unsent.says, { lamp: "a" });
   if (s.ended) return s.ended.failed ? line("ended", "refused", `Stopped: ${s.ended.title}`, { lamp: "a" }) : line("ended", "done", `Finished: ${s.ended.title}`);
   if (needs.length) return line("waits", "noticed", needs[0].line, { lamp: "a", more: selectPlace(s).of - 1 });
   if (answered(s)) return line("answer", "speaking", turn?.failed ? "June could not answer." : "June has your answer.");
@@ -596,7 +605,7 @@ export const submit = (fresh = false): Run => (dispatch, get) => {
   dispatch(h.aimed(undefined));
   void stepTell(to.step.item, to.step.ready, text, posted).then((says) => {
     dispatch(h.stepped());
-    if (says) dispatch(h.troubled({ says: `${says} You wrote: ${text}` }));
+    if (says) dispatch(notSent(says, text));
     void dispatch(sync());
   });
 };
@@ -647,7 +656,7 @@ export const undo = (): Run => (dispatch, get) => {
   if (!sending) return;
   dispatch(h.undone());
   if (sending.by === "draft") dispatch(h.drafted({ id: sending.need.id, text: sending.text }));
-  if (sending.typed && view.input) dispatch(h.troubled({ says: "Nothing was sent.", sending, again: true }));
+  if (sending.typed && view.input) dispatch(notSent(`Not sent to ${called(sending.need)}.`, sending.text, sending));
   else if (sending.typed) {
     dispatch(h.aimed({ name: called(sending.need), need: sending.need }));
     dispatch(send({ kind: "type", value: sending.text }));
@@ -682,13 +691,17 @@ const sendNow = (): Run<Promise<void>> => async (dispatch, get) => {
   // An answer to a question that is no longer asked is not offered again.
   const asked = selectNeeds(get()).find((n) => n.id === need.id);
   const stale = need.source === "job" && sending.by === "words" && asked?.question !== need.question;
-  dispatch(h.troubled({ says: stale ? `${called(need)} is not asking that any more, so nothing was sent.` : r.says, sending, again: r.back === true && !stale }));
+  dispatch(notSent(stale ? `${called(need)} is not asking that any more, so nothing was sent.` : r.says, sending.text, r.back && !stale ? sending : undefined));
 };
 
+/** Says why something did not go, and keeps its words. */
+const notSent = (says: string, text: string, again?: Sending): Run => (dispatch) => void dispatch(text ? h.unsentCame({ id: nanoid(), says, text, again }) : h.troubled({ says, again }));
+
 /** Sends what did not go once more, with the same words under the same question. */
-export const again = (): Run => (dispatch, get) => {
-  const t = get().trouble;
-  if (t?.sending && t.again) dispatch(holdSend(t.sending.need, t.sending.text, t.sending.by, t.sending.typed));
+export const again = ({ again: sending, id }: Partial<Unsent>): Run => (dispatch, get) => {
+  if (!sending || get().out.includes(sending.need.id)) return;
+  if (id) dispatch(h.putAway(id));
+  dispatch(holdSend(sending.need, sending.text, sending.by, sending.typed));
 };
 
 /* The buttons of a card. Each is given what was on the screen, so an answer goes with the question the owner saw. */
