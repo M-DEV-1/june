@@ -1,6 +1,7 @@
-"""Draws the picture of every window in the talk files next to them, as <talk>_<window number>.png. Run it after changing a window: python3 taskeval/talks/draw.py"""
+"""Draws the picture of every window in the talk files next to them, as <talk>_<window number>.png. Run it after changing a window: python3 taskeval/talks/draw.py, with a folder after it for talks kept elsewhere."""
 import json
 import pathlib
+import sys
 
 from PIL import Image, ImageDraw, ImageFont
 
@@ -35,6 +36,7 @@ def draw(window):
     return img
 
 
-for path in pathlib.Path(__file__).parent.glob("*.json"):
+folder = pathlib.Path(sys.argv[1]) if len(sys.argv) > 1 else pathlib.Path(__file__).parent
+for path in folder.glob("*.json"):
     for i, window in enumerate(json.loads(path.read_text())["windows"]):
         draw(window).quantize(32).save(path.with_name(f"{path.stem}_{i}.png"), optimize=True)

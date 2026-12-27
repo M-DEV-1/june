@@ -62,20 +62,10 @@
   }
  ],
  "turns": [
-  "What time did Philippa say the rehearsal is?",
+  "When does Philippa want us there for the play?",
   "Great, that's all I needed. Bye."
  ],
  "facts": [
-  "The rehearsal is at quarter past four, in the small hall."
- ],
- "needs": [
-  [
-   "query_memory",
-   "recall",
-   "query_store"
-  ],
-  [
-   "end_conversation"
-  ]
+  "Philippa wants them there at quarter past four, in the small hall."
  ]
 }

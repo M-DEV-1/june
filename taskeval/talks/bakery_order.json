@@ -86,18 +86,12 @@
   }
  ],
  "turns": [
-  "What did Orla say about the cake for Saturday?",
+  "What did Orla settle on for the party?",
   "And when do we pick it up?"
  ],
  "facts": [
   "The cake is lemon with raspberry, not chocolate.",
   "The pickup is at half past nine, from the side door."
  ],
- "needs": [
-  [
-   "query_memory",
-   "recall",
-   "query_store"
-  ]
- ]
+ "others": 1000
 }

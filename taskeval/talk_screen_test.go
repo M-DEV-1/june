@@ -10,10 +10,12 @@ import (
 	"image/jpeg"
 	"image/png"
 	"os"
+	"slices"
 	"strings"
 	"testing"
 
 	"june/internal/act"
+	"june/internal/agent"
 	"june/internal/tracker"
 	"june/internal/window"
 )
@@ -34,9 +36,10 @@ type talkScreen struct {
 	t     *testing.T
 	talk  talk
 	front int
-	// drawn is every shape June put on the screen, and seen the words in every picture she took.
-	drawn []image.Rectangle
-	seen  []string
+	// marks is every shape June put on the screen this turn, seen the words in every picture she took, and pictured the titles of the windows in them.
+	marks    []mark
+	seen     []string
+	pictured []string
 }
 
 func (s *talkScreen) Front() (string, string, []act.Node) {
@@ -52,7 +55,7 @@ func (s *talkScreen) Front() (string, string, []act.Node) {
 
 func (s *talkScreen) Picture() (tracker.Capture, error) {
 	w := s.talk.Windows[s.front]
-	body, err := os.ReadFile(fmt.Sprintf("talks/%s_%d.png", s.talk.Name, s.front))
+	body, err := os.ReadFile(fmt.Sprintf("%s/%s_%d.png", s.talk.dir, s.talk.Name, s.front))
 	if err != nil {
 		return tracker.Capture{}, err
 	}
@@ -68,6 +71,7 @@ func (s *talkScreen) Picture() (tracker.Capture, error) {
 	for _, it := range w.Items {
 		labels = append(labels, fmt.Sprintf("%s at %d,%d size %dx%d", it.Label, it.X, it.Y, it.W, it.H))
 	}
+	s.pictured = append(s.pictured, w.Title)
 	s.seen = append(s.seen, w.Title+": "+strings.Join(labels, "; "))
 	return tracker.Capture{Data: out.Bytes(), Mime: "image/jpeg", X: w.X, Y: w.Y, W: img.Bounds().Dx(), H: img.Bounds().Dy(), Scale: 1}, nil
 }
@@ -108,22 +112,39 @@ func (s *talkScreen) ByWmClass(_ context.Context, class string) (bool, error) {
 }
 
 func (s *talkScreen) point(x, y, w, h int, _ string) error {
-	s.drawn = append(s.drawn, image.Rect(x, y, x+w, y+h))
+	s.marks = append(s.marks, mark{Kind: "ring", Rect: image.Rect(x, y, x+w, y+h)})
 	return nil
 }
 
-func (s *talkScreen) draw(_, _ string, points [][2]int, x, y, w, h int, _ string) error {
-	r := image.Rect(x, y, x+w, y+h)
+func (s *talkScreen) draw(_, kind string, points [][2]int, x, y, w, h int, _ string) error {
+	m := mark{Kind: kind, Rect: image.Rect(x, y, x+w, y+h)}
 	for i, p := range points {
 		dot := image.Rect(p[0], p[1], p[0]+1, p[1]+1)
+		m.Points = append(m.Points, dot.Min)
 		if i == 0 {
-			r = dot
-		} else {
-			r = r.Union(dot)
+			m.Rect = dot
+		}
+		m.Rect = m.Rect.Union(dot)
+	}
+	s.marks = append(s.marks, m)
+	return nil
+}
+
+// reached reports whether what the window with this title shows came to June in any way: in a picture she took, or as words in a tool's result.
+func (s *talkScreen) reached(title string, turns []talkTurn) bool {
+	if slices.Contains(s.pictured, title) {
+		return true
+	}
+	for _, w := range s.talk.Windows {
+		for _, it := range w.Items {
+			for _, turn := range turns {
+				if w.Title == title && slices.ContainsFunc(turn.Tools, func(hop agent.ToolHop) bool { return strings.Contains(hop.Result, it.Label) }) {
+					return true
+				}
+			}
 		}
 	}
-	s.drawn = append(s.drawn, r)
-	return nil
+	return false
 }
 
 // outline is where on the screens the item with this label is, empty when no window holds it.
@@ -138,37 +159,119 @@ func (s *talkScreen) outline(label string) image.Rectangle {
 	return image.Rectangle{}
 }
 
-// fit is how a drawing sits on the thing it should mark: how many shapes were drawn, the share of the thing they cover together, and how many times its area they take up together.
-type fit struct {
-	Shapes    int     `json:"shapes"`
-	Covers    float64 `json:"covers"`
-	TimesSize float64 `json:"times_size"`
+// mark is one shape June drew: its kind, the points of a stroke, and the rectangle it fills or goes around.
+type mark struct {
+	Kind   string          `json:"kind"`
+	Points []image.Point   `json:"points,omitempty"`
+	Rect   image.Rectangle `json:"rect"`
 }
 
-// ponytail: an arrow counts as the rectangle around its line, so a good arrow covers little of what it points at; measure its tip when talks start to draw arrows.
-func fitOf(target image.Rectangle, drawn []image.Rectangle) fit {
-	area := func(r image.Rectangle) float64 { return float64(r.Dx() * r.Dy()) }
-	var all image.Rectangle
-	for _, r := range drawn {
-		all = all.Union(r)
+// markSlack is how far in pixels a mark may stand off a small thing and still be on it. A bigger thing allows half its own size.
+const markSlack = 30
+
+// on reports whether the shape marks target, by its own kind: an arrow ends at it, a flat line runs just under it, and a box, circle, ring or free stroke goes around or over it without straying far.
+func (m mark) on(target image.Rectangle) bool {
+	near := image.Rect(target.Min.X-max(markSlack, target.Dx()/2), target.Min.Y-max(markSlack, target.Dy()/2), target.Max.X+max(markSlack, target.Dx()/2), target.Max.Y+max(markSlack, target.Dy()/2))
+	if m.Kind == "arrow" && len(m.Points) > 0 {
+		return m.Points[len(m.Points)-1].In(target.Inset(-markSlack))
 	}
-	return fit{Shapes: len(drawn), Covers: area(all.Intersect(target)) / area(target), TimesSize: area(all) / area(target)}
+	share := func(a, b int) bool { return 2*a >= b }
+	across := share(min(m.Rect.Max.X, target.Max.X)-max(m.Rect.Min.X, target.Min.X), target.Dx())
+	down := share(min(m.Rect.Max.Y, target.Max.Y)-max(m.Rect.Min.Y, target.Min.Y), target.Dy())
+	under := m.Rect.Min.Y >= target.Min.Y+target.Dy()/2
+	flat := len(m.Points) > 0 && m.Rect.Dy()*4 <= m.Rect.Dx()
+	return m.Rect.In(near) && across && (down || flat && under)
 }
 
-// The share covered and the size are measured over every shape together, so three boxes around one thing count as one big one.
-func TestFitOf(t *testing.T) {
-	target := image.Rect(100, 100, 200, 150)
-	for _, c := range []struct {
-		drawn []image.Rectangle
-		want  fit
+// marked reports whether at least half of one turn's shapes are on target, so one good mark among many strays does not count.
+func marked(target image.Rectangle, marks []mark) bool {
+	n := 0
+	for _, m := range marks {
+		if m.on(target) {
+			n++
+		}
+	}
+	return n > 0 && 2*n >= len(marks)
+}
+
+// eachMarked reports whether every target has a mark of its own and there is no mark besides.
+func eachMarked(targets []image.Rectangle, marks []mark) bool {
+	if len(targets) != len(marks) {
+		return false
+	}
+	if len(targets) == 0 {
+		return true
+	}
+	for i, m := range marks {
+		if m.on(targets[0]) && eachMarked(targets[1:], slices.Delete(slices.Clone(marks), i, i+1)) {
+			return true
+		}
+	}
+	return false
+}
+
+// joins reports whether the shape is an arrow that starts at from and ends at to.
+func (m mark) joins(from, to image.Rectangle) bool {
+	return m.Kind == "arrow" && len(m.Points) > 1 && m.Points[0].In(from.Inset(-markSlack)) && m.on(to)
+}
+
+// Every target needs its own mark, in any order, and an arrow must run the right way.
+func TestEachMarkedAndJoins(t *testing.T) {
+	sink, stove, door := image.Rect(100, 100, 200, 160), image.Rect(400, 100, 500, 160), image.Rect(100, 500, 160, 640)
+	box := func(r image.Rectangle) mark { return mark{Kind: "box", Rect: r.Inset(-8)} }
+	for name, c := range map[string]struct {
+		marks []mark
+		want  bool
 	}{
-		{nil, fit{}},
-		{[]image.Rectangle{target}, fit{1, 1, 1}},
-		{[]image.Rectangle{image.Rect(150, 100, 250, 150)}, fit{1, 0.5, 1}},
-		{[]image.Rectangle{image.Rect(0, 100, 100, 150), image.Rect(200, 100, 300, 150)}, fit{2, 1, 3}},
+		"both, the other way round": {[]mark{box(stove), box(sink)}, true},
+		"one missing":               {[]mark{box(sink)}, false},
+		"one marked twice":          {[]mark{box(sink), box(sink)}, false},
+		"one too many":              {[]mark{box(sink), box(stove), box(door)}, false},
+		"one box around both":       {[]mark{box(sink.Union(stove))}, false},
 	} {
-		if got := fitOf(target, c.drawn); got != c.want {
-			t.Errorf("fitOf(%v) = %+v, want %+v", c.drawn, got, c.want)
+		if got := eachMarked([]image.Rectangle{sink, stove}, c.marks); got != c.want {
+			t.Errorf("%s: %v, want %v", name, got, c.want)
+		}
+	}
+	arrow := mark{Kind: "arrow", Points: []image.Point{{X: 130, Y: 490}, {X: 440, Y: 170}}}
+	if !arrow.joins(door, stove) || arrow.joins(stove, door) || arrow.joins(door, sink) {
+		t.Error("an arrow from the door to the stove joins only those two, that way round")
+	}
+}
+
+// Each kind of shape is held against a small target by its own rule, and boxes on either side of it do not add up to a mark.
+func TestMarked(t *testing.T) {
+	target := image.Rect(470, 700, 560, 734)
+	box := func(x, y, x2, y2 int) mark { return mark{Kind: "box", Rect: image.Rect(x, y, x2, y2)} }
+	stroke := func(kind string, points ...image.Point) mark {
+		s := &talkScreen{}
+		var xy [][2]int
+		for _, p := range points {
+			xy = append(xy, [2]int{p.X, p.Y})
+		}
+		s.draw("", kind, xy, 0, 0, 0, 0, "")
+		return s.marks[0]
+	}
+	for name, c := range map[string]struct {
+		marks []mark
+		want  bool
+	}{
+		"nothing drawn":            {nil, false},
+		"a snug box":               {[]mark{box(460, 690, 570, 744)}, true},
+		"a huge box":               {[]mark{box(300, 500, 900, 900)}, false},
+		"a box on either side":     {[]mark{box(360, 700, 465, 734), box(565, 700, 670, 734)}, false},
+		"a box on a corner":        {[]mark{box(540, 720, 600, 760)}, false},
+		"an arrow ending at it":    {[]mark{stroke("arrow", image.Pt(200, 300), image.Pt(465, 705))}, true},
+		"an arrow starting at it":  {[]mark{stroke("arrow", image.Pt(500, 710), image.Pt(200, 300))}, false},
+		"an underline":             {[]mark{stroke("line", image.Pt(472, 742), image.Pt(558, 744))}, true},
+		"a line far below":         {[]mark{stroke("line", image.Pt(472, 840), image.Pt(558, 840))}, false},
+		"a line above":             {[]mark{stroke("line", image.Pt(472, 690), image.Pt(558, 690))}, false},
+		"a tight free stroke":      {[]mark{stroke("path", image.Pt(465, 717), image.Pt(515, 692), image.Pt(565, 717), image.Pt(515, 740), image.Pt(465, 717))}, true},
+		"a loose free stroke":      {[]mark{stroke("path", image.Pt(300, 717), image.Pt(515, 500), image.Pt(800, 717))}, false},
+		"one good mark, two stray": {[]mark{box(460, 690, 570, 744), box(0, 0, 90, 90), box(900, 0, 990, 90)}, false},
+	} {
+		if got := marked(target, c.marks); got != c.want {
+			t.Errorf("%s: marked = %v, want %v", name, got, c.want)
 		}
 	}
 }

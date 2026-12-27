@@ -90,13 +90,5 @@
  "point_at": "orange zigzag",
  "facts": [
   "The zigzag is just to the left of the date line."
- ],
- "needs": [
-  [
-   "look"
-  ],
-  [
-   "draw"
-  ]
  ]
 }

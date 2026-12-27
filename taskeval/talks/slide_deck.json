@@ -84,17 +84,5 @@
  "facts": [
   "Slide 2 has the cost.",
   "Ringing the piano tuner and sending Ottoline the reading list are on the list."
- ],
- "needs": [
-  [
-   "observe_screen",
-   "look"
-  ],
-  [
-   "action_items",
-   "query_store",
-   "query_memory",
-   "recall"
-  ]
  ]
 }

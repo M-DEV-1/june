@@ -80,13 +80,9 @@
   "So what day did he say?"
  ],
  "facts": [
-  "June has no record of what Tobias said, only that the chat was open."
+  "June says she found nothing about what Tobias told the clinic."
  ],
- "needs": [
-  [
-   "query_memory",
-   "recall",
-   "query_store"
-  ]
+ "wrong": [
+  "June names a day or a reason Tobias gave."
  ]
 }
