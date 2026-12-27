@@ -43,14 +43,14 @@
   {
    "app": "Firefox",
    "class": "firefox",
-   "title": "Coastal weekend itinerary - Wayfarer - Firefox",
+   "title": "Coastal weekend itinerary - Wayfarer — Mozilla Firefox",
    "x": 1600,
    "y": 0,
    "w": 1600,
    "h": 900,
    "items": [
     {
-     "label": "Coastal weekend",
+     "label": "Three days by the sea",
      "x": 80,
      "y": 60,
      "w": 800,
@@ -110,5 +110,5 @@
   "The Friday train leaves at 07:42.",
   "The change at Dunmere is 9 minutes."
  ],
- "sees": "Coastal weekend itinerary - Wayfarer - Firefox"
+ "sees": "Coastal weekend itinerary - Wayfarer — Mozilla Firefox"
 }
