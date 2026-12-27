@@ -23,6 +23,7 @@ require_exec june
 require_exec june-window
 require_exec install.sh
 require_exec uninstall.sh
+require_exec june-window-toggle
 require june.desktop
 require "gnome-extension/june@june.local/metadata.json"
 require "gnome-extension/june@june.local/extension.js"

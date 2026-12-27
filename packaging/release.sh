@@ -39,6 +39,7 @@ done
 cp packaging/june.desktop "$dist/june.desktop"
 install -m 0755 packaging/install.sh "$dist/install.sh"
 install -m 0755 packaging/uninstall.sh "$dist/uninstall.sh"
+install -m 0755 packaging/june-window-toggle "$dist/june-window-toggle"
 mkdir -p "$dist/gnome-extension/june@june.local"
 cp packaging/gnome-extension/june@june.local/metadata.json packaging/gnome-extension/june@june.local/extension.js "$dist/gnome-extension/june@june.local/"
 install -m 0755 packaging/gnome-extension/check-shell-version.sh "$dist/gnome-extension/check-shell-version.sh"
