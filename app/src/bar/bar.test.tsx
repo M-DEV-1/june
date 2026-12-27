@@ -567,7 +567,7 @@ describe("the daemon", () => {
 
 describe("a conversation on the bar", () => {
   it("stays while June thinks, waits on the closed line, and is over once its answer was read", async () => {
-    const { hotkey, ask, send } = await bar();
+    const { hotkey, ask, send, work } = await bar();
     await hotkey();
     await ask("what is on my screen");
     expect(one(".doing")?.textContent).toBe("Thinking");
@@ -581,7 +581,10 @@ describe("a conversation on the bar", () => {
     send({ type: "tool", text: "look", detail: "could not look", failed: true });
     send({ type: "answer", text: "A spreadsheet." });
     send({ type: "done" });
-    expect(line()).toBe("answer");
+    // It comes before what was waiting already.
+    await work([row("job:a", "Ship it?")]);
+    expect(words()).toBe("June has your answer.");
+    await work([]);
     await hotkey();
     expect(one(".ans")?.textContent).toBe("A spreadsheet.");
     expect(more()).not.toContain("could not look");

@@ -363,11 +363,12 @@ export function selectLine(s: Hover): Line {
   if (s.view.state === "asking") return line("thinking", "thinking", now, { more: s.next.length });
   if (s.view.notice) return line("notice", "noticed", noticeActionLine(s.view.notice, new Date()) ?? s.view.notice.title, { lamp: "a", more: selectPlace(s).of - 1 });
   if (s.call) return line("record", "recording", s.call.name ? `Recording ${s.call.name}` : "Recording a call", { lamp: "r" });
+  // What the owner has just asked for comes before everything that was here already.
+  if (answered(s)) return line("answer", "speaking", turn?.failed ? "June could not answer." : "June has your answer.");
   const unsent = s.unsent[s.unsent.length - 1];
   if (unsent) return line("trouble", "refused", unsent.says, { lamp: "a" });
   if (s.ended) return s.ended.failed ? line("ended", "refused", `Stopped: ${s.ended.title}`, { lamp: "a" }) : line("ended", "done", `Finished: ${s.ended.title}`);
   if (needs.length) return line("waits", "noticed", needs[0].line, { lamp: "a", more: selectPlace(s).of - 1 });
-  if (answered(s)) return line("answer", "speaking", turn?.failed ? "June could not answer." : "June has your answer.");
   if (s.talking && turn?.job) return line("acting", "thinking", now);
   const running = s.jobs.filter((j) => j.state === "running");
   if (s.jobs.length) return line("jobs", "watching", s.peek ? [running[0]?.title ?? s.jobs[0].title, running.length > 1 && `${running.length - 1} more running`].filter(Boolean).join(" · ") : "", { mute: true });
