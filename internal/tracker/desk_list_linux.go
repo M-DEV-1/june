@@ -77,9 +77,12 @@ func readWindow(ctx context.Context, w deskWindow) ([]act.Node, error) {
 	}
 	ctx, cancel := context.WithTimeout(ctx, observeTimeout)
 	defer cancel()
-	ref, app, ok := onBus(ctx, bus.conn, w.pid, w.name)
+	ref, app, alone, ok := onBus(ctx, bus.conn, w.pid, w.name)
 	if !ok {
 		return nil, fmt.Errorf("%s does not say what is in that window", w.app)
+	}
+	if !alone {
+		return nil, fmt.Errorf("%s has more than one window with that title and does not say which is which", w.app)
 	}
 	if offLimits(app, getName(ctx, bus.conn, ref)) != "" {
 		return nil, errWindowGone

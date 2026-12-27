@@ -7,6 +7,7 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
+	"slices"
 	"strings"
 	"time"
 
@@ -226,14 +227,15 @@ func compositorFront(ctx context.Context, conn *dbus.Conn) (aref, string, bool) 
 	if !ok || title == "" {
 		return aref{}, "", false
 	}
-	return onBus(ctx, conn, pid, title)
+	ref, app, _, found := onBus(ctx, conn, pid, title)
+	return ref, app, found
 }
 
-// onBus finds a window on the accessibility bus. Input: a context, the bus connection, and the window's process and title. Output: its ref and its application's name, and false when no accessible window fits. The process is matched through the bus's own record of which connection belongs to which pid, and the window by title among that process's windows, exact first and then by containment, since Chromium titles its window after the active tab and the shell reports the same string.
-func onBus(ctx context.Context, conn *dbus.Conn, pid uint32, title string) (aref, string, bool) {
+// onBus finds a window on the accessibility bus. Input: a context, the bus connection, and the window's process and title. Output: its ref and its application's name, whether no other window of the process fits as well, and false when none does. The process is matched through the bus's own record of which connection belongs to which pid, and the window by title among that process's windows, exact first and then by containment, since Chromium titles its window after the active tab and the shell reports the same string.
+func onBus(ctx context.Context, conn *dbus.Conn, pid uint32, title string) (ref aref, app string, alone, ok bool) {
 	apps, err := getChildren(ctx, conn, registryRoot)
 	if err != nil {
-		return aref{}, "", false
+		return aref{}, "", false, false
 	}
 	for _, app := range apps {
 		var appPid uint32
@@ -248,24 +250,22 @@ func onBus(ctx context.Context, conn *dbus.Conn, pid uint32, title string) (aref
 		for i, win := range windows {
 			names[i] = getName(ctx, conn, win)
 		}
-		if i := pickByTitle(names, title); i >= 0 {
-			return windows[i], getName(ctx, conn, app), true
+		if i, alone := pickByTitle(names, title); i >= 0 {
+			return windows[i], getName(ctx, conn, app), alone, true
 		}
 	}
-	return aref{}, "", false
+	return aref{}, "", false, false
 }
 
-// pickByTitle chooses the window whose name is the compositor's title. Input: the names of one application's windows and the title. Output: the index of the exact match, else of the first name containing the title or contained by it, else -1.
-func pickByTitle(names []string, title string) int {
-	for i, n := range names {
-		if n == title {
-			return i
+// pickByTitle chooses the window whose name is the compositor's title. Input: the names of one application's windows and the title. Output: the index of the exact match, else of the first name containing the title or contained by it, else -1; and whether no other name fits as well.
+func pickByTitle(names []string, title string) (at int, alone bool) {
+	for _, fits := range []func(string) bool{
+		func(n string) bool { return n == title },
+		func(n string) bool { return n != "" && (strings.Contains(n, title) || strings.Contains(title, n)) },
+	} {
+		if i := slices.IndexFunc(names, fits); i >= 0 {
+			return i, !slices.ContainsFunc(names[i+1:], fits)
 		}
 	}
-	for i, n := range names {
-		if n != "" && (strings.Contains(n, title) || strings.Contains(title, n)) {
-			return i
-		}
-	}
-	return -1
+	return -1, false
 }
