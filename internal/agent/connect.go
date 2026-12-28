@@ -1153,13 +1153,18 @@ var knownToolNames = func() map[string]struct{} {
 // maxLiveResult is the most bytes of one tool result a voice session is sent, since a very large one closes it with a 1011. It holds a full memory search, and the talk tests have sent 17,000 without a session closing.
 const maxLiveResult = 20000
 
-// liveResult is a tool's result as a voice session is sent it, in a real talk and in the talk tests alike.
-func liveResult(name, result string) string {
-	if len(result) <= maxLiveResult {
-		return result
+// liveResult is a tool's result as a voice session is sent it, in a real talk and in the talk tests alike. What June's record says ends with the windows open now, since the record holds only what was captured.
+func (a *Agent) liveResult(ctx context.Context, name, result string) string {
+	if len(result) > maxLiveResult {
+		slog.Warn("tool result truncated", "tool", name, "length", len(result))
+		result = util.UTF8Bytes(result, maxLiveResult) + "\n\n[Output Truncated: Result too large for Live context]"
 	}
-	slog.Warn("tool result truncated", "tool", name, "length", len(result))
-	return util.UTF8Bytes(result, maxLiveResult) + "\n\n[Output Truncated: Result too large for Live context]"
+	if lookupTools[name] {
+		if open := a.openAtStart(ctx)(); len(open) > 0 {
+			result += "\n" + util.Quote(strings.Join(open, "\n"))
+		}
+	}
+	return result
 }
 
 // runToolCall executes a single function call and sends its result back to the model.
@@ -1212,7 +1217,8 @@ func (a *Agent) runToolCall(ctx context.Context, tracer trace.Tracer, session li
 	toolStart := time.Now()
 	result := a.runToolWithNudge(ctx, session, fc, scheduling)
 
-	result = liveResult(fc.Name, result)
+	summary := resultSummary(fc.Name, result)
+	result = a.liveResult(ctx, fc.Name, result)
 
 	// Kept for a short while so a reconnect can tell the resumed session what came back, whether or not this send reaches the model: the socket can die between the send and the server folding the result in, and on 2026-09-09 one did, nine seconds after a branch answered. See branchNoteWindow.
 	if fc.Name == "branch" {
@@ -1229,7 +1235,7 @@ func (a *Agent) runToolCall(ctx context.Context, tracer trace.Tracer, session li
 		ArgsSummary:   argsSummary,
 		Phase:         ToolFinished,
 		Started:       started,
-		ResultSummary: resultSummary(fc.Name, result),
+		ResultSummary: summary,
 		Err:           strings.HasPrefix(result, "error"),
 	})
 
