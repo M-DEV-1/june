@@ -1150,6 +1150,18 @@ var knownToolNames = func() map[string]struct{} {
 	return names
 }()
 
+// maxLiveResult is the most bytes of one tool result a voice session is sent, since a very large one closes it with a 1011. It holds a full memory search, and the talk tests have sent 17,000 without a session closing.
+const maxLiveResult = 20000
+
+// liveResult is a tool's result as a voice session is sent it, in a real talk and in the talk tests alike.
+func liveResult(name, result string) string {
+	if len(result) <= maxLiveResult {
+		return result
+	}
+	slog.Warn("tool result truncated", "tool", name, "length", len(result))
+	return util.UTF8Bytes(result, maxLiveResult) + "\n\n[Output Truncated: Result too large for Live context]"
+}
+
 // runToolCall executes a single function call and sends its result back to the model.
 // Meant to run in its own goroutine (via receiveLoop) so a slow/blocking tool never stalls session.Receive(). A panic anywhere in the call is recovered, logged with its stack, reported to the model as a failed tool call, and closed out in the UI's activity feed, so one bad tool never takes the daemon down or leaves the transcript showing a call that is still "running".
 // held is set for an accepted end_conversation call that June spoke before, and closes when the user speaks again or the session goes. The answer waits for it, because the model speaks again once it has one and would say goodbye twice. A call she made without a word is answered, so that she can say it.
@@ -1200,11 +1212,7 @@ func (a *Agent) runToolCall(ctx context.Context, tracer trace.Tracer, session li
 	toolStart := time.Now()
 	result := a.runToolWithNudge(ctx, session, fc, scheduling)
 
-	// Safety: truncate massive results to prevent a 1011 crash.
-	if len(result) > 10000 {
-		result = util.UTF8Bytes(result, 10000) + "\n\n[Output Truncated: Result too large for Live context]"
-		slog.Warn("tool result truncated", "tool", fc.Name, "length", len(result))
-	}
+	result = liveResult(fc.Name, result)
 
 	// Kept for a short while so a reconnect can tell the resumed session what came back, whether or not this send reaches the model: the socket can die between the send and the server folding the result in, and on 2026-09-09 one did, nine seconds after a branch answered. See branchNoteWindow.
 	if fc.Name == "branch" {

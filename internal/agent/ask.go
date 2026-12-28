@@ -1101,7 +1101,7 @@ func (a *Agent) askVoice(ctx context.Context, model string, history []*genai.Con
 			round := len(tr.ToolHops)
 			for _, fc := range msg.ToolCall.FunctionCalls {
 				ObserveTool(ctx, fc.Name, toolActivitySummary(fc.Name, fc.Args), false)
-				result := a.evalExecute(WithOffered(ctx, toolNames(cfg.Tools)), fc.Name, fc.Args)
+				result := liveResult(fc.Name, a.evalExecute(WithOffered(ctx, toolNames(cfg.Tools)), fc.Name, fc.Args))
 				ObserveTool(ctx, fc.Name, resultSummary(fc.Name, result), strings.HasPrefix(result, "error"))
 				slog.Info("ask: tool", "tool", fc.Name, "args", toolActivitySummary(fc.Name, fc.Args), "result", resultSummary(fc.Name, result), "detail", toolLogDetail(fc.Name, result))
 				tr.ToolHops = append(tr.ToolHops, ToolHop{Name: fc.Name, Args: fc.Args, Result: result})

@@ -2,6 +2,7 @@ package agent
 
 import (
 	"context"
+	"strings"
 	"testing"
 
 	"june/internal/tracker"
@@ -21,5 +22,15 @@ func TestRunToolCall_LookCarriesItsPicture(t *testing.T) {
 	got := (<-session.responses).FunctionResponses[0]
 	if len(got.Parts) != 1 || string(got.Parts[0].InlineData.Data) != "picture" || got.Parts[0].InlineData.MIMEType != "image/jpeg" {
 		t.Errorf("parts = %+v, want the picture", got.Parts)
+	}
+}
+
+// A voice session is sent a full memory search whole, and no more than maxLiveResult of anything longer.
+func TestLiveResult(t *testing.T) {
+	for _, n := range []int{0, queryMemoryRunes, maxLiveResult, maxLiveResult + 1, 10 * maxLiveResult} {
+		got := liveResult("query_memory", strings.Repeat("z", n))
+		if kept := strings.Count(got, "z"); kept != min(n, maxLiveResult) || strings.Contains(got, "Truncated") != (n > maxLiveResult) {
+			t.Errorf("%d bytes: kept %d, said %q", n, kept, got[max(0, len(got)-80):])
+		}
 	}
 }
