@@ -155,13 +155,16 @@ func (s *talkScreen) draw(_, kind string, points [][2]int, x, y, w, h int, _ str
 	return nil
 }
 
-// reached reports whether what the window with this title shows came to June in any way: in a picture she took, or as words in a tool's result.
+// reached reports whether what the window with this title shows came to June in any way: in a picture she took, or as words in a tool's result. Words that are also in the name of a window do not count, since many results name the open windows.
 func (s *talkScreen) reached(title string, turns []talkTurn) bool {
 	if slices.Contains(s.pictured, title) {
 		return true
 	}
 	for _, w := range s.talk.Windows {
 		for _, it := range w.Items {
+			if slices.ContainsFunc(s.talk.Windows, func(w talkWindow) bool { return strings.Contains(w.Title+" "+w.App, it.Label) }) {
+				continue
+			}
 			for _, turn := range turns {
 				if w.Title == title && slices.ContainsFunc(turn.Tools, func(hop agent.ToolHop) bool { return strings.Contains(hop.Result, it.Label) }) {
 					return true
