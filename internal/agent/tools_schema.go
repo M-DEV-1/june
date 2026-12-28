@@ -12,9 +12,9 @@ import (
 func drawShapeProperties() map[string]*genai.Schema {
 	return map[string]*genai.Schema{
 		"shape": {Type: genai.TypeString, Enum: []string{"arrow", "line", "path", "box", "circle"}},
-		"from":  {Type: genai.TypeNumber, Description: "start element"},
-		"to":    {Type: genai.TypeNumber, Description: "end element"},
-		"on":    {Type: genai.TypeNumber, Description: "element to surround (box, circle)"},
+		"from":  {Type: genai.TypeNumber, Description: "number of the start element in observe_screen's list"},
+		"to":    {Type: genai.TypeNumber, Description: "number of the end element in observe_screen's list"},
+		"on":    {Type: genai.TypeNumber, Description: "number in observe_screen's list of the element to surround (box, circle)"},
 		"points": {
 			Type:        genai.TypeArray,
 			Description: "[[x,y],...], 0-1000 across and down the look's picture; two, three for path. Not box or circle.",

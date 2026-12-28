@@ -1074,6 +1074,33 @@ func TestExecuteTool_Draw_MapsPicturePointsToTheScreen(t *testing.T) {
 	}
 }
 
+// A model often fills in both ways of saying where, one of them made up, so the one that can be a place decides, and a refused number names the other way.
+func TestExecuteTool_Draw_NumberBesideAPicturePlace(t *testing.T) {
+	a, drawn, _ := lookingAgent(t)
+	ctx := lookedAt(t, a)
+	rect := func(x, y, w, h float64) map[string]any { return map[string]any{"x": x, "y": y, "w": w, "h": h} }
+	check := func(name string, args map[string]any, place, says string) {
+		t.Helper()
+		*drawn = nil
+		got := a.executeTool(ctx, "draw", args)
+		if place == "" && len(*drawn) != 0 || place != "" && (len(*drawn) != 1 || !strings.Contains((*drawn)[0], place)) {
+			t.Errorf("%s: drawn = %v, want %q", name, *drawn, place)
+		}
+		if !strings.Contains(got, says) {
+			t.Errorf("%s: result = %q, want it to say %q", name, got, says)
+		}
+	}
+	for _, listed := range []string{"no list", "a list"} {
+		if listed == "a list" {
+			a.executeTool(ctx, "observe_screen", map[string]any{})
+			check("a real number beside an empty rect", map[string]any{"shape": "box", "on": 1.0, "rect": rect(0, 0, 0, 0)}, "10,20,80,30", "Compose")
+		}
+		check(listed+", a rect beside a number", map[string]any{"shape": "box", "on": 1.0, "rect": rect(100, 100, 50, 25)}, "256,172,128,36", "")
+		check(listed+", a made-up number", map[string]any{"shape": "box", "on": 226.0}, "", "give rect")
+		check(listed+", an arrow between made-up numbers", map[string]any{"shape": "arrow", "from": 227.0, "to": 510.0}, "", "give points")
+	}
+}
+
 // fakeInput is a keyboard and pointer that records what was sent instead of touching the user's own screen, standing in for the portal session the daemon opens.
 type fakeInput struct {
 	opens int

@@ -918,11 +918,11 @@ func (a *Agent) drawPoints(ctx context.Context, args map[string]any, allowFromTo
 	items := a.seen(ctx)
 	fromItem, errText := itemByNumber(items, int(from))
 	if errText != "" {
-		return nil, errText
+		return nil, errText + "; for places in a look's picture give points instead"
 	}
 	toItem, errText := itemByNumber(items, int(to))
 	if errText != "" {
-		return nil, errText
+		return nil, errText + "; for places in a look's picture give points instead"
 	}
 	fromPoint, errText := a.livePoint(ctx, fromItem)
 	if errText != "" {
@@ -948,13 +948,17 @@ func (a *Agent) livePoint(ctx context.Context, it act.Item) ([2]int, string) {
 	return [2]int{x + w/2, y + h/2}, ""
 }
 
-// drawRect resolves the draw tool's arguments into the rectangle to draw around, for shapes box and circle. Input: the tool's arguments, carrying either "on" (an element number from the latest observe_screen list) or "rect" ({"x":,"y":,"w":,"h":} read off the picture the last look took). Output: the rectangle in screen pixels, the item it was resolved from when "on" named one (nil for the "rect" form, which names no item), or all zero and a tool error when neither is present, the element number is not in the last list, rect is missing a numeric field, no look has been taken this turn, or the rectangle falls outside that picture.
+// drawRect resolves the draw tool's arguments into the rectangle to draw around, for shapes box and circle. Input: the tool's arguments, carrying either "on" (an element number from the latest observe_screen list) or "rect" ({"x":,"y":,"w":,"h":} read off the picture the last look took), which is used when both are there and it has a size. Output: the rectangle in screen pixels, the item it was resolved from when "on" named one (nil for the "rect" form, which names no item), or all zero and a tool error when neither is present, the element number is not in the last list, rect is missing a numeric field, no look has been taken this turn, or the rectangle falls outside that picture.
 func (a *Agent) drawRect(ctx context.Context, args map[string]any) (x, y, w, h int, it *act.Item, errText string) {
-	if on, ok := args["on"].(float64); ok {
+	rect, ok := args["rect"].(map[string]any)
+	width, _ := rect["w"].(float64)
+	height, _ := rect["h"].(float64)
+	// A rect with a size wins over "on", because a model that read a place off the picture often fills in "on" with a made-up number.
+	if on, hasOn := args["on"].(float64); hasOn && (width <= 0 || height <= 0) {
 		items := a.seen(ctx)
 		resolved, errText := itemByNumber(items, int(on))
 		if errText != "" {
-			return 0, 0, 0, 0, nil, errText
+			return 0, 0, 0, 0, nil, errText + "; for a place in a look's picture give rect instead"
 		}
 		resolved, errText = a.stillThere(ctx, resolved)
 		if errText != "" {
@@ -963,7 +967,6 @@ func (a *Agent) drawRect(ctx context.Context, args map[string]any) (x, y, w, h i
 		x, y, w, h, errText := a.freshRect(ctx, resolved)
 		return x, y, w, h, &resolved, errText
 	}
-	rect, ok := args["rect"].(map[string]any)
 	if !ok {
 		return 0, 0, 0, 0, nil, toolError(`box and circle say where with rect {"x":..,"y":..,"w":..,"h":..} in the last look's coordinates, or with on (an element number from observe_screen); points is only for arrow, line and path`)
 	}
