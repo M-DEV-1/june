@@ -898,10 +898,8 @@ func startDaemonServices(ctx context.Context, listener net.Listener) (stop func(
 			}
 			return cmp.Or(ipc.StepSentence(err), "June could not read or review it. Check that gh is signed in and the coding tool is installed.")
 		}}
-	workList.Reviews = func() []pulls.Record {
-		desk.Check(ctx)
-		return kept.Records()
-	}
+	workList.Reviews = kept.Records
+	workList.LookUp = func(urls []string) { desk.Check(ctx, urls) }
 	emitCode := ipc.CodeEmitter(ipcServer)
 	codeJobs, err := codejob.New(store, filepath.Join(config.DataDir(), "jobs"), func(j codejob.CodeJob, moved bool) {
 		emitCode(j)

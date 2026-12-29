@@ -25,6 +25,9 @@ type harness struct {
 	hold   bool
 }
 
+// slowReview is how long the stand-in review of pull request 9 takes, longer than a draft has for anything else.
+const slowReview = 30 * time.Minute
+
 func start(t *testing.T, ctx context.Context, store *db.Store, hold bool) *harness {
 	h := &harness{t: t, hold: hold}
 	// One connection, since SQLite waits out a second writer with a sleep that stops the fake clock while the others wait on a mutex, and the test hangs.
@@ -40,7 +43,10 @@ func start(t *testing.T, ctx context.Context, store *db.Store, hold bool) *harne
 	}
 	h.Review = func(ctx context.Context, link string) (string, bool, error) {
 		if strings.HasSuffix(link, "/9") {
-			<-ctx.Done()
+			select {
+			case <-ctx.Done():
+			case <-time.After(slowReview):
+			}
 		}
 		return "account of " + link, true, ctx.Err()
 	}
@@ -302,7 +308,7 @@ func TestAReviewHoldsUpNothingElse(t *testing.T) {
 		if d := h.drafts(db.DraftReady); len(d) != 1 || d[0].Chat != "Ravi" {
 			t.Errorf("beside a slow review only %+v is ready", d)
 		}
-		time.Sleep(reviewWithin)
+		time.Sleep(slowReview)
 		synctest.Wait()
 		ready := h.drafts(db.DraftReady)
 		if len(ready) != 3 {

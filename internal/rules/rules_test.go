@@ -9,6 +9,7 @@ import (
 	"testing"
 	"time"
 
+	"june/internal/db"
 	"june/internal/db/dbtest"
 )
 
@@ -139,5 +140,16 @@ func TestPressesAtOnce(t *testing.T) {
 	wg.Wait()
 	if len(*told) != 1 {
 		t.Fatalf("told %q, want it once", *told)
+	}
+}
+
+func TestARuleOfAKindNoLongerCountedIsNotListed(t *testing.T) {
+	store := dbtest.Open(t)
+	now := time.Now()
+	if _, err := store.AddRule(t.Context(), db.Rule{Kind: "gone", Key: "acme/api", Made: now, Count: 5}, now.Add(-db.PressWindow)); err != nil {
+		t.Fatal(err)
+	}
+	if list, err := New(store, func(string) {}).List(t.Context()); err != nil || len(list) != 0 {
+		t.Errorf("%+v, %v", list, err)
 	}
 }

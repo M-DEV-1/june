@@ -34,7 +34,7 @@ type Service struct {
 	Brain func(ctx context.Context, prompt string) (string, error)
 	// Prepare answers a question with tools that only read, and may open only the given links.
 	Prepare func(ctx context.Context, question string, links []string) (string, error)
-	// Review gives an account of the pull request behind a link, and reports whether its repository is private.
+	// Review gives an account of the pull request behind a link, and reports whether its repository is private. It sets its own time limit, so that no draft gives up on a review that still runs.
 	Review func(ctx context.Context, link string) (account string, private bool, err error)
 	// Paused reports whether June may start nothing of her own. Judging and preparing wait for its end, sending does not.
 	Paused func() bool

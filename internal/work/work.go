@@ -218,6 +218,8 @@ type Service struct {
 
 	// Reviews returns the pull requests June reviewed that the owner has not dealt with; nil when she reviews none.
 	Reviews func() []pulls.Record
+	// LookUp is told the addresses of the reviewed pull requests that still wait, to drop those merged or closed; nil looks up none.
+	LookUp func(urls []string)
 
 	// Waiting returns the computer-use jobs that have a question for the user.
 	Waiting func() []actjob.Job
@@ -450,7 +452,7 @@ func (s *Service) helped(item string) bool {
 
 // item returns the item with an id as it is listed now, for a press on it to be recorded, and an empty one when nothing records presses, it is not listed, or its kind has no key to count by.
 func (s *Service) item(ctx context.Context, id string) Item {
-	if source, _, _ := strings.Cut(id, ":"); s.Press != nil && slices.Contains([]string{"session", "job", "review"}, source) {
+	if source, _, _ := strings.Cut(id, ":"); s.Press != nil && slices.Contains([]string{"session", "job"}, source) {
 		list, _ := s.build(ctx, DefaultDays)
 		if i := slices.IndexFunc(list.Items, func(it Item) bool { return it.ID == id }); i >= 0 {
 			return list.Items[i]
@@ -762,7 +764,7 @@ func (s *Service) build(ctx context.Context, days int) (List, error) {
 			if r.Unfinished != "" {
 				r.Verdict.Why += " A newer try did not finish: " + r.Unfinished
 			}
-			items = append(items, Item{ID: fmt.Sprintf("review:%d", r.ID), State: NeedsYou, Title: r.Title, Question: fmt.Sprintf("%s #%d: %s", r.Repo, r.Number, r.Verdict.Why), Source: "review", Link: r.URL, PR: r.URL, LastAt: r.At, Review: &r, key: r.Repo})
+			items = append(items, Item{ID: fmt.Sprintf("review:%d", r.ID), State: NeedsYou, Title: r.Title, Question: fmt.Sprintf("%s #%d: %s", r.Repo, r.Number, r.Verdict.Why), Source: "review", Link: r.URL, PR: r.URL, LastAt: r.At, Review: &r})
 		}
 	}
 
@@ -828,6 +830,7 @@ func (s *Service) build(ctx context.Context, days int) (List, error) {
 	s.mu.Lock()
 	dues := s.cache.Dues
 	s.mu.Unlock()
+	var waiting []string
 	for _, it := range items {
 		if d := dues[it.ID]; d.Title == it.Title {
 			it.due = d
@@ -855,6 +858,12 @@ func (s *Service) build(ctx context.Context, days int) (List, error) {
 		}
 		*count[it.State]++
 		list.Items = append(list.Items, it)
+		if it.Source == "review" && it.mark != MarkHidden {
+			waiting = append(waiting, it.PR)
+		}
+	}
+	if s.LookUp != nil {
+		s.LookUp(waiting)
 	}
 	return list, nil
 }

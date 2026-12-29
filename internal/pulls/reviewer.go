@@ -18,7 +18,7 @@ import (
 	"june/internal/util"
 )
 
-// within bounds one review.
+// within bounds one review, and so how long anyone waits for it.
 const within = 30 * time.Minute
 
 // recheck is how long a waiting card's pull request is not looked up again.
@@ -26,6 +26,9 @@ const recheck = 10 * time.Minute
 
 // ErrSettled means the pull request was merged or closed, so its record is gone and nothing was approved.
 var ErrSettled = errors.New("this pull request is already merged or closed, so nothing was approved")
+
+// ErrNothingToReview means a review was asked for of a pull request that is merged or closed.
+var ErrNothingToReview = errors.New("this pull request is already merged or closed, so there is nothing to review")
 
 // ErrApproved means the owner has approved the pull request's newest commit.
 var ErrApproved = errors.New("you have already approved this pull request at its newest commit")
@@ -97,21 +100,22 @@ func (w *Reviewer) Start(ctx context.Context, url string) *Run {
 	return r
 }
 
-// Check looks up, in the background, each waiting pull request not looked up for recheck, and removes the records of those merged or closed.
-func (w *Reviewer) Check(ctx context.Context) {
-	records := w.Store.Records()
+// Check looks up, in the background, each of the waiting pull requests at urls not looked up for recheck, and removes the records of those merged or closed.
+func (w *Reviewer) Check(ctx context.Context, urls []string) {
 	w.mu.Lock()
 	defer w.mu.Unlock()
-	if w.checked == nil {
-		w.checked = map[string]time.Time{}
-	}
+	// Only what is waiting now is remembered.
+	checked := map[string]time.Time{}
 	var due []string
-	for _, r := range records {
-		if time.Since(w.checked[r.URL]) >= recheck {
-			w.checked[r.URL] = time.Now()
-			due = append(due, r.URL)
+	for _, url := range urls {
+		at := w.checked[url]
+		if time.Since(at) >= recheck {
+			at = time.Now()
+			due = append(due, url)
 		}
+		checked[url] = at
 	}
+	w.checked = checked
 	if len(due) == 0 {
 		return
 	}
@@ -125,20 +129,24 @@ func (w *Reviewer) Check(ctx context.Context) {
 }
 
 func (w *Reviewer) settle(url string) {
-	w.Store.drop(url)
+	w.Store.settled(url)
 	w.Changed()
 }
 
-// Approved reports whether the owner approved the newest commit of the pull request at an address, and whether its repository is private. It asks gh only about one approved before.
-func (w *Reviewer) Approved(ctx context.Context, url string) (yes, private bool) {
-	w.Store.mu.Lock()
-	a, ok := w.Store.s.Approved[strings.ToLower(url)]
-	w.Store.mu.Unlock()
-	if !ok {
-		return false, false
-	}
+// Refused says why no review of the pull request at an address is to be started: ErrNothingToReview, ErrApproved with whether its repository is private, or nil, also when gh cannot tell.
+func (w *Reviewer) Refused(ctx context.Context, url string) (private bool, err error) {
 	now, err := view(ctx, url)
-	return err == nil && strings.EqualFold(now.HeadRefOid, a.Head), a.Private
+	if err != nil {
+		return false, nil
+	}
+	if now.State != "OPEN" {
+		w.settle(url)
+		return false, ErrNothingToReview
+	}
+	if a, ok := w.Store.approvedAt(url); ok && strings.EqualFold(now.HeadRefOid, a.Head) {
+		return a.Private, ErrApproved
+	}
+	return false, nil
 }
 
 // review reviews one pull request and keeps the verdict, or why there is none, unless June is ending. A review of the commit already kept keeps the record's id.
@@ -156,17 +164,18 @@ func (w *Reviewer) review(ctx context.Context, url string) (Verdict, bool, error
 	if err != nil {
 		slog.Warn("reviews: could not review a pull request", "error", err)
 		shown = Verdict{Verdict: failed, Why: w.Why(err)}
+		// A try that failed keeps the earlier verdict and says so beside it.
+		if before != nil {
+			w.Store.unfinished(url, shown.Why)
+			w.Changed()
+			return v, private, err
+		}
 	}
 	// gh may be missing or signed out, and the card then has no title and cannot approve.
 	record := about(context.WithoutCancel(ctx), url)
 	record.Private, record.At, record.Verdict = private, time.Now(), shown
 	w.Store.change(func(s *state) {
 		i := slices.IndexFunc(s.Records, func(r Record) bool { return strings.EqualFold(r.URL, url) })
-		// A try that failed keeps the earlier verdict and says so beside it.
-		if i >= 0 && err != nil && s.Records[i].Verdict.Head != "" {
-			s.Records[i].Unfinished, s.Records[i].At = shown.Why, record.At
-			return
-		}
 		if i >= 0 && shown.Head != "" && s.Records[i].Verdict.Head == shown.Head {
 			record.ID = s.Records[i].ID
 		} else {
@@ -257,12 +266,7 @@ func (w *Reviewer) Approve(ctx context.Context, id int64) error {
 	if _, err := GH(ctx, "api", "--method", "POST", fmt.Sprintf("repos/%s/pulls/%d/reviews", r.Repo, r.Number), "-f", "event=APPROVE", "-f", "commit_id="+r.Verdict.Head); err != nil {
 		return fmt.Errorf("gh could not approve: %w", err)
 	}
-	w.Store.change(func(s *state) {
-		if s.Approved == nil {
-			s.Approved = map[string]approved{}
-		}
-		s.Approved[strings.ToLower(r.URL)] = approved{r.Verdict.Head, r.Private}
-	})
-	w.settle(r.URL)
+	w.Store.approve(r)
+	w.Changed()
 	return nil
 }

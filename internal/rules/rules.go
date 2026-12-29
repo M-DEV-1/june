@@ -125,9 +125,12 @@ func (r *Rules) List(ctx context.Context) ([]Rule, error) {
 	if err != nil {
 		return nil, err
 	}
-	out := make([]Rule, len(stored))
-	for i, s := range stored {
-		out[i] = Rule{ID: s.ID, Says: says(s), On: s.On}
+	out := make([]Rule, 0, len(stored))
+	for _, s := range stored {
+		// A store can hold rules of a kind June no longer counts.
+		if does[s.Kind] != "" {
+			out = append(out, Rule{ID: s.ID, Says: says(s), On: s.On})
+		}
 	}
 	return out, nil
 }

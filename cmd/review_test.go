@@ -310,3 +310,22 @@ func TestAnApprovedCommitStartsNoReview(t *testing.T) {
 		t.Errorf("sent: %q, private %v, %v", text, private, err)
 	}
 }
+
+func TestAMergedPullRequestStartsNoReview(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("the stand-in gh is a shell script")
+	}
+	bin := t.TempDir()
+	if err := os.WriteFile(filepath.Join(bin, "gh"), []byte("#!/bin/sh\necho '{\"state\":\"MERGED\",\"headRefOid\":\"a\"}'\n"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("PATH", bin+string(os.PathListSeparator)+os.Getenv("PATH"))
+	// With no Review to call, starting one would panic.
+	start := startReview(t.Context(), &pulls.Reviewer{Store: pulls.Open(filepath.Join(bin, "kept")), Changed: func() {}})
+	if _, err := start("https://github.com/acme/api/pull/7"); !errors.Is(err, pulls.ErrNothingToReview) {
+		t.Errorf("asked: %v", err)
+	}
+	if text, _, err := account(start)(t.Context(), "https://github.com/acme/api/pull/7"); err != nil || !strings.Contains(text, "already merged") {
+		t.Errorf("sent: %q, %v", text, err)
+	}
+}

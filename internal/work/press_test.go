@@ -70,12 +70,21 @@ func TestMarksAreRecordedOnceAndLessLeavesAFolderOut(t *testing.T) {
 // A pressed step is "took" once when its text is made and nothing when it fails; a text of June's own is "ignored" once when it passes its time, and not when the item was marked first.
 func TestStepsAndPreparedTextsAreRecordedOnce(t *testing.T) {
 	ctx := context.Background()
-	s := stepService(t, t.TempDir())
-	got := pressed(s)
-	ids := []string{"review:1", "review:2", "review:3"}
-	s.Reviews = func() []pulls.Record {
-		return []pulls.Record{{ID: 1, Repo: "acme/api", At: time.Now()}, {ID: 2, Repo: "acme/api", At: time.Now()}, {ID: 3, Repo: "acme/api", At: time.Now()}}
+	dir := t.TempDir()
+	if err := os.Mkdir(filepath.Join(dir, "p"), 0o700); err != nil {
+		t.Fatal(err)
 	}
+	for _, name := range []string{"a", "b", "c"} {
+		body := line(map[string]any{"type": "user", "cwd": "/w/api", "entrypoint": "cli", "timestamp": time.Now(), "message": map[string]any{"role": "user", "content": "do it"}}) + invented("cli", "finished", "Go?", time.Now())
+		if err := os.WriteFile(filepath.Join(dir, "p", name+".jsonl"), []byte(body), 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	s := New(dbtest.Open(t), dir, t.TempDir())
+	s.Changed = func(Headline, bool) {}
+	s.Scan(ctx)
+	got := pressed(s)
+	ids := []string{"session:a", "session:b", "session:c"}
 	s.cache.Page = &Page{Parts: []Part{{Item: ids[0], Offer: &Offer{Kind: StepAsk, Label: "Draft it", Goal: "Write it."}}}}
 	answer := ""
 	s.Asker = func(context.Context, string) (string, error) { return answer, nil }
@@ -107,7 +116,7 @@ func TestStepsAndPreparedTextsAreRecordedOnce(t *testing.T) {
 		}
 		s.ignored(list.Items)
 	}
-	if want := []string{"review|acme/api|took", "review|acme/api|later", "review|acme/api|ignored"}; !slices.Equal(*got, want) {
+	if want := []string{"session|/w/api|took", "session|/w/api|later", "session|/w/api|ignored"}; !slices.Equal(*got, want) {
 		t.Errorf("recorded %q, want %q", *got, want)
 	}
 }
@@ -125,5 +134,20 @@ func TestSayIsRecordedOnce(t *testing.T) {
 		if len(*got) != 1 || (*got)[0] != "session|"+p.Dirs()[0]+"|took" {
 			t.Errorf("%q recorded %q", text, *got)
 		}
+	}
+}
+
+func TestADismissedReviewCardIsNotLookedUp(t *testing.T) {
+	s := stepService(t, t.TempDir())
+	s.Reviews = func() []pulls.Record {
+		return []pulls.Record{{ID: 1, URL: "u1", At: time.Now().Add(-time.Hour)}, {ID: 2, URL: "u2", At: time.Now().Add(-time.Hour)}}
+	}
+	var waiting []string
+	s.LookUp = func(urls []string) { waiting = urls }
+	if err := s.SetMark(t.Context(), "review:1", MarkHidden); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := s.build(t.Context(), DefaultDays); err != nil || !slices.Equal(waiting, []string{"u2"}) {
+		t.Errorf("looked up %q, %v", waiting, err)
 	}
 }

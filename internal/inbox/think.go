@@ -19,7 +19,6 @@ const (
 	wantRunes     = 160
 	replyRunes    = 1500
 	preparedRunes = 20000
-	reviewWithin  = 10 * time.Minute
 	prepareWithin = 12 * time.Minute
 )
 
@@ -97,8 +96,6 @@ func (s *Service) prepare(ctx context.Context, d *db.Draft) {
 
 // reviews gives an account of each pull request among links, and reports whether one of them is private.
 func (s *Service) reviews(ctx context.Context, links []string) (accounts map[string]string, private bool) {
-	ctx, cancel := context.WithTimeout(ctx, reviewWithin)
-	defer cancel()
 	accounts = map[string]string{}
 	for _, l := range links {
 		if !PullLink.MatchString(l) {

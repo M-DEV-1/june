@@ -99,7 +99,7 @@ func TestAReviewKeepsOneRecordAndTellsAFailure(t *testing.T) {
 	if got := record(); got.Verdict.Head != "b" || got.Verdict.Verdict != Ready || got.Unfinished != "No room." {
 		t.Errorf("a failed second review: %+v", got)
 	}
-	w.Store.drop(first.URL)
+	w.Store.settled(first.URL)
 	if got := record(); got.Verdict.Verdict != failed || got.Verdict.Why != "No room." || !errors.Is(w.Approve(t.Context(), got.ID), ErrMoved) {
 		t.Errorf("a failed first review: %+v", got)
 	}
@@ -136,7 +136,7 @@ func TestASettledPullRequestLosesItsCardAndCannotBeApproved(t *testing.T) {
 	<-changed
 	w.Store.change(func(s *state) { s.Records = []Record{{ID: 2, URL: "u2"}} })
 	shows("CLOSED", "a")
-	w.Check(t.Context())
+	w.Check(t.Context(), []string{"u2"})
 	<-changed
 	if left := w.Store.Records(); len(left) != 0 {
 		t.Errorf("left %+v", left)
@@ -155,11 +155,18 @@ func TestAnApprovedCommitIsKnownUntilANewOne(t *testing.T) {
 		t.Fatal(err)
 	}
 	w.Store = Open(path)
-	if yes, _ := w.Approved(t.Context(), "U1"); !yes {
-		t.Error("the approval was forgotten")
+	if _, err := w.Refused(t.Context(), "U1"); !errors.Is(err, ErrApproved) {
+		t.Errorf("the approval was forgotten: %v", err)
 	}
 	shows("OPEN", "b")
-	if yes, _ := w.Approved(t.Context(), "u1"); yes {
-		t.Error("a new commit counts as approved")
+	if _, err := w.Refused(t.Context(), "u1"); err != nil {
+		t.Errorf("a new commit: %v", err)
+	}
+	shows("MERGED", "a")
+	if _, err := w.Refused(t.Context(), "u1"); !errors.Is(err, ErrNothingToReview) {
+		t.Errorf("a merged one: %v", err)
+	}
+	if _, ok := w.Store.approvedAt("u1"); ok {
+		t.Error("the approval of a merged pull request is still kept")
 	}
 }

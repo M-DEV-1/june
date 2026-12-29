@@ -153,8 +153,38 @@ func (st *Store) At(url string) (Record, bool) {
 	return st.find(func(r Record) bool { return strings.EqualFold(r.URL, url) })
 }
 
-func (st *Store) drop(url string) {
+// settled forgets a merged or closed pull request: its record and its approval.
+func (st *Store) settled(url string) {
 	st.change(func(s *state) {
-		s.Records = slices.DeleteFunc(s.Records, func(r Record) bool { return r.URL == url })
+		s.Records = slices.DeleteFunc(s.Records, func(r Record) bool { return strings.EqualFold(r.URL, url) })
+		delete(s.Approved, strings.ToLower(url))
+	})
+}
+
+// approve drops the record of an approved pull request and keeps the commit approved.
+func (st *Store) approve(r Record) {
+	st.change(func(s *state) {
+		s.Records = slices.DeleteFunc(s.Records, func(other Record) bool { return other.URL == r.URL })
+		if s.Approved == nil {
+			s.Approved = map[string]approved{}
+		}
+		s.Approved[strings.ToLower(r.URL)] = approved{r.Verdict.Head, r.Private}
+	})
+}
+
+// approvedAt returns what the owner approved of the pull request at an address.
+func (st *Store) approvedAt(url string) (approved, bool) {
+	st.mu.Lock()
+	defer st.mu.Unlock()
+	a, ok := st.s.Approved[strings.ToLower(url)]
+	return a, ok
+}
+
+// unfinished keeps beside a record why a newer try did not finish.
+func (st *Store) unfinished(url, why string) {
+	st.change(func(s *state) {
+		if i := slices.IndexFunc(s.Records, func(r Record) bool { return strings.EqualFold(r.URL, url) }); i >= 0 {
+			s.Records[i].Unfinished, s.Records[i].At = why, time.Now()
+		}
 	})
 }
