@@ -40,7 +40,7 @@ type routeDependencies struct {
 	actJobs         *ipc.ActJobs
 	work            *work.Service
 	inbox           *inbox.Service
-	reviews         *pulls.Watcher
+	reviews         *pulls.Reviewer
 	rules           *rules.Rules
 	store           *db.Store
 	apiKey          string

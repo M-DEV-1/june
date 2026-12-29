@@ -196,16 +196,25 @@ func reviewer(jobs *codejob.Runner, dirs func() []string, folder string, setting
 	}
 }
 
-// account turns a reviewer into what the inbox asks for: the review of a link as text. A verdict stored for the same head is used without a new review.
-func account(review func(context.Context, string, *pulls.Verdict) (pulls.Verdict, bool, error), kept *pulls.Store) func(context.Context, string) (string, bool, error) {
-	return func(ctx context.Context, link string) (string, bool, error) {
-		var before *pulls.Verdict
-		if pull := inbox.PullLink.FindStringSubmatch(link); pull != nil {
-			if r, ok := kept.At("https://github.com/" + pull[1] + "/pull/" + pull[2]); ok {
-				before = &r.Verdict
-			}
+// startReview returns what begins a review from a link, for a link sent in a chat and for one the owner asks about. Output: an error, with nothing started, when the link is no pull request's address. Only the repository and number of the link are used.
+func startReview(ctx context.Context, desk *pulls.Reviewer) func(link string) (*pulls.Run, error) {
+	return func(link string) (*pulls.Run, error) {
+		pull := inbox.PullLink.FindStringSubmatch(link)
+		if pull == nil {
+			return nil, fmt.Errorf("%s is not the address of a pull request", util.LogHead(link))
 		}
-		got, private, err := review(ctx, link, before)
+		return desk.Start(ctx, "https://github.com/"+pull[1]+"/pull/"+pull[2]), nil
+	}
+}
+
+// account turns startReview into what the inbox asks for: the review of a link as text.
+func account(start func(link string) (*pulls.Run, error)) func(context.Context, string) (string, bool, error) {
+	return func(ctx context.Context, link string) (string, bool, error) {
+		run, err := start(link)
+		if err != nil {
+			return "", false, err
+		}
+		got, private, err := run.Wait(ctx)
 		if err != nil {
 			return "", private, err
 		}

@@ -80,6 +80,7 @@ var ErrNoRoom = fmt.Errorf("%w: too little free disk space", ErrCannotStart)
 
 // state is the file's content.
 type state struct {
+	LastID  int64    `json:"last_id"`
 	Records []Record `json:"records"`
 }
 
@@ -90,14 +91,14 @@ type Store struct {
 	s    state
 }
 
-// Open reads the store at path, which need not exist yet. A file that cannot be understood is kept aside.
+// Open reads the store at path, which need not exist yet. A file that cannot be understood is kept aside, and ids then start from the time, so that an old id never names another pull request.
 func Open(path string) *Store {
 	st := &Store{path: path}
 	if b, err := os.ReadFile(path); err == nil {
 		if err := json.Unmarshal(b, &st.s); err != nil {
 			aside := fmt.Sprintf("%s.damaged-%d", path, time.Now().Unix())
 			slog.Warn("reviews: could not read what was kept", "kept_as", aside, "error", errors.Join(err, os.Rename(path, aside)))
-			st.s = state{}
+			st.s = state{LastID: time.Now().Unix()}
 		}
 	}
 	return st

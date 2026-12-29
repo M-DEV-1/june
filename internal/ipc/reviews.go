@@ -11,7 +11,7 @@ import (
 )
 
 // Reviews handles GET /reviews/{id}, which answers a record, and POST /reviews/{id}/{action}: approve approves the reviewed commit and answers 204, or 409 with nothing done, and note answers {"note": "..."}, the text for the window to copy.
-func Reviews(w *pulls.Watcher) http.HandlerFunc {
+func Reviews(w *pulls.Reviewer) http.HandlerFunc {
 	return func(rw http.ResponseWriter, r *http.Request) {
 		id, _ := strconv.ParseInt(r.PathValue("id"), 10, 64)
 		record, ok := w.Store.Get(id)

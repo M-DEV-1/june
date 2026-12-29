@@ -23,12 +23,12 @@ var codeJobTool = &genai.FunctionDeclaration{
 	Behavior: genai.BehaviorNonBlocking,
 	Name:     "code_job",
 	Description: "Run coding work in the background with a coding tool in a private clone of a git repository; several can run at once and this returns immediately. " +
-		"action start needs goal and dir, status needs id, about needs item (a work item's id, or none for the one the box showed) and returns that session's last turns with its question, branch and pull request, pr needs number (and item) and returns that pull request as GitHub has it, both read only, answer needs id, text (the user's answer) and question (as the box or the waiting list gave it) and is only for words that clearly answer that question, otherwise ask them, later needs nothing and puts off the item the box showed, as its Not now button does, stop needs id. " +
+		"action start needs goal and dir, status needs id, about needs item (a work item's id, or none for the one the box showed) and returns that session's last turns with its question, branch and pull request, pr needs number (and item) and returns that pull request as GitHub has it, both read only, review needs link, the address of a GitHub pull request from their words or read off their screen, and is for when they ask for a review, answer needs id, text (the user's answer) and question (as the box or the waiting list gave it) and is only for words that clearly answer that question, otherwise ask them, later needs nothing and puts off the item the box showed, as its Not now button does, stop needs id. " +
 		"A job cannot see this conversation, so the goal must say everything. It cannot read other projects, push, send, delete outside its clone or pay. A finished job leaves branch june/<id> in the repository. Do not wait for it or poll it.",
 	Parameters: &genai.Schema{
 		Type: genai.TypeObject,
 		Properties: map[string]*genai.Schema{
-			"action":   {Type: genai.TypeString, Enum: []string{"start", "status", "about", "pr", "answer", "later", "stop"}},
+			"action":   {Type: genai.TypeString, Enum: []string{"start", "status", "about", "pr", "review", "answer", "later", "stop"}},
 			"goal":     {Type: genai.TypeString, Description: "What to do and how to know it is done."},
 			"dir":      {Type: genai.TypeString, Description: "A directory inside the git repository."},
 			"cli":      {Type: genai.TypeString, Enum: codejob.Names(), Description: "The coding tool, only when the user names one."},
@@ -36,6 +36,7 @@ var codeJobTool = &genai.FunctionDeclaration{
 			"text":     {Type: genai.TypeString},
 			"item":     {Type: genai.TypeString},
 			"number":   {Type: genai.TypeString},
+			"link":     {Type: genai.TypeString},
 			"new":      {Type: genai.TypeBoolean, Description: "With start: start although a job of this project waits for an answer."},
 			"question": {Type: genai.TypeString},
 		},
@@ -121,6 +122,16 @@ func (a *Agent) codeJob(ctx context.Context, args map[string]any) string {
 			return util.Quote(util.UTF8Bytes(hide.Secrets(out), prBytes))
 		}
 		return toolError("that item is not one that waits for them, so its project is not known")
+	}
+	// A review reads and posts nothing, and starts only in a turn the owner started.
+	if arg("action") == "review" {
+		if _, owner := ctx.Value(shownItemKey{}).([2]string); !owner || a.Review == nil {
+			return toolError("this session cannot review pull requests")
+		}
+		if err := a.Review(arg("link")); err != nil {
+			return toolError(err.Error())
+		}
+		return "The review has started. A card shows the verdict when it is done, or why there is none. Nothing is posted or approved without their press. Do not wait for it."
 	}
 	// An item is put off only in a turn the owner started, and only the one the box showed them.
 	if arg("action") == "later" {

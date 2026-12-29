@@ -1,6 +1,7 @@
 package cmd
 
 import (
+	"cmp"
 	"context"
 	"errors"
 	"fmt"
@@ -891,7 +892,13 @@ func startDaemonServices(ctx context.Context, listener net.Listener) (stop func(
 	workList.Listening = func() bool { return ipcServer.Subscribed(0) }
 	kept := pulls.Open(filepath.Join(config.DataDir(), "reviews.json"))
 	workList.Reviews = kept.Records
-	approver := &pulls.Watcher{Store: kept, Changed: func() { go workList.Refresh(ctx) }}
+	desk := &pulls.Reviewer{Store: kept, Changed: func() { go workList.Refresh(ctx) },
+		Why: func(err error) string {
+			if errors.Is(err, pulls.ErrNoRoom) {
+				return "The disk is too full for it."
+			}
+			return cmp.Or(ipc.StepSentence(err), "June could not read or review it. Check that gh is signed in and the coding tool is installed.")
+		}}
 	emitCode := ipc.CodeEmitter(ipcServer)
 	codeJobs, err := codejob.New(store, filepath.Join(config.DataDir(), "jobs"), func(j codejob.CodeJob, moved bool) {
 		emitCode(j)
@@ -909,7 +916,14 @@ func startDaemonServices(ctx context.Context, listener net.Listener) (stop func(
 			return err
 		}
 		review := reviewer(codeJobs, workList.Dirs, filepath.Join(config.DataDir(), "jobs"), func() config.ReviewConfig { return liveConfig.Get().Review })
-		drafts.Review = account(review, kept)
+		desk.Review = review
+		start := startReview(ctx, desk)
+		drafts.Review = account(start)
+		asked := func(link string) error {
+			_, err := start(link)
+			return err
+		}
+		askAgent.Review, ipcServer.Review = asked, asked
 	}
 	go workList.Run(ctx)
 	askAgent.AnswerJob = ipc.JobAnswer(actJobs, ipcServer.CodeJobs)
@@ -952,7 +966,7 @@ func startDaemonServices(ctx context.Context, listener net.Listener) (stop func(
 	registerDaemonRoutes(mux, routeDependencies{
 		work:            workList,
 		inbox:           drafts,
-		reviews:         approver,
+		reviews:         desk,
 		rules:           learned,
 		ctx:             ctx,
 		auth:            auth,

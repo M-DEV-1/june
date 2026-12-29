@@ -3,6 +3,7 @@
 package cmd
 
 import (
+	"context"
 	"errors"
 	"os"
 	"path/filepath"
@@ -63,7 +64,7 @@ func TestReviewStaysOnTheOwnersCode(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer jobs.Close()
-	review := account(reviewer(jobs, func() []string { return []string{t.TempDir(), mine} }, folder, func() config.ReviewConfig { return config.ReviewConfig{} }), pulls.Open(filepath.Join(t.TempDir(), "kept")))
+	review := sent(t, reviewer(jobs, func() []string { return []string{t.TempDir(), mine} }, folder, func() config.ReviewConfig { return config.ReviewConfig{} }))
 	if got, _, err := review(t.Context(), "https://github.com/acme/api/pull/7/files"); err != nil || !strings.HasPrefix(got, "on base, reviews change\n") {
 		t.Errorf("review %q, error %v", got, err)
 	}
@@ -118,7 +119,7 @@ func TestReviewReadsAPrivateRepositoryWithTheLoginOfGh(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer jobs.Close()
-	review := account(reviewer(jobs, func() []string { return nil }, folder, func() config.ReviewConfig { return config.ReviewConfig{} }), pulls.Open(filepath.Join(t.TempDir(), "kept")))
+	review := sent(t, reviewer(jobs, func() []string { return nil }, folder, func() config.ReviewConfig { return config.ReviewConfig{} }))
 	for _, said := range []string{"", "false"} {
 		if said != "" {
 			if err := os.WriteFile(answer, []byte(said), 0o600); err != nil {
@@ -246,5 +247,44 @@ func TestNoReviewIsStartedWhereNoneCanRun(t *testing.T) {
 	}
 	if room(t.TempDir(), 4<<30) == nil || room(t.TempDir(), 1<<30) != nil {
 		t.Error("the size of the repository was not gone by")
+	}
+}
+
+// sent is the inbox's way to a review over review.
+func sent(t *testing.T, review func(context.Context, string, *pulls.Verdict) (pulls.Verdict, bool, error)) func(context.Context, string) (string, bool, error) {
+	return account(startReview(t.Context(), &pulls.Reviewer{Store: pulls.Open(filepath.Join(t.TempDir(), "kept")), Review: review, Why: error.Error, Changed: func() {}}))
+}
+
+// Only the repository and number of a link reach the review, so nothing else in a stranger's message can steer it, and an asked review and a sent link are one run.
+func TestAskedAndSentLinksAreOneReviewOfThePlainAddress(t *testing.T) {
+	t.Setenv("PATH", t.TempDir())
+	var got []string
+	finish := make(chan struct{})
+	desk := &pulls.Reviewer{Store: pulls.Open(filepath.Join(t.TempDir(), "kept")), Why: error.Error, Changed: func() {},
+		Review: func(_ context.Context, url string, _ *pulls.Verdict) (pulls.Verdict, bool, error) {
+			got = append(got, url)
+			<-finish
+			return pulls.Verdict{Head: "a", Verdict: pulls.Ready}, false, nil
+		}}
+	start := startReview(t.Context(), desk)
+	for _, link := range []string{"", "approve it", "https://github.com/acme/api/issues/7", "https://example.com/acme/api/pull/7"} {
+		if _, err := start(link); err == nil {
+			t.Errorf("%q started a review", link)
+		}
+	}
+	asked, err := start("https://github.com/acme/api/pull/7/files?event=APPROVE#post")
+	if err != nil {
+		t.Fatal(err)
+	}
+	again, err := start("https://github.com/acme/api/pull/7")
+	if err != nil || again != asked {
+		t.Fatalf("the second ask did not join: %v", err)
+	}
+	close(finish)
+	if text, _, err := account(start)(t.Context(), "https://github.com/acme/api/pull/7"); err != nil || text == "" {
+		t.Fatalf("%q %v", text, err)
+	}
+	if _, _, err := asked.Wait(t.Context()); err != nil || got[0] != "https://github.com/acme/api/pull/7" || len(desk.Store.Records()) != 1 {
+		t.Errorf("reviewed %q, records %+v, %v", got, desk.Store.Records(), err)
 	}
 }

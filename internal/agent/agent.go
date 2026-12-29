@@ -149,6 +149,8 @@ type Agent struct {
 	PutOff func(ctx context.Context, item string) error
 	// AnswerJob passes the owner's answer to a waiting job of either kind, with the question it answers; nil means only CodeJobs can be answered.
 	AnswerJob func(id, text, question string) error
+	// Review starts a review of the pull request behind a link and returns at once, for the code_job tool's review action; nil means this session cannot review.
+	Review func(link string) error
 	// CodeJobs runs the code_job tool's jobs; nil means this session cannot run them.
 	CodeJobs *codejob.Runner
 	// Draw draws an arrow, line, path, box or circle on the screen with a label beside it, for the draw tool. Points carries the path for arrow/line/path; x, y, w, h carry the rectangle to draw around or inscribe within for box/circle, and are ignored otherwise. The daemon sets it to the overlay hub's Draw method; nil means this session cannot draw, and draw says so. Returns an error naming what was wrong when shape is none of the five.

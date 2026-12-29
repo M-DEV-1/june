@@ -17,7 +17,7 @@ func TestReviews_RefusesAndGivesTheNote(t *testing.T) {
 		t.Fatal(err)
 	}
 	mux := http.NewServeMux()
-	mux.HandleFunc("POST /reviews/{id}/{action}", Reviews(&pulls.Watcher{Store: pulls.Open(path)}))
+	mux.HandleFunc("POST /reviews/{id}/{action}", Reviews(&pulls.Reviewer{Store: pulls.Open(path)}))
 	for url, want := range map[string]string{"/reviews/3/approve": "409", "/reviews/3/note": `200 {"note":"please fix"}`, "/reviews/4/approve": "404", "/reviews/3/merge": "400"} {
 		w := httptest.NewRecorder()
 		mux.ServeHTTP(w, httptest.NewRequest("POST", url, nil))

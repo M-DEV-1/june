@@ -261,6 +261,8 @@ type Server struct {
 	Waiting func(ctx context.Context) string
 	// CodeJobs is handed to each voice session's agent; the daemon sets it before serving.
 	CodeJobs *codejob.Runner
+	// Review is handed to each voice session's agent as CodeJobs is.
+	Review func(link string) error
 	// Prepare asks a habit's question with nothing but reading allowed; the daemon sets it before serving.
 	Prepare func(ctx context.Context, question string, links []string) (agent.TurnTrace, error)
 	// Recordings lists the recordings on disk for GET /meetings; nil lists only the meetings with minutes.

@@ -140,3 +140,13 @@ func TestCodeJobReadsAPullRequestOnly(t *testing.T) {
 		}
 	}
 }
+
+func TestCodeJobReviewsOnlyWhenTheOwnerAsks(t *testing.T) {
+	var asked []string
+	a := &Agent{Review: func(link string) error { asked = append(asked, link); return nil }}
+	args := map[string]any{"action": "review", "link": "https://github.com/acme/api/pull/7"}
+	a.codeJob(t.Context(), args)
+	if got := a.codeJob(WithShownItem(t.Context(), "", ""), args); len(asked) != 1 || !strings.Contains(got, "has started") {
+		t.Errorf("asked %q, said %q", asked, got)
+	}
+}

@@ -3,6 +3,7 @@
 package pulls
 
 import (
+	"context"
 	"errors"
 	"os"
 	"path/filepath"
@@ -32,7 +33,7 @@ func TestOnlyAReadyReviewOfTheSameHeadIsApproved(t *testing.T) {
 	}
 	t.Setenv("PATH", dir+string(os.PathListSeparator)+os.Getenv("PATH"))
 	write("kept", `{"records":[{"id":1,"repo":"acme/api","number":1,"by":"owner","url":"u1","verdict":{"head":"b","verdict":"ready"}},{"id":2,"verdict":{"verdict":"not_ready"}}]}`)
-	w := &Watcher{Store: Open(filepath.Join(dir, "kept")), Changed: func() {}}
+	w := &Reviewer{Store: Open(filepath.Join(dir, "kept")), Changed: func() {}}
 	for _, c := range []struct {
 		id          int64
 		login, head string
@@ -64,5 +65,38 @@ func TestADamagedFileIsKeptAside(t *testing.T) {
 	Open(path)
 	if aside, _ := filepath.Glob(path + ".damaged-*"); len(aside) != 1 {
 		t.Errorf("kept %q", aside)
+	}
+}
+
+func TestAReviewKeepsOneRecordAndTellsAFailure(t *testing.T) {
+	t.Setenv("PATH", t.TempDir())
+	head, fault := "a", error(nil)
+	w := &Reviewer{Store: Open(filepath.Join(t.TempDir(), "kept")), Changed: func() {}, Why: func(error) string { return "No room." },
+		Review: func(context.Context, string, *Verdict) (Verdict, bool, error) {
+			return Verdict{Head: head, Verdict: Ready}, false, fault
+		}}
+	record := func() Record {
+		t.Helper()
+		_, _, _ = w.Start(t.Context(), "https://github.com/acme/api/pull/7").Wait(t.Context())
+		if all := w.Store.Records(); len(all) != 1 {
+			t.Fatalf("records %+v", all)
+		}
+		return w.Store.Records()[0]
+	}
+	first := record()
+	if first.Repo != "acme/api" || first.Number != 7 || first.Title != "acme/api #7" {
+		t.Errorf("record %+v", first)
+	}
+	if same := record(); same.ID != first.ID {
+		t.Errorf("the same commit got a new record: %d after %d", same.ID, first.ID)
+	}
+	head = "b"
+	moved := record()
+	if moved.ID == first.ID || moved.Verdict.Head != "b" {
+		t.Errorf("a new commit: %+v", moved)
+	}
+	fault = ErrNoRoom
+	if got := record(); got.Verdict.Verdict != failed || got.Verdict.Why != "No room." || !errors.Is(w.Approve(t.Context(), got.ID), ErrMoved) {
+		t.Errorf("a failed review: %+v", got)
 	}
 }
