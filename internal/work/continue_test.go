@@ -21,9 +21,9 @@ func ended(t *testing.T, body string) *panes {
 	t.Setenv("CLAUDE_CONFIG_DIR", "")
 	p := paned(t, inHerdr...)
 	procRoot = "/proc"
-	old := goOnWait
-	goOnWait = 2 * time.Second
-	t.Cleanup(func() { goOnWait = old })
+	old := continueWait
+	continueWait = 2 * time.Second
+	t.Cleanup(func() { continueWait = old })
 	path, uuid, dir := p.find("session:" + paneSession)
 	p.put(t, filepath.Join(dir, "sessions", "4242.json"), fmt.Sprintf(`{"pid":4242,"sessionId":%q,"procStart":"776"}`, uuid))
 	p.put(t, dir+".json", fmt.Sprintf(`{"projects":{%q:{"hasTrustDialogAccepted":true}}}`, dir))
@@ -76,7 +76,7 @@ func TestSayGoesOnWithAnEndedSession(t *testing.T) {
 			t.Errorf("told %q", err)
 		}
 		_, _, dir := p.find(id)
-		want := "claude " + strings.Join(claudeGoOn(nil), " ") + " " + paneSession + " in " + dir + " pane  reads " + words + "\n"
+		want := "claude " + strings.Join(claudeContinue(nil), " ") + " " + paneSession + " in " + dir + " pane  reads " + words + "\n"
 		if got := p.calls(); !strings.HasPrefix(got, want) || strings.Count(got, "claude ") != 1 {
 			t.Errorf("%s: ran %q, want %q", name, got, want)
 		}
@@ -232,7 +232,7 @@ func TestOnlyAnEndedSessionIsContinued(t *testing.T) {
 			}
 		},
 		"a folder the owner did not accept": func(p *panes, dir string) { p.put(t, dir+".json", "{}") },
-		"no way to continue":                func(p *panes, _ string) { p.readers[0].goOn = nil },
+		"no way to continue":                func(p *panes, _ string) { p.readers[0].continueSession = nil },
 		"no tool":                           func(p *panes, _ string) { t.Setenv("PATH", t.TempDir()) },
 		"no folder": func(p *panes, dir string) {
 			for path, f := range p.cache.Files {

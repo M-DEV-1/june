@@ -207,12 +207,12 @@ func (s *Service) sayable(ctx context.Context, items []Item) {
 		}
 		pid := s.openAs(live[r.live], r, uuid, dir)
 		if pid == 0 {
-			it.Say = r.canGoOn(dir)
+			it.Say = r.canContinue(dir)
 			it.Allow = it.Allow && it.Say
 		} else if p, ok := claimed(pid); ok && p.say != nil {
 			it.Say = slices.Contains(s.atPrompt(ctx, p), uuid)
 		}
-		it.SayLater = pid != 0 && !it.Say && r.canGoOn(dir)
+		it.SayLater = pid != 0 && !it.Say && r.canContinue(dir)
 	}
 }
 
@@ -238,7 +238,7 @@ func (s *Service) atPrompt(ctx context.Context, p pane) []string {
 	return was.sessions
 }
 
-// Say gives the owner's own words to the session that waits for them, by typing them into its terminal, after which the item is put off as Open does, or, when its process has ended, by continuing it with them (see goOn). Input: the item's id, the words, and the question the owner saw. It is only for words the owner typed or pressed. Output: nil once they are sent; ErrSay with the reason when nothing was submitted, which is so unless the item still waits with that question, its file has been read to the end, and its tool is at an empty prompt or has ended; any other error when June cannot tell whether they arrived. The pane is shown to the owner when something in it stands in the way.
+// Say gives the owner's own words to the session that waits for them, by typing them into its terminal, after which the item is put off as Open does, or, when its process has ended, by continuing it with them (see continueSession). Input: the item's id, the words, and the question the owner saw. It is only for words the owner typed or pressed. Output: nil once they are sent; ErrSay with the reason when nothing was submitted, which is so unless the item still waits with that question, its file has been read to the end, and its tool is at an empty prompt or has ended; any other error when June cannot tell whether they arrived. The pane is shown to the owner when something in it stands in the way.
 func (s *Service) Say(ctx context.Context, id, text, question string) error {
 	if text = typed(text); !sendable(text) {
 		return refused{why: "An answer cannot be empty, begin with /, ! or #, or hold an @, so June sent nothing."}
@@ -253,7 +253,7 @@ func (s *Service) Say(ctx context.Context, id, text, question string) error {
 	r := s.readerOf(path)
 	pid := s.openAs(running(r.live), r, uuid, dir)
 	if pid == 0 {
-		return s.wentOn(ctx, id, s.goOn(r, path, uuid, dir, text, nil))
+		return s.wentOn(ctx, id, s.continueSession(r, path, uuid, dir, text, nil))
 	}
 	p, ok := paneOf(ctx, pid)
 	if !ok || p.say == nil {
@@ -318,7 +318,7 @@ func (s *Service) Allow(ctx context.Context, id, question string) error {
 	if slices.ContainsFunc(t.Denied, func(d denial) bool { return !slices.Contains(says, d.says()) }) {
 		words = "Yes, you may do the first thing you were just refused, exactly as you asked for it. Do it now. Nothing else is allowed by this."
 	}
-	return s.wentOn(ctx, id, s.goOn(r, path, uuid, dir, words, rules))
+	return s.wentOn(ctx, id, s.continueSession(r, path, uuid, dir, words, rules))
 }
 
 // readToEnd reports whether June has read everything in the item's session file, which is not so while another scan is still at it.

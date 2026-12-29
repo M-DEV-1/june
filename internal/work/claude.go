@@ -18,11 +18,11 @@ func claudeReader(projects string) reader {
 	if os.Getenv("CLAUDE_CONFIG_DIR") != "" {
 		config = filepath.Join(claudeDir, ".claude.json")
 	}
-	return reader{"claude", filepath.Join(projects, "*", "*.jsonl"), "--resume", addClaude, filepath.Join(claudeDir, "sessions"), claudeGoOn, claudeTrusts(config), claudeRule}
+	return reader{"claude", filepath.Join(projects, "*", "*.jsonl"), "--resume", addClaude, filepath.Join(claudeDir, "sessions"), claudeContinue, claudeTrusts(config), claudeRule}
 }
 
-// claudeGoOn returns the arguments that continue a Claude Code session without a terminal, with the rules in allow added for that one turn. The session gets the owner's own settings, except that skipping every permission check is off, and what would need their yes is refused and listed in the result it prints.
-func claudeGoOn(allow []string) []string {
+// claudeContinue returns the arguments that continue a Claude Code session without a terminal, with the rules in allow added for that one turn. The session gets the owner's own settings, except that skipping every permission check is off, and what would need their yes is refused and listed in the result it prints.
+func claudeContinue(allow []string) []string {
 	permissions := map[string]any{"disableBypassPermissionsMode": "disable"}
 	if len(allow) > 0 {
 		permissions["allow"] = allow

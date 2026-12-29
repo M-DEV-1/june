@@ -17,8 +17,8 @@ import (
 	"june/internal/util"
 )
 
-// goOnWait is how long a continued session has to write the owner's words into its file. It is a variable so a test need not wait that long.
-var goOnWait = 30 * time.Second
+// continueWait is how long a continued session has to write the owner's words into its file. It is a variable so a test need not wait that long.
+var continueWait = 30 * time.Second
 
 // quietFor is how long a continued turn may run with nothing new in the session's file before June takes it for hung. One long build writes nothing until it ends.
 const quietFor = 3 * time.Hour
@@ -26,10 +26,10 @@ const quietFor = 3 * time.Hour
 // ownTurn is the process openAs names for a turn June continued, which has no window to show.
 const ownTurn = -1
 
-// canGoOn reports whether June can continue an ended session of this tool that worked in dir. Which sessions have ended is known on Linux only.
-func (r reader) canGoOn(dir string) bool {
+// canContinue reports whether June can continue an ended session of this tool that worked in dir. Which sessions have ended is known on Linux only.
+func (r reader) canContinue(dir string) bool {
 	info, err := os.Stat(dir)
-	if runtime.GOOS != "linux" || r.goOn == nil || err != nil || !info.IsDir() || !r.trusts(dir) {
+	if runtime.GOOS != "linux" || r.continueSession == nil || err != nil || !info.IsDir() || !r.trusts(dir) {
 		return false
 	}
 	_, err = exec.LookPath(r.tool)
@@ -214,9 +214,9 @@ func (s *Service) continued(it Item, f session, r reader, uuid string, now time.
 	return settle(it, now)
 }
 
-// goOn continues an ended session with the owner's words, by its tool's own command in the session's folder, and leaves it running, outside June's own systemd unit where it can. Input: the session's reader, file, id and folder, the words, and the rules the owner allows for this turn alone. Output: nil once the session's file holds the words; ErrSay when the tool ended without them; any other error when June had to stop it and cannot tell.
-func (s *Service) goOn(r reader, path, uuid, dir, words string, allow []string) error {
-	if !r.canGoOn(dir) {
+// continueSession continues an ended session with the owner's words, by its tool's own command in the session's folder, and leaves it running, outside June's own systemd unit where it can. Input: the session's reader, file, id and folder, the words, and the rules the owner allows for this turn alone. Output: nil once the session's file holds the words; ErrSay when the tool ended without them; any other error when June had to stop it and cannot tell.
+func (s *Service) continueSession(r reader, path, uuid, dir, words string, allow []string) error {
+	if !r.canContinue(dir) {
 		return refused{why: "June cannot continue that session: its tool or folder is gone, or you have not trusted the folder in that tool."}
 	}
 	s.mu.Lock()
@@ -250,7 +250,7 @@ func (s *Service) goOn(r reader, path, uuid, dir, words string, allow []string) 
 	}
 	os.Remove(complaints.Name())
 	command := func() *exec.Cmd {
-		cmd := exec.Command(r.tool, append(r.goOn(allow), uuid)...)
+		cmd := exec.Command(r.tool, append(r.continueSession(allow), uuid)...)
 		cmd.Dir, cmd.Env, cmd.Stdin, cmd.Stdout, cmd.Stderr = dir, ownersEnv(), strings.NewReader(words), out, complaints
 		return cmd
 	}
@@ -282,7 +282,7 @@ func (s *Service) goOn(r reader, path, uuid, dir, words string, allow []string) 
 		close(ended)
 	}()
 	gone := false
-	for end := time.Now().Add(goOnWait); !gone && time.Now().Before(end); time.Sleep(boxEvery) {
+	for end := time.Now().Add(continueWait); !gone && time.Now().Before(end); time.Sleep(boxEvery) {
 		select {
 		case <-ended:
 			gone = true
