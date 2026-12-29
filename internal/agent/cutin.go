@@ -31,7 +31,7 @@ func (c *cutIn) disarm() {
 func (c *cutIn) add(pcm []byte, now time.Time) bool {
 	c.mu.Lock()
 	defer c.mu.Unlock()
-	if !now.Before(c.until) || audio.PCMLevel(pcm) < speechLevel {
+	if !now.Before(c.until) || audio.PCMLevel(pcm) < SpeechLevel {
 		return false
 	}
 	c.loud += time.Duration(len(pcm)/2) * time.Second / 24000

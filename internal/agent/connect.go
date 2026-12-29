@@ -80,6 +80,11 @@ func thinkingConfigFor(model string) *genai.ThinkingConfig {
 	if model == config.Live38Model {
 		return cfg
 	}
+	if model == config.Live4Model {
+		// Above this level it takes no scheduling for a tool's result, so an answer June looked up never came (measured 2026-12-30).
+		cfg.ThinkingLevel = genai.ThinkingLevelMinimal
+		return cfg
+	}
 	if model != config.Live25Model {
 		cfg.ThinkingLevel = genai.ThinkingLevelLow
 		return cfg
