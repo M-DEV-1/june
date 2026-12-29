@@ -45,7 +45,7 @@ type Page struct {
 
 	// goalSeq is the highest number a goal's id has had.
 	goalSeq int
-	// settled is the items whose earlier question the writer says no longer waits.
+	// settled is the items whose earlier question the writer does not say still waits, so a card it says nothing about cannot stay for hours.
 	settled []Item
 	// dues holds when each item is due, as far as June has read it.
 	dues map[string]due
@@ -316,7 +316,7 @@ func prompt(list List, seen map[string]fact, doing string, now time.Time, curren
 	shown, waiting := 0, 0
 	var sizes []int
 	for _, it := range list.Items {
-		if it.State == NeedsYou && len(sizes) < sessionsWhole {
+		if it.State == NeedsYou && it.Source != chatSource && len(sizes) < sessionsWhole {
 			sizes = append(sizes, len([]rune(it.said)))
 		}
 	}
@@ -463,7 +463,7 @@ func check(answer string, list List, now time.Time, current []Goal, threads []Th
 			}
 		}
 	}
-	steps := 0
+	steps, stillOpen := 0, map[string]bool{}
 	for _, p := range d.Parts {
 		if len(page.Parts) == partsMost || p.Item < 1 || p.Item > len(list.Items) {
 			continue
@@ -480,11 +480,12 @@ func check(answer string, list List, now time.Time, current []Goal, threads []Th
 		if part.Unclear && part.Tier == Now {
 			part.Tier = Next
 		}
-		if it.Answered && p.StillOpen != nil && !*p.StillOpen {
-			page.settled = append(page.settled, it)
-		}
 		// An earlier question gets choices to press only once it is said to be still open.
-		if it.answerable() && (!it.Answered || p.StillOpen != nil && *p.StillOpen) {
+		open := p.StillOpen != nil && *p.StillOpen
+		if open {
+			stillOpen[it.ID] = true
+		}
+		if it.answerable() && (!it.Answered || open) {
 			for _, r := range p.Replies[:min(len(p.Replies), repliesMost)] {
 				// A reply is sent as the answer, so a question back is never one.
 				if r = it.suggestion(r); r != "" && !strings.ContainsAny(r, "?？؟") && !slices.Contains(part.Replies, r) {
@@ -502,6 +503,11 @@ func check(answer string, list List, now time.Time, current []Goal, threads []Th
 			part.Tier = Later
 		}
 		page.Parts = append(page.Parts, part)
+	}
+	for _, it := range list.Items {
+		if it.Answered && !stillOpen[it.ID] {
+			page.settled = append(page.settled, it)
+		}
 	}
 	// The tiers come in their order, and within one the unclear parts come after the clear ones.
 	rank := func(p Part) int {

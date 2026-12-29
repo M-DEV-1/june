@@ -297,11 +297,11 @@ func (s *Service) asked(path string) string {
 	return s.cache.Files[path].Asked
 }
 
-// hold remembers the decision behind words that were sent, and forgets it when they are one of the card's own choices.
+// hold remembers the decision behind words that were sent, and forgets it when they are one of the card's own choices or there is no writer to say later whether it is still open.
 func (s *Service) hold(id, uuid string, h held) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	if s.cache.Page != nil && slices.ContainsFunc(s.cache.Page.Parts, func(p Part) bool { return p.Item == id && slices.Contains(p.Replies, h.Words) }) {
+	if s.Brain == nil || s.cache.Page != nil && slices.ContainsFunc(s.cache.Page.Parts, func(p Part) bool { return p.Item == id && slices.Contains(p.Replies, h.Words) }) {
 		delete(s.cache.Held, uuid)
 		return
 	}
