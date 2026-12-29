@@ -1115,6 +1115,10 @@ func (a *Agent) runTool(ctx context.Context, name string, args map[string]any) s
 		// receiveLoop has already silenced her.
 		return "you are silent now: say nothing until they next speak to you"
 
+	case softenTool:
+		change, _ := args["change"].(string)
+		return a.soft.step(change)
+
 	default:
 		slog.Warn("unknown tool called", "tool", name)
 		return toolError("there's no tool by that name")

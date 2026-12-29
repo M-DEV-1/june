@@ -212,6 +212,7 @@ type Agent struct {
 	cutIn   cutIn
 	// hushed is set from a hush until the user next says something: June listens, and nothing she says is played or shown.
 	hushed atomic.Bool
+	soft   softVoice
 	// voiceUsage holds the Live API token usage of this session's most recently completed voice turn. receiveLoop writes it once per finished turn while whatever goroutine is draining TextResponseChan reads it, so it is an atomic.Value, the same pattern as resumeHandle above; unset means no turn has finished yet. See VoiceUsage in connect.go.
 	voiceUsage atomic.Value
 

@@ -1032,7 +1032,7 @@ func (a *Agent) receiveLoop(ctx context.Context, session liveSession, model stri
 						a.cutIn.disarm()
 					}
 					if !a.hushed.Load() {
-						a.speaker.Play(part.InlineData.Data)
+						a.speaker.Play(a.soft.apply(part.InlineData.Data))
 					}
 				}
 			}

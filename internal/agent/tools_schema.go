@@ -51,6 +51,9 @@ const endConversationTool = "end_conversation"
 // hushTool is the tool June goes silent with while she keeps listening.
 const hushTool = "hush"
 
+// softenTool changes how loud and sharp June sounds.
+const softenTool = "voice_sound"
+
 // toolDefinitions returns June's own function declarations for the Live API.
 // Every declaration is NON_BLOCKING. An unset Behavior means BLOCKING, which tells the Live API to freeze the conversation for the whole duration of a tool call — the model stops speaking and stops listening until the result lands, so a two-second memory lookup becomes two seconds of dead air on a voice call. NON_BLOCKING keeps the model talking and listening while the call runs; the result is folded back in later, at the moment picked by scheduleFor in connect.go. June's own tool execution was already off the receive loop (see runToolCall), so this changes nothing about the transport — only the model-level contract.
 func toolDefinitions() []*genai.Tool {
@@ -433,6 +436,17 @@ func toolDefinitions() []*genai.Tool {
 				Description: "Go silent and keep listening. Call it, and say nothing at all, not even a yes, when the user wants you to be quiet, shut up, wait or stop talking, in any language. " +
 					"You can be heard again as soon as they next say something.",
 				Parameters: &genai.Schema{Type: genai.TypeObject, Properties: map[string]*genai.Schema{}},
+			},
+			{
+				Behavior: genai.BehaviorNonBlocking,
+				Name:     softenTool,
+				Description: "Change how your own voice sounds to them. This is the only way to do it: you cannot do it by trying to speak differently. " +
+					"Call it each time they want you lower, softer, quieter, calmer or less sharp, again if it is still too much, and with normal when they want the usual voice back.",
+				Parameters: &genai.Schema{
+					Type:       genai.TypeObject,
+					Properties: map[string]*genai.Schema{"change": {Type: genai.TypeString, Enum: []string{"softer", "normal"}, Description: "softer takes one more step down each time"}},
+					Required:   []string{"change"},
+				},
 			},
 			// The code_job tool is declared in codejob_tool.go beside its handler; screen rounds trim to screenRoundTools, so it costs them nothing.
 			codeJobTool,
