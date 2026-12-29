@@ -21,11 +21,10 @@ const (
 	Back    = "back"
 )
 
-// does says what a rule makes June leave out, with {} for the key. The first three are kinds of work items, the others of notices. A kind that is not here is not counted: leaving out a chat could hide a message, and the morning brief is read and dismissed.
+// does says what a rule makes June leave out, with {} for the key. The first two are kinds of work items, the others of notices. A kind that is not here is not counted: leaving out a chat could hide a message, and the morning brief is read and dismissed.
 var does = map[string]string{
 	"session": "{}: June no longer gets ahead on the coding sessions there.",
 	"job":     "{}: June no longer gets ahead on her jobs there.",
-	"review":  "{}: June no longer reviews its pull requests ahead.",
 	"task":    "New tasks from calls: June no longer alerts you.",
 	"card":    "What a call led to: June no longer alerts you.",
 }

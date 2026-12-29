@@ -891,7 +891,7 @@ func startDaemonServices(ctx context.Context, listener net.Listener) (stop func(
 	workList.Listening = func() bool { return ipcServer.Subscribed(0) }
 	kept := pulls.Open(filepath.Join(config.DataDir(), "reviews.json"))
 	workList.Reviews = kept.Records
-	approver := &pulls.Watcher{Store: kept, Press: learned.Press, Changed: func() { go workList.Refresh(ctx) }}
+	approver := &pulls.Watcher{Store: kept, Changed: func() { go workList.Refresh(ctx) }}
 	emitCode := ipc.CodeEmitter(ipcServer)
 	codeJobs, err := codejob.New(store, filepath.Join(config.DataDir(), "jobs"), func(j codejob.CodeJob, moved bool) {
 		emitCode(j)

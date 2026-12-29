@@ -20,8 +20,6 @@ var ErrMoved = errors.New("the pull request is not ready to approve as it was re
 // Watcher approves the reviewed pull requests the owner presses on.
 type Watcher struct {
 	Store *Store
-	// Press is told when the owner approved a review; nil records nothing.
-	Press func(kind, key, press string)
 	// Changed is called when a record was removed.
 	Changed func()
 
@@ -85,8 +83,5 @@ func (w *Watcher) Approve(ctx context.Context, id int64) error {
 	}
 	w.Store.drop(r.URL)
 	w.Changed()
-	if w.Press != nil {
-		w.Press("review", r.Repo, "took")
-	}
 	return nil
 }

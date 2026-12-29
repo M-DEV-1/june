@@ -6,7 +6,6 @@ import (
 	"errors"
 	"os"
 	"path/filepath"
-	"slices"
 	"strings"
 	"testing"
 )
@@ -33,8 +32,7 @@ func TestOnlyAReadyReviewOfTheSameHeadIsApproved(t *testing.T) {
 	}
 	t.Setenv("PATH", dir+string(os.PathListSeparator)+os.Getenv("PATH"))
 	write("kept", `{"records":[{"id":1,"repo":"acme/api","number":1,"by":"owner","url":"u1","verdict":{"head":"b","verdict":"ready"}},{"id":2,"verdict":{"verdict":"not_ready"}}]}`)
-	var got []string
-	w := &Watcher{Store: Open(filepath.Join(dir, "kept")), Changed: func() {}, Press: func(kind, key, press string) { got = append(got, kind+"|"+key+"|"+press) }}
+	w := &Watcher{Store: Open(filepath.Join(dir, "kept")), Changed: func() {}}
 	for _, c := range []struct {
 		id          int64
 		login, head string
@@ -53,8 +51,8 @@ func TestOnlyAReadyReviewOfTheSameHeadIsApproved(t *testing.T) {
 	if strings.Count(string(calls), "APPROVE") != 1 || !strings.Contains(string(calls), "repos/acme/api/pulls/1/reviews -f event=APPROVE -f commit_id=b\n") {
 		t.Errorf("calls: %s", calls)
 	}
-	if left := Open(filepath.Join(dir, "kept")).Records(); len(left) != 1 || left[0].ID != 2 || !slices.Equal(got, []string{"review|acme/api|took"}) {
-		t.Errorf("left %+v, recorded %q", left, got)
+	if left := Open(filepath.Join(dir, "kept")).Records(); len(left) != 1 || left[0].ID != 2 {
+		t.Errorf("left %+v", left)
 	}
 }
 
