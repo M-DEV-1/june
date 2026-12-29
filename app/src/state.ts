@@ -48,7 +48,7 @@ export type Matter = {
 type ViewState = "empty" | "asking" | "answered";
 
 /** What a live voice session is doing right now, straight from the daemon's "state" events. */
-export type VoiceState = "idle" | "listening" | "speaking" | "thinking";
+export type VoiceState = "idle" | "listening" | "speaking" | "thinking" | "hushed";
 
 /** Whether the daemon has the voice model on the line. */
 export type VoiceLine = "connecting" | "open" | "reconnecting";
@@ -674,8 +674,10 @@ export function step(
           const { view: over } = step(view, { kind: "voiceOff" });
           return { view: view.voiceLine === "reconnecting" ? { ...over, hint: NO_LINE } : over };
         }
+        // June's answer starting takes the place of words still shown as being spoken.
+        const answers = ev.text === "speaking" ? { voiceHearing: undefined } : {};
         return {
-          view: { ...view, voiceState: (ev.text as VoiceState) || "listening" },
+          view: { ...view, ...answers, voiceState: (ev.text as VoiceState) || "listening" },
         };
       }
 

@@ -36,6 +36,11 @@ test("a microphone never hides June's answer, and a quiet voice is told only unt
   expect(said({ mic: "quiet", heard: "what is left" })).toBe("what is left");
 });
 
+test("a hushed June says how to get her back in the same frame, over old words but not over a muted microphone", () => {
+  expect(said({ state: "hushed", said: "Two are done.", heard: "be quiet" })).toBe("Quiet. Say June when you want me.");
+  expect(said({ state: "hushed", mic: "muted" })).toBe("Microphone is muted");
+});
+
 test("words still being spoken show in the owner's place, are corrected, and the final ones replace them in the same element", () => {
   const { root, shown, now } = talk({ state: "speaking", said: "Two are done." });
   now({ hearing: "what is leaf" });
