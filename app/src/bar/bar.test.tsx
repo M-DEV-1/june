@@ -1556,9 +1556,21 @@ describe("a bar the owner has turned away from", () => {
     await go(5000);
     expect([isOpen(), did.includes("release")]).toEqual([true, false]);
     await hotkey();
+    await go(SETTLED);
+    await hotkey();
+    await hotkey();
+    raised();
+    await go();
     did.length = 0;
     window.dispatchEvent(new Event("focus"));
     expect([isOpen(), did]).toEqual([false, ["release"]]);
+  });
+
+  it("gives nothing back that it never asked for", async () => {
+    const { did } = await bar();
+    window.dispatchEvent(new Event("focus"));
+    await go();
+    expect(did).not.toContain("release");
   });
 
   it("is not held by a reply that comes back changed after it was closed", async () => {

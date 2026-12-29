@@ -877,20 +877,25 @@ unsafe fn pressed_outside(display: *mut x11::xlib::Display, opcode: i32) -> bool
         return false;
     }
     let gdk = gtk::gdk::ffi::gdk_display_get_default() as *mut gdkx11::ffi::GdkX11Display;
-    let mut window = xlib::XDefaultRootWindow(display);
+    // The pointer is asked for on GDK's own connection, where GDK can trap the error for a window that is gone by then. On any other that error ends the process.
+    let shared = gdkx11::ffi::gdk_x11_display_get_xdisplay(gdk) as *mut xlib::Display;
+    let mut window = xlib::XDefaultRootWindow(shared);
+    gdkx11::ffi::gdk_x11_display_error_trap_push(gdk);
     // Some window managers put a frame around every window, so what lies in the frame is looked at too.
-    loop {
+    let outside = loop {
         let (mut root, mut under) = (0, 0);
         let (mut x, mut y, mut in_x, mut in_y, mut held) = (0, 0, 0, 0, 0);
-        xlib::XQueryPointer(display, window, &mut root, &mut under, &mut x, &mut y, &mut in_x, &mut in_y, &mut held);
-        if under == 0 {
-            return true;
+        let found = xlib::XQueryPointer(shared, window, &mut root, &mut under, &mut x, &mut y, &mut in_x, &mut in_y, &mut held);
+        if found == 0 || under == 0 {
+            break true;
         }
         if !gdkx11::ffi::gdk_x11_window_lookup_for_display(gdk, under).is_null() {
-            return false;
+            break false;
         }
         window = under;
-    }
+    };
+    gdkx11::ffi::gdk_x11_display_error_trap_pop_ignored(gdk);
+    outside
 }
 
 /// The type of the daemon event that asks this window to show something. The daemon's tray is the only menu June has, so the items that used to sit in this app's own tray reach the window as events on the stream it already reads.
