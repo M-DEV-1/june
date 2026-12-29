@@ -178,6 +178,11 @@ export async function workList(): Promise<{ headline: { ask: Ask | null }; items
   return readJson("/work");
 }
 
+/** What June shows of a session it could not open: a line that says where it is, and its last turns as plain text (GET /work/{id}/recent). Null on any failure. */
+export async function workRecent(id: string): Promise<{ says: string; turns: string } | null> {
+  return readJson(`/work/${encodeURIComponent(id)}/recent`);
+}
+
 /** One press on a drafted reply or a chat June asks to look after (POST /drafts/{n}/{action}). Input: the work item's id, "draft:N" or "chat:N", and for send and reply the text. Output: undefined when the daemon refused it, as it does a send when the reply changed; after reply, the text as it is stored. */
 export async function draftPress(id: string, action: "send" | "reply" | "yes" | "no", reply = ""): Promise<string | undefined> {
   const res = await post(`/drafts/${encodeURIComponent(id.slice(id.indexOf(":") + 1))}/${action}`, { reply });

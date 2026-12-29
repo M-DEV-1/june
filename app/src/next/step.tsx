@@ -6,7 +6,7 @@ import { Button } from "@/components/ui/button";
 import { IN_WORDS } from "../actions";
 import { AT_WORK, stageLacks, stepPress, stepStage, type Ready } from "../step";
 import type { PagePart } from "./api";
-import { MAIN, QUIET, usePosted } from "./work-row";
+import { MAIN, QUIET, Recent, usePosted } from "./work-row";
 import { WorkingDots } from "./working-dots";
 
 const PILL = "h-auto min-h-10 rounded-full px-4 py-2 text-base whitespace-normal";
@@ -71,6 +71,7 @@ export function Step({ part, second = false, onDone, onLater, onTell }: { part: 
           {failed ? stage.says : refused}
         </p>
       ) : null}
+      {refused && part.item.startsWith("session:") ? <Recent id={part.item} /> : null}
       <div className="flex flex-wrap items-center gap-2">
         <Button variant={failed || second ? "secondary" : "default"} className={`${PILL} ${failed || second ? "" : MAIN}`} onClick={go}>
           {failed ? "Try again" : stage.label}

@@ -27,6 +27,7 @@ vi.mock("../daemon", () => ({
   startDictation: vi.fn(async () => "d1"),
   stopDictation: vi.fn(async () => "a few words"),
   workList: vi.fn(async () => null),
+  workRecent: vi.fn(async (): Promise<{ says: string; turns: string } | null> => null),
   draftPress: vi.fn(async (_id: string, _act: string, reply = "") => reply),
   jobAnswer: vi.fn(async () => true),
   ask: vi.fn(() => new Promise(() => {})),
@@ -487,6 +488,19 @@ describe("the window", () => {
     await work([row("job:n", "Tabs?", { asks: false })]);
     expect(line()).toBe("waits");
     expect(isOpen()).toBe(false);
+  });
+
+  it.each([404, 409, 500, 0])("shows the session's turns as plain text on its card when opening it ends in %s", async (status) => {
+    const { daemon, hotkey } = await bar({ list: [row("session:a", "Merge it?", { asks: false, say: true, resume: "claude --resume a", dir: "/code/tide" })] });
+    daemon.post.mockResolvedValueOnce(status ? new Response("no", { status }) : (null as never));
+    daemon.workRecent.mockResolvedValueOnce({ says: "It is running in a terminal in /code/tide.", turns: "claude:\n<b>Merge it?</b>" });
+    await hotkey();
+    press("Open it");
+    await go();
+    expect(one(".card")?.textContent).toContain("It is running in a terminal in /code/tide.");
+    expect(one(".card .made")?.textContent).toBe("claude:\n<b>Merge it?</b>");
+    expect(one(".card .made b")).toBeNull();
+    expect(one(".card")?.textContent).toContain("Answer in words");
   });
 });
 

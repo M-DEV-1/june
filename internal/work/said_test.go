@@ -39,7 +39,7 @@ func TestLastTurnsKeepTheTextAndLoseOnlySecretValues(t *testing.T) {
 		t.Fatal(err)
 	}
 	start := time.Now()
-	turns := lastTurns(path)
+	turns := lastTurns(path, "They wrote:", "The tool replied:")
 	t.Logf("read the end of %d MB in %s", b.Len()>>20, time.Since(start))
 	if n := len([]rune(turns)); n > endRunes {
 		t.Fatalf("%d characters", n)

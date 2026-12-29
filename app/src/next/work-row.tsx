@@ -6,7 +6,7 @@ import { ChevronRight } from "lucide-react";
 
 import { Button } from "@/components/ui/button";
 import { Textarea } from "@/components/ui/textarea";
-import { errorStatus, useActDraftMutation, useAnswerCodeMutation, useOpenWorkMutation, useStepWorkMutation, useStopCodeMutation, type WorkItem } from "./api";
+import { errorStatus, useActDraftMutation, useAnswerCodeMutation, useOpenWorkMutation, useRecentWorkQuery, useStepWorkMutation, useStopCodeMutation, type WorkItem } from "./api";
 import { waited } from "./format";
 import { useOpenLink } from "./parts";
 import { ui, useAppDispatch, type Went } from "./store";
@@ -64,11 +64,23 @@ export function Press({ open, onPress, className = "", running, children }: { op
   );
 }
 
+/** A session June could not open, shown in place: where it is and its last turns, as plain text. */
+export function Recent({ id }: { id: string }) {
+  const { data, isError } = useRecentWorkQuery(id, { refetchOnMountOrArgChange: true });
+  const says = data ? `June could not open it. ${data.says}` : isError ? "June could not open it, and her background service did not answer. Try again in a moment." : "June could not open it. Reading what it said…";
+  return (
+    <>
+      <p role="status" className="text-base text-muted-foreground" dir="auto">{says}</p>
+      {data?.turns ? <div className="max-h-80 w-full overflow-auto border-l-2 pl-3 text-base wrap-anywhere whitespace-pre-wrap" dir="auto" ref={(el) => void (el && (el.scrollTop = el.scrollHeight))}>{data.turns}</div> : null}
+    </>
+  );
+}
+
 /** The buttons of a finished review, a session or a job that asks, as the one rule for what can be pressed gives them: approve or copy the note, answer with a choice or in words, open it, open the pull request, or put it off. A note can be changed before it is copied. */
 function Pressed({ item, replies, hands }: { item: WorkItem; replies: string[]; hands: Hands }) {
   const dispatch = useAppDispatch();
   const openLink = useOpenLink();
-  const [open] = useOpenWorkMutation();
+  const [open, opened] = useOpenWorkMutation();
   const posted = usePosted();
   const reply = useReply(hands);
   const { actions, answers, note } = actionsFor(item, replies);
@@ -87,7 +99,7 @@ function Pressed({ item, replies, hands }: { item: WorkItem; replies: string[]; 
     return open(item.id)
       .unwrap()
       .then(() => dispatch(ui.noticed({ text: "Opened in your terminal", kind: "info" })))
-      .catch((e) => dispatch(errorStatus(e) === 409 ? ui.noticed({ text: `It is open in a terminal in ${folder(item.dir)}, and June could not bring that window forward`, kind: "info" }) : ui.noticed({ text: "Could not open it", kind: "error" })));
+      .catch(() => {});
   };
   const shown = actions.filter((a) => a.key !== "" || item.state === "needs_you");
   const button = (a: Action) => (
@@ -98,6 +110,8 @@ function Pressed({ item, replies, hands }: { item: WorkItem; replies: string[]; 
   return (
     <div className="flex flex-col gap-3 py-1">
       {note ? <Textarea value={text} onChange={(e) => (setText(e.target.value), setCopied(false))} aria-label="The note" className="max-h-64 px-3 text-base md:text-base" /> : null}
+      {opened.isLoading ? <p role="status" className="text-base text-muted-foreground">Opening it…</p> : null}
+      {opened.isError ? <Recent id={item.id} /> : null}
       {item.source === "session" && !item.say && item.state === "needs_you" ? <p className="text-base text-muted-foreground">{cannotReach(item)}</p> : null}
       <div className="flex flex-wrap items-center gap-2">
         {shown.filter((a) => a.look !== "later").map(button)}
