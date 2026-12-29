@@ -446,6 +446,7 @@ func (a *Agent) Connect(ctx context.Context, micChan <-chan []byte, opened func(
 		question = a.unheard.question()
 	}
 	go a.audioSendLoop(sessCtx, session, question, micChan, errChan)
+	a.words.start(ctx)
 	opened()
 
 	select {
@@ -831,6 +832,7 @@ func (a *Agent) receiveLoop(ctx context.Context, session liveSession, model stri
 		slog.Info("user said (voice)", "text", utterance)
 		lastUserSaid = utterance
 		userSpoke, spoken = true, false
+		a.words.heard()
 		a.unanswered.Store(spokenWords{text: utterance, at: lastHeard})
 		select {
 		case a.TextResponseChan <- ResponseChunk{Text: utterance, Sender: SenderYou}:
@@ -926,6 +928,7 @@ func (a *Agent) receiveLoop(ctx context.Context, session liveSession, model stri
 			// Strip control-token artifacts here, before the text reaches either consumer below — the log line and the voice channel both read from this one spot, so cleaning it once here is enough for both. A chunk that was nothing but artifacts comes back empty and is dropped rather than logged or spoken as if it were real content.
 			if text := stripControlTokens(msg.ServerContent.OutputTranscription.Text); text != "" {
 				outputTranscriptBuf.WriteString(text)
+				a.words.juneSaid(justSaid())
 				beginReply()
 				select {
 				case a.TextResponseChan <- ResponseChunk{Text: text}:
@@ -1444,6 +1447,7 @@ func (a *Agent) audioSendLoop(ctx context.Context, session liveSession, question
 			if !send(pcm) {
 				return
 			}
+			a.words.add(pcm)
 		case <-sendCtx.Done():
 			return
 		}

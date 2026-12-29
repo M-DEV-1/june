@@ -8,8 +8,8 @@ import (
 )
 
 const (
-	// speechLevel is the loudness, on audio.PCMLevel's 0 to 1 scale, above which the microphone counts as hearing speech: an RMS of 500 out of 32768, where a quiet room reads a few tens and ordinary speech a couple of thousand.
-	speechLevel = 500.0 / 32768 * 3
+	// SpeechLevel is the loudness, on audio.PCMLevel's 0 to 1 scale, above which the microphone counts as hearing speech: an RMS of 500 out of 32768, where a quiet room reads a few tens and ordinary speech a couple of thousand.
+	SpeechLevel = 500.0 / 32768 * 3
 
 	// minUnheardSpeech is how much loud audio makes a question rather than a cough or a key press.
 	minUnheardSpeech = 400 * time.Millisecond
@@ -68,7 +68,7 @@ func (u *unheardSpeech) add(pcm []byte, juneAudible bool, now time.Time) {
 		return
 	}
 	u.keep(pcm)
-	if audio.PCMLevel(pcm) < speechLevel {
+	if audio.PCMLevel(pcm) < SpeechLevel {
 		return
 	}
 	length := time.Duration(len(pcm)/2) * time.Second / 24000

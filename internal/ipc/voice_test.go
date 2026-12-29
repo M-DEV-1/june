@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"math"
 	"net/http"
 	"net/http/httptest"
@@ -832,11 +833,17 @@ func TestVoiceEvents_SayWhyNothingIsHeard(t *testing.T) {
 		}
 	}
 
+	sound := func() {
+		mic.setAmplitude(agent.SpeechLevel * 2)
+		time.Sleep(12 * levelTickInterval)
+		mic.setAmplitude(0)
+	}
 	voicePost(t, srv, "/voice/start").Body.Close()
 	want("line", lineConnecting)
 	time.Sleep(2 * v.quietAfter)
 	run.up <- struct{}{}
 	want("line", lineOpen)
+	sound()
 	want("nothing_heard", "")
 	mic.setState(audio.MicMuted)
 	want("mic", audio.MicMuted)
@@ -844,6 +851,64 @@ func TestVoiceEvents_SayWhyNothingIsHeard(t *testing.T) {
 	want("line", lineReconnecting)
 	run.up <- struct{}{}
 	want("line", lineOpen)
+	sound()
 	want("nothing_heard", "")
 	voicePost(t, srv, "/voice/stop").Body.Close()
+}
+
+// TestVoiceHearing_PartialsThenFinalFileOneLine verifies words still being spoken are shown and not stored, never read as sound without words, and cleared when no final sentence comes.
+func TestVoiceHearing_PartialsThenFinalFileOneLine(t *testing.T) {
+	store := dbtest.Open(t)
+	srv, v, mic, _, run := newVoiceServerStore(t, store)
+	v.quietAfter, v.hearingFor = 100*time.Millisecond, 300*time.Millisecond
+	events, closeSSE := readSSE(t, srv)
+	defer closeSSE()
+	next := func() Event {
+		t.Helper()
+		for deadline := time.After(3 * time.Second); ; {
+			select {
+			case ev := <-events:
+				if ev.Type == "hearing" || ev.Type == "heard" || ev.Type == "nothing_heard" {
+					return ev
+				}
+			case <-deadline:
+				t.Fatal("no event")
+			}
+		}
+	}
+	voicePost(t, srv, "/voice/start").Body.Close()
+	<-run.running
+	// Neither silence nor sound still coming in is told as sound without words, so the first event is the first words.
+	time.Sleep(4 * v.quietAfter)
+	mic.setAmplitude(agent.SpeechLevel * 2)
+	time.Sleep(4 * v.quietAfter)
+	words := ""
+	for i := range 12 {
+		words += fmt.Sprintf(" w%d", i)
+		run.text <- agent.ResponseChunk{Text: words, Sender: agent.SenderYou, Partial: true}
+		if ev := next(); ev.Type != "hearing" || ev.Text != words {
+			t.Fatalf("event = %s %q, want hearing %q", ev.Type, ev.Text, words)
+		}
+		time.Sleep(60 * time.Millisecond)
+	}
+	mic.setAmplitude(0)
+	run.text <- agent.ResponseChunk{Text: words, Sender: agent.SenderYou}
+	if ev := next(); ev.Type != "heard" {
+		t.Fatalf("event = %s %q, want heard", ev.Type, ev.Text)
+	}
+	run.text <- agent.ResponseChunk{Text: "lost", Sender: agent.SenderYou, Partial: true}
+	next()
+	if ev := next(); ev.Type != "hearing" || ev.Text != "" {
+		t.Fatalf("event = %s %q, want an empty hearing", ev.Type, ev.Text)
+	}
+	voicePost(t, srv, "/voice/stop").Body.Close()
+	var turns []db.Turn
+	for deadline := time.Now().Add(3 * time.Second); len(turns) == 0 && time.Now().Before(deadline); time.Sleep(10 * time.Millisecond) {
+		if convs, err := store.ListConversations(context.Background(), 10); err == nil && len(convs) == 1 {
+			turns, _ = store.ConversationTurns(context.Background(), convs[0].ID)
+		}
+	}
+	if len(turns) != 1 || turns[0].Text != strings.TrimSpace(words) {
+		t.Fatalf("stored %+v, want one line %q", turns, words)
+	}
 }
