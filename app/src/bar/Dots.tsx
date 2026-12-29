@@ -12,7 +12,9 @@ const CALM = 8;
 const LIVELY = 24;
 /** The moment of a picture's movement that is shown to a reader who asked for less motion. */
 const STILL_S = 0.6;
-const HEARS: Picture[] = ["listen", "hear", "speak", "record"];
+/** A level under this is no sound, so a talk's wave is left as it was drawn. */
+const HEARD = 0.005;
+const HEARS: Picture[] = ["hear", "speak", "record"];
 
 /** A level eased toward its newest reading: quick to rise, slower to fall. */
 const ease = (from: number, to: number) => from + (to - from) * (to > from ? 0.85 : 0.26);
@@ -38,7 +40,8 @@ export function Dots({ px, since, came, ...about }: { px: Picture; since?: numbe
     const step = () => {
       // Once the quiet thread is drawn it is left as it is until the next light, unless something waits and breathes.
       const was = quiet;
-      quiet = px === "rest" && calm && !now.current.about.waits && pauses((Date.now() - now.current.since) / 1000);
+      const silent = (px === "hear" || px === "speak") && Math.max(sound.now.mic, sound.now.speaker, now.current.mic, now.current.speaker) < HEARD;
+      quiet = silent || (px === "rest" && calm && !now.current.about.waits && pauses((Date.now() - now.current.since) / 1000));
       if (quiet && was) return;
       now.current.mic = ease(now.current.mic, sound.now.mic);
       now.current.speaker = ease(now.current.speaker, sound.now.speaker);

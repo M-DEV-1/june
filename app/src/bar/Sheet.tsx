@@ -195,9 +195,9 @@ function Jobs({ jobs }: { jobs: Hover["jobs"] }) {
 /** What the sheet shows, in one piece. */
 function useShown() {
   const now = useHover((s) => {
-    const talk = s.talking || s.view.voice ? lastTurn(s) : undefined;
+    const talk = s.talking ? lastTurn(s) : undefined;
     const aimed = !talk && s.to && "need" in s.to && stillWaits(s, s.to.need) ? s.to.need.id : undefined;
-    return { notice: s.view.notice, talk, voice: !!s.view.voice, asking: s.view.state === "asking", card: selectCard(s), front: s.front, others: selectPlace(s).of, to: s.to, aimed, trouble: s.trouble, unsent: s.unsent, sending: s.sending, told: s.told, jobs: s.jobs, call: !!s.call, waits: s.next.length };
+    return { notice: s.view.notice, talk, asking: s.view.state === "asking", card: selectCard(s), front: s.front, others: selectPlace(s).of, to: s.to, aimed, trouble: s.trouble, unsent: s.unsent, sending: s.sending, told: s.told, jobs: s.jobs, call: !!s.call, waits: s.next.length };
   }, shallowEqual);
   // Nothing changes between a button going down and coming up, or the press would have nothing to land on.
   const pressing = useHover((s) => s.pressing);
@@ -208,7 +208,7 @@ function useShown() {
 
 export function Sheet() {
   const run = useRun();
-  const { notice, talk, voice, asking, card, front, others, to, aimed, trouble, unsent, sending, told, jobs, call, waits } = useShown();
+  const { notice, talk, asking, card, front, others, to, aimed, trouble, unsent, sending, told, jobs, call, waits } = useShown();
   const keys = useHover((s) => s.keys);
   // A pressed button may go with what it stood on; the line takes the keyboard the bar has, so typed words and Escape still reach it.
   useEffect(() => {
@@ -218,14 +218,12 @@ export function Sheet() {
   const mine = to && "need" in to ? to.need : undefined;
   // All that is shown and sent counts, so nothing the daemon has changed takes a press meant for what stood here before.
   const on = talk ? [talk.at, asking, talk.failed, talk.job?.id, talk.job?.state, waits] : card && [front, card, front === NOTICE && notice];
-  if (voice && talk && !talk.q && !talk.a) return null;
   if (!talk && !card && !trouble && !unsent.length && !sending && !told && !call && running.length === 0) return null;
   return (
     <div id="more" role="dialog" aria-label="June" aria-live="polite">
-      {!voice && <Going />}
+      <Going />
       <Deaf on={on}>
-        {voice && talk ? <div className="both">{talk.q && <p className="q" dir="auto"><span>{talk.q}</span></p>}{talk.a && <><Face state="speaking" /><div className="ans" dir="auto" dangerouslySetInnerHTML={{ __html: markdown(talk.a) }} /></>}</div>
-          : talk ? <Answer turn={talk} asking={asking} others={others} />
+        {talk ? <Answer turn={talk} asking={asking} others={others} />
           : mine && mine.id !== front ? <section className="card"><div className="hers"><Face state="noticed" /><h1 dir="auto">{mine.line}</h1></div><p className="asked" dir="auto">{mine.question}</p></section>
           : card && front && <Card key={[front, card.question?.need?.question, card.step?.stage.at].join()} card={card} id={front} aimed={aimed === front || (!!to && "step" in to && to.step.item === front)} />}
       </Deaf>

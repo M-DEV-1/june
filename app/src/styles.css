@@ -1,8 +1,8 @@
 /* June's bar: one opaque surface on a transparent window, which springs between a few sizes: 14 high at rest, 36 with something to show, about 78 when it asks. Light and dark come from the tokens the main window has too. */
 @import "@fontsource-variable/geist";
 @import "./shared/tokens.css";
-:root { --surface: #fdfcff; --edge: 0 0 0 1px #17112b1f inset; --fg: #17112b; --mute: #5a4a9e; --line: #5b42f326; --well: #5b42f31f; --well-fg: #2d1f8f; --stop: #c4281c; --mark: #fde68a; }
-:root[data-theme="dark"] { --surface: #0d0c10; --edge: 0 0 0 1px #ffffff1f inset, 0 1px 0 #ffffff24 inset; --fg: #f5f2f7; --mute: #a9a3b3; --line: #ffffff1f; --well: #ffffff1f; --well-fg: #fff; --stop: #ff8a80; --mark: #5c4a12; }
+:root { --surface: #fdfcff; --edge: 0 0 0 1px #17112b1f inset; --fg: #17112b; --mute: #5a4a9e; --line: #5b42f326; --well: #5b42f31f; --well-fg: #2d1f8f; --mark: #fde68a; }
+:root[data-theme="dark"] { --surface: #0d0c10; --edge: 0 0 0 1px #ffffff1f inset, 0 1px 0 #ffffff24 inset; --fg: #f5f2f7; --mute: #a9a3b3; --line: #ffffff1f; --well: #ffffff1f; --well-fg: #fff; --mark: #5c4a12; }
 * { box-sizing: border-box; scrollbar-width: thin; scrollbar-color: var(--line) transparent; }
 html, body { margin: 0; background: transparent; }
 /* The room the surface's shadow needs. */
@@ -10,7 +10,7 @@ body { padding: 8px 18px 12px; color: var(--fg); font: 13px/1.25 var(--face-sans
 button { border: 0; background: none; color: inherit; font: inherit; cursor: pointer; }
 /* What can be pressed is 26 high and takes a press on 32. */
 .side, .quiet, .row button { position: relative; flex: none; min-height: 26px; padding: 0 11px; border-radius: 13px; background: var(--well); color: var(--well-fg); font-size: 12.5px; font-weight: 500; }
-:is(.side, .quiet, .stop, .row button)::after { content: ""; position: absolute; inset: -3px 0; }
+:is(.side, .quiet, .row button)::after { content: ""; position: absolute; inset: -3px 0; }
 :is(button, summary):focus-visible { outline: 2px solid rgb(var(--px-v)); outline-offset: 2px; }
 p, h1, ul { margin: 0; }
 [hidden] { display: none !important; }
@@ -24,7 +24,7 @@ p, h1, ul { margin: 0; }
 /* In a window as tall as the screen a longer bar scrolls. A window sized to the bar must not limit it (see shell.ts). */
 [data-tall] #sheet.wide { max-height: calc(100vh - 20px); overflow-y: auto; }
 @keyframes show { from { opacity: 0; transform: translateY(4px); } }
-.words, .says, .asks > section, .pill .side, #more > div > * { animation: show 220ms 140ms both; }
+.words, .says > span, .asks > section, .pill .side, #more > div > * { animation: show 220ms 140ms both; }
 
 /* The pill: dots at the left, and beside them words of at most two lines and what can be pressed. */
 .pill { display: flex; align-items: center; gap: 10px; width: 296px; height: 36px; padding: 0 14px; cursor: pointer; }
@@ -39,22 +39,33 @@ p, h1, ul { margin: 0; }
 /* Two lines, each cut with dots. WebKit drops those inside the clamp above. */
 .words:has(> span) { display: block; }
 .words:has(> span) b { display: block; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-/* A call's name has its time right after it. */
-[data-state="record"] .june { flex: 0 1 auto; }
 .side { margin-left: auto; }
-.clock { flex: none; margin-left: -5px; color: var(--mute); font-variant-numeric: tabular-nums; }
-.stops { color: var(--stop); }
+.clock { flex: none; color: var(--mute); font-variant-numeric: tabular-nums; }
 
-/* The talk. Two lines fill from the top; when a third comes the lines roll up by one, and since the whole text is laid out no word is cut. Stop stands over the end of the pill while the pointer or the keyboard is on it. */
-.talking { position: relative; justify-content: center; width: 128px; padding: 0; }
-.talking[data-wide="true"] { width: 360px; padding: 0 14px; }
-.says { flex: 1; min-width: 0; display: flex; flex-direction: column; justify-content: flex-end; max-height: 32px; overflow: hidden; overflow-wrap: anywhere; line-height: 16px; }
+/* The stop button: a thin ring and a small square in the red of the others on a call. */
+.stop { position: relative; flex: none; display: grid; place-items: center; width: 30px; height: 30px; margin-left: auto; padding: 0; border-radius: 15px; }
+.stop::after { content: ""; position: absolute; inset: -3px; }
+.stop svg { display: block; fill: rgb(var(--px-r)); stroke: rgb(var(--px-r)); stroke-width: 1.5; }
+.stop circle { fill: none; }
+.stop rect { stroke: none; }
+.pill .stop { margin-right: -8px; }
+
+/* The frame of a talk, a dictation and a call recording. Nothing in it changes place or size. */
+#surface:has(.frame) { border-radius: 23px; }
+.pill.frame { width: 360px; height: 46px; gap: 0; padding: 0 8px 0 16px; cursor: default; }
+.pill.frame .stop { margin-right: 0; }
+.frame .june { gap: 0; }
+.wave { flex: none; display: grid; place-items: center; width: 80px; height: 28px; }
+.mid { flex: 1; min-width: 0; height: 36px; margin: 0 10px 0 12px; display: flex; align-items: center; gap: 6px; }
+.mid:has([data-roll]) { align-items: flex-start; }
+.ico { flex: none; width: 14px; height: 14px; color: rgb(var(--px-a)); fill: none; stroke: currentColor; stroke-width: 1.5; stroke-linecap: round; stroke-linejoin: round; }
+/* Lines fill from the top, and when a third comes they roll up by one, so the newest two show. */
+.says { min-width: 0; max-height: 36px; display: flex; flex-direction: column; justify-content: flex-end; overflow: hidden; overflow-wrap: anywhere; line-height: 18px; }
 .says[data-look="mute"] { color: var(--mute); }
-.says[data-look="step"] { font-weight: 600; }
-.stop { position: absolute; right: 5px; top: 5px; min-height: 26px; padding: 0 11px; border-radius: 13px; background: linear-gradient(var(--well), var(--well)), var(--surface); color: var(--stop); font-size: 12.5px; font-weight: 500; opacity: 0; }
-.talking:hover .stop, .stop:focus-visible { opacity: 1; }
+.says[data-call] { flex-direction: row; justify-content: flex-start; gap: 4px; }
+.says[data-call] > span:first-child { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+
 #talk .told { padding: 0 14px 10px; }
-.wide .talking { justify-content: flex-start; width: auto; padding: 0 14px; }
 
 /* The pill grown by itself for one thing. */
 .asks { width: 384px; height: auto; min-height: 78px; padding: 14px; }
@@ -78,11 +89,6 @@ textarea::placeholder { color: var(--mute); opacity: 1; }
 .face { flex: none; color: rgb(var(--px-v)); font: 13px/1 var(--face-mono); white-space: nowrap; }
 #more > div:empty { display: none; }
 .q { color: var(--mute); }
-/* A talk's words on the open bar: June's face stands under the dots, and what both say shares one left edge, which her face, 40 wide, does not move when it comes. */
-.both { display: grid; grid-template-columns: minmax(42px, auto) 1fr; align-items: baseline; gap: 4px 8px; margin-left: -38px; }
-.both > .q, .both > .ans { grid-column: 2; margin-top: 0; }
-/* Of the owner's own words the last two lines stay, so what June says is never pushed down by them. */
-.both > .q { display: flex; flex-direction: column; justify-content: flex-end; max-height: 32px; overflow: hidden; line-height: 16px; }
 .earlier { margin-bottom: 10px; }
 .row + .q, .doing + .row:empty + .q { margin-top: 10px; }
 .doing { margin-top: 4px; color: var(--mute); }
@@ -126,4 +132,4 @@ details > :not(summary) { max-height: 160px; overflow: auto; color: var(--fg); w
 .told { display: flex; align-items: center; gap: 10px; color: var(--mute); }
 .job { display: flex; align-items: center; justify-content: space-between; gap: 12px; }
 .job small { display: block; color: var(--mute); font-size: 13px; }
-@media (prefers-reduced-motion: reduce) { .words, .says, .asks > section, .pill .side, #more > div > * { animation: none; } }
+@media (prefers-reduced-motion: reduce) { .words, .says > span, .asks > section, .pill .side, #more > div > * { animation: none; } }

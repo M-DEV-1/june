@@ -64,8 +64,7 @@ export const D = {
     if (c >= 11 - Math.min(3, waits)) return [Math.max(lit, breath(c, t)), "a"];
     return [Math.max(lit, pass(c, t)), "v", lit * 0.6];
   }],
-  /* The talk's first picture, then the ones with words beside them, which are one field so the words never move. */
-  listen: [26, 7, (c, r, t, { mic }) => [wave(c, 26, r, mic, t), "you"]],
+  /* The talk's pictures, one field so nothing beside them moves. */
   hear: [20, 7, (c, r, t, { mic }) => [wave(c, 20, r, mic, t), "you"]],
   /* June cannot hear: the thread is flat and its last dot waits. */
   deaf: [20, 7, (c, r, t) => (r !== MID ? [0.09, "you"] : c === 19 ? [breath(0, t), "a"] : [0.5, "you"])],

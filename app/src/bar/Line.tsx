@@ -5,7 +5,6 @@ import { shallowEqual } from "react-redux";
 
 import { DEAF_MS } from "../box";
 import { YOUR_REPLY } from "../actions";
-import { stepLabel } from "../state";
 import { TELL } from "../step";
 import { useHover, useRun, useTall } from "./hooks";
 import { continueInJune, open, setUpTalking, takeKeys } from "./june";
@@ -14,7 +13,7 @@ import { selectLine, selectPlace, selectWaits, type Line as Says } from "./shown
 import { Dots } from "./Dots";
 import { answered, h, lastTurn } from "./store";
 import { endDictation, stopVoice, toggleVoice } from "./talking";
-import { Talk } from "./talk";
+import { Frame, Stop, Talk } from "./talk";
 
 /** A running time as minutes and seconds. */
 export function elapsed(ms: number): string {
@@ -81,9 +80,22 @@ function Closed({ line }: { line: Says }) {
   // The page is not always told that the pointer has left, and then only the store knows.
   const over = useHover((s) => s.over);
   const { id, px, words, second } = line;
-  const press = (label: string, does: () => unknown, name = label, look = "") => <button type="button" className={`side ${look}`} aria-label={name} onClick={(e) => (e.stopPropagation(), does())}>{label}</button>;
+  const press = (label: string, does: () => unknown, name = label) => <button type="button" className="side" aria-label={name} onClick={(e) => (e.stopPropagation(), does())}>{label}</button>;
   const stops = (id === "acting" || id === "thinking") && job;
   const wayBack = back && id !== "sending";
+  if (id === "record" && call)
+    return (
+      <div className="pill frame">
+        <button type="button" className="june" aria-label={`Open June. ${line.says}`}>
+          <Frame dots={<Dots px={px} />}>
+            <span className="says" data-call><span dir="auto">{words}</span><Clock since={call.startedAt} /></span>
+          </Frame>
+        </button>
+        <span className="sr" role="status">{line.says}</span>
+        <Deaf on={wayBack && [back]}>{wayBack && press("Back", () => run(goBack()), "Back to the window before")}</Deaf>
+        <Deaf on={[id]}><Stop label="Stop recording" onStop={() => void run(stopCall())} /></Deaf>
+      </div>
+    );
   return (
     <div className="pill" data-bare={!words && !wayBack} onPointerEnter={(e) => setCame({ x: e.clientX, at: Date.now() })} onPointerLeave={() => setCame(undefined)}>
       <button type="button" className="june" aria-label={line.says ? `Open June. ${line.says}` : "Open June"}>
@@ -91,11 +103,9 @@ function Closed({ line }: { line: Says }) {
         {words && <span key={id} className="words" dir="auto"><b>{words}</b>{second && <span>{second}</span>}</span>}
       </button>
       <span className="sr" role="status">{line.says}</span>
-      {id === "record" && call && <Clock since={call.startedAt} />}
-      <Deaf on={(sending && [sending]) || (id === "record" && [id]) || (stops && [stops.id]) || (id === "trouble" && [trouble]) || (wayBack && [back])}>
+      <Deaf on={(sending && [sending]) || (stops && [stops.id]) || (id === "trouble" && [trouble]) || (wayBack && [back])}>
         {sending && <Held />}
-        {id === "record" && press("Stop", () => run(stopCall()), "Stop recording", "stops")}
-        {stops && press("Stop", () => run(stopJob(stops.id)), "Stop what June is doing")}
+        {stops && <Stop label="Stop what June is doing" onStop={() => void run(stopJob(stops.id))} />}
         {id === "trouble" && trouble?.again && press("Try again", () => run(again(trouble)))}
         {wayBack && press("Back", () => run(goBack()), "Back to the window before")}
       </Deaf>
@@ -156,8 +166,7 @@ function Talks() {
     if (s.calling && !voice) return { state: "listening" as const, line: "connecting" as const, heard: "", said: "" };
     if (!voice) return { state: s.dictateStopping ? ("writing" as const) : ("dictating" as const), heard: "", said: "" };
     const turn = lastTurn(s);
-    const did = turn?.steps?.[turn.steps.length - 1];
-    return { state: voiceState === "idle" ? ("listening" as const) : voiceState, line, lineLate, back, mic, nothingHeard, step: !turn?.a && did ? stepLabel(did.name, did.detail) : undefined, below: s.open, heard: turn?.q ?? "", said: turn?.a ?? "" };
+    return { state: voiceState === "idle" ? ("listening" as const) : voiceState, line, lineLate, back, mic, nothingHeard, heard: turn?.q ?? "", said: turn?.a ?? "" };
   }, shallowEqual);
   return <Talk {...talking} onStop={() => void run("line" in talking ? stopVoice() : endDictation())} />;
 }
@@ -166,7 +175,7 @@ export function Line() {
   const run = useRun();
   const opened = useHover((s) => s.open);
   const line = useHover(selectLine, shallowEqual);
-  if (line.id === "voice") return <div id="talk" data-state="voice" onClick={() => opened || run(open(false))}><Talks /><Going /></div>;
+  if (line.id === "voice") return <div id="talk" data-state="voice"><Talks /><Going /></div>;
   if (opened) return <div id="line" data-state="open"><Field /></div>;
   return <div id="line" data-state={line.id} onClick={() => run(open(true))}><Closed line={line} /></div>;
 }

@@ -1,5 +1,6 @@
 // @vitest-environment jsdom
 import { act, cleanup, render, screen } from "@testing-library/react";
+import { readFileSync } from "node:fs";
 import userEvent from "@testing-library/user-event";
 import { afterEach, beforeEach, expect, test, vi } from "vitest";
 
@@ -26,7 +27,7 @@ test("one sentence shows: the line, then the microphone, then sound without word
   const now: Partial<Talking> = { line: "reconnecting", lineLate: true, mic: "silent", nothingHeard: true, back: "kept", said: "Two are done.", heard: "what is left" };
   const seen = [said(now)];
   for (const right of [{ lineLate: false }, { line: "open" }, { mic: "muted" }, { mic: "ok" }, { nothingHeard: false }, { back: undefined }, { said: "" }, { heard: "" }] as Partial<Talking>[]) seen.push(said(Object.assign(now, right)));
-  expect(seen).toEqual(["Still no line. I keep the last 15 s.", "Lost the line. Your words are kept.", "No sound from the microphone.", "The microphone is muted.", "I hear sound but no words yet.", "Back. I have what you said.", "Two are done.", "what is left", "Listening"]);
+  expect(seen).toEqual(["Still no line. I keep the last 15 s.", "Lost the line. Your words are kept.", "No sound from the microphone.", "Microphone is muted", "I hear sound but no words yet.", "Back. I have what you said.", "Two are done.", "what is left", "Listening"]);
   expect(said({ line: "connecting", mic: "muted" })).toBe("Connecting…");
 });
 
@@ -46,26 +47,38 @@ function talk(over: Partial<Talking> = {}) {
   const view = (more: Partial<Talking>) => <Provider store={store}><Talk {...quiet} {...over} {...more} onStop={onStop} /></Provider>;
   const { container, rerender } = render(view({}));
   const root = container.firstElementChild as HTMLElement;
-  return { onStop, root, wide: () => root.dataset.wide === "true", px: () => root.querySelector("canvas")!.dataset.px, shown: () => root.querySelector(".says")?.textContent, now: (more: Partial<Talking>) => rerender(view(more)) };
+  return { onStop, root, px: () => root.querySelector("canvas")!.dataset.px, shown: () => root.querySelector(".says")?.textContent, icon: () => root.querySelector<SVGElement>(".ico")?.dataset.icon, now: (more: Partial<Talking>) => rerender(view(more)) };
 }
 const pass = (steps: number) => act(() => vi.advanceTimersByTime(steps * STEP_MS));
 
-test("the pill opens as the wave alone, widens once for words, and stays so until the talk ends", () => {
-  const { wide, px, shown, now } = talk({ line: "connecting" });
-  const seen = () => [px(), wide(), shown()];
-  expect(seen()).toEqual(["ponder", false, undefined]);
-  now({ line: "open" });
-  expect(seen()).toEqual(["listen", false, undefined]);
-  now({ line: "open", mic: "muted" });
-  expect(seen()).toEqual(["deaf", true, "The microphone is muted."]);
-  now({ line: "open" });
-  expect(seen()).toEqual(["hear", true, ""]);
-  now({ line: "open", heard: "what is left" });
-  expect(seen()).toEqual(["hear", true, "what is left"]);
-  now({ line: "open", state: "thinking", heard: "what is left" });
-  expect(seen()).toEqual(["ponder", true, "what is left"]);
-  now({ line: "open", state: "speaking", said: "Two are done." });
-  expect(seen()).toEqual(["speak", true, "Two are done."]);
+test("every state is the same frame, with the wave, the middle and stop in their places", () => {
+  const { root, px, shown, icon, now } = talk({ line: "connecting" });
+  const seen = () => [px(), icon(), shown()];
+  const places = () => [root.className, ...[...root.children].map((c) => c.className)];
+  const first = places();
+  const states: [Partial<Talking>, unknown[]][] = [
+    [{ line: "open" }, ["hear", undefined, undefined]],
+    [{ mic: "muted" }, ["deaf", "mic", "Microphone is muted"]],
+    [{ line: "reconnecting" }, ["deaf", "line", undefined]],
+    [{ heard: "what is left" }, ["hear", undefined, "what is left"]],
+    [{ state: "thinking", heard: "what is left" }, ["ponder", undefined, "what is left"]],
+    [{ state: "speaking", said: "Two are done." }, ["speak", undefined, "Two are done."]],
+  ];
+  expect(seen()).toEqual(["ponder", undefined, undefined]);
+  for (const [state, want] of states) {
+    now({ line: "open", ...state });
+    expect([seen(), places()]).toEqual([want, first]);
+  }
+});
+
+test("the frame has one size, and its words have room for the newest two lines", () => {
+  const css = readFileSync("src/styles.css", "utf8");
+  const rule = (of: string) => css.split("\n").find((l) => l.startsWith(`${of} {`))!;
+  expect(rule(".pill.frame")).toContain("width: 360px; height: 46px;");
+  const says = rule(".says");
+  expect(Number(says.match(/max-height: (\d+)px/)![1])).toBe(2 * Number(says.match(/line-height: (\d+)px/)![1]));
+  // The end of the text is what stays.
+  expect(says).toContain("justify-content: flex-end; overflow: hidden;");
 });
 
 test("levels alone never render, and a screen reader gets a sentence once it stands", () => {
@@ -85,10 +98,10 @@ test("levels alone never render, and a screen reader gets a sentence once it sta
   expect(status.textContent).toBe("what is left");
 });
 
-test.each([{ line: "connecting" }, {}, { heard: "what is left" }, { state: "thinking" }, { state: "speaking", said: "Two are done." }, { line: "reconnecting" }, { mic: "muted" }, { mic: "silent" }, { mic: "quiet" }, { line: undefined, state: "dictating" }] as Partial<Talking>[])("Stop is there for the keyboard and the pointer: %o", async (over) => {
+test.each([{ line: "connecting" }, {}, { heard: "what is left" }, { state: "thinking" }, { state: "speaking", said: "Two are done." }, { line: "reconnecting" }, { mic: "muted" }, { mic: "silent" }, { mic: "quiet" }, { line: undefined, state: "dictating" }] as Partial<Talking>[])("stop is there, labelled, for the keyboard and the pointer: %o", async (over) => {
   const { onStop } = talk(over);
   await userEvent.tab();
-  const stop = screen.getByRole("button", { name: /^Stop (talking|dictating)$/ });
+  const stop = screen.getByRole("button", { name: /^Stop (talking|dictation)$/ });
   expect(document.activeElement).toBe(stop);
   await userEvent.keyboard("{Enter}");
   await userEvent.click(stop);

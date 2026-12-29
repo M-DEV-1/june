@@ -91,7 +91,7 @@ export function selectLine(s: Hover): Line {
   const now = doing ? stepLabel(doing.name, doing.detail) : (turn?.q ?? "");
   const needs = selectNeeds(s);
   const { notice } = s.view;
-  if (onAir(s)) return line("voice", "listen");
+  if (onAir(s)) return line("voice", "hear");
   const going = s.sending ?? s.going[0];
   if (going) return line("sending", s.sending ? "count" : "act", ...((going.text && going.need.title ? [`Sending to ${going.need.title}`, going.text] : [going.says, ""]) as [string, string]), going.says);
   if (s.trouble) return line("trouble", "fail", s.trouble.says);

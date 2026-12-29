@@ -11,7 +11,7 @@ import { Line } from "./Line";
 import { Asks, Sheet } from "./Sheet";
 import { blurred, escape, released } from "./events";
 import { desk } from "./june";
-import { selectAway, selectLine } from "./shown";
+import { onAir, selectAway, selectLine } from "./shown";
 import { h, type Hover } from "./store";
 import { dictate, endDictation, toggleVoice } from "./talking";
 
@@ -119,7 +119,7 @@ export function Bar({ onSize }: { onSize: () => void }) {
   const run = useRun();
   const surface = useRef<HTMLDivElement>(null);
   const sheet = useRef<HTMLDivElement>(null);
-  const { open, grown, away, what, calling } = useHover((s) => ({ open: s.open, grown: s.grown, away: selectAway(s), what: s.open ? "open" : (s.grown?.id ?? selectLine(s).id), calling: s.calling > 0 && !s.view.voice }), shallowEqual);
+  const { open, grown, away, what, talks } = useHover((s) => ({ open: s.open, grown: s.grown, away: selectAway(s), what: s.open ? "open" : (s.grown?.id ?? selectLine(s).id), talks: onAir(s) }), shallowEqual);
   const [tall, setTall] = useState(0);
   const { settling, onPointerDownCapture, onClickCapture } = useSettling(what, onSize);
   const { getState } = useStore<Hover>();
@@ -176,9 +176,9 @@ export function Bar({ onSize }: { onSize: () => void }) {
       onPointerDownCapture={onPointerDownCapture}
       onClickCapture={(e) => (onClickCapture(e), open && setTall(e.clientY - e.currentTarget.getBoundingClientRect().top + 22))}
     >
-      <div id="sheet" ref={sheet} className={open ? "wide" : ""} style={{ minHeight: open && tall ? tall : undefined }}>
+      <div id="sheet" ref={sheet} className={open && !talks ? "wide" : ""} style={{ minHeight: open && !talks && tall ? tall : undefined }}>
         {grown ? <Asks key={grown.id} asked={grown} /> : <Line />}
-        {open && !calling && <Sheet />}
+        {open && !talks && <Sheet />}
       </div>
     </div>
   );

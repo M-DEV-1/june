@@ -50,11 +50,11 @@ const press = (name: string) => {
 };
 const field = () => one("#line textarea") as HTMLTextAreaElement;
 const line = () => one("#line, #talk")?.dataset.state;
-const words = () => one("#line .words, #talk .says")?.textContent;
+const words = () => one("#line .words, #line [data-call] > span:first-child, #talk .says")?.textContent;
 /** What a screen reader is told of the closed pill, which its dots say alone. */
 const said = () => one("#line .sr")?.textContent;
 /** The pictures the dots show. */
-const pictures = () => all("canvas").map((c) => c.dataset.px);
+const pictures = () => all("canvas[data-px]").map((c) => c.dataset.px);
 const head = () => one("#more h1")?.textContent;
 const more = () => one("#more")?.textContent ?? "";
 const isOpen = () => one("#surface")?.dataset.open === "true";
@@ -1155,17 +1155,14 @@ describe("talking", () => {
     expect(words()).toBe("what is left");
     voice({ type: "state", text: "thinking" });
     voice({ type: "tool", text: "look" });
-    expect([words(), pictures()]).toEqual(["Looking at the screen", ["ponder"]]);
-    voice({ type: "tool", text: "look" });
-    voice({ type: "tool", text: "query_memory", detail: '"tide tables"' });
-    expect(words()).toBe("Searching memory for tide tables");
+    expect([words(), pictures()]).toEqual(["what is left", ["ponder"]]);
     voice({ type: "state", text: "speaking" });
     voice({ type: "said", text: "Two tables are done. The third still needs its last column." });
     expect(words()).toBe("Two tables are done. The third still needs its last column.");
-    // A press on the line opens the whole answer under it, and the line stays where it is.
+    // A press on the frame opens nothing under it.
     one("#talk")!.click();
     await go();
-    expect([line(), more().includes("Two tables are done."), words()]).toEqual(["voice", true, ""]);
+    expect([isOpen(), one("#more")]).toEqual([false, null]);
     daemon.voiceStop.mockRejectedValue(new Error("no June"));
     await go(SETTLED);
     press("Stop talking");
@@ -1189,10 +1186,10 @@ describe("talking", () => {
     expect(says("mic", "quiet")).toBe("You are very quiet. Come closer.");
     expect(says("heard", "hello")).toBe("hello");
     expect(says("mic", "silent")).toBe("No sound from the microphone.");
-    expect(says("mic", "muted")).toBe("The microphone is muted.");
+    expect(says("mic", "muted")).toBe("Microphone is muted");
     says("mic", "ok");
-    expect(says("line", "reconnecting")).toBe("Lost the line. Your words are kept.");
-    expect(says("line", "open")).toBe("Back. I have what you said.");
+    expect([says("line", "reconnecting"), one(".ico")?.getAttribute("data-icon")]).toEqual([undefined, "line"]);
+    says("line", "open");
     says("line", "reconnecting");
     await go(15_100);
     expect(words()).toBe("Still no line. I keep the last 15 s.");
@@ -1397,7 +1394,7 @@ describe("a bar the owner has turned away from", () => {
     voice({ type: "heard", text: "what is left" });
     for (const [how, turn] of [["leaves", () => pointer("pointerleave")], ["another window", () => ((real = AWAY), window.dispatchEvent(new Event("blur")))]] as const) {
       pointer("pointerenter");
-      one("#talk")!.click();
+      store.dispatch((await import("./june")).open(false));
       await go(400);
       expect(isOpen(), how).toBe(true);
       turn();
@@ -1434,7 +1431,7 @@ describe("a bar the owner has turned away from", () => {
     }
     const rise = async () => {
       pointer("pointerenter");
-      if (talks) one("#talk")!.click();
+      if (talks) store.dispatch((await import("./june")).open(false));
       await go(400);
     };
     await rise();
@@ -1502,7 +1499,10 @@ describe("a bar the owner has turned away from", () => {
       else store.dispatch((await import("./june")).send({ kind: "voiceOn", id: "v1" }));
       await go(SETTLED);
       // A talk is put on the open bar by a press on it.
-      if (what === "talk") (one("#talk")?.click(), store.dispatch((await import("./june")).takeKeys()));
+      if (what === "talk") {
+        const { open: opens, takeKeys } = await import("./june");
+        (store.dispatch(opens(false)), store.dispatch(takeKeys()));
+      }
       await go();
       expect([isOpen(), store.getState().held], what).toEqual([true, true]);
       outside();
