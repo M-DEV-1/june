@@ -105,7 +105,7 @@ func toolDefinitions() []*genai.Tool {
 			{
 				Behavior:    genai.BehaviorNonBlocking,
 				Name:        "point_at",
-				Description: "Ring one element from the latest observe_screen list so the user can see which you mean.",
+				Description: "Ring one element from the latest observe_screen list so the user can see which you mean. When they want to be shown how, they do the pressing: ring one step at a time with wait, and never click it for them.",
 				Parameters: &genai.Schema{
 					Type: genai.TypeObject,
 					Properties: map[string]*genai.Schema{
@@ -125,7 +125,7 @@ func toolDefinitions() []*genai.Tool {
 			{
 				Behavior:    genai.BehaviorNonBlocking,
 				Name:        "draw",
-				Description: "Mark up the screen, all shapes in one call. arrow/line take from/to or points, path takes points, box/circle take on or rect. Nothing is clicked.",
+				Description: "Mark up the screen, all shapes in one call, at places in the picture look last gave you, so call look first. arrow/line take from/to or points, path takes points, box/circle take on or rect. Nothing is clicked.",
 				Parameters:  drawParameters(),
 			},
 			{
@@ -330,7 +330,7 @@ func toolDefinitions() []*genai.Tool {
 				Name:     "branch",
 				Description: "Think harder about one question. where=their_life: anything about the user that needs reading over days or weeks and judging (the funniest thing they did, how they have been, what they keep putting off, what was decided about something over a month). " +
 					"where=world: THE ONLY WAY TO REACH THE WEB, for anything outside their life or a fact you are not certain of; never open a browser to answer. Results carry page URLs: pass one to open_url when asked, never type your own. " +
-					"It takes a while: think aloud like a person (\"hmm, give me a second... let me think\"), never announce a tool or a search, and carry on with the answer when it comes. Use query_memory or recall for one simple lookup.",
+					"It takes a few seconds: think aloud like a person meanwhile, but say no part of the answer until the result is here, then carry on with it. Use query_memory or recall for one simple lookup.",
 				Parameters: &genai.Schema{
 					Type: genai.TypeObject,
 					Properties: map[string]*genai.Schema{
