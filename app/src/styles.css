@@ -50,14 +50,14 @@ p, h1, ul { margin: 0; }
 .row .stop { margin-left: 0; }
 
 /* The frame of a talk, a dictation and a call recording. Nothing in it changes place or size. */
-#surface:has(.frame) { border-radius: 23px; }
-.pill.frame { position: relative; width: 360px; height: 46px; gap: 0; padding: 0 8px 0 16px; cursor: default; }
+#surface:has(.frame) { border-radius: 24px; }
+.pill.frame { position: relative; width: 360px; height: 48px; gap: 0; padding: 0 9px 0 9px; cursor: default; }
 .pill.frame .stop { margin-right: 0; }
 .frame .june { gap: 0; }
 /* What waits stands in the gap before stop, so it moves nothing when it comes. */
 .waiting { position: absolute; right: 41px; top: 21px; }
 .waiting canvas { display: block; }
-.wave { flex: none; display: grid; place-items: center; width: 80px; height: 28px; }
+.wave { flex: none; display: grid; place-items: center; width: 88px; height: 28px; }
 .mid { flex: 1; min-width: 0; height: 36px; margin: 0 10px 0 12px; display: flex; align-items: center; gap: 6px; }
 .mid:has([data-roll]) { align-items: flex-start; }
 .ico { flex: none; width: 14px; height: 14px; color: rgb(var(--px-a)); fill: none; stroke: currentColor; stroke-width: 1.5; stroke-linecap: round; stroke-linejoin: round; }
