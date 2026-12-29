@@ -1,7 +1,6 @@
 package work
 
 import (
-	"cmp"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -18,16 +17,6 @@ import (
 	"june/internal/util"
 )
 
-// claudeGoOn returns the arguments that continue a Claude Code session without a terminal, with the rules in allow added for that one turn. The session gets the owner's own settings, except that skipping every permission check is off, and what would need their yes is refused and listed in the result it prints.
-func claudeGoOn(allow []string) []string {
-	permissions := map[string]any{"disableBypassPermissionsMode": "disable"}
-	if len(allow) > 0 {
-		permissions["allow"] = allow
-	}
-	settings, _ := json.Marshal(map[string]any{"permissions": permissions})
-	return []string{"-p", "--output-format", "json", "--settings", string(settings), "--resume"}
-}
-
 // goOnWait is how long a continued session has to write the owner's words into its file. It is a variable so a test need not wait that long.
 var goOnWait = 30 * time.Second
 
@@ -36,43 +25,6 @@ const quietFor = 3 * time.Hour
 
 // ownTurn is the process openAs names for a turn June continued, which has no window to show.
 const ownTurn = -1
-
-// claudeTrusts returns whether the owner has accepted a folder in Claude Code, which keeps that in config by folder. As there, a folder counts with the ones above it up to its repository's top, and a worktree with its repository.
-func claudeTrusts(config string) func(dir string) bool {
-	return func(dir string) bool {
-		var kept struct {
-			Projects map[string]struct {
-				Accepted bool `json:"hasTrustDialogAccepted"`
-			}
-		}
-		b, _ := os.ReadFile(config)
-		_ = json.Unmarshal(b, &kept)
-		dir, err := filepath.EvalSymlinks(dir)
-		for err == nil && !kept.Projects[dir].Accepted {
-			if info, statErr := os.Stat(filepath.Join(dir, ".git")); statErr == nil {
-				repo := worktreeOf(dir)
-				return !info.IsDir() && repo != "" && kept.Projects[repo].Accepted
-			}
-			if dir == filepath.Dir(dir) {
-				return false
-			}
-			dir = filepath.Dir(dir)
-		}
-		return err == nil
-	}
-}
-
-// worktreeOf returns the repository dir is a git worktree of, or "" unless that repository names dir as its worktree too.
-func worktreeOf(dir string) string {
-	own, _ := os.ReadFile(filepath.Join(dir, ".git"))
-	at := strings.TrimSpace(strings.TrimPrefix(string(own), "gitdir: "))
-	back, _ := os.ReadFile(filepath.Join(at, "gitdir"))
-	repo, inRepo := strings.CutSuffix(filepath.Dir(at), filepath.Join("/", ".git", "worktrees"))
-	if !inRepo || strings.TrimSpace(string(back)) != filepath.Join(dir, ".git") {
-		return ""
-	}
-	return repo
-}
 
 // canGoOn reports whether June can continue an ended session of this tool that worked in dir. Which sessions have ended is known on Linux only.
 func (r reader) canGoOn(dir string) bool {
@@ -84,45 +36,11 @@ func (r reader) canGoOn(dir string) bool {
 	return err == nil
 }
 
-// ownersEnv is the environment June was started with, without a pane's names and without what would make Claude Code use another account or endpoint, or take itself for a part of another session. The folder of its settings stays, since June reads the sessions there.
-func ownersEnv() []string {
-	return slices.DeleteFunc(noPane(util.StartupEnviron()), func(v string) bool {
-		return strings.HasPrefix(v, "ANTHROPIC_") || strings.HasPrefix(v, "CLAUDE") && !strings.HasPrefix(v, "CLAUDE_CONFIG_DIR=")
-	})
-}
-
-// denial is one thing a tool wanted to do that needs the owner's yes, as Claude Code lists it. Its description is left out, since the model writes it and the owner must see what they allow.
-type denial struct {
-	Tool  string `json:"tool_name"`
-	Input struct {
-		Command string `json:"command"`
-		File    string `json:"file_path"`
-		URL     string `json:"url"`
-		Unboxed bool   `json:"dangerouslyDisableSandbox"`
-	} `json:"tool_input"`
-}
-
-// says is the denial in the tool's own words: the command, or the tool with its file or address.
-func (d denial) says() string {
-	return cmp.Or(d.Input.Command, strings.TrimSpace(d.Tool+" "+cmp.Or(d.Input.File, d.Input.URL)))
-}
-
 // allowRunes and allowLines are the longest command the owner can allow from June: what a card shows whole, with nothing behind a fold (see ASKED_MOST in app/src/box.ts).
 const (
 	allowRunes = 160
 	allowLines = 4
 )
-
-// claudeRule returns the Claude Code rule that allows what was refused and nothing else, or "" when there is none. In a rule a * stands for any text, an address can only be allowed with its whole site and a file for any change to it, and what a card cannot show whole and as it is cannot be allowed.
-func claudeRule(d denial) string {
-	what := d.Input.Command
-	// Letters of other scripts can look like these or turn the line around.
-	unseen := func(r rune) bool { return r != '\n' && (r < ' ' || r > '~') }
-	if d.Tool != "Bash" || d.Input.Unboxed || what == "" || what != strings.TrimSpace(what) || len([]rune(what)) > allowRunes || strings.Count(what, "\n") >= allowLines || strings.Contains(what, "  ") || strings.Contains(what, " \n") || strings.Contains(what, "*") || strings.ContainsFunc(what, unseen) {
-		return ""
-	}
-	return "Bash(" + strings.NewReplacer(`\`, `\\`, "(", `\(`, ")", `\)`).Replace(what) + ")"
-}
 
 // wanted returns what the turn was refused, each once, in the words the owner reads, and the rules that allow it. It is all of it when each can be allowed, and otherwise the first alone, without a rule when that one cannot be. again means the turn was refused what the owner had already allowed it.
 func (t turn) wanted(rule func(denial) string) (says, rules []string, again bool) {

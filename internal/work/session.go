@@ -9,8 +9,6 @@ import (
 	"strings"
 	"time"
 	"unicode"
-
-	"june/internal/util"
 )
 
 const (
@@ -128,106 +126,6 @@ const saidRunes = 1800
 func tail(t string) string {
 	r := []rune(strings.TrimSpace(t))
 	return strings.TrimSpace(string(r[max(0, len(r)-saidRunes):]))
-}
-
-// addClaude reads one record of Claude Code's.
-func addClaude(s *session, line []byte) {
-	var r record
-	// A field of an unexpected shape is skipped and the rest of the record is still used.
-	_ = json.Unmarshal(line, &r)
-	if s.Entry == "" {
-		s.Entry = r.Entrypoint
-	}
-	if r.Cwd != "" {
-		s.Dir = r.Cwd
-	}
-	if r.GitBranch != "" {
-		s.Branch = r.GitBranch
-	}
-	if r.Sidechain {
-		return
-	}
-	// Only turns count as activity, since closing a session also writes records.
-	if (r.Type == "user" || r.Type == "assistant") && r.Timestamp.After(s.Last) {
-		s.Last = r.Timestamp
-	}
-	switch r.Type {
-	case "ai-title":
-		s.AITitle = r.AITitle
-	case "custom-title":
-		s.Custom = r.Custom
-	case "pr-link":
-		s.PR = r.PRURL
-	case "system":
-		if r.Subtype == "turn_duration" {
-			s.Open = false
-		}
-	case "assistant":
-		switch r.Message.StopReason {
-		case "end_turn", "stop_sequence", "max_tokens", "refusal":
-			s.Open = false
-		default:
-			s.Open = true
-		}
-		if t := text(r.Message.Content); t != "" {
-			s.Question, s.Reply = question(t), tail(t)
-		}
-	case "user":
-		if r.IsMeta {
-			return
-		}
-		t := text(r.Message.Content)
-		for _, local := range []string{"<command-name>", "<local-command", "<bash-"} {
-			if strings.HasPrefix(t, local) {
-				return
-			}
-		}
-		if strings.HasPrefix(t, "[Request interrupted") {
-			s.Open, s.Question = false, ""
-			return
-		}
-		s.Open = true
-		if r.Origin.Kind == "human" {
-			s.Human, s.Question, s.Asked, s.Reply = true, "", tail(t), ""
-			if s.Prompt == "" {
-				s.Prompt = util.Runes(strings.Join(strings.Fields(t), " "), titleRunes)
-			}
-		}
-	}
-}
-
-// addCodex reads one record of Codex's. A session that a program or another agent started has a source of "exec" or an object.
-func addCodex(s *session, line []byte) {
-	var r struct {
-		Type      string
-		Timestamp time.Time
-		Payload   struct {
-			Type, Cwd string
-			Source    json.RawMessage
-			Git       struct{ Branch string }
-			Last      string `json:"last_agent_message"`
-			Item      struct {
-				Type    string
-				Content []struct{ Text string }
-			}
-		}
-	}
-	_ = json.Unmarshal(line, &r)
-	p := r.Payload
-	switch {
-	case r.Type == "session_meta" && s.Entry == "":
-		s.Entry, s.Dir, s.Branch = strings.Trim(string(p.Source), `"`), p.Cwd, p.Git.Branch
-	case r.Type != "event_msg":
-	case p.Type == "task_started":
-		s.Open, s.Last = true, r.Timestamp
-	case p.Type == "task_complete" || p.Type == "turn_aborted":
-		s.Open, s.Last, s.Question, s.Reply = false, r.Timestamp, question(p.Last), tail(p.Last)
-	case p.Item.Type == "UserMessage" && len(p.Item.Content) > 0:
-		s.Human, s.Question, s.Asked, s.Reply = true, "", tail(p.Item.Content[0].Text), ""
-		if s.Prompt == "" {
-			s.Prompt = util.Runes(strings.Join(strings.Fields(p.Item.Content[0].Text), " "), titleRunes)
-		}
-	}
 }
 
 // read returns old brought up to date with the file, reading only the bytes added since, or the whole file when it got shorter.

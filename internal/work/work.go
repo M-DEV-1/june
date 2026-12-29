@@ -259,12 +259,7 @@ type Service struct {
 
 // New builds a service over Claude Code's session folder projects, keeping its offsets and facts in a private file in dataDir.
 func New(store *db.Store, projects, dataDir string) *Service {
-	claudeDir := filepath.Dir(projects)
-	config := claudeDir + ".json"
-	if os.Getenv("CLAUDE_CONFIG_DIR") != "" {
-		config = filepath.Join(claudeDir, ".claude.json")
-	}
-	s := &Service{store: store, readers: []reader{{"claude", filepath.Join(projects, "*", "*.jsonl"), "--resume", addClaude, filepath.Join(claudeDir, "sessions"), claudeGoOn, claudeTrusts(config), claudeRule}}, path: filepath.Join(dataDir, cacheFileName), gh: "gh"}
+	s := &Service{store: store, readers: []reader{claudeReader(projects)}, path: filepath.Join(dataDir, cacheFileName), gh: "gh"}
 	if b, err := os.ReadFile(s.path); err == nil {
 		_ = json.Unmarshal(b, &s.cache)
 	}
@@ -276,7 +271,7 @@ func New(store *db.Store, projects, dataDir string) *Service {
 
 // ReadCodex adds the sessions of a Codex home folder to the list. Call it before Run.
 func (s *Service) ReadCodex(home string) {
-	s.readers = append(s.readers, reader{"codex", filepath.Join(home, "sessions", "*", "*", "*", "*.jsonl"), "resume", addCodex, "", nil, nil, nil})
+	s.readers = append(s.readers, codexReader(home))
 }
 
 // Tools names the coding tool of each session the owner had in the last year, newest first. June's own jobs are not their choice, so they do not count.
