@@ -18,6 +18,8 @@ const (
 	Live38Model = "gemini-3.8-live"
 	// Live4Model is Gemini 4 Live. It takes a thinking level, always decides whether audio was meant for it, and refuses a proactive audio switch and affective dialog.
 	Live4Model = "gemini-4-live"
+	// Live1Model is Gemini Live 1, with the same limits.
+	Live1Model = "gemini-live-1"
 
 	// for background tasks like memory compiler.
 	// gemini-3.5-flash-lite supersedes 3.1 at the same cost-effective positioning (2026-07-21), verified current against ai.google.dev.
@@ -45,6 +47,7 @@ var LiveVoiceModels = []struct {
 	{Live31Model, "Gemini 3.1 Flash Live", "Fast — about two seconds to first word, one tone, hears everything"},
 	{Live38Model, "Gemini 3.8 Live", "Always decides whether the audio was meant for it, and cannot be told not to"},
 	{Live4Model, "Gemini 4 Live", "Quick, about half a second to first word, and the best company; decides whether the audio was meant for it"},
+	{Live1Model, "Gemini Live 1", "Google's newest, and the truest to what June remembers; decides whether the audio was meant for it"},
 	{Live25Model, "Gemini 2.5 Native Audio", "Warm — five to eight seconds, but it has moods and can ignore the room"},
 }
 

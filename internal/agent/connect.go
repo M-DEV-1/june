@@ -76,7 +76,7 @@ func thinkingConfigFor(model string) *genai.ThinkingConfig {
 	if model == config.Live38Model {
 		return cfg
 	}
-	if model == config.Live4Model {
+	if model == config.Live4Model || model == config.Live1Model {
 		// Above this level it takes no scheduling for a tool's result, so an answer June looked up never came (measured 2026-12-30).
 		cfg.ThinkingLevel = genai.ThinkingLevelMinimal
 		return cfg
@@ -346,10 +346,6 @@ func (a *Agent) Connect(ctx context.Context, micChan <-chan []byte, opened func(
 	gatherSpan.End()
 
 	tools := liveTools()
-	toolsCount := 0
-	if len(tools) > 0 {
-		toolsCount = len(tools[0].FunctionDeclarations)
-	}
 
 	// config
 	// Voice is configurable in the window's settings (see config.AvailableVoices); falls back to config.DefaultVoice if unset or invalid.
@@ -388,7 +384,7 @@ func (a *Agent) Connect(ctx context.Context, micChan <-chan []byte, opened func(
 		SystemInstruction: &genai.Content{
 			Role: "system",
 			Parts: []*genai.Part{
-				{Text: systemInstructionText(time.Now(), runtime.GOOS, runtime.GOARCH, shellName(), personal, contextStr, toolsCount)},
+				{Text: systemInstructionText(time.Now(), runtime.GOOS, runtime.GOARCH, personal, contextStr)},
 			},
 		},
 	}
