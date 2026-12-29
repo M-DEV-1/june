@@ -859,6 +859,10 @@ export const juneApi = createApi({
       // Taking a mark back leaves it to the daemon to say where the item stands.
       onQueryStarted: ({ id, mark }, api) => (mark ? moveWork(id, mark === "done" ? "done" : "set_aside", api) : undefined),
     }),
+    /** What to show of a session that could not be opened: where it is, and its last turns as plain text. */
+    recentWork: build.query<{ says: string; turns: string }, string>({
+      query: (id) => `/work/${encodeURIComponent(id)}/recent`,
+    }),
     /** Opens a session in the owner's terminal. The daemon answers 409 when it is already open there. */
     openWork: build.mutation<unknown, string>({
       query: (id) => ({ url: `/work/${encodeURIComponent(id)}/open`, method: "POST", responseHandler: "content-type" }),
@@ -1000,6 +1004,7 @@ export const {
   useNameGoalMutation,
   useStepWorkMutation,
   useOpenWorkMutation,
+  useRecentWorkQuery,
   useStartCodeMutation,
   useActDraftMutation,
   useAnswerCodeMutation,

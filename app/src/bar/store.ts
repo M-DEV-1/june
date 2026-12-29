@@ -105,6 +105,8 @@ export interface Hover {
   out: string[];
   told: string;
   trouble?: Trouble;
+  /** What stands on a session's card while it is being opened, or after June could not open it. */
+  recent?: { id: string; says: string; turns: string };
   unsent: Unsent[];
   /** The reviews whose approval the daemon refused, with the state of the pull request each was of. */
   refusals: Record<string, string>;
@@ -242,6 +244,7 @@ const slice = createSlice({
       if (s.kept?.id === p.id && s.kept.draft === p.text) s.kept = undefined;
     },
     copied: (s, a: PayloadAction<string | undefined>) => void (s.copied = a.payload),
+    recalled: (s, a: PayloadAction<Hover["recent"]>) => void (s.recent = a.payload),
     /** A step was pressed, which step.ts keeps, so the page is worked out again. */
     stepped: (s) => void (s.page &&= { ...s.page }),
     /** The owner asks June; what stood in front goes with the first question only. */

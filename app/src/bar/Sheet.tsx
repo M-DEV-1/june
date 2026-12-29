@@ -154,6 +154,7 @@ function Card({ card: { lead, question, step }, id, aimed }: { card: Box; id: st
   const drafts = useHover((s) => s.drafts);
   const notice = useHover((s) => s.view.notice);
   const need = question?.need;
+  const recent = useHover((s) => (s.recent?.id === id ? s.recent : undefined));
   const draft = drafts[id] ?? question?.draft ?? "";
   const more = at ? of > 1 && `${at} of ${of}` : of > 0 && `+${of}`;
   const [replies, later] = [question?.replies.filter((r) => r.look !== "later") ?? [], question?.replies.filter((r) => r.look === "later") ?? []];
@@ -169,6 +170,8 @@ function Card({ card: { lead, question, step }, id, aimed }: { card: Box; id: st
       {question && !need && question.where && <p className="about" dir="auto">{question.where}</p>}
       {question?.draft && <Draft id={id} text={draft} label={need?.review ? "The note" : "The reply"} />}
       {need?.source === "session" && !need.say && <p className="about">{cannotReach(need)}</p>}
+      {recent && <p className="about" role="status" dir="auto">{recent.says}</p>}
+      {recent?.turns && <div className="made" dir="auto" ref={(el) => void (el && (el.scrollTop = el.scrollHeight))}>{recent.turns}</div>}
       {step && !aimed && <StepPart item={step.item} stage={step.stage} />}
       {!aimed && question && question.replies.length > 0 && !step && (
         <div className="row">

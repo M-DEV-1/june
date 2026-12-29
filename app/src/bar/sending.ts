@@ -149,11 +149,18 @@ const copy = (id: string, text: string): Run<Promise<void>> => async (dispatch) 
   const took = text.trim() !== "" && (await navigator.clipboard.writeText(text.trim()).then(() => true, () => false));
   dispatch(took ? h.copied(id) : h.troubled({ says: "Could not copy it." }));
 };
+/** Puts a session's last turns on its card, for when June could not open it. */
+const showRecent = (id: string): Run<Promise<void>> => async (dispatch) => {
+  const found = await daemon.workRecent(id);
+  dispatch(h.recalled({ id, says: found ? `June could not open it. ${found.says}` : "June could not open it, and her background service did not answer. Try again in a moment.", turns: found?.turns ?? "" }));
+};
 /** Brings a session to the front, with the way back on the line. */
 const openSession = (need: Need): Run<Promise<void>> => async (dispatch) => {
+  dispatch(h.recalled({ id: need.id, says: "Opening it…", turns: "" }));
   const known = await desk.remember();
   const r = await daemon.post(`/work/${encodeURIComponent(need.id)}/open`);
-  if (!r?.ok) return void dispatch(h.troubled({ says: r?.status === 409 ? `It is open in a terminal in ${need.dir.split("/").pop()}, and June could not bring that window forward.` : "Could not open it." }));
+  if (!r?.ok) return dispatch(showRecent(need.id));
+  dispatch(h.recalled(undefined));
   dispatch(notNow(need));
   dispatch(h.backOffered(known));
 };
@@ -183,7 +190,11 @@ export const pressStep = (act: string, item: string, stage: Stage): Run<Promise<
   dispatch(h.stepped());
   const says = await going;
   dispatch(h.stepped());
-  if (says) return void dispatch(h.troubled({ says }));
+  if (says) {
+    dispatch(h.troubled({ says }));
+    if (act === "go" && item.startsWith("session:")) await dispatch(showRecent(item));
+    return;
+  }
   if (act === "copy") return void dispatch(h.copied(item));
   await dispatch(sync());
 };
