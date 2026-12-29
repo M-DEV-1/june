@@ -469,13 +469,13 @@ func check(answer string, list List, now time.Time, current []Goal, threads []Th
 			continue
 		}
 		it := list.Items[p.Item-1]
+		if slices.ContainsFunc(page.Parts, func(q Part) bool { return q.Item == it.ID }) {
+			continue
+		}
 		if p.StillOpen != nil && *p.StillOpen {
 			stillOpen[it.ID] = true
 		}
 		if len(page.Parts) == partsMost {
-			continue
-		}
-		if slices.ContainsFunc(page.Parts, func(q Part) bool { return q.Item == it.ID }) {
 			continue
 		}
 		part := Part{Item: it.ID, Tier: p.Tier, Text: said(p.Text, about(it), textRunes), About: saidLines(p.About, about(it), aboutRunes), Replies: []string{}, Unclear: p.Unclear}
