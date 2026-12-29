@@ -81,6 +81,7 @@ func (s *voiceFakeSpeaker) Close() error { s.closed.Store(true); return nil }
 
 // voiceFakeRunner is a voiceRunner that never dials anything: Run blocks until its context is cancelled, and the test drives the session's observable behaviour by writing to the same channels a real agent writes to.
 type voiceFakeRunner struct {
+	hushed  atomic.Bool
 	text    chan agent.ResponseChunk
 	tools   chan agent.ToolActivity
 	running chan struct{}
@@ -90,6 +91,8 @@ type voiceFakeRunner struct {
 	usageMu sync.Mutex
 	usage   agent.TokenUsage
 }
+
+func (r *voiceFakeRunner) Hushed() bool { return r.hushed.Load() }
 
 func newVoiceFakeRunner() *voiceFakeRunner {
 	return &voiceFakeRunner{
@@ -131,6 +134,7 @@ func (f *voiceFailingRunner) Run(ctx context.Context, mic <-chan []byte, opened 
 func (f *voiceFailingRunner) Text() <-chan agent.ResponseChunk { return make(chan agent.ResponseChunk) }
 func (f *voiceFailingRunner) Tools() <-chan agent.ToolActivity { return make(chan agent.ToolActivity) }
 func (f *voiceFailingRunner) Usage() agent.TokenUsage          { return agent.TokenUsage{} }
+func (f *voiceFailingRunner) Hushed() bool                     { return false }
 
 // newVoiceServer wires a Server with only the routes a voice test needs — /events plus the three voice routes, under the same names cmd/daemon.go gives them — and a VoiceSession whose audio and agent are the fakes above.
 func newVoiceServer(t *testing.T) (*httptest.Server, *VoiceSession, *voiceFakeMic, *voiceFakeSpeaker, *voiceFakeRunner) {
@@ -604,6 +608,7 @@ func (f *voiceDroppingRunner) Text() <-chan agent.ResponseChunk {
 }
 func (f *voiceDroppingRunner) Tools() <-chan agent.ToolActivity { return make(chan agent.ToolActivity) }
 func (f *voiceDroppingRunner) Usage() agent.TokenUsage          { return agent.TokenUsage{} }
+func (f *voiceDroppingRunner) Hushed() bool                     { return false }
 
 // TestVoiceDial_HealthyRunsThatDropAreNotConsecutiveFailures verifies a session whose runs each work for a while before dropping is never given up on, however many times it drops, while a run that dies at once still counts (see TestVoiceDial_GivesUpAfterConsecutiveFailures).
 func TestVoiceDial_HealthyRunsThatDropAreNotConsecutiveFailures(t *testing.T) {
@@ -911,4 +916,23 @@ func TestVoiceHearing_PartialsThenFinalFileOneLine(t *testing.T) {
 	if len(turns) != 1 || turns[0].Text != strings.TrimSpace(words) {
 		t.Fatalf("stored %+v, want one line %q", turns, words)
 	}
+}
+
+// TestVoiceState_SaysHushedWhileJuneIsQuiet verifies the window is told June is hushed, and listening again after.
+func TestVoiceState_SaysHushedWhileJuneIsQuiet(t *testing.T) {
+	srv, _, _, _, run := newVoiceServer(t)
+	events, closeSSE := readSSE(t, srv)
+	defer closeSSE()
+	want := func(state string) {
+		t.Helper()
+		for ev := mustEvent(t, events); ev.Type != "state" || ev.Text != state; ev = mustEvent(t, events) {
+		}
+	}
+	voicePost(t, srv, "/voice/start").Body.Close()
+	want("listening")
+	run.hushed.Store(true)
+	want("hushed")
+	run.hushed.Store(false)
+	want("listening")
+	voicePost(t, srv, "/voice/stop").Body.Close()
 }

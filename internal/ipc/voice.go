@@ -31,6 +31,8 @@ type voiceRunner interface {
 	Tools() <-chan agent.ToolActivity
 	// Usage is what the turn that just finished cost in tokens, read at the end-of-turn marker on Text and before the next turn finishes.
 	Usage() agent.TokenUsage
+	// Hushed reports whether June is listening with nothing she says played or shown.
+	Hushed() bool
 }
 
 // liveAgent adapts a real *agent.Agent to voiceRunner. The agent exposes its channels as fields rather than methods, so this is the whole adaptation.
@@ -42,6 +44,7 @@ func (l liveAgent) Run(ctx context.Context, mic <-chan []byte, opened func()) er
 func (l liveAgent) Text() <-chan agent.ResponseChunk { return l.a.TextResponseChan }
 func (l liveAgent) Tools() <-chan agent.ToolActivity { return l.a.ToolActivityChan }
 func (l liveAgent) Usage() agent.TokenUsage          { return l.a.VoiceUsage() }
+func (l liveAgent) Hushed() bool                     { return l.a.Hushed() }
 
 // voiceReconnectDelay is how long a dropped live session waits before its first redial. Each further failure in the same run of retries doubles it (see voiceBackoff), up to voiceMaxReconnectDelay, so a stretch of bad luck is retried patiently rather than hammered. A variable only so a test can shrink it.
 var voiceReconnectDelay = 500 * time.Millisecond
@@ -471,7 +474,7 @@ func (t *voiceTranscript) file(role string, held *strings.Builder) {
 // voiceQuietAfter is how long the speaker must be silent before the session is shown as listening, so a pause between two sentences does not count.
 const voiceQuietAfter = 700 * time.Millisecond
 
-// watch turns the agent's own channels into events on the hub for as long as the session runs: what the user said becomes "heard", words still being spoken "hearing", speech-like sound that gave no word "nothing_heard", what June said becomes "said", each tool call becomes "tool", and the session's state changes become "state". It also files the conversation as voice turns, and files what is left when the session ends.
+// watch turns the agent's own channels into events on the hub for as long as the session runs: what the user said becomes "heard", words still being spoken "hearing", speech-like sound that gave no word "nothing_heard", what June said becomes "said", each tool call becomes "tool", and the session's state changes, "hushed" among them, become "state". It also files the conversation as voice turns, and files what is left when the session ends.
 func (v *VoiceSession) watch(ctx context.Context, id string, run voiceRunner, playing <-chan loudness) {
 	transcript := &voiceTranscript{store: v.store}
 	defer transcript.flush()
@@ -488,6 +491,10 @@ func (v *VoiceSession) watch(ctx context.Context, id string, run voiceRunner, pl
 	// hearingAt is when words still being spoken last came, zero when none are shown.
 	var hearingAt time.Time
 	settle := func() {
+		if run.Hushed() {
+			v.setState(id, "hushed")
+			return
+		}
 		if time.Since(lastAudible) < voiceQuietAfter {
 			return
 		}
@@ -502,7 +509,7 @@ func (v *VoiceSession) watch(ctx context.Context, id string, run voiceRunner, pl
 		case <-ctx.Done():
 			return
 		case l := <-playing:
-			if l.speaker > agent.SpeakerAudible {
+			if l.speaker > agent.SpeakerAudible && !run.Hushed() {
 				lastAudible, juneAt = time.Now(), time.Now()
 				v.setState(id, "speaking")
 			} else {

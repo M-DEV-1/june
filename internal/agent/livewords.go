@@ -10,8 +10,6 @@ import (
 	"sync"
 	"time"
 
-	"june/internal/audio"
-
 	"github.com/gorilla/websocket"
 )
 
@@ -28,6 +26,9 @@ const (
 
 	// wordsMaxRetry is the longest wait between two tries to reach the transcriber.
 	wordsMaxRetry = time.Minute
+
+	// wordsMaxFailures is how many connections in a row may fail or drop within a minute before the talk goes on without live words.
+	wordsMaxFailures = 4
 )
 
 // liveWords runs a second model beside a voice session that only shows the owner's words as they speak. The voice model's own transcript stays what is saved and acted on.
@@ -38,19 +39,25 @@ type liveWords struct {
 	queue    chan []byte
 	once     sync.Once
 	retry    time.Duration
+	// onWords is called once per sentence, at its first partial that is not June's own words.
+	onWords func()
 
 	mu sync.Mutex
 	// done is the finished sentences the voice model has not reported yet, and at when words last came.
 	done string
 	at   time.Time
-	// reported is true from the voice model's report until the owner makes a sound again, so late words of the same sentence are not shown twice.
-	reported bool
-	june     juneUtterance
+	// open is true while a sentence has had partials and no final, skip while that sentence is one the voice model has already reported, and told once onWords was called for it.
+	open, skip, told bool
+	june             juneUtterance
 }
 
 // ShowLiveWords makes the next voice talk send the owner's words as they are spoken, as ResponseChunk{Partial: true}.
 func (a *Agent) ShowLiveWords() {
-	a.words = &liveWords{url: transcribeURL, key: a.apiKey, allow: func() error { return a.allowGemini(transcribeModel) }, out: a.TextResponseChan, queue: make(chan []byte, wordsQueue), retry: time.Second}
+	a.words = &liveWords{url: transcribeURL, key: a.apiKey, allow: func() error { return a.allowGemini(transcribeModel) }, out: a.TextResponseChan, queue: make(chan []byte, wordsQueue), retry: time.Second, onWords: func() {
+		if a.onWords != nil {
+			a.onWords()
+		}
+	}}
 }
 
 // start runs the transcriber until ctx, the talk's, ends. Later calls and a nil receiver do nothing.
@@ -65,25 +72,20 @@ func (w *liveWords) add(pcm []byte) {
 	if w == nil {
 		return
 	}
-	if audio.PCMLevel(pcm) >= SpeechLevel {
-		w.mu.Lock()
-		w.reported = false
-		w.mu.Unlock()
-	}
 	select {
 	case w.queue <- pcm:
 	default:
 	}
 }
 
-// heard forgets the words shown so far, since the voice model has reported them.
+// heard forgets the words shown so far, since the voice model has reported them, and drops the rest of a sentence still open here.
 func (w *liveWords) heard() {
 	if w == nil {
 		return
 	}
 	w.mu.Lock()
 	defer w.mu.Unlock()
-	w.done, w.reported = "", true
+	w.done, w.skip, w.told = "", w.open, false
 }
 
 // juneSaid keeps what June is saying, so her own voice coming back through the microphone is not shown as the owner's words.
@@ -102,59 +104,64 @@ func (w *liveWords) run(ctx context.Context) {
 			<-w.queue
 		}
 	}()
-	delay, failing := w.retry, false
+	delay, failures := w.retry, 0
 	for ctx.Err() == nil {
 		started := time.Now()
-		connected, err := w.session(ctx)
+		err := w.session(ctx)
 		if ctx.Err() != nil {
 			return
 		}
-		if connected {
-			failing = false
-		}
 		if time.Since(started) >= time.Minute {
-			delay = w.retry
+			delay, failures = w.retry, 0
 		}
-		if !failing {
+		failures++
+		if failures == 1 {
 			slog.Warn("live words stopped, the talk goes on without them", "error", err)
-			failing = true
 		}
-		for wait := time.After(delay); wait != nil; {
+		// After too many in a row there is no more trying, only dropping the audio until the talk ends.
+		var wait <-chan time.Time
+		if failures < wordsMaxFailures {
+			wait = time.After(delay)
+		}
+		for waiting := true; waiting; {
 			select {
 			case <-ctx.Done():
 				return
 			case <-w.queue:
 			case <-wait:
-				wait = nil
+				waiting = false
 			}
 		}
 		delay = min(2*delay, wordsMaxRetry)
 	}
 }
 
-// session holds one transcriber connection until it fails or ctx ends. Output: whether it got as far as being set up, and why it ended.
-func (w *liveWords) session(ctx context.Context) (bool, error) {
-	// A Live session is one request against the day's allowance, like the voice session's.
-	if err := w.allow(); err != nil {
-		return false, err
-	}
+// session holds one transcriber connection until it fails or ctx ends. Output: why it ended.
+func (w *liveWords) session(ctx context.Context) error {
 	ctx, cancel := context.WithCancel(ctx)
 	defer cancel()
 	ws, _, err := websocket.DefaultDialer.DialContext(ctx, w.url, http.Header{"x-goog-api-key": {w.key}})
 	if err != nil {
-		return false, err
+		return err
 	}
 	defer ws.Close()
 	context.AfterFunc(ctx, func() { ws.Close() })
 	setup := map[string]any{"model": "models/" + transcribeModel, "generationConfig": map[string]any{"responseModalities": []string{"TEXT"}}, "inputAudioTranscription": map[string]any{}}
 	if err := ws.WriteJSON(map[string]any{"setup": setup}); err != nil {
-		return false, err
+		return err
 	}
 	ws.SetReadDeadline(time.Now().Add(10 * time.Second))
 	if _, _, err := ws.ReadMessage(); err != nil {
-		return false, err
+		return err
 	}
 	ws.SetReadDeadline(time.Time{})
+	// A Live session is one request against the day's allowance, like the voice session's, counted once it has opened.
+	if err := w.allow(); err != nil {
+		return err
+	}
+	w.mu.Lock()
+	w.open, w.skip, w.told = false, false, false
+	w.mu.Unlock()
 	go func() {
 		for {
 			select {
@@ -172,7 +179,7 @@ func (w *liveWords) session(ctx context.Context) (bool, error) {
 	for {
 		_, b, err := ws.ReadMessage()
 		if err != nil {
-			return true, err
+			return err
 		}
 		var msg struct {
 			ServerContent struct {
@@ -192,22 +199,38 @@ func (w *liveWords) show(interim, final string, now time.Time) {
 	if interim == "" && final == "" {
 		return
 	}
+	if w.take(interim, final, now) && w.onWords != nil {
+		w.onWords()
+	}
+}
+
+// take does show's work under the lock. Output: whether these are the first partial words of a sentence that are the owner's.
+func (w *liveWords) take(interim, final string, now time.Time) bool {
 	w.mu.Lock()
 	defer w.mu.Unlock()
 	if now.Sub(w.at) > wordsStale {
-		w.done = ""
-	}
-	latest := final + interim
-	if w.reported || matchesRecentJuneSpeech([]juneUtterance{w.june}, latest, now) {
-		return
-	}
-	text := strings.TrimSpace(w.done + " " + latest)
-	if final != "" {
-		w.done = text
+		w.done, w.open, w.skip, w.told = "", false, false, false
 	}
 	w.at = now
+	skip := w.skip
+	// A final ends the sentence whose partials came before it.
+	w.open = final == ""
+	if !w.open {
+		w.skip = false
+	}
+	latest := final + interim
+	if skip || matchesRecentJuneSpeech([]juneUtterance{w.june}, latest, now) {
+		return false
+	}
+	text := strings.TrimSpace(w.done + " " + latest)
+	first := w.open && !w.told
+	w.told = w.open
+	if !w.open {
+		w.done = text
+	}
 	select {
 	case w.out <- ResponseChunk{Text: text, Sender: SenderYou, Partial: true}:
 	default:
 	}
+	return first
 }
