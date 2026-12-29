@@ -29,6 +29,8 @@ type pulseMic struct {
 	// voice marks the voice session's mic, which gets a fresh echoGuard on every StartCapture. Dictation and the mic test leave guard nil: the user starts speaking right after the key press, which the open-time mute would cut.
 	voice bool
 	guard *echoGuard
+	// echoCancelled is whether the sound comes from EchoCancelSource, where what is left of June's own voice is far fainter than the user's.
+	echoCancelled atomic.Bool
 	// gain raises a quiet microphone. nil wherever guard is.
 	gain *micGain
 	// lastSound is when a chunk last held any sound, in Unix nanoseconds, and quiet whether the voice is being raised a lot.
@@ -110,6 +112,7 @@ func (m *pulseMic) StartCapture(ctx context.Context) (<-chan []byte, error) {
 		opts = append(opts, pulse.RecordSource(src))
 		source = EchoCancelSource
 	}
+	m.echoCancelled.Store(source == EchoCancelSource)
 	slog.Info("microphone opened", "source", source, "voice", m.voice)
 	stream, err := c.NewRecord(pulse.Int16Writer(m.writeFn), opts...)
 	if err != nil {
@@ -161,7 +164,11 @@ func (m *pulseMic) writeFn(in []int16) (int, error) {
 			playback = 0
 		}
 		// The guard compares the sound as the microphone gave it with what June played, so it comes before the raising.
-		if !m.guard.process(in, playback) {
+		voice := 0.0
+		if m.echoCancelled.Load() {
+			voice = m.gain.voice
+		}
+		if !m.guard.process(in, playback, voice) {
 			m.gain.process(in, !m.guard.active())
 		}
 		m.quiet.Store(m.gain.gain() >= quietMicGain)
