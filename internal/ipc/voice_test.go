@@ -531,7 +531,7 @@ func TestVoiceDial_JuneEndingTheConversationEndsTheSession(t *testing.T) {
 // TestVoiceDial_GivesUpAfterConsecutiveFailures covers the other half of the same defect: a run that fails every single time, such as a missing or expired API key, must not be redialed forever. Once it has failed voiceMaxConsecutiveFailures times in a row, dial must stop retrying and tear the session down itself — releasing the microphone and the speaker and going idle — since nobody is going to call stop on a session they don't know is stuck.
 func TestVoiceDial_GivesUpAfterConsecutiveFailures(t *testing.T) {
 	refused := errors.New("dial gemini: 401 Unauthorized")
-	t.Run("key", func(t *testing.T) { givesUp(t, refused, 5, AskSentence(refused)) })
+	t.Run("key", func(t *testing.T) { givesUp(t, refused, 7, "") })
 	t.Run("limit", func(t *testing.T) {
 		givesUp(t, errors.New("close 1011: You exceeded your current quota"), voiceMaxQuotaFailures, voiceQuotaSentence)
 	})
@@ -543,7 +543,7 @@ func givesUp(t *testing.T, err error, tries int, says string) {
 	origDelay, origMax, origAttempts := voiceReconnectDelay, voiceMaxReconnectDelay, voiceMaxConsecutiveFailures
 	voiceReconnectDelay = time.Millisecond
 	voiceMaxReconnectDelay = 2 * time.Millisecond
-	voiceMaxConsecutiveFailures = 5
+	voiceMaxConsecutiveFailures = 7
 	t.Cleanup(func() {
 		voiceReconnectDelay, voiceMaxReconnectDelay, voiceMaxConsecutiveFailures = origDelay, origMax, origAttempts
 	})

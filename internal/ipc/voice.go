@@ -55,11 +55,11 @@ var voiceMaxReconnectDelay = 30 * time.Second
 // voiceMaxConsecutiveFailures is how many times in a row dial will redial a run that keeps failing before it gives up on the session rather than trying again. Past this many failures the cause is almost certainly not transient — an expired or revoked API key, say (a missing one is refused by Start before the microphone opens) — and retrying for ever would just hold the microphone open and fill the log with the same error. A variable only so a test can shrink it.
 var voiceMaxConsecutiveFailures = 10
 
-// voiceMaxQuotaFailures is how many runs in a row Google may refuse for its usage limit before the talk ends and says so.
-const voiceMaxQuotaFailures = 3
+// voiceMaxQuotaFailures is how many runs in a row may fail before a refusal for Google's usage limit ends the talk and says so, about eight seconds, because the limit can last a minute or the rest of the day.
+const voiceMaxQuotaFailures = 5
 
 // voiceQuotaSentence is what the window shows then.
-const voiceQuotaSentence = "Google's limit is reached. Try again in a minute."
+const voiceQuotaSentence = "Google's limit is reached for now. Try again in a bit."
 
 // voiceHealthyRun is how long a run must have lasted before it ends in a drop for the failure count and the backoff to start over. A run that cannot work, such as a bad key or a refused handshake, dies within seconds, and a working one ends on the server's own limit about every ten minutes, so two minutes tells the two apart. A variable only so a test can shrink it.
 var voiceHealthyRun = 2 * time.Minute
@@ -395,7 +395,7 @@ func (v *VoiceSession) dial(ctx context.Context, id string, run voiceRunner, mic
 		}
 		if failures >= voiceMaxConsecutiveFailures {
 			slog.Error("daemon voice session failed too many times in a row, giving up — check that the Gemini API key (GEMINI_API_KEY) is set and valid", "id", id, "error", err, "attempts", failures)
-			v.finish(id, AskSentence(err))
+			v.finish(id, "")
 			return
 		}
 		if delay == 0 {
