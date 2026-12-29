@@ -366,7 +366,7 @@ func toolDefinitions() []*genai.Tool {
 			{
 				Behavior:    genai.BehaviorNonBlocking,
 				Name:        "save_note",
-				Description: "Save a durable fact the user tells you in conversation, identity, preferences, plans, relationships, projects. This is the only way something said in conversation reaches long-term memory. Not for a todo, that is add_task.",
+				Description: "Save something the user tells you in conversation that is worth finding again later, such as a plan or what happened. It is found only by searching. Who they are, the people in their life, which projects they are in or have left, and preferences go to personal_context instead. Not for a todo, that is add_task.",
 				Parameters: &genai.Schema{
 					Type: genai.TypeObject,
 					Properties: map[string]*genai.Schema{
@@ -379,12 +379,13 @@ func toolDefinitions() []*genai.Tool {
 				Behavior: genai.BehaviorNonBlocking,
 				Name:     "personal_context",
 				Description: "The small store of things known for CERTAIN about the user: who they are, the people in their life " +
-					"(family, colleagues, friends), and preferences they have stated. Every entry goes into every conversation you " +
+					"(family, colleagues, friends), the projects they are part of and whether each still goes on, and preferences they have stated. Every entry goes into every conversation you " +
 					"have with them, so it stays small and it stays true. " +
 					"action \"set\" is only for something the user said about themselves, or confirmed when you asked them. Never " +
 					"put in something you inferred, guessed, or read off their screen, an observation belongs in save_note instead. " +
 					"Call action \"view\" before writing: subjects you already have come back with it, and if one of them covers what " +
 					"you were about to add, edit that subject rather than making a near-duplicate. " +
+					"When they say something here has changed or ended, set it here at once, under the project's or person's own name, so the next conversation starts from it; a note alone would leave these entries saying the old thing. " +
 					"action \"delete\" is for an entry the user says is wrong or no longer true.",
 				Parameters: &genai.Schema{
 					Type: genai.TypeObject,
