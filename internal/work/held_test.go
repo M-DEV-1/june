@@ -44,3 +44,12 @@ func TestTypedWordsBringTheDecisionBackUntilTheOwnerSaysOtherwise(t *testing.T) 
 		}
 	}
 }
+
+func TestShortMessagesLeaveRoomForALongOne(t *testing.T) {
+	if got := roomFor([]int{6000, 100, 100}, 9000); got < 6000 {
+		t.Errorf("room %d", got)
+	}
+	if got := roomFor([]int{6000, 6000, 6000}, 9000); got != 3000 {
+		t.Errorf("room %d", got)
+	}
+}

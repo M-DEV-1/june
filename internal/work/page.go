@@ -22,8 +22,8 @@ const (
 	leadRunes, textRunes, labelRunes, barRunes            = 200, 180, 60, 50
 	// The writer is asked for at most 90 words about an item, which are cut at aboutRunes.
 	aboutRunes = 700
-	// sessionsWhole is how many waiting items the writer gets the whole kept end of, about 450 tokens each. The rest get sessionRunes of it, about 75 tokens.
-	sessionsWhole, sessionRunes = 5, 300
+	// The first sessionsWhole waiting items share sessionsRunes of their replies, about 2,300 tokens in all, so a short one leaves room for a long one. Each of the rest gets sessionRunes, about 75 tokens.
+	sessionsWhole, sessionsRunes, sessionRunes = 5, 9000, 300
 	goalRunes                                  = 240
 	dueSoon, dueNear, dueWithin                = 3 * time.Hour, 24 * time.Hour, 60 * 24 * time.Hour
 )
@@ -314,6 +314,13 @@ func (s *Service) write() {
 func prompt(list List, seen map[string]fact, doing string, now time.Time, current []Goal, threads []Thread) string {
 	var b strings.Builder
 	shown, waiting := 0, 0
+	var sizes []int
+	for _, it := range list.Items {
+		if it.State == NeedsYou && len(sizes) < sessionsWhole {
+			sizes = append(sizes, len([]rune(it.said)))
+		}
+	}
+	room := roomFor(sizes, sessionsRunes)
 	for i, it := range list.Items {
 		old, known := seen[it.ID]
 		changed := known && old != it.fact()
@@ -323,7 +330,7 @@ func prompt(list List, seen map[string]fact, doing string, now time.Time, curren
 		shown++
 		l := itemLine{N: i + 1, State: it.State, From: it.Source, Title: util.Runes(it.Title, askTailRunes), Question: it.Question, Reply: it.answerable(), Prepared: util.Runes(it.Draft, askTailRunes), Pull: strings.ToLower(it.pull), Running: it.Running, Moved: age(now.Sub(it.LastAt))}
 		if it.State == NeedsYou {
-			if l.Session = it.said; waiting >= sessionsWhole {
+			if l.Session = util.LastRunes(it.said, room); waiting >= sessionsWhole {
 				l.Session = util.LastRunes(it.said, sessionRunes)
 			}
 			if it.Answered {
@@ -352,6 +359,18 @@ func prompt(list List, seen map[string]fact, doing string, now time.Time, curren
 	}
 	b.WriteString(goalsLine(current, threads))
 	return util.Quote(b.String()) + "\n" + pageInstruction + fmt.Sprintf("\n\nIt is %s. bar has at most %d characters.", now.Format(writtenLayout+" -07:00"), barRunes)
+}
+
+// roomFor returns the most runes each message of these sizes may keep so that together they stay within total.
+func roomFor(sizes []int, total int) int {
+	slices.Sort(sizes)
+	for i, n := range sizes {
+		if share := total / (len(sizes) - i); n > share {
+			return share
+		}
+		total -= n
+	}
+	return replyRunes
 }
 
 // writtenLayout is how the brain is told a moment, so it can count days from it.
