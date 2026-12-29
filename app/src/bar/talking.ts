@@ -41,10 +41,11 @@ export const toggleVoice = (): Run<Promise<void>> => async (dispatch, get) => {
 /** A June that cannot be reached is not listening either. */
 export const stopVoice = (): Run<Promise<void>> => async (dispatch, get) => {
   const { calling, view, keys, call } = get();
-  if (call) dispatch(h.summoned());
   dispatch(h.calls(0));
   // Stopped before the session began, the bar folds as it does for one that ran, unless half a question is on the line.
   if (calling && !view.voice && !(keys && view.input.trim())) dispatch(close());
+  // June stays on screen with the call and its stop. This comes after the close, which would forget it.
+  if (call) dispatch(h.summoned());
   await daemon.voiceStop().catch(() => {});
   dispatch(send({ kind: "voiceOff" }));
 };

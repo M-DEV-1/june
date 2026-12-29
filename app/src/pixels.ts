@@ -58,9 +58,6 @@ const spiral = (x: number, y: number, t: number): [number, Ink] => {
 /** A job's block with the gap after it, how many dots a block has, and how many jobs get one. */
 const [BLOCK, FULL, BLOCKS] = [5, 20, 5];
 
-/** The recording's own light, one column wide. */
-const recording = (r: number, t: number): ReturnType<Dot> => [r === MID ? breath(0, t) : 0.1, "r"];
-
 export const D = {
   /* The last dots are amber, one for each thing that waits. The pointer lights the thread outward from where it came. */
   rest: [11, 1, (c, _r, t, { waits, touch }) => {
@@ -75,7 +72,7 @@ export const D = {
   speak: [20, 7, (c, r, t, { speaker }) => [wave(c, 20, r, speaker, t), "v", Math.abs(r - MID) / MID]],
   ponder: [7, 7, (c, r, t) => spiral(c - MID, r - MID, t)],
   /* The owner's side, the recording's own light, and the others' side. */
-  record: [17, 7, (c, r, t, { mic, speaker }) => (c === 8 ? recording(r, t) : c < 8 ? [wave(c, 8, r, mic, t), "you"] : [wave(c - 9, 8, r, speaker, t), "r"])],
+  record: [17, 7, (c, r, t, { mic, speaker }) => (c === 8 ? [r === MID ? breath(0, t) : 0.1, "r"] : c < 8 ? [wave(c, 8, r, mic, t), "you"] : [wave(c - 9, 8, r, speaker, t), "r"])],
   /* Stop: a ring with a square in it. */
   stop: [7, 7, (c, r) => {
     const far = Math.hypot(c - MID, r - MID);
@@ -143,8 +140,8 @@ export function dots(cv: HTMLCanvasElement, id: Picture, t: number, feed: Feed =
   const read = (ink: Ink | "tip") => (rgb[ink] ??= getComputedStyle(cv).getPropertyValue(`--px-${ink}`).split(",").map(Number));
   for (let c = 0; c < n; c++)
     for (let r = 0; r < m; r++) {
-      // A call recorded under a talk has its light in the middle of the talk's picture.
-      const [lit, ink, tip = 0] = feed.recording && c === n >> 1 ? recording(r, t) : dot(c, r, t, feed);
+      // A call recorded under a talk has the middle column of the talk's picture, whole and breathing in the recording's red.
+      const [lit, ink, tip = 0] = feed.recording && c === n >> 1 ? ([breath(0, t), "r"] as const) : dot(c, r, t, feed);
       if (lit <= 0) continue;
       const a = Math.min(1, lit);
       // The owner's white has no hue, so its unlit dots are June's.

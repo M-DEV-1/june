@@ -1157,10 +1157,12 @@ describe("a talk during a call", () => {
   it("shows the recording's light and what waits, and lands on the call's stop, which an early second press does not press", async () => {
     const { daemon, work, voice } = await both();
     expect([line(), one(".wave canvas")?.dataset.recording, one(".waiting")]).toEqual(["voice", "true", null]);
-    expect(all("#talk .sr").map((s) => s.textContent)).toContain("The call is being recorded.");
+    await go(1100);
+    expect(one("#talk [role=status]")!.textContent).toContain("The call is being recorded.");
     await work([row("job:a", "Ship it?")]);
     voice({ type: "line", text: "open" });
-    expect([pictures(), all("#talk .sr").map((s) => s.textContent).join()]).toEqual([["hear", "wait"], expect.stringContaining("Something waits for you.")]);
+    await go(1100);
+    expect([pictures(), one("#talk [role=status]")!.textContent]).toEqual([["hear", "wait"], expect.stringContaining("Something waits for you.")]);
     press("Stop talking");
     await go(100);
     expect([line(), one("#surface")!.hidden]).toEqual(["record", false]);
@@ -1169,6 +1171,19 @@ describe("a talk during a call", () => {
     await go(900);
     press("Stop recording");
     expect(daemon.meetingStop).toHaveBeenCalledTimes(1);
+  });
+
+  it("keeps the call and its stop on screen when a talk is stopped before it connects", async () => {
+    const { daemon, hotkey, send } = await bar();
+    daemon.meetingLive.mockResolvedValue({ window: "Platform sync", started_at: new Date().toISOString() });
+    send({ type: "recording", text: "on" });
+    await go(5000);
+    daemon.voiceStart.mockImplementationOnce(() => new Promise(() => {}));
+    await hotkey();
+    flushSync(() => fireEvent.keyDown(field(), { code: "Space", key: " ", shiftKey: true }));
+    press("Stop talking");
+    await go(100);
+    expect([line(), one("#surface")!.hidden]).toEqual(["record", false]);
   });
 
   it("leaves June's own picture of the screen with its words", async () => {

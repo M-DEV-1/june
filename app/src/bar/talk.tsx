@@ -83,9 +83,12 @@ export function Stop({ label, onStop }: { label: string; onStop: () => void }) {
     paint();
     const themed = new MutationObserver(paint);
     themed.observe(document.documentElement, { attributeFilter: ["data-theme"] });
-    // A change of the pixel ratio resizes the page.
-    window.addEventListener("resize", paint);
-    return () => (themed.disconnect(), window.removeEventListener("resize", paint));
+    // A query holds for one pixel ratio, so each change asks again for the new one.
+    let ratio: MediaQueryList;
+    const rescaled = () => (paint(), watch());
+    const watch = () => (ratio = matchMedia(`(resolution: ${devicePixelRatio}dppx)`)).addEventListener?.("change", rescaled, { once: true });
+    watch();
+    return () => (themed.disconnect(), ratio.removeEventListener?.("change", rescaled));
   }, []);
   return <button type="button" className="stop" aria-label={label} onClick={(e) => (e.stopPropagation(), onStop())}><canvas ref={canvas} aria-hidden="true" /></button>;
 }
@@ -113,8 +116,7 @@ export function Talk({ onStop, ...now }: Talking & { onStop: () => void }) {
         {sentence.icon && <svg className="ico" viewBox="0 0 14 14" data-icon={sentence.icon} aria-hidden="true">{ICONS[sentence.icon]}</svg>}
         {shown && <span className="says" data-look={sentence.look} data-roll={[heard, said].includes(shown) || undefined} dir="auto" aria-hidden="true"><span>{shown}</span></span>}
       </Frame>
-      <span className="sr" role="status">{useSettled(sentence.words)}</span>
-      <span className="sr" aria-live="polite">{[recording && "The call is being recorded.", waits && "Something waits for you."].filter(Boolean).join(" ")}</span>
+      <span className="sr" role="status">{useSettled([recording && "The call is being recorded.", waits && "Something waits for you.", sentence.words].filter(Boolean).join(" "))}</span>
       {waits && <span className="waiting"><Dots px="wait" /></span>}
       {state !== "writing" && <Stop label={line ? "Stop talking" : "Stop dictation"} onStop={onStop} />}
     </div>

@@ -93,7 +93,7 @@ function Closed({ line }: { line: Says }) {
         </button>
         <span className="sr" role="status">{line.says}</span>
         <Deaf on={wayBack && [back]}>{wayBack && press("Back", () => run(goBack()), "Back to the window before")}</Deaf>
-        <Deaf on={[id]} uncalled><Stop label="Stop recording" onStop={() => void run(stopCall())} /></Deaf>
+        <Deaf on={[id]}><Stop label="Stop recording" onStop={() => void run(stopCall())} /></Deaf>
       </div>
     );
   return (
