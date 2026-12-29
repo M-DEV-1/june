@@ -465,10 +465,16 @@ func check(answer string, list List, now time.Time, current []Goal, threads []Th
 	}
 	steps, stillOpen := 0, map[string]bool{}
 	for _, p := range d.Parts {
-		if len(page.Parts) == partsMost || p.Item < 1 || p.Item > len(list.Items) {
+		if p.Item < 1 || p.Item > len(list.Items) {
 			continue
 		}
 		it := list.Items[p.Item-1]
+		if p.StillOpen != nil && *p.StillOpen {
+			stillOpen[it.ID] = true
+		}
+		if len(page.Parts) == partsMost {
+			continue
+		}
 		if slices.ContainsFunc(page.Parts, func(q Part) bool { return q.Item == it.ID }) {
 			continue
 		}
@@ -481,11 +487,7 @@ func check(answer string, list List, now time.Time, current []Goal, threads []Th
 			part.Tier = Next
 		}
 		// An earlier question gets choices to press only once it is said to be still open.
-		open := p.StillOpen != nil && *p.StillOpen
-		if open {
-			stillOpen[it.ID] = true
-		}
-		if it.answerable() && (!it.Answered || open) {
+		if it.answerable() && (!it.Answered || stillOpen[it.ID]) {
 			for _, r := range p.Replies[:min(len(p.Replies), repliesMost)] {
 				// A reply is sent as the answer, so a question back is never one.
 				if r = it.suggestion(r); r != "" && !strings.ContainsAny(r, "?？؟") && !slices.Contains(part.Replies, r) {
