@@ -361,6 +361,8 @@ describe("voice", () => {
     expect(run(...down, ev("hearing", "what"), ev("state", "speaking")).voiceHearing).toBeUndefined();
     expect(final.matters[final.matters.length - 1].turns[0].q).toBe("what is left");
     expect(run(...down, ev("state", "idle"))).toMatchObject({ voice: "", hint: NO_LINE });
+    const why = { kind: "voiceEvent", ev: { id: "v1", type: "state", text: "idle", detail: "Try again in a minute." } } as Event;
+    expect(run(...down, why).hint).toBe("Try again in a minute.");
     expect(run(ev("line", "open"), ev("state", "idle")).hint).toBe("");
   });
 

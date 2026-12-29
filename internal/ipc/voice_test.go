@@ -530,17 +530,27 @@ func TestVoiceDial_JuneEndingTheConversationEndsTheSession(t *testing.T) {
 
 // TestVoiceDial_GivesUpAfterConsecutiveFailures covers the other half of the same defect: a run that fails every single time, such as a missing or expired API key, must not be redialed forever. Once it has failed voiceMaxConsecutiveFailures times in a row, dial must stop retrying and tear the session down itself — releasing the microphone and the speaker and going idle — since nobody is going to call stop on a session they don't know is stuck.
 func TestVoiceDial_GivesUpAfterConsecutiveFailures(t *testing.T) {
+	refused := errors.New("dial gemini: 401 Unauthorized")
+	t.Run("key", func(t *testing.T) { givesUp(t, refused, 5, AskSentence(refused)) })
+	t.Run("limit", func(t *testing.T) {
+		givesUp(t, errors.New("close 1011: You exceeded your current quota"), voiceMaxQuotaFailures, voiceQuotaSentence)
+	})
+}
+
+// givesUp runs a talk whose every connection fails with err, and checks it ends after tries of them and says says.
+func givesUp(t *testing.T, err error, tries int, says string) {
+	t.Helper()
 	origDelay, origMax, origAttempts := voiceReconnectDelay, voiceMaxReconnectDelay, voiceMaxConsecutiveFailures
 	voiceReconnectDelay = time.Millisecond
 	voiceMaxReconnectDelay = 2 * time.Millisecond
-	voiceMaxConsecutiveFailures = 3
+	voiceMaxConsecutiveFailures = 5
 	t.Cleanup(func() {
 		voiceReconnectDelay, voiceMaxReconnectDelay, voiceMaxConsecutiveFailures = origDelay, origMax, origAttempts
 	})
 
 	mic := &voiceFakeMic{ch: make(chan []byte)}
 	spk := &voiceFakeSpeaker{}
-	run := &voiceFailingRunner{err: errors.New("dial gemini: 401 Unauthorized")}
+	run := &voiceFailingRunner{err: err}
 
 	s := New(nil, nil, nil, nil)
 	v := NewVoice(s, nil, "", nil)
@@ -568,12 +578,12 @@ func TestVoiceDial_GivesUpAfterConsecutiveFailures(t *testing.T) {
 	for idle.Type != "state" || idle.Text != "idle" {
 		idle = mustEvent(t, events)
 	}
-	if !strings.Contains(idle.Detail, run.err.Error()) {
-		t.Errorf("idle event detail = %q, want it to carry the failure %q", idle.Detail, run.err)
+	if idle.Detail != says {
+		t.Errorf("idle event detail = %q, want %q", idle.Detail, says)
 	}
 
-	if n := run.calls.Load(); n != int64(voiceMaxConsecutiveFailures) {
-		t.Fatalf("Run was called %d times before giving up, want %d", n, voiceMaxConsecutiveFailures)
+	if n := run.calls.Load(); n != int64(tries) {
+		t.Fatalf("Run was called %d times before giving up, want %d", n, tries)
 	}
 	if !mic.closed.Load() || !spk.closed.Load() {
 		t.Fatalf("mic closed = %v, speaker closed = %v, want both true once the session gives up", mic.closed.Load(), spk.closed.Load())

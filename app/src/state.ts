@@ -672,7 +672,7 @@ export function step(
         // The daemon ends the session itself when it hears "stop", and this is how a window that pressed nothing finds out.
         if (ev.text === "idle") {
           const { view: over } = step(view, { kind: "voiceOff" });
-          return { view: view.voiceLine === "reconnecting" ? { ...over, hint: NO_LINE } : over };
+          return { view: view.voiceLine === "reconnecting" ? { ...over, hint: ev.detail || NO_LINE } : over };
         }
         // June's answer starting takes the place of words still shown as being spoken.
         const answers = ev.text === "speaking" ? { voiceHearing: undefined } : {};
