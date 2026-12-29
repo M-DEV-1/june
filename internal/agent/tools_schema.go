@@ -83,7 +83,7 @@ func toolDefinitions() []*genai.Tool {
 			{
 				Behavior:    genai.BehaviorNonBlocking,
 				Name:        "observe_screen",
-				Description: "List a window: its app and title, then every clickable or readable element showing, numbered, with its position. Names the other open windows too. Call it before point_at and whenever asked what is on screen.",
+				Description: "List a window: its app and title, then every clickable or readable element showing, numbered, with its position. Names the other open windows too, minimised ones included, and can read those. Call it before point_at, and first of all whenever the answer could be in a window that is open now, though they may not say so: a message, a list, a page, a sheet, the state of some work.",
 				Parameters: &genai.Schema{
 					Type: genai.TypeObject,
 					Properties: map[string]*genai.Schema{
@@ -252,7 +252,7 @@ func toolDefinitions() []*genai.Tool {
 				Behavior: genai.BehaviorNonBlocking,
 				Name:     "query_memory",
 				Description: "Search June's record of what the user has done, seen and been told, plans still to come included, or read one item of it in full. " +
-					"It holds screen captures, facts, threads and period summaries, and reaches nothing on the web or the screen. " +
+					"It holds screen captures, facts, threads and period summaries, and reaches nothing on the web or the screen. When nothing fits, search again in other words for the same thing; when a hit only names the thing, open it and read on. " +
 					"A search returns the passages that match, each with a reference such as episode#12 and, when only part is shown, the length of the whole text; open takes that reference and returns the text itself. " +
 					"since/until limit the search to when things were recorded, which is not the date they are about. " +
 					"kind='meeting' lists the minutes of meetings in that window. recall gives a timeline.",
@@ -416,7 +416,7 @@ func toolDefinitions() []*genai.Tool {
 			{
 				Behavior:    genai.BehaviorNonBlocking,
 				Name:        "action_items",
-				Description: "List what the user still has to do: the tasks on their list and what they agreed to in meetings, open ones only. Each carries the reference revise takes.",
+				Description: "List what the user still has to do: the tasks on their list and what they agreed to in meetings, open ones only. It knows nothing of what an open window asks of them. Each carries the reference revise takes.",
 				Parameters:  &genai.Schema{Type: genai.TypeObject, Properties: map[string]*genai.Schema{}},
 			},
 			{
