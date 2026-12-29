@@ -234,6 +234,46 @@ func TestVoiceStart_ReturnsIDAndGoesActive(t *testing.T) {
 	}
 }
 
+// voiceSlowRunner ends only when it is let go, long after it was cancelled.
+type voiceSlowRunner struct {
+	*voiceFakeRunner
+	letGo chan struct{}
+}
+
+func (f *voiceSlowRunner) Run(ctx context.Context, mic <-chan []byte, opened func()) error {
+	opened()
+	close(f.running)
+	<-f.letGo
+	return ctx.Err()
+}
+
+func TestVoiceStop_ClosesTheMicBeforeASlowRunEnds(t *testing.T) {
+	srv, v, mic, spk, fake := newVoiceServer(t)
+	run := &voiceSlowRunner{fake, make(chan struct{})}
+	v.open = func() (audio.Microphone, audio.Speaker, voiceRunner, error) { return mic, spk, run, nil }
+	voicePost(t, srv, "/voice/start").Body.Close()
+	<-run.running
+
+	stopped := make(chan struct{})
+	go func() {
+		defer close(stopped)
+		v.end()
+	}()
+	for deadline := time.Now().Add(time.Second); !mic.closed.Load(); time.Sleep(time.Millisecond) {
+		if time.Now().After(deadline) {
+			t.Error("the microphone stayed open while the run was ending")
+			break
+		}
+	}
+	select {
+	case <-stopped:
+		t.Error("the stop did not wait for the run")
+	default:
+	}
+	close(run.letGo)
+	<-stopped
+}
+
 func TestVoiceStop_EndsTheRunAndFreesTheAudio(t *testing.T) {
 	srv, _, mic, spk, run := newVoiceServer(t)
 

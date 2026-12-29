@@ -582,7 +582,7 @@ func isStopPhrase(text string) bool {
 	return stopWords[strings.ToLower(strings.Trim(strings.TrimSpace(text), ".!?…"))]
 }
 
-// end tears one session down: it cancels the run, waits for it to return, releases the microphone and the speaker, and broadcasts the idle state so every window — including one that is hidden and never asked for this — sees the session finish. Input: nothing. Output: nothing; ending when nothing is running does nothing.
+// end tears one session down: it cancels the run, closes the microphone, waits for the run to return, releases the speaker, and broadcasts the idle state so every window — including one that is hidden and never asked for this — sees the session finish. Input: nothing. Output: nothing; ending when nothing is running does nothing.
 func (v *VoiceSession) end() {
 	v.mu.Lock()
 	id, cancel, done, mic, speaker := v.id, v.cancel, v.done, v.mic, v.speaker
@@ -591,15 +591,17 @@ func (v *VoiceSession) end() {
 
 	if cancel != nil {
 		cancel()
+	}
+	// The window says the talk is over with the press, so the microphone closes before the wait for the session.
+	if mic != nil {
+		mic.Close()
+	}
+	if done != nil {
 		select {
 		case <-done:
 		case <-time.After(voiceStopTimeout):
-			slog.Warn("daemon voice session did not end in time, closing its audio anyway", "id", id)
+			slog.Warn("daemon voice session did not end in time, closing its speaker anyway", "id", id)
 		}
-	}
-	// The speaker and the microphone are the user's own devices: they are released whether or not the session shut down cleanly.
-	if mic != nil {
-		mic.Close()
 	}
 	if speaker != nil {
 		speaker.Close()
