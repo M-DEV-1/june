@@ -87,7 +87,10 @@ type Item struct {
 	Review *pulls.Record `json:"review,omitempty"`
 	// Draft is the whole stored reply of a ready draft, which a press on send gives back.
 	Draft string `json:"draft"`
-	Asks  bool   `json:"asks"`
+	// Message is all a waiting session said since the owner's last words, and Answered means it answers a question they asked back.
+	Message  string `json:"message,omitempty"`
+	Answered bool   `json:"answered,omitempty"`
+	Asks     bool   `json:"asks"`
 	// Say means the owner's words can be given to the session from here (see Service.Say).
 	Say bool `json:"say"`
 	// SayLater means they cannot yet, since the session is still open somewhere June cannot type into, but can once it has ended.
@@ -178,6 +181,8 @@ type cache struct {
 	Tried map[string]tried `json:"tried"`
 	// GoalSeq is the highest number a goal's id has had, so an id is never given twice.
 	GoalSeq int `json:"goal_seq"`
+	// Held holds, by session id, a question the owner asked back from a card and the decision that waits behind it.
+	Held map[string]held `json:"held,omitempty"`
 }
 
 // Service holds the session cache and builds the list.
@@ -698,7 +703,7 @@ func (s *Service) build(ctx context.Context, days int) (List, error) {
 				}
 			}
 			it = s.continued(it, f, r, id, now)
-			it.ID, it.Tool = "session:"+id, r.tool
+			it.ID, it.Tool, it.Message = "session:"+id, r.tool, it.said
 			items = append(items, it)
 		}
 	}

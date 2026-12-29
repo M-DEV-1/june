@@ -162,6 +162,7 @@ func (s *Service) openAs(live map[string]int, r reader, uuid, dir string) int {
 
 // continued returns a session's item as the last turn June continued left it: at work while that turn runs, and waiting for the owner when it stopped or was refused a yes, until the session goes on without June. The caller holds the lock.
 func (s *Service) continued(it Item, f session, r reader, uuid string, now time.Time) Item {
+	it = s.answered(it, f, uuid, now)
 	t, ok := s.lastTurn(uuid)
 	if !ok || it.State == Done {
 		return it
