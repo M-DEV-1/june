@@ -49,7 +49,7 @@ const SENTENCES: [(t: Talking) => unknown, (t: Talking) => Sentence][] = [
   [(t) => t.state === "thinking", () => ({ words: "Thinking", unseen: true })],
   [(t) => t.mic === "silent", () => ({ words: "No sound from the microphone.", look: "deaf", icon: "mic" })],
   [(t) => t.mic === "muted", () => ({ words: "Microphone is muted", look: "deaf", icon: "mic" })],
-  [(t) => t.state === "hushed", () => ({ words: "Quiet. Say June when you want me.", look: "mute" })],
+  [(t) => t.state === "hushed", () => ({ words: "Quiet until you speak.", look: "mute" })],
   // The daemon raises a quiet voice, so it is worth saying only while no word of it was made out.
   [(t) => t.mic === "quiet" && !t.heard && !t.said, () => ({ words: "You are very quiet. Come closer.", look: "deaf" })],
   [(t) => t.nothingHeard, () => ({ words: "I heard sound but no words.", look: "deaf" })],

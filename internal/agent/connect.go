@@ -423,10 +423,6 @@ func (a *Agent) Connect(ctx context.Context, micChan <-chan []byte, opened func(
 	// kickstartttterrr
 	// Only greet on a genuinely first-time connect (no stored resumption handle) — a resumed session is already mid-conversation from the server's point of view, and repeating the "just came online" greeting would talk over what the user already heard.
 	lost := a.lostQuestion(time.Now())
-	if priorHandle == "" {
-		// This session knows nothing of a hush asked for in an earlier one, so it could never end it.
-		a.hushed.Store(false)
-	}
 	if priorHandle == "" && lost == (spokenWords{}) {
 		if err := a.sendUserText(session, "(You've just come online and the user is here.) Lead with the greeting itself, spoken aloud — warm and brief, the way a friend who's been around all day would say hi. No preamble, no 'acknowledged', no narrating what you'll do — just the hello. Mention something real from their day only if it lands naturally."); err != nil {
 			span.RecordError(err)
@@ -835,10 +831,8 @@ func (a *Agent) receiveLoop(ctx context.Context, session liveSession, model stri
 			return false
 		}
 		slog.Info("user said (voice)", "text", utterance)
-		// Their calling her by name ends a hush even when the model forgets to.
-		if saysJune.MatchString(utterance) && a.hushed.Swap(false) {
-			slog.Info("hush over: june was called by name")
-		}
+		// A hush lasts until they next say something. Left to the model, June stayed silent through the next question.
+		a.hushed.Store(false)
 		lastUserSaid = utterance
 		userSpoke, spoken = true, false
 		a.words.heard()
@@ -1092,9 +1086,10 @@ func (a *Agent) receiveLoop(ctx context.Context, session liveSession, model stri
 			calls := msg.ToolCall.FunctionCalls
 			for _, fc := range calls {
 				slog.Info("tool call received", "tool", fc.Name, "args", fc.Args)
-				// Here and not in the tool, whose goroutine can come after the first sound of the answer.
-				if on, _ := fc.Args["on"].(bool); fc.Name == hushTool && !on {
-					a.hushed.Store(false)
+				// Here and not in the tool, whose goroutine can come after they have already spoken again.
+				if fc.Name == hushTool {
+					a.hushed.Store(true)
+					a.speaker.Flush()
 				}
 				// What June said before a lookup was not the answer, which is still to come.
 				words, _ := a.unanswered.Load().(spokenWords)

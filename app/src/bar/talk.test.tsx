@@ -37,7 +37,7 @@ test("a microphone never hides June's answer, and a quiet voice is told only unt
 });
 
 test("a hushed June says how to get her back in the same frame, over old words but not over a muted microphone", () => {
-  expect(said({ state: "hushed", said: "Two are done.", heard: "be quiet" })).toBe("Quiet. Say June when you want me.");
+  expect(said({ state: "hushed", said: "Two are done.", heard: "be quiet" })).toBe("Quiet until you speak.");
   expect(said({ state: "hushed", mic: "muted" })).toBe("Microphone is muted");
 });
 

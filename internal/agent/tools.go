@@ -1109,15 +1109,8 @@ func (a *Agent) runTool(ctx context.Context, name string, args map[string]any) s
 		return "the conversation is closing"
 
 	case hushTool:
-		on, _ := args["on"].(bool)
-		a.hushed.Store(on)
-		if !on {
-			return "they can hear you again: answer them"
-		}
-		if a.speaker != nil {
-			a.speaker.Flush()
-		}
-		return "you are silent now: say nothing until they speak to you"
+		// receiveLoop has already silenced her.
+		return "you are silent now: say nothing until they next speak to you"
 
 	default:
 		slog.Warn("unknown tool called", "tool", name)
