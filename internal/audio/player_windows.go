@@ -56,6 +56,8 @@ type winSpeaker struct {
 	mu sync.Mutex
 	// reset is set by Flush for the render thread, which has to empty the device buffer as well.
 	reset bool
+	// heldUntil is when a Hold ends.
+	heldUntil time.Time
 	// idle is true when everything the render thread has taken off chunks has been heard.
 	idle bool
 	// err is why there is nothing to play to right now: no device, or the speaker is closed. nil while there is a device.
@@ -87,6 +89,8 @@ func (e *renderEndpoint) close() {
 // player is the render thread's own state: the stream it writes to and how far playback has got. No other goroutine touches it.
 type player struct {
 	ep *renderEndpoint
+	// paused is whether a Hold has stopped the stream.
+	paused bool
 	// rest is what is left of the chunk being played, not yet converted.
 	rest []byte
 	// cur is the converted block being written, and level how loud it is.
@@ -301,11 +305,14 @@ func (s *winSpeaker) fill(p *player) error {
 	s.mu.Lock()
 	reset := s.reset
 	s.reset = false
+	held := time.Now().Before(s.heldUntil)
 	s.mu.Unlock()
 	if reset {
 		// Stop, Reset and Start are how WASAPI throws away what a stream has buffered; Reset also sets the stream's clock back to zero.
-		if err := ep.ac.Stop(); err != nil {
-			return err
+		if !p.paused {
+			if err := ep.ac.Stop(); err != nil {
+				return err
+			}
 		}
 		if err := ep.ac.Reset(); err != nil {
 			return err
@@ -314,6 +321,20 @@ func (s *winSpeaker) fill(p *player) error {
 			return err
 		}
 		*p = player{ep: ep, out: p.out}
+	}
+	if held {
+		s.currentAmp.Store(0)
+		if p.paused {
+			return nil
+		}
+		p.paused = true
+		return ep.ac.Stop()
+	}
+	if p.paused {
+		p.paused = false
+		if err := ep.ac.Start(); err != nil {
+			return err
+		}
 	}
 	var padding uint32
 	if err := ep.ac.GetCurrentPadding(&padding); err != nil {
@@ -457,6 +478,14 @@ func (s *winSpeaker) Flush() {
 	s.mu.Lock()
 	discard(s.chunks)
 	s.reset = true
+	s.heldUntil = time.Time{}
+	s.mu.Unlock()
+}
+
+// Hold stops the stream on the render thread's next poll and starts it again after d, with everything queued left in place.
+func (s *winSpeaker) Hold(d time.Duration) {
+	s.mu.Lock()
+	s.heldUntil = time.Now().Add(d)
 	s.mu.Unlock()
 }
 

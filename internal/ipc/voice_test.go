@@ -65,6 +65,7 @@ type voiceFakeSpeaker struct {
 
 func (s *voiceFakeSpeaker) Play(pcm []byte) error { return nil }
 func (s *voiceFakeSpeaker) Flush()                {}
+func (s *voiceFakeSpeaker) Hold(time.Duration)    {}
 func (s *voiceFakeSpeaker) CurrentAmplitude() float64 {
 	s.ampMu.Lock()
 	defer s.ampMu.Unlock()

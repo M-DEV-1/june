@@ -25,6 +25,8 @@ type pulseSpeaker struct {
 	chunks     chan []byte
 	currentAmp atomic.Uint64
 	closeOnce  sync.Once
+	// heldUntil is when a Hold ends.
+	heldUntil time.Time
 }
 
 func NewSpeaker() (Speaker, error) {
@@ -66,6 +68,11 @@ func (s *pulseSpeaker) readFn(out []int16) (int, error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 
+	if time.Now().Before(s.heldUntil) {
+		clear(out)
+		s.storeAmp(out)
+		return len(out), nil
+	}
 	filled := 0
 	for filled < len(out) {
 		if len(s.buffer) < 2 {
@@ -128,6 +135,7 @@ func (s *pulseSpeaker) Play(pcm []byte) error {
 func (s *pulseSpeaker) Flush() {
 	s.mu.Lock()
 	s.buffer = nil
+	s.heldUntil = time.Time{}
 	s.mu.Unlock()
 drain:
 	for {
@@ -137,6 +145,13 @@ drain:
 			break drain
 		}
 	}
+}
+
+// Hold makes readFn answer with silence for d, leaving what is queued in place.
+func (s *pulseSpeaker) Hold(d time.Duration) {
+	s.mu.Lock()
+	s.heldUntil = time.Now().Add(d)
+	s.mu.Unlock()
 }
 
 // Drain waits until readFn has handed everything queued to the server, then for as long as the server's buffer takes to play it out, or until ctx ends. The library's own Drain would wait for an underrun that never comes, since readFn answers every request, with silence when nothing is queued.

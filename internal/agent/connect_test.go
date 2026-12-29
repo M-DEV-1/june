@@ -286,6 +286,7 @@ func TestReceiveLoop_InputTranscriptionFinished_DoesNotAutoInject(t *testing.T) 
 // fakeSpeaker is a no-op audio.Speaker for receiveLoop tests that exercise the barge-in (Interrupted) path, which calls Flush() on the real speaker — a nil speaker panics there. It counts Flush calls so a test can assert that a tool-delivery interrupt does NOT throw away the audio June is in the middle of playing.
 type fakeSpeaker struct {
 	flushes atomic.Int32
+	holds   atomic.Int32
 	// plays counts Play calls, so a test can assert that audio did or did not reach the speaker.
 	plays atomic.Int32
 	// amplitude is what CurrentAmplitude reports — the barge-in path uses it to tell a real interruption from the room's own noise coming back through the mic while June is audibly speaking.
@@ -294,6 +295,7 @@ type fakeSpeaker struct {
 
 func (s *fakeSpeaker) Play(pcm []byte) error { s.plays.Add(1); return nil }
 func (s *fakeSpeaker) Flush()                { s.flushes.Add(1) }
+func (s *fakeSpeaker) Hold(time.Duration)    { s.holds.Add(1) }
 func (s *fakeSpeaker) Close() error          { return nil }
 func (s *fakeSpeaker) CurrentAmplitude() float64 {
 	return math.Float64frombits(s.amplitude.Load())
@@ -805,12 +807,17 @@ func TestReceiveLoop_LateWordsThatDoNotStopJune(t *testing.T) {
 	heard := func(text string) *genai.LiveServerMessage {
 		return content(genai.LiveServerContent{InputTranscription: &genai.Transcription{Text: text}})
 	}
-	for name, msgs := range map[string][]*genai.LiveServerMessage{
-		"next answer began":     {interrupted, over, audio, heard("and tomorrow")},
-		"echo after the turn":   {spoken, interrupted, over, heard(said)},
-		"echo in the same turn": {spoken, interrupted, heard(said)},
+	for name, c := range map[string]struct {
+		msgs    []*genai.LiveServerMessage
+		flushes int32
+	}{
+		// The old answer makes way once, before the new one is played.
+		"next answer began":     {[]*genai.LiveServerMessage{interrupted, over, audio, heard("and tomorrow")}, 1},
+		"echo after the turn":   {[]*genai.LiveServerMessage{spoken, interrupted, over, heard(said)}, 0},
+		"echo in the same turn": {[]*genai.LiveServerMessage{spoken, interrupted, heard(said)}, 0},
 	} {
 		t.Run(name, func(t *testing.T) {
+			msgs := c.msgs
 			speaker := &fakeSpeaker{}
 			a := NewAgent(nil, speaker, nil, nil, "")
 			fs := &fakeLiveSession{
@@ -824,8 +831,11 @@ func TestReceiveLoop_LateWordsThatDoNotStopJune(t *testing.T) {
 			close(fs.msgCh)
 			// The loop returns once it has read them all and finds the session closed.
 			a.receiveLoop(context.Background(), fs, "test-model", make(chan error, 2))
-			if n := speaker.flushes.Load(); n != 0 {
-				t.Errorf("June was stopped %d times", n)
+			if n := speaker.flushes.Load(); n != c.flushes {
+				t.Errorf("June was stopped %d times, want %d", n, c.flushes)
+			}
+			if speaker.holds.Load() != 1 {
+				t.Error("June did not go quiet when she heard a voice")
 			}
 		})
 	}
