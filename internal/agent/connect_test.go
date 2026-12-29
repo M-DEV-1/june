@@ -811,15 +811,19 @@ func TestReceiveLoop_LateWordsThatDoNotStopJune(t *testing.T) {
 	for name, c := range map[string]struct {
 		msgs    []*genai.LiveServerMessage
 		flushes int32
+		level   float64
 	}{
 		// The old answer makes way once, before the new one is played.
-		"next answer began":     {[]*genai.LiveServerMessage{interrupted, over, audio, heard("and tomorrow")}, 1},
-		"echo after the turn":   {[]*genai.LiveServerMessage{spoken, interrupted, over, heard(said)}, 0},
-		"echo in the same turn": {[]*genai.LiveServerMessage{spoken, interrupted, heard(said)}, 0},
+		"next answer began":        {[]*genai.LiveServerMessage{interrupted, over, audio, heard("and tomorrow")}, 1, 0},
+		"both ends in one message": {[]*genai.LiveServerMessage{content(genai.LiveServerContent{Interrupted: true, TurnComplete: true}), audio, heard("and tomorrow")}, 1, 0.4},
+		"echo after the turn":      {[]*genai.LiveServerMessage{spoken, interrupted, over, heard(said)}, 0, 0},
+		"echo in the same turn":    {[]*genai.LiveServerMessage{spoken, interrupted, heard(said)}, 0, 0},
+		"echo while she speaks":    {[]*genai.LiveServerMessage{spoken, audio, interrupted, heard(said)}, 0, 0.4},
 	} {
 		t.Run(name, func(t *testing.T) {
 			msgs := c.msgs
 			speaker := &fakeSpeaker{}
+			speaker.setAmplitude(c.level)
 			a := NewAgent(nil, speaker, nil, nil, "")
 			fs := &fakeLiveSession{
 				msgCh:     make(chan *genai.LiveServerMessage, len(msgs)),
@@ -872,7 +876,7 @@ func TestCutInTellsAVoiceFromTheRoom(t *testing.T) {
 			if c.loud(i) {
 				level = 3000
 			}
-			if in.add(chunk(level), start.Add(time.Duration(i)*50*time.Millisecond)) {
+			if in.add(chunk(level), start.Add(time.Duration(i)*50*time.Millisecond)) == cutInSure {
 				stops++
 			}
 		}

@@ -14,6 +14,13 @@ type cutIn struct {
 	loud  time.Duration
 }
 
+// What a chunk of sound says about who made it.
+const (
+	cutInNo = iota
+	cutInMaybe
+	cutInSure
+)
+
 // arm starts listening for a voice for bargeInHold.
 func (c *cutIn) arm(now time.Time) {
 	c.mu.Lock()
@@ -27,17 +34,18 @@ func (c *cutIn) disarm() {
 	c.mu.Unlock()
 }
 
-// add counts one chunk of 24 kHz 16-bit microphone audio. Output: true once per arm, when enough of it has been loud to be somebody talking rather than a cough or a key press.
-func (c *cutIn) add(pcm []byte, now time.Time) bool {
+// add counts one chunk of 24 kHz 16-bit microphone audio. Output: cutInMaybe for a loud one, and cutInSure once per arm, when enough of them were loud to be somebody talking rather than a cough or a key press.
+func (c *cutIn) add(pcm []byte, now time.Time) int {
 	c.mu.Lock()
 	defer c.mu.Unlock()
 	if !now.Before(c.until) || audio.PCMLevel(pcm) < SpeechLevel {
-		return false
+		return cutInNo
 	}
 	c.loud += time.Duration(len(pcm)/2) * time.Second / 24000
 	if c.loud < minUnheardSpeech {
-		return false
+		c.until = now.Add(bargeInHold)
+		return cutInMaybe
 	}
 	c.until = time.Time{}
-	return true
+	return cutInSure
 }

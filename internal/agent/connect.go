@@ -41,12 +41,8 @@ const (
 	silenceDurationMs = 800
 )
 
-// The Live server raises Interrupted the moment it hears a voice, and the words follow: 1.0 to 3.5 s later in the owner's log up to 2026-12-30.
-// bargeInHold is how long June stays silent for them, after which she carries on, since it may have been the room.
-const bargeInHold = 1200 * time.Millisecond
-
-// bargeInConfirmWindow is how long after an Interrupted the user's words still stop June.
-const bargeInConfirmWindow = 4 * time.Second
+// bargeInHold is how long June stays silent after an Interrupted, and after each loud sound that follows it, waiting for a sign that it was the user and not the room. Their words come 0.7 to 1 s after they stop speaking (measured 2026-12-30).
+const bargeInHold = 1500 * time.Millisecond
 
 // SpeakerAudible is the speaker level above which June counts as audibly speaking. The speaker reports RMS scaled to [0,1] (see the audio package), where an idle stream sits at ~0 and speech runs 0.2-0.6, so this sits just above silence. The agent uses it to tell June's own voice in the room from someone cutting in, and the voice session to show her as speaking for as long as she is heard.
 const SpeakerAudible = 0.05
@@ -427,6 +423,10 @@ func (a *Agent) Connect(ctx context.Context, micChan <-chan []byte, opened func(
 	// kickstartttterrr
 	// Only greet on a genuinely first-time connect (no stored resumption handle) — a resumed session is already mid-conversation from the server's point of view, and repeating the "just came online" greeting would talk over what the user already heard.
 	lost := a.lostQuestion(time.Now())
+	if priorHandle == "" {
+		// This session knows nothing of a hush asked for in an earlier one, so it could never end it.
+		a.hushed.Store(false)
+	}
 	if priorHandle == "" && lost == (spokenWords{}) {
 		if err := a.sendUserText(session, "(You've just come online and the user is here.) Lead with the greeting itself, spoken aloud — warm and brief, the way a friend who's been around all day would say hi. No preamble, no 'acknowledged', no narrating what you'll do — just the hello. Mention something real from their day only if it lands naturally."); err != nil {
 			span.RecordError(err)
@@ -907,14 +907,16 @@ func (a *Agent) receiveLoop(ctx context.Context, session liveSession, model stri
 			if !isNonSpeechTranscript(it.Text) {
 				lastHeard = time.Now()
 				clock.userSpoke(lastHeard)
-				if !addsNothing(inputTranscriptBuf.String(), justSaid()) {
+				heard := strings.TrimSpace(inputTranscriptBuf.String())
+				theirs := !addsNothing(heard, justSaid())
+				if theirs {
 					talkedOver = replied
 					keepOpen()
 				}
-				// The late half of a barge-in: an Interrupted came in while June was talking and nothing had been transcribed yet, and this is that speech arriving. Cut her off now rather than letting her talk over the user for the rest of the sentence.
-				if waited := time.Since(pendingBargeIn); !pendingBargeIn.IsZero() && waited < bargeInConfirmWindow && !matchesRecentJuneSpeech(recentJuneSpeech, strings.TrimSpace(inputTranscriptBuf.String()), time.Now()) {
+				// The late half of a barge-in: an Interrupted came before any words, and these are the words. They stop the interrupted answer for as long as it is the latest one.
+				if theirs && !pendingBargeIn.IsZero() && !matchesRecentJuneSpeech(recentJuneSpeech, heard, time.Now()) {
+					slog.Info("barge-in confirmed by a late transcript", "waited", time.Since(pendingBargeIn))
 					pendingBargeIn = time.Time{}
-					slog.Info("barge-in confirmed by a late transcript", "waited", waited)
 					flushJuneSpeech()
 					a.speaker.Flush()
 					// In silence the reply may have been over already, so nothing says it was stopped.
@@ -970,7 +972,7 @@ func (a *Agent) receiveLoop(ctx context.Context, session liveSession, model stri
 			// No words yet: this is the room, or the user, whose words are still on their way. June goes quiet at once and the InputTranscription branch above stops her if they come. The speaker can be quiet between two words with more queued, so it is held either way.
 			pendingBargeIn = time.Time{}
 			if !interruptedByUser {
-				pendingBargeIn, heldTurnOver, heldAloud = time.Now(), false, a.speaker.CurrentAmplitude() > SpeakerAudible
+				pendingBargeIn, heldTurnOver, heldAloud = time.Now(), msg.ServerContent.TurnComplete, a.speaker.CurrentAmplitude() > SpeakerAudible
 				a.speaker.Hold(bargeInHold)
 				a.cutIn.arm(pendingBargeIn)
 				slog.Info("barge-in held: waiting for the user's words", "june_heard", heldAloud)
@@ -1031,9 +1033,7 @@ func (a *Agent) receiveLoop(ctx context.Context, session liveSession, model stri
 					beginReply()
 					// A new answer takes the place of the one on hold, and late words must not stop it.
 					if heldTurnOver && !pendingBargeIn.IsZero() {
-						if time.Since(pendingBargeIn) < bargeInConfirmWindow {
-							a.speaker.Flush()
-						}
+						a.speaker.Flush()
 						pendingBargeIn = time.Time{}
 						a.cutIn.disarm()
 					}
@@ -1092,6 +1092,10 @@ func (a *Agent) receiveLoop(ctx context.Context, session liveSession, model stri
 			calls := msg.ToolCall.FunctionCalls
 			for _, fc := range calls {
 				slog.Info("tool call received", "tool", fc.Name, "args", fc.Args)
+				// Here and not in the tool, whose goroutine can come after the first sound of the answer.
+				if on, _ := fc.Args["on"].(bool); fc.Name == hushTool && !on {
+					a.hushed.Store(false)
+				}
 				// What June said before a lookup was not the answer, which is still to come.
 				words, _ := a.unanswered.Load().(spokenWords)
 				words.begun, words.reply = false, ""
@@ -1434,7 +1438,10 @@ func (a *Agent) audioSendLoop(ctx context.Context, session liveSession, question
 	defer sendSpan.End()
 	send := func(pcm []byte) bool {
 		a.unheard.add(pcm, a.isSpeaking(), time.Now())
-		if a.cutIn.add(pcm, time.Now()) {
+		switch a.cutIn.add(pcm, time.Now()) {
+		case cutInMaybe:
+			a.speaker.Hold(bargeInHold)
+		case cutInSure:
 			slog.Info("barge-in confirmed by the user's voice")
 			a.speaker.Flush()
 		}
