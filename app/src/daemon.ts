@@ -50,9 +50,9 @@ export async function voiceStart(): Promise<string | null> {
   return ((await res.json()) as { id: string }).id;
 }
 
-/** Ends the live voice session and releases the microphone and speaker. Input: none. Output: nothing; stopping when nothing is running is not an error, and a failure is swallowed because there is nothing the window could do about it. */
-export async function voiceStop(): Promise<void> {
-  await post("/voice/stop");
+/** Ends the live voice session and releases the microphone and speaker. Input: none. Output: whether the daemon said it did; stopping when nothing is running is not an error. */
+export async function voiceStop(): Promise<boolean> {
+  return !!(await post("/voice/stop"))?.ok;
 }
 
 /** A dictation the daemon refused, carrying the sentence it gave for a person, "" when it gave none. A plain-text refusal is whisper's own error — a path and a file name — so it is not carried; only the "message" a JSON refusal puts beside its error word is. */

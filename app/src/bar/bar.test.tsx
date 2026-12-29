@@ -16,7 +16,7 @@ vi.stubGlobal("ResizeObserver", class { constructor(run: () => void) { resized =
 // The daemon is the one thing stood in for: it answers the probe, has no work, and never answers a question unless a test says so.
 vi.mock("../daemon", () => ({
   DictationRefused: class extends Error {},
-  setPort: vi.fn(), setToken: vi.fn(), events: vi.fn(), codeStart: vi.fn(), jobStop: vi.fn(), actPauseResume: vi.fn(), meetingStop: vi.fn(), voiceStop: vi.fn(async () => {}),
+  setPort: vi.fn(), setToken: vi.fn(), events: vi.fn(), codeStart: vi.fn(), jobStop: vi.fn(), actPauseResume: vi.fn(), meetingStop: vi.fn(), voiceStop: vi.fn(async () => true),
   probe: vi.fn(async () => true),
   canTalk: vi.fn(async () => true),
   context: vi.fn(async () => null),
@@ -1158,11 +1158,16 @@ describe("a talk during a call", () => {
     const { daemon, work, voice } = await both();
     expect([line(), one(".wave canvas")?.dataset.recording, one(".waiting")]).toEqual(["voice", "true", null]);
     await go(1100);
-    expect(one("#talk [role=status]")!.textContent).toContain("The call is being recorded.");
+    const announced = () => all("#talk [aria-live]").map((s) => s.textContent).filter(Boolean);
+    expect(announced()).toEqual(["The call is being recorded."]);
+    voice({ type: "line", text: "open" });
+    voice({ type: "heard", text: "what is left" });
+    await go(1100);
+    expect(one("#talk [role=status]")!.textContent).toBe("what is left");
     await work([row("job:a", "Ship it?")]);
     voice({ type: "line", text: "open" });
     await go(1100);
-    expect([pictures(), one("#talk [role=status]")!.textContent]).toEqual([["hear", "wait"], expect.stringContaining("Something waits for you.")]);
+    expect([pictures(), announced()]).toEqual([["hear", "wait"], ["The call is being recorded.", "Something waits for you."]]);
     press("Stop talking");
     await go(100);
     expect([line(), one("#surface")!.hidden]).toEqual(["record", false]);
@@ -1190,6 +1195,87 @@ describe("a talk during a call", () => {
     const { conceal } = await both();
     conceal(true);
     expect(document.body.style.opacity).toBe("0");
+  });
+});
+
+describe("stopping a talk that a call runs under", () => {
+  const live = { active: true, id: "v1", state: "listening", line: "open" };
+  /** A talk during a call, with a daemon that answers the stop after `late` milliseconds, and fails to when told. */
+  async function talking(late: number, fails = false) {
+    const it = await bar();
+    it.daemon.meetingLive.mockResolvedValue({ window: "Platform sync", started_at: new Date().toISOString() });
+    it.daemon.voiceStop.mockImplementation(() => new Promise((done) => setTimeout(() => done(!fails), late)));
+    it.send({ type: "recording", text: "on" });
+    await go(5000);
+    await it.hotkey();
+    fireEvent.keyDown(field(), { code: "Space", key: " ", shiftKey: true });
+    await go();
+    // What the daemon answers once the talk is over there.
+    it.daemon.voiceStatus.mockResolvedValue({ ...live, active: false });
+    return it;
+  }
+
+  it.each([
+    [0, false],
+    [2000, false],
+    [2000, true],
+  ])("changes the frame with one press, and a second press at once stops no call (answer after %i ms, failed: %s)", async (late, fails) => {
+    for (const gap of [80, 300]) {
+      const { daemon } = await talking(late, fails);
+      press("Stop talking");
+      expect(line()).toBe("record");
+      await go(gap);
+      press("Stop recording");
+      await go(3000);
+      expect(daemon.meetingStop, `${gap}`).not.toHaveBeenCalled();
+      end();
+    }
+  });
+
+  it.each([1000, 2500])("takes a press %i ms later for the call's own stop", async (gap) => {
+    const { daemon } = await talking(2000);
+    press("Stop talking");
+    await go(gap);
+    press("Stop recording");
+    expect(daemon.meetingStop).toHaveBeenCalledTimes(1);
+  });
+
+  it("brings the talk back when the daemon still runs it", async () => {
+    const { daemon } = await talking(2000, true);
+    daemon.voiceStatus.mockResolvedValue(live);
+    press("Stop talking");
+    expect(line()).toBe("record");
+    await go(2100);
+    expect([line(), button("Stop talking") !== undefined]).toEqual(["voice", true]);
+  });
+
+  it("says June is not running when the stop fails and nothing answers", async () => {
+    const { daemon, store } = await talking(0, true);
+    daemon.voiceStatus.mockResolvedValue(null);
+    press("Stop talking");
+    await go(100);
+    expect(store.getState().trouble?.says).toContain("June is not running");
+  });
+
+  it("lets nothing the closed session still says change the view", async () => {
+    const { store, voice } = await talking(2000);
+    press("Stop talking");
+    const { view } = store.getState();
+    for (const [type, text] of [["heard", "more"], ["said", "more"], ["state", "speaking"], ["line", "open"], ["mic", "muted"]] as const) voice({ type, text });
+    expect([store.getState().view === view, line()]).toEqual([true, "record"]);
+  });
+
+  it("leaves a talk begun during a slow stop alone", async () => {
+    const { daemon, store } = await talking(2000);
+    press("Stop talking");
+    daemon.voiceStart.mockResolvedValue("v2");
+    daemon.voiceStatus.mockResolvedValue(live);
+    const { toggleVoice } = await import("./talking");
+    daemon.voiceStatus.mockResolvedValue({ ...live, id: "v2" });
+    await store.dispatch(toggleVoice());
+    daemon.voiceStatus.mockResolvedValue(live);
+    await go(2500);
+    expect([store.getState().view.voice, line()]).toEqual(["v2", "voice"]);
   });
 });
 

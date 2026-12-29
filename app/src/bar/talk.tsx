@@ -116,7 +116,10 @@ export function Talk({ onStop, ...now }: Talking & { onStop: () => void }) {
         {sentence.icon && <svg className="ico" viewBox="0 0 14 14" data-icon={sentence.icon} aria-hidden="true">{ICONS[sentence.icon]}</svg>}
         {shown && <span className="says" data-look={sentence.look} data-roll={[heard, said].includes(shown) || undefined} dir="auto" aria-hidden="true"><span>{shown}</span></span>}
       </Frame>
-      <span className="sr" role="status">{useSettled([recording && "The call is being recorded.", waits && "Something waits for you.", sentence.words].filter(Boolean).join(" "))}</span>
+      <span className="sr" role="status">{useSettled(sentence.words)}</span>
+      {/* Each of these has a place of its own, so it is said once when it becomes true and not before every sentence. */}
+      <span className="sr" aria-live="polite">{useSettled(recording ? "The call is being recorded." : "")}</span>
+      <span className="sr" aria-live="polite">{useSettled(waits ? "Something waits for you." : "")}</span>
       {waits && <span className="waiting"><Dots px="wait" /></span>}
       {state !== "writing" && <Stop label={line ? "Stop talking" : "Stop dictation"} onStop={onStop} />}
     </div>

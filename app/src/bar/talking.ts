@@ -38,16 +38,19 @@ export const toggleVoice = (): Run<Promise<void>> => async (dispatch, get) => {
     if (get().calling === at) dispatch(h.calls(0));
   }
 };
-/** A June that cannot be reached is not listening either. */
+/** Takes the talk off the bar with the press, then asks the daemon what it still runs, so a microphone it kept open is shown again. */
 export const stopVoice = (): Run<Promise<void>> => async (dispatch, get) => {
   const { calling, view, keys, call } = get();
   dispatch(h.calls(0));
   // Stopped before the session began, the bar folds as it does for one that ran, unless half a question is on the line.
   if (calling && !view.voice && !(keys && view.input.trim())) dispatch(close());
+  dispatch(send({ kind: "voiceOff" }));
   // June stays on screen with the call and its stop. This comes after the close, which would forget it.
   if (call) dispatch(h.summoned());
-  await daemon.voiceStop().catch(() => {});
-  dispatch(send({ kind: "voiceOff" }));
+  const stopped = await daemon.voiceStop().catch(() => false);
+  // A talk begun meanwhile has the bar, and what became of this one says nothing of it.
+  if (get().calling || get().view.voice) return;
+  if (!(await dispatch(syncVoice())) && stopped === false) dispatch(unheard());
 };
 
 /** The open dictation's start, which a stop waits for, and which tells one dictation from the next. */
@@ -96,14 +99,21 @@ const dictated = (of: Promise<string> | undefined, text?: string, problem?: unkn
   if (hint) setTimeout(() => get().view.hint === hint && dispatch(send({ kind: "hint", text: "" })), HINT_MS);
 };
 
-/** Joins the live session the daemon is running, or drops one that has ended while nothing was told here. */
-export const syncVoice = (): Run<Promise<void>> => async (dispatch, get) => {
+/** Joins the live session the daemon is running, or drops one that has ended while nothing was told here. Output: false when the daemon did not answer. */
+export const syncVoice = (): Run<Promise<boolean>> => async (dispatch, get) => {
+  const { calling, view } = get();
   const live = await daemon.voiceStatus();
-  if (!live) return;
-  if (!live.active) return void (get().view.voice && dispatch(send({ kind: "voiceOff" })));
+  if (!live) return false;
+  // An answer to a question asked before the talk here changed is out of date.
+  if (get().calling !== calling || get().view.voice !== view.voice) return true;
+  if (!live.active) {
+    if (view.voice) dispatch(send({ kind: "voiceOff" }));
+    return true;
+  }
   if (live.id !== get().view.voice) dispatch(send({ kind: "voiceOn", id: live.id }));
   for (const type of ["state", "line", "mic"] as const) {
     const text = live[type];
     if (text) dispatch(send({ kind: "voiceEvent", ev: { id: live.id, type, text } }));
   }
+  return true;
 };
