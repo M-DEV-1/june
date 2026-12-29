@@ -201,6 +201,8 @@ type Agent struct {
 	unanswered atomic.Value
 	// words shows the owner's words as they speak, nil when nothing asked for that.
 	words *liveWords
+	// onWords is called from the transcriber when the owner's live words first show in a sentence. Set it before the talk starts.
+	onWords func()
 	// unheard is the speech of the current live session the server has not transcribed or replied to.
 	unheard unheardSpeech
 	cutIn   cutIn
@@ -281,6 +283,9 @@ func (a *Agent) GetVoice() string {
 	}
 	return val.(string)
 }
+
+// Hushed reports whether June is listening with nothing she says played or shown.
+func (a *Agent) Hushed() bool { return a.hushed.Load() }
 
 // NewAgent keeps the compiler param for signature compatibility — a non-nil compiler seeds bufferProvider; a caller without one wires its own afterward via SetBufferProvider.
 // RequestGate decides whether one more Gemini request against a model may go out today. It is the same one-method shape memory.GeminiSummarizer takes, so the daemon hands both the one shared daily count.

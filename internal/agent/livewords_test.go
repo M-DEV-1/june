@@ -5,7 +5,9 @@ import (
 	"fmt"
 	"net/http"
 	"net/http/httptest"
+	"slices"
 	"strings"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -75,22 +77,61 @@ func TestLiveWordsNeverBlocksTheVoicePath(t *testing.T) {
 
 func TestLiveWordsHidesEchoAndReportedSentences(t *testing.T) {
 	w, out := testWords("", 16)
+	calls := 0
+	w.onWords = func() { calls++ }
+	now := time.Now()
 	w.juneSaid("the tide turns at seven tonight")
-	w.show("the tide turns at seven", "", time.Now())
+	w.show("the tide turns at seven", "", now)
+	w.show("", "the tide turns at seven tonight", now)
+	w.show("hello there", "", now)
+	w.show("hello there how", "", now)
 	w.heard()
-	w.show("", "late words of the reported sentence", time.Now())
-	w.add(loudChunk())
-	w.show("something else entirely", "", time.Now())
-	if len(out) != 1 || (<-out).Text != "something else entirely" {
-		t.Fatal("want only the owner's new words")
+	w.add(make([]byte, 4800))
+	w.show("hello there how are", "", now)
+	w.show("", "hello there how are you", now)
+	w.show("something else", "", now)
+	w.show("", "something else entirely", now)
+	var got []string
+	for len(out) > 0 {
+		got = append(got, (<-out).Text)
+	}
+	want := []string{"hello there", "hello there how", "something else", "something else entirely"}
+	if !slices.Equal(got, want) || calls != 2 {
+		t.Fatalf("shown %q with %d calls, want %q with 2", got, calls, want)
 	}
 }
 
-// loudChunk is 100 ms of audio at a level that counts as speech.
-func loudChunk() []byte {
-	pcm := make([]byte, 4800)
-	for i := 1; i < len(pcm); i += 2 {
-		pcm[i] = 0x20
+func TestLiveWordsCountsOpenedConnectionsAndGivesUp(t *testing.T) {
+	up := websocket.Upgrader{}
+	var dials atomic.Int32
+	for _, opens := range []bool{false, true} {
+		dials.Store(0)
+		srv := httptest.NewServer(http.HandlerFunc(func(rw http.ResponseWriter, r *http.Request) {
+			dials.Add(1)
+			if !opens {
+				http.Error(rw, "no", http.StatusServiceUnavailable)
+				return
+			}
+			if ws, err := up.Upgrade(rw, r, nil); err == nil {
+				ws.ReadMessage()
+				ws.WriteMessage(websocket.TextMessage, []byte(`{"setupComplete":{}}`))
+				ws.Close()
+			}
+		}))
+		w, _ := testWords("ws"+strings.TrimPrefix(srv.URL, "http"), 1)
+		var counted atomic.Int32
+		w.allow = func() error { counted.Add(1); return nil }
+		ctx, cancel := context.WithCancel(context.Background())
+		w.start(ctx)
+		time.Sleep(300 * time.Millisecond)
+		cancel()
+		srv.Close()
+		want := int32(0)
+		if opens {
+			want = wordsMaxFailures
+		}
+		if dials.Load() != wordsMaxFailures || counted.Load() != want {
+			t.Fatalf("opens=%v: %d tries, %d counted, want %d and %d", opens, dials.Load(), counted.Load(), wordsMaxFailures, want)
+		}
 	}
-	return pcm
 }

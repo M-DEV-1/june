@@ -358,6 +358,7 @@ describe("voice", () => {
     expect(during.matters).toEqual(run(...down).matters);
     const final = run(...down, ev("hearing", "what is left"), ev("heard", "what is left"));
     expect(final.voiceHearing).toBeUndefined();
+    expect(run(...down, ev("hearing", "what"), ev("state", "speaking")).voiceHearing).toBeUndefined();
     expect(final.matters[final.matters.length - 1].turns[0].q).toBe("what is left");
     expect(run(...down, ev("state", "idle"))).toMatchObject({ voice: "", hint: NO_LINE });
     expect(run(ev("line", "open"), ev("state", "idle")).hint).toBe("");
