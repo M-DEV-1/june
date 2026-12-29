@@ -65,13 +65,13 @@ export function Press({ open, onPress, className = "", running, children }: { op
 }
 
 /** A session June could not open, shown in place: where it is and its last turns, as plain text. */
-export function Recent({ id }: { id: string }) {
+export function Recent({ id, turns = true }: { id: string; turns?: boolean }) {
   const { data, isError } = useRecentWorkQuery(id, { refetchOnMountOrArgChange: true });
-  const says = data ? `June could not open it. ${data.says}` : isError ? "June could not open it, and her background service did not answer. Try again in a moment." : "June could not open it. Reading what it said…";
+  const says = data?.says ?? (isError ? "June could not open it." : "June could not open it. Reading what it said…");
   return (
     <>
       <p role="status" className="text-base text-muted-foreground" dir="auto">{says}</p>
-      {data?.turns ? <div className="max-h-80 w-full overflow-auto border-l-2 pl-3 text-base wrap-anywhere whitespace-pre-wrap" dir="auto" ref={(el) => void (el && (el.scrollTop = el.scrollHeight))}>{data.turns}</div> : null}
+      {turns && data?.turns ? <div className="max-h-80 w-full overflow-auto border-l-2 pl-3 text-base wrap-anywhere whitespace-pre-wrap" dir="auto" ref={(el) => void (el && (el.scrollTop = el.scrollHeight))}>{data.turns}</div> : null}
     </>
   );
 }
@@ -111,7 +111,7 @@ function Pressed({ item, replies, hands }: { item: WorkItem; replies: string[]; 
     <div className="flex flex-col gap-3 py-1">
       {note ? <Textarea value={text} onChange={(e) => (setText(e.target.value), setCopied(false))} aria-label="The note" className="max-h-64 px-3 text-base md:text-base" /> : null}
       {opened.isLoading ? <p role="status" className="text-base text-muted-foreground">Opening it…</p> : null}
-      {opened.isError ? <Recent id={item.id} /> : null}
+      {opened.isError ? <Recent id={item.id} turns={!item.message} /> : null}
       {item.source === "session" && !item.say && item.state === "needs_you" ? <p className="text-base text-muted-foreground">{cannotReach(item)}</p> : null}
       <div className="flex flex-wrap items-center gap-2">
         {shown.filter((a) => a.look !== "later").map(button)}

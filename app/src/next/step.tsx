@@ -12,7 +12,7 @@ import { WorkingDots } from "./working-dots";
 const PILL = "h-auto min-h-10 rounded-full px-4 py-2 text-base whitespace-normal";
 
 /** One step. Input: the page's part, whether another button on the card is the first one, and what Done, Not now and an answer in words do. Output: nothing for a part without a step; otherwise the filled button, then June's dots with the step's words, then her note and the text with Copy and Done, or one sentence and a way to try again. */
-export function Step({ part, second = false, onDone, onLater, onTell }: { part: PagePart; second?: boolean; onDone: () => void; onLater?: () => void; onTell: (lacks: Ready) => void }) {
+export function Step({ part, shown, second = false, onDone, onLater, onTell }: { part: PagePart; /** The card already shows the session's whole message. */ shown?: boolean; second?: boolean; onDone: () => void; onLater?: () => void; onTell: (lacks: Ready) => void }) {
   const posted = usePosted(202);
   // Counts presses, so the stage is read again as soon as one is made.
   const [, setPressed] = useState(0);
@@ -71,7 +71,7 @@ export function Step({ part, second = false, onDone, onLater, onTell }: { part: 
           {failed ? stage.says : refused}
         </p>
       ) : null}
-      {refused && part.item.startsWith("session:") ? <Recent id={part.item} /> : null}
+      {refused && part.offer?.kind === "open" ? <Recent id={part.item} turns={!shown} /> : null}
       <div className="flex flex-wrap items-center gap-2">
         <Button variant={failed || second ? "secondary" : "default"} className={`${PILL} ${failed || second ? "" : MAIN}`} onClick={go}>
           {failed ? "Try again" : stage.label}

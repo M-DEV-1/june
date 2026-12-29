@@ -201,6 +201,7 @@ const slice = createSlice({
     opened(s, { payload: summoned }: PayloadAction<boolean>) {
       s.open = true;
       s.back = false;
+      s.recent = undefined;
       if (s.grown) s.front = s.grown.id;
       s.grown = undefined;
       if (!s.view.voice) s.resume = false;

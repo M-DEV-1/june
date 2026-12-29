@@ -151,8 +151,7 @@ const copy = (id: string, text: string): Run<Promise<void>> => async (dispatch) 
 };
 /** Puts a session's last turns on its card, for when June could not open it. */
 const showRecent = (id: string): Run<Promise<void>> => async (dispatch) => {
-  const found = await daemon.workRecent(id);
-  dispatch(h.recalled({ id, says: found ? `June could not open it. ${found.says}` : "June could not open it, and her background service did not answer. Try again in a moment.", turns: found?.turns ?? "" }));
+  dispatch(h.recalled({ id, ...(await daemon.workRecent(id)) }));
 };
 /** Brings a session to the front, with the way back on the line. */
 const openSession = (need: Need): Run<Promise<void>> => async (dispatch) => {
@@ -183,7 +182,7 @@ export function answersTo(card: Box | undefined): To | undefined {
   const stage = card?.step?.stage;
   return card?.step && stageLacks(stage) ? { name: "June", step: { item: card.step.item, ready: stage.ready } } : undefined;
 }
-export const pressStep = (act: string, item: string, stage: Stage): Run<Promise<void>> => async (dispatch) => {
+export const pressStep = (act: string, item: string, stage: Stage): Run<Promise<void>> => async (dispatch, get) => {
   dispatch(h.troubled(undefined));
   const going = boxStep(act, item, stage);
   // A press shows at once.
@@ -192,7 +191,8 @@ export const pressStep = (act: string, item: string, stage: Stage): Run<Promise<
   dispatch(h.stepped());
   if (says) {
     dispatch(h.troubled({ says }));
-    if (act === "go" && item.startsWith("session:")) await dispatch(showRecent(item));
+    // Only a step that opens the session is answered with its turns; any other refusal says why itself.
+    if (act === "go" && get().page?.parts?.find((p) => p.item === item)?.offer?.kind === "open") await dispatch(showRecent(item));
     return;
   }
   if (act === "copy") return void dispatch(h.copied(item));

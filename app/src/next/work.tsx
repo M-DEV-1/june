@@ -214,7 +214,7 @@ function Front({ part, item, hands }: { part: PagePart; item: WorkItem; hands: H
       ) : null}
       {stepStage(part) ? (
         <div className="mt-3">
-          <Step part={part} second onDone={() => hands.mark(item, "done")} onTell={(lacks) => hands.aim(item, lacks)} />
+          <Step part={part} shown={!!item.message} second onDone={() => hands.mark(item, "done")} onTell={(lacks) => hands.aim(item, lacks)} />
         </div>
       ) : null}
       {/* The answers on the left, the project and pull request small on the right. */}
