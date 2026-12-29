@@ -335,6 +335,10 @@ func (a *Agent) Connect(ctx context.Context, micChan <-chan []byte, opened func(
 
 	contextParts = append(a.buildHandshakeContext(gatherCtx, contextParts), windows()...)
 
+	if m := a.moments(gatherCtx); m != "" {
+		contextParts = append(contextParts, "Things you remember about them:", m)
+	}
+
 	contextStr := strings.Join(contextParts, "\n")
 
 	// Personal context is read whole, not searched — it is small by construction and every entry is something the user stated themselves.
