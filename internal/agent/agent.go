@@ -80,6 +80,8 @@ type ResponseChunk struct {
 	Sender string
 	// TurnBoundary marks the end of one model turn (Text is empty on this chunk) — the UI closes the current june message block on receipt so the next june chunk starts a fresh one instead of merging into whatever came before.
 	TurnBoundary bool
+	// Partial marks Text as all the owner's words so far of a sentence still being spoken, for display only.
+	Partial bool
 }
 
 const (
@@ -199,8 +201,15 @@ type Agent struct {
 	ending atomic.Bool
 	// unanswered is the spokenWords June has not answered, so a session that replaces a lost one can be told them (see redeliverQuestion). Unset or empty means there are none.
 	unanswered atomic.Value
+	// words shows the owner's words as they speak, nil when nothing asked for that.
+	words *liveWords
+	// onWords is called from the transcriber when the owner's live words first show in a sentence. Set it before the talk starts.
+	onWords func()
 	// unheard is the speech of the current live session the server has not transcribed or replied to.
 	unheard unheardSpeech
+	cutIn   cutIn
+	// hushed is set while the user wants June silent: she listens, and nothing she says is played or shown.
+	hushed atomic.Bool
 	// voiceUsage holds the Live API token usage of this session's most recently completed voice turn. receiveLoop writes it once per finished turn while whatever goroutine is draining TextResponseChan reads it, so it is an atomic.Value, the same pattern as resumeHandle above; unset means no turn has finished yet. See VoiceUsage in connect.go.
 	voiceUsage atomic.Value
 
@@ -276,6 +285,9 @@ func (a *Agent) GetVoice() string {
 	}
 	return val.(string)
 }
+
+// Hushed reports whether June is listening with nothing she says played or shown.
+func (a *Agent) Hushed() bool { return a.hushed.Load() }
 
 // NewAgent keeps the compiler param for signature compatibility — a non-nil compiler seeds bufferProvider; a caller without one wires its own afterward via SetBufferProvider.
 // RequestGate decides whether one more Gemini request against a model may go out today. It is the same one-method shape memory.GeminiSummarizer takes, so the daemon hands both the one shared daily count.

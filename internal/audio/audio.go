@@ -3,6 +3,7 @@ package audio
 import (
 	"context"
 	"io"
+	"time"
 )
 
 type Microphone interface {
@@ -36,6 +37,8 @@ type Speaker interface {
 	Play(pcm []byte) error
 	// clear the current audio buffer immediately (for interrupts)
 	Flush()
+	// Hold goes silent for d and then carries on where it stopped; Flush ends the silence at once.
+	Hold(d time.Duration)
 	// returns peak amp
 	CurrentAmplitude() float64
 }

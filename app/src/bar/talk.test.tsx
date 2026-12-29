@@ -6,7 +6,6 @@ import { afterEach, beforeEach, expect, test, vi } from "vitest";
 
 import { Provider } from "react-redux";
 
-import { STEP_MS } from "./ear";
 import { createHover } from "./events";
 import { says, Talk, type Talking } from "./talk";
 import { sound } from "./talking";
@@ -20,14 +19,14 @@ afterEach(() => {
 });
 
 const quiet: Talking = { state: "listening", line: "open", mic: "ok", heard: "", said: "" };
-const said = (over: Partial<Talking>, wordless = true) => says({ ...quiet, ...over, wordless }).words;
+const said = (over: Partial<Talking>) => says({ ...quiet, ...over }).words;
 
 test("one sentence shows: the line, then the microphone, then sound without words, then the words", () => {
   // Everything is wrong at once, and each thing put right uncovers the next.
   const now: Partial<Talking> = { line: "reconnecting", lineLate: true, mic: "silent", nothingHeard: true, back: "kept", said: "Two are done.", heard: "what is left" };
   const seen = [said(now)];
   for (const right of [{ lineLate: false }, { line: "open" }, { mic: "muted" }, { mic: "ok" }, { nothingHeard: false }, { back: undefined }, { said: "" }, { heard: "" }] as Partial<Talking>[]) seen.push(said(Object.assign(now, right)));
-  expect(seen).toEqual(["Still no line. I keep the last 15 s.", "Lost the line. Your words are kept.", "No sound from the microphone.", "Microphone is muted", "I hear sound but no words yet.", "Back. I have what you said.", "Two are done.", "what is left", "Listening"]);
+  expect(seen).toEqual(["Still no line. I keep the last 15 s.", "Lost the line. Your words are kept.", "No sound from the microphone.", "Microphone is muted", "I heard sound but no words.", "Back. I have what you said.", "Two are done.", "what is left", "Listening"]);
   expect(said({ line: "connecting", mic: "muted" })).toBe("Connecting…");
 });
 
@@ -37,8 +36,19 @@ test("a microphone never hides June's answer, and a quiet voice is told only unt
   expect(said({ mic: "quiet", heard: "what is left" })).toBe("what is left");
 });
 
-test("a room in which nobody talks is not told that sound came without words", () => {
-  expect(said({ nothingHeard: true }, false)).toBe("Listening");
+test("a hushed June says how to get her back in the same frame, over old words but not over a muted microphone", () => {
+  expect(said({ state: "hushed", said: "Two are done.", heard: "be quiet" })).toBe("Quiet. Say June when you want me.");
+  expect(said({ state: "hushed", mic: "muted" })).toBe("Microphone is muted");
+});
+
+test("words still being spoken show in the owner's place, are corrected, and the final ones replace them in the same element", () => {
+  const { root, shown, now } = talk({ state: "speaking", said: "Two are done." });
+  now({ hearing: "what is leaf" });
+  const words = root.querySelector(".says")!;
+  expect(shown()).toBe("what is leaf");
+  now({ hearing: "what is left on" });
+  now({ hearing: "", state: "listening", said: "", heard: "what is left on" });
+  expect([shown(), root.querySelector(".says") === words]).toEqual(["what is left on", true]);
 });
 
 function talk(over: Partial<Talking> = {}) {
@@ -49,7 +59,7 @@ function talk(over: Partial<Talking> = {}) {
   const root = container.firstElementChild as HTMLElement;
   return { onStop, root, px: () => root.querySelector("canvas")!.dataset.px, shown: () => root.querySelector(".says")?.textContent, icon: () => root.querySelector<SVGElement>(".ico")?.dataset.icon, now: (more: Partial<Talking>) => rerender(view(more)) };
 }
-const pass = (steps: number) => act(() => vi.advanceTimersByTime(steps * STEP_MS));
+const pass = (steps: number) => act(() => vi.advanceTimersByTime(steps * 50));
 
 test("every state is the same frame, with the wave, the middle and stop in their places", () => {
   const { root, px, shown, icon, now } = talk({ line: "connecting" });
