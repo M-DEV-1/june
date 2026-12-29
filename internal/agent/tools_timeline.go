@@ -300,11 +300,11 @@ func parseInstant(s string, now time.Time, endOfDay bool) (time.Time, error) {
 		case "yesterday":
 			d = time.Date(now.Year(), now.Month(), now.Day(), 0, 0, 0, 0, loc).AddDate(0, 0, -1)
 		default:
-			n, ok := parseDaysAgo(s)
+			ago, ok := parseAgo(s, time.Date(now.Year(), now.Month(), now.Day(), 0, 0, 0, 0, loc))
 			if !ok {
 				return time.Time{}, err
 			}
-			d = time.Date(now.Year(), now.Month(), now.Day(), 0, 0, 0, 0, loc).AddDate(0, 0, -n)
+			d = ago
 		}
 	}
 	if endOfDay {
@@ -313,19 +313,28 @@ func parseInstant(s string, now time.Time, endOfDay bool) (time.Time, error) {
 	return d, nil
 }
 
-// parseDaysAgo reads the "N days ago" phrasing the user says out loud and the model passes straight through to since/until. Without it the call fails with a raw Go time-parse error, which a real session read out loud to the user.
-// Input: the raw argument. Output: how many days back it means, and whether it was that shape at all.
-func parseDaysAgo(s string) (int, bool) {
+// parseAgo reads "3 days ago", "2 weeks ago", "2 months ago" or "1 year ago", which the user says out loud and the model passes straight through. Input: the raw argument and today. Output: the day meant, and whether it was that shape at all.
+func parseAgo(s string, today time.Time) (time.Time, bool) {
 	f := strings.Fields(strings.ToLower(s))
-	if len(f) != 3 || f[2] != "ago" || (f[1] != "day" && f[1] != "days") {
-		return 0, false
+	if len(f) != 3 || f[2] != "ago" {
+		return time.Time{}, false
 	}
 	n, err := strconv.Atoi(f[0])
 	if err != nil || n < 0 {
-		return 0, false
+		return time.Time{}, false
 	}
-	return n, true
+	switch strings.TrimSuffix(f[1], "s") {
+	case "day":
+		return today.AddDate(0, 0, -n), true
+	case "week":
+		return today.AddDate(0, 0, -7*n), true
+	case "month":
+		return today.AddDate(0, -n, 0), true
+	case "year":
+		return today.AddDate(-n, 0, 0), true
+	}
+	return time.Time{}, false
 }
 
 // dateHint is the one phrasing for a since/until the tool could not read, shared by recall and query_memory so the model gets the same list of forms that work wherever it passes a date.
-const dateHint = "I can only search by a real date — try 'now', 'today', 'yesterday', '3 days ago', or a date like 2026-07-05"
+const dateHint = "I can only search by a real date — try 'now', 'today', 'yesterday', '3 days ago', '2 months ago', or a date like 2026-07-05"
