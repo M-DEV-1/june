@@ -203,8 +203,6 @@ type Agent struct {
 	unanswered atomic.Value
 	// words shows the owner's words as they speak, nil when nothing asked for that.
 	words *liveWords
-	// onWords is called from the transcriber when the owner's live words first show in a sentence. Set it before the talk starts.
-	onWords func()
 	// unheard is the speech of the current live session the server has not transcribed or replied to.
 	unheard unheardSpeech
 	cutIn   cutIn

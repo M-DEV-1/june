@@ -54,8 +54,9 @@ type liveWords struct {
 // ShowLiveWords makes the next voice talk send the owner's words as they are spoken, as ResponseChunk{Partial: true}.
 func (a *Agent) ShowLiveWords() {
 	a.words = &liveWords{url: transcribeURL, key: a.apiKey, allow: func() error { return a.allowGemini(transcribeModel) }, out: a.TextResponseChan, queue: make(chan []byte, wordsQueue), retry: time.Second, onWords: func() {
-		if a.onWords != nil {
-			a.onWords()
+		if a.cutIn.heard(time.Now()) {
+			slog.Info("barge-in confirmed by the first words")
+			a.speaker.Flush()
 		}
 	}}
 }
