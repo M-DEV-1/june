@@ -84,7 +84,7 @@ test("every state is the same frame, with the wave, the middle and stop in their
 test("the frame has one size, and its words have room for the newest two lines", () => {
   const css = readFileSync("src/styles.css", "utf8");
   const rule = (of: string) => css.split("\n").find((l) => l.startsWith(`${of} {`))!;
-  expect(rule(".pill.frame")).toContain("width: 360px; height: 46px;");
+  expect(rule(".pill.frame")).toContain("width: 360px; height: 48px;");
   const says = rule(".says");
   expect(Number(says.match(/max-height: (\d+)px/)![1])).toBe(2 * Number(says.match(/line-height: (\d+)px/)![1]));
   // The end of the text is what stays.

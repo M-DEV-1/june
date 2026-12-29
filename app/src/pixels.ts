@@ -33,6 +33,9 @@ const wave = (c: number, n: number, r: number, level: number, t: number) => {
   const thread = from ? 0.09 : 0.5;
   return from <= height ? 1 : from < height + 1 ? Math.max(thread, (height + 1 - from) * 0.7) : thread;
 };
+/** Whether dot c, r of n columns is inside a field whose ends are round like the bar's. */
+const ROUND = [0, 0, 1, 2];
+const inside = (c: number, n: number, r: number) => Math.min(c, n - 1 - c) >= ROUND[Math.abs(r - MID)];
 /** The light that moves through a row of dots all the time, and the breath of something that waits. */
 const thread = (c: number, t: number) => 0.26 + 0.44 * Math.max(0, Math.sin(t * 1.6 - c * 0.4));
 /** How long one light takes to come in at the first of the resting dots and go out at the last, and how long the dots are quiet after it, in seconds. */
@@ -66,10 +69,10 @@ export const D = {
     return [Math.max(lit, pass(c, t)), "v", lit * 0.6];
   }],
   /* The talk's pictures, one field so nothing beside them moves. */
-  hear: [20, 7, (c, r, t, { mic }) => [wave(c, 20, r, mic, t), "you"]],
+  hear: [22, 7, (c, r, t, { mic }) => [inside(c, 22, r) ? wave(c, 22, r, mic, t) : 0, "you"]],
   /* June cannot hear: the thread is flat and its last dot waits. */
-  deaf: [20, 7, (c, r, t) => (r !== MID ? [0.09, "you"] : c === 19 ? [breath(0, t), "a"] : [0.5, "you"])],
-  speak: [20, 7, (c, r, t, { speaker }) => [wave(c, 20, r, speaker, t), "v", Math.abs(r - MID) / MID]],
+  deaf: [22, 7, (c, r, t) => (r !== MID ? [inside(c, 22, r) ? 0.09 : 0, "you"] : c === 21 ? [breath(0, t), "a"] : [0.5, "you"])],
+  speak: [22, 7, (c, r, t, { speaker }) => [inside(c, 22, r) ? wave(c, 22, r, speaker, t) : 0, "v", Math.abs(r - MID) / MID]],
   ponder: [7, 7, (c, r, t) => spiral(c - MID, r - MID, t)],
   /* The owner's side, the recording's own light, and the others' side. */
   record: [17, 7, (c, r, t, { mic, speaker }) => (c === 8 ? [r === MID ? breath(0, t) : 0.1, "r"] : c < 8 ? [wave(c, 8, r, mic, t), "you"] : [wave(c - 9, 8, r, speaker, t), "r"])],
