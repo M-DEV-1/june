@@ -12,6 +12,8 @@ type cutIn struct {
 	mu    sync.Mutex
 	until time.Time
 	loud  time.Duration
+	// last is when the latest loud chunk came.
+	last time.Time
 }
 
 // What a chunk of sound says about who made it.
@@ -50,10 +52,19 @@ func (c *cutIn) add(pcm []byte, now time.Time) int {
 	if !now.Before(c.until) || audio.PCMLevel(pcm) < SpeechLevel {
 		return cutInNo
 	}
+	// Sounds this far apart are key presses or knocks, and do not add up to a voice.
+	if now.Sub(c.last) > speechGap {
+		c.loud = 0
+	}
+	c.last = now
 	c.loud += time.Duration(len(pcm)/2) * time.Second / 24000
 	if c.loud < minUnheardSpeech {
-		c.until = now.Add(bargeInHold)
-		return cutInMaybe
+		// Only sound that goes on keeps June waiting.
+		if c.loud > time.Duration(len(pcm)/2)*time.Second/24000 {
+			c.until = now.Add(bargeInHold)
+			return cutInMaybe
+		}
+		return cutInNo
 	}
 	c.until = time.Time{}
 	return cutInSure

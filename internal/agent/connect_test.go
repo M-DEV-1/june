@@ -863,6 +863,7 @@ func TestCutInTellsAVoiceFromTheRoom(t *testing.T) {
 	}{
 		"a voice":        {true, func(int) bool { return true }, true},
 		"a cough":        {true, func(i int) bool { return i < 3 }, false},
+		"knocks":         {true, func(i int) bool { return i%20 == 0 }, false},
 		"a quiet room":   {true, func(int) bool { return false }, false},
 		"not cutting in": {false, func(int) bool { return true }, false},
 	} {
@@ -871,7 +872,7 @@ func TestCutInTellsAVoiceFromTheRoom(t *testing.T) {
 			in.arm(start)
 		}
 		stops := 0
-		for i := range 60 {
+		for i := range 400 {
 			level := int16(40)
 			if c.loud(i) {
 				level = 3000
