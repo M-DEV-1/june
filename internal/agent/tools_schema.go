@@ -1,6 +1,7 @@
 package agent
 
 import (
+	"regexp"
 	"strings"
 
 	"google.golang.org/genai"
@@ -49,6 +50,11 @@ func drawParameters() *genai.Schema {
 
 // endConversationTool is the tool the live model ends a spoken conversation with. No ask is offered it (see askAllowedTools); receiveLoop does the ending.
 const endConversationTool = "end_conversation"
+
+// hushTool is the tool June goes silent with while she keeps listening.
+const hushTool = "hush"
+
+var saysJune = regexp.MustCompile(`(?i)\bjune\b`)
 
 // toolDefinitions returns June's own function declarations for the Live API.
 // Every declaration is NON_BLOCKING. An unset Behavior means BLOCKING, which tells the Live API to freeze the conversation for the whole duration of a tool call — the model stops speaking and stops listening until the result lands, so a two-second memory lookup becomes two seconds of dead air on a voice call. NON_BLOCKING keeps the model talking and listening while the call runs; the result is folded back in later, at the moment picked by scheduleFor in connect.go. June's own tool execution was already off the receive loop (see runToolCall), so this changes nothing about the transport — only the model-level contract.
@@ -429,6 +435,15 @@ func toolDefinitions() []*genai.Tool {
 					"Say your goodbye first, then call this last; it closes once your goodbye has been heard. " +
 					"A pause, a thank you or a finished task is not a goodbye: stay open for those.",
 				Parameters: &genai.Schema{Type: genai.TypeObject, Properties: map[string]*genai.Schema{}},
+			},
+			{
+				Behavior: genai.BehaviorNonBlocking,
+				Name:     hushTool,
+				Description: "Go silent and keep listening. Call it with on true, and say nothing at all, not even a yes, when the user wants you to be quiet, shut up or stop talking, in any language. " +
+					"While it is on they cannot hear you. When they next speak to you, call it with on false first and then answer.",
+				Parameters: &genai.Schema{Type: genai.TypeObject, Properties: map[string]*genai.Schema{
+					"on": {Type: genai.TypeBoolean, Description: "true to go silent, false to speak again."},
+				}, Required: []string{"on"}},
 			},
 			// The code_job tool is declared in codejob_tool.go beside its handler; screen rounds trim to screenRoundTools, so it costs them nothing.
 			codeJobTool,

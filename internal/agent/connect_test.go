@@ -2,6 +2,7 @@ package agent
 
 import (
 	"context"
+	"encoding/binary"
 	"errors"
 	"fmt"
 	"log/slog"
@@ -838,6 +839,79 @@ func TestReceiveLoop_LateWordsThatDoNotStopJune(t *testing.T) {
 				t.Error("June did not go quiet when she heard a voice")
 			}
 		})
+	}
+}
+
+// The user's words come only once they have finished speaking, so their voice has to be enough to stop June.
+func TestCutInTellsAVoiceFromTheRoom(t *testing.T) {
+	chunk := func(level int16) []byte {
+		pcm := make([]byte, 2400)
+		for i := 0; i < len(pcm); i += 2 {
+			binary.LittleEndian.PutUint16(pcm[i:], uint16(level))
+		}
+		return pcm
+	}
+	start := time.Now()
+	for name, c := range map[string]struct {
+		armed bool
+		loud  func(i int) bool
+		stops bool
+	}{
+		"a voice":        {true, func(int) bool { return true }, true},
+		"a cough":        {true, func(i int) bool { return i < 3 }, false},
+		"a quiet room":   {true, func(int) bool { return false }, false},
+		"not cutting in": {false, func(int) bool { return true }, false},
+	} {
+		var in cutIn
+		if c.armed {
+			in.arm(start)
+		}
+		stops := 0
+		for i := range 60 {
+			level := int16(40)
+			if c.loud(i) {
+				level = 3000
+			}
+			if in.add(chunk(level), start.Add(time.Duration(i)*50*time.Millisecond)) {
+				stops++
+			}
+		}
+		if (stops == 1) != c.stops || stops > 1 {
+			t.Errorf("%s stopped June %d times", name, stops)
+		}
+	}
+}
+
+func TestReceiveLoop_HushedUntilCalledByName(t *testing.T) {
+	speaker := &fakeSpeaker{}
+	a := NewAgent(nil, speaker, nil, nil, "")
+	content := func(c genai.LiveServerContent) *genai.LiveServerMessage {
+		return &genai.LiveServerMessage{ServerContent: &c}
+	}
+	audio := content(genai.LiveServerContent{ModelTurn: &genai.Content{Parts: []*genai.Part{{InlineData: &genai.Blob{Data: []byte{1, 2}, MIMEType: "audio/pcm"}}}}})
+	turn := func(heard, said string) []*genai.LiveServerMessage {
+		return []*genai.LiveServerMessage{
+			content(genai.LiveServerContent{InputTranscription: &genai.Transcription{Text: heard}}),
+			content(genai.LiveServerContent{OutputTranscription: &genai.Transcription{Text: said}}), audio,
+			content(genai.LiveServerContent{TurnComplete: true}),
+		}
+	}
+	msgs := append(turn("I am on the phone", "Who is it?"), turn("June, what time is it?", "Ten past four.")...)
+	fs := &fakeLiveSession{msgCh: make(chan *genai.LiveServerMessage, len(msgs)), responses: make(chan genai.LiveSendToolResponseParameters, 1), closeErr: errors.New("fake session closed")}
+	for _, m := range msgs {
+		fs.msgCh <- m
+	}
+	close(fs.msgCh)
+	a.executeTool(context.Background(), hushTool, map[string]any{"on": true})
+	a.receiveLoop(context.Background(), fs, "test-model", make(chan error, 2))
+	said := ""
+	for len(a.TextResponseChan) > 0 {
+		if c := <-a.TextResponseChan; c.Sender == "" {
+			said += c.Text
+		}
+	}
+	if said != "Ten past four." || speaker.plays.Load() != 1 {
+		t.Errorf("June said %q and played %d chunks", said, speaker.plays.Load())
 	}
 }
 

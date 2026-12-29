@@ -829,6 +829,10 @@ func (a *Agent) receiveLoop(ctx context.Context, session liveSession, model stri
 			return false
 		}
 		slog.Info("user said (voice)", "text", utterance)
+		// Their calling her by name ends a hush even when the model forgets to.
+		if saysJune.MatchString(utterance) && a.hushed.Swap(false) {
+			slog.Info("hush over: june was called by name")
+		}
 		lastUserSaid = utterance
 		userSpoke, spoken = true, false
 		a.unanswered.Store(spokenWords{text: utterance, at: lastHeard})
@@ -924,7 +928,7 @@ func (a *Agent) receiveLoop(ctx context.Context, session liveSession, model stri
 		if msg.ServerContent != nil && msg.ServerContent.OutputTranscription != nil && msg.ServerContent.OutputTranscription.Text != "" {
 			flushInputTranscript()
 			// Strip control-token artifacts here, before the text reaches either consumer below — the log line and the voice channel both read from this one spot, so cleaning it once here is enough for both. A chunk that was nothing but artifacts comes back empty and is dropped rather than logged or spoken as if it were real content.
-			if text := stripControlTokens(msg.ServerContent.OutputTranscription.Text); text != "" {
+			if text := stripControlTokens(msg.ServerContent.OutputTranscription.Text); text != "" && !a.hushed.Load() {
 				outputTranscriptBuf.WriteString(text)
 				beginReply()
 				select {
@@ -960,6 +964,7 @@ func (a *Agent) receiveLoop(ctx context.Context, session liveSession, model stri
 			if !interruptedByUser {
 				pendingBargeIn, heldTurnOver, heldAloud = time.Now(), false, a.speaker.CurrentAmplitude() > SpeakerAudible
 				a.speaker.Hold(bargeInHold)
+				a.cutIn.arm(pendingBargeIn)
 				slog.Info("barge-in held: waiting for the user's words", "june_heard", heldAloud)
 				if heldAloud {
 					continue
@@ -1022,8 +1027,11 @@ func (a *Agent) receiveLoop(ctx context.Context, session liveSession, model stri
 							a.speaker.Flush()
 						}
 						pendingBargeIn = time.Time{}
+						a.cutIn.disarm()
 					}
-					a.speaker.Play(part.InlineData.Data)
+					if !a.hushed.Load() {
+						a.speaker.Play(part.InlineData.Data)
+					}
 				}
 			}
 
@@ -1418,6 +1426,10 @@ func (a *Agent) audioSendLoop(ctx context.Context, session liveSession, question
 	defer sendSpan.End()
 	send := func(pcm []byte) bool {
 		a.unheard.add(pcm, a.isSpeaking(), time.Now())
+		if a.cutIn.add(pcm, time.Now()) {
+			slog.Info("barge-in confirmed by the user's voice")
+			a.speaker.Flush()
+		}
 		a.writeMu.Lock()
 		err := session.SendRealtimeInput(micInput(pcm))
 		a.writeMu.Unlock()
