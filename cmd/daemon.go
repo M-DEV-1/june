@@ -613,12 +613,6 @@ func startDaemonServices(ctx context.Context, listener net.Listener) (stop func(
 	// Touching this file makes the next tick dream immediately, gates bypassed — the way to watch a run without leaving the machine.
 	dreamer.ForceMarker = filepath.Join(config.DataDir(), "dream-now")
 	dreamer.Blocked = tracker.Blocklisted
-	dreamer.Also = func(place string) string {
-		if pulls.Reads(place) {
-			return pulls.Offer
-		}
-		return ""
-	}
 	// Night traces: every dream brain call's raw reply lands in <data>/dreams/<night>.jsonl as raw material for a later distillation pass.
 	dreamer.DataDir = config.DataDir()
 	// A dream brain of its own (grok, agy) frees the night from the Claude window curfew, since it spends none of the user's Claude usage.
@@ -944,8 +938,6 @@ func startDaemonServices(ctx context.Context, listener net.Listener) (stop func(
 		ahead.Review = func(ctx context.Context, url string, before *pulls.Verdict) (pulls.Verdict, bool, error) {
 			return review(context.WithValue(ctx, quietKey{}, true), url, before)
 		}
-		// June looks for pull requests only when a habit that says so runs, which the owner has said yes to.
-		ipcServer.ReviewPulls = func() { go ahead.Look(ctx) }
 	}
 	go workList.Run(ctx)
 	askAgent.AnswerJob = ipc.JobAnswer(actJobs, ipcServer.CodeJobs)

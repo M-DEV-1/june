@@ -13,7 +13,6 @@ import (
 	"june/internal/agent"
 	"june/internal/db"
 	"june/internal/proactive"
-	"june/internal/pulls"
 	"june/internal/util"
 )
 
@@ -178,10 +177,6 @@ func (s *Server) runRoutine(r db.Routine) {
 func (s *Server) AskRoutine(ctx context.Context, r db.Routine, ask func(context.Context, string) (agent.TurnTrace, error)) (string, error) {
 	question := r.Text + db.RoutineSuffix
 	if r.Habit {
-		if text, reviews := strings.CutSuffix(r.Text, " "+pulls.Offer); reviews && s.ReviewPulls != nil {
-			s.ReviewPulls()
-			question = text + db.RoutineSuffix
-		}
 		var links []string
 		if r.Place != "" {
 			links = []string{"https://" + r.Place}

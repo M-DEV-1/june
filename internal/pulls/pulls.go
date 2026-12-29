@@ -18,15 +18,6 @@ import (
 // Ready is the verdict that allows an approval.
 const Ready = "ready"
 
-// Offer is the sentence that asks the owner whether June may review pull requests ahead, and the instruction in a habit that makes her.
-const Offer = "Review the pull requests that wait for you."
-
-// Reads reports whether pull requests can be read from a place, given as an address without its scheme.
-func Reads(place string) bool {
-	host, _, _ := strings.Cut(place, "/")
-	return host == "github.com"
-}
-
 // Verdicts are the verdicts a review can give.
 var Verdicts = []string{Ready, "not_ready", "unfinished"}
 

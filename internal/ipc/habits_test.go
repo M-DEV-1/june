@@ -5,20 +5,18 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"strconv"
-	"strings"
 	"testing"
 	"time"
 
 	"june/internal/agent"
 	"june/internal/db"
 	"june/internal/db/dbtest"
-	"june/internal/pulls"
 )
 
 // TestHabitRoutes checks each press, and that a habit's routine run by hand uses the ask that can only read.
 func TestHabitRoutes(t *testing.T) {
 	store := dbtest.Open(t)
-	if err := store.OfferHabit(t.Context(), db.Habit{Place: "ledger.example", Says: "List what is unpaid. " + pulls.Offer, Schedule: "weekdays at 9:00"}); err != nil {
+	if err := store.OfferHabit(t.Context(), db.Habit{Place: "ledger.example", Says: "List what is unpaid.", Schedule: "weekdays at 9:00"}); err != nil {
 		t.Fatal(err)
 	}
 	mux := http.NewServeMux()
@@ -45,10 +43,8 @@ func TestHabitRoutes(t *testing.T) {
 		t.Fatalf("routines = %+v, %v, want one", routines, err)
 	}
 	s, routineSrv := newRoutinesServer(t, &fakeAsker{}, store)
-	prepared, reviews, asked := make(chan []string, 1), 0, ""
-	s.ReviewPulls = func() { reviews++ }
-	s.Prepare = func(_ context.Context, q string, links []string) (agent.TurnTrace, error) {
-		asked = q
+	prepared := make(chan []string, 1)
+	s.Prepare = func(_ context.Context, _ string, links []string) (agent.TurnTrace, error) {
 		prepared <- links
 		return agent.TurnTrace{Answer: db.RoutineNothing}, nil
 	}
@@ -57,9 +53,6 @@ func TestHabitRoutes(t *testing.T) {
 	case links := <-prepared:
 		if len(links) != 1 || links[0] != "https://ledger.example" {
 			t.Errorf("the ask may open %v, want only the habit's page", links)
-		}
-		if reviews != 1 || strings.Contains(asked, pulls.Offer) {
-			t.Errorf("%d looks for pull requests, want one, and none asked of the text:\n%s", reviews, asked)
 		}
 	case <-time.After(5 * time.Second):
 		t.Fatal("the habit's routine did not go to the ask that can only read")

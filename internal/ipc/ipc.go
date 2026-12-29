@@ -263,8 +263,6 @@ type Server struct {
 	CodeJobs *codejob.Runner
 	// Prepare asks a habit's question with nothing but reading allowed; the daemon sets it before serving.
 	Prepare func(ctx context.Context, question string, links []string) (agent.TurnTrace, error)
-	// ReviewPulls starts the reviews of what waits for the owner, for a habit whose instruction ends in pulls.Offer; nil starts none.
-	ReviewPulls func()
 	// Recordings lists the recordings on disk for GET /meetings; nil lists only the meetings with minutes.
 	Recordings func() []recorder.Recording
 	asker      Asker
