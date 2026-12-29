@@ -759,6 +759,9 @@ func (s *Service) build(ctx context.Context, days int) (List, error) {
 
 	if s.Reviews != nil {
 		for _, r := range s.Reviews() {
+			if r.Unfinished != "" {
+				r.Verdict.Why += " A newer try did not finish: " + r.Unfinished
+			}
 			items = append(items, Item{ID: fmt.Sprintf("review:%d", r.ID), State: NeedsYou, Title: r.Title, Question: fmt.Sprintf("%s #%d: %s", r.Repo, r.Number, r.Verdict.Why), Source: "review", Link: r.URL, PR: r.URL, LastAt: r.At, Review: &r, key: r.Repo})
 		}
 	}

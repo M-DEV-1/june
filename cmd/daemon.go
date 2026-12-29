@@ -891,7 +891,6 @@ func startDaemonServices(ctx context.Context, listener net.Listener) (stop func(
 	workList.Changed = ipcServer.WorkChanged
 	workList.Listening = func() bool { return ipcServer.Subscribed(0) }
 	kept := pulls.Open(filepath.Join(config.DataDir(), "reviews.json"))
-	workList.Reviews = kept.Records
 	desk := &pulls.Reviewer{Store: kept, Changed: func() { go workList.Refresh(ctx) },
 		Why: func(err error) string {
 			if errors.Is(err, pulls.ErrNoRoom) {
@@ -899,6 +898,10 @@ func startDaemonServices(ctx context.Context, listener net.Listener) (stop func(
 			}
 			return cmp.Or(ipc.StepSentence(err), "June could not read or review it. Check that gh is signed in and the coding tool is installed.")
 		}}
+	workList.Reviews = func() []pulls.Record {
+		desk.Check(ctx)
+		return kept.Records()
+	}
 	emitCode := ipc.CodeEmitter(ipcServer)
 	codeJobs, err := codejob.New(store, filepath.Join(config.DataDir(), "jobs"), func(j codejob.CodeJob, moved bool) {
 		emitCode(j)

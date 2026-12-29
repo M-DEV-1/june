@@ -96,7 +96,70 @@ func TestAReviewKeepsOneRecordAndTellsAFailure(t *testing.T) {
 		t.Errorf("a new commit: %+v", moved)
 	}
 	fault = ErrNoRoom
+	if got := record(); got.Verdict.Head != "b" || got.Verdict.Verdict != Ready || got.Unfinished != "No room." {
+		t.Errorf("a failed second review: %+v", got)
+	}
+	w.Store.drop(first.URL)
 	if got := record(); got.Verdict.Verdict != failed || got.Verdict.Why != "No room." || !errors.Is(w.Approve(t.Context(), got.ID), ErrMoved) {
-		t.Errorf("a failed review: %+v", got)
+		t.Errorf("a failed first review: %+v", got)
+	}
+}
+
+// ghShows puts a gh on PATH that shows every pull request in the state and head the returned func sets.
+func ghShows(t *testing.T) func(state, head string) {
+	dir := t.TempDir()
+	for name, text := range map[string]string{"gh": fakeGH, "login": `{"login":"owner"}`} {
+		if err := os.WriteFile(filepath.Join(dir, name), []byte(text), 0o755); err != nil {
+			t.Fatal(err)
+		}
+	}
+	t.Setenv("PATH", dir+string(os.PathListSeparator)+os.Getenv("PATH"))
+	return func(state, head string) {
+		if err := os.WriteFile(filepath.Join(dir, "view"), []byte(`{"state":"`+state+`","headRefOid":"`+head+`"}`), 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+}
+
+func TestASettledPullRequestLosesItsCardAndCannotBeApproved(t *testing.T) {
+	shows := ghShows(t)
+	path := filepath.Join(t.TempDir(), "kept")
+	if err := os.WriteFile(path, []byte(`{"records":[{"id":1,"by":"owner","url":"u1","verdict":{"head":"a","verdict":"ready"}}]}`), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	changed := make(chan struct{}, 2)
+	w := &Reviewer{Store: Open(path), Changed: func() { changed <- struct{}{} }}
+	shows("MERGED", "a")
+	if err := w.Approve(t.Context(), 1); !errors.Is(err, ErrSettled) || len(w.Store.Records()) != 0 {
+		t.Errorf("approve: %v, left %+v", err, w.Store.Records())
+	}
+	<-changed
+	w.Store.change(func(s *state) { s.Records = []Record{{ID: 2, URL: "u2"}} })
+	shows("CLOSED", "a")
+	w.Check(t.Context())
+	<-changed
+	if left := w.Store.Records(); len(left) != 0 {
+		t.Errorf("left %+v", left)
+	}
+}
+
+func TestAnApprovedCommitIsKnownUntilANewOne(t *testing.T) {
+	shows := ghShows(t)
+	path := filepath.Join(t.TempDir(), "kept")
+	if err := os.WriteFile(path, []byte(`{"records":[{"id":1,"by":"owner","url":"u1","verdict":{"head":"a","verdict":"ready"}}]}`), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	w := &Reviewer{Store: Open(path), Changed: func() {}}
+	shows("OPEN", "a")
+	if err := w.Approve(t.Context(), 1); err != nil {
+		t.Fatal(err)
+	}
+	w.Store = Open(path)
+	if yes, _ := w.Approved(t.Context(), "U1"); !yes {
+		t.Error("the approval was forgotten")
+	}
+	shows("OPEN", "b")
+	if yes, _ := w.Approved(t.Context(), "u1"); yes {
+		t.Error("a new commit counts as approved")
 	}
 }

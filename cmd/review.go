@@ -3,6 +3,7 @@ package cmd
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"log/slog"
 	"os"
@@ -203,14 +204,29 @@ func startReview(ctx context.Context, desk *pulls.Reviewer) func(link string) (*
 		if pull == nil {
 			return nil, fmt.Errorf("%s is not the address of a pull request", util.LogHead(link))
 		}
-		return desk.Start(ctx, "https://github.com/"+pull[1]+"/pull/"+pull[2]), nil
+		url := "https://github.com/" + pull[1] + "/pull/" + pull[2]
+		if yes, private := desk.Approved(ctx, url); yes {
+			return nil, approvedError{private}
+		}
+		return desk.Start(ctx, url), nil
 	}
 }
+
+// approvedError is pulls.ErrApproved with whether the repository is private, which the inbox says on a draft.
+type approvedError struct{ private bool }
+
+func (approvedError) Error() string { return pulls.ErrApproved.Error() }
+
+func (approvedError) Unwrap() error { return pulls.ErrApproved }
 
 // account turns startReview into what the inbox asks for: the review of a link as text.
 func account(start func(link string) (*pulls.Run, error)) func(context.Context, string) (string, bool, error) {
 	return func(ctx context.Context, link string) (string, bool, error) {
 		run, err := start(link)
+		var done approvedError
+		if errors.As(err, &done) {
+			return "The owner has already approved this pull request at its newest commit.", done.private, nil
+		}
 		if err != nil {
 			return "", false, err
 		}

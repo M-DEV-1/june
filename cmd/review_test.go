@@ -288,3 +288,25 @@ func TestAskedAndSentLinksAreOneReviewOfThePlainAddress(t *testing.T) {
 		t.Errorf("reviewed %q, records %+v, %v", got, desk.Store.Records(), err)
 	}
 }
+
+func TestAnApprovedCommitStartsNoReview(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("the stand-in gh is a shell script")
+	}
+	bin := t.TempDir()
+	kept := filepath.Join(bin, "kept")
+	for name, text := range map[string]string{"gh": "#!/bin/sh\necho '{\"state\":\"OPEN\",\"headRefOid\":\"a\"}'\n", "kept": `{"approved":{"https://github.com/acme/api/pull/7":{"head":"a","private":true}}}`} {
+		if err := os.WriteFile(filepath.Join(bin, name), []byte(text), 0o755); err != nil {
+			t.Fatal(err)
+		}
+	}
+	t.Setenv("PATH", bin+string(os.PathListSeparator)+os.Getenv("PATH"))
+	// With no Review to call, starting one would panic.
+	start := startReview(t.Context(), &pulls.Reviewer{Store: pulls.Open(kept)})
+	if _, err := start("https://github.com/acme/api/pull/7"); !errors.Is(err, pulls.ErrApproved) {
+		t.Errorf("asked: %v", err)
+	}
+	if text, private, err := account(start)(t.Context(), "https://github.com/acme/api/pull/7"); err != nil || !private || !strings.Contains(text, "already approved") {
+		t.Errorf("sent: %q, private %v, %v", text, private, err)
+	}
+}

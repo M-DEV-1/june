@@ -10,7 +10,7 @@ import (
 	"june/internal/util"
 )
 
-// Reviews handles GET /reviews/{id}, which answers a record, and POST /reviews/{id}/{action}: approve approves the reviewed commit and answers 204, or 409 with nothing done, and note answers {"note": "..."}, the text for the window to copy.
+// Reviews handles GET /reviews/{id}, which answers a record, and POST /reviews/{id}/{action}: approve approves the reviewed commit and answers 204, or 409 with nothing done and why, and note answers {"note": "..."}, the text for the window to copy.
 func Reviews(w *pulls.Reviewer) http.HandlerFunc {
 	return func(rw http.ResponseWriter, r *http.Request) {
 		id, _ := strconv.ParseInt(r.PathValue("id"), 10, 64)
@@ -27,7 +27,7 @@ func Reviews(w *pulls.Reviewer) http.HandlerFunc {
 		case action == "approve":
 			// The press counts even when the window closes right after it.
 			switch err := w.Approve(context.WithoutCancel(r.Context()), id); {
-			case errors.Is(err, pulls.ErrMoved):
+			case errors.Is(err, pulls.ErrMoved), errors.Is(err, pulls.ErrSettled):
 				fail(rw, err, http.StatusConflict)
 			case err != nil:
 				fail(rw, err, http.StatusInternalServerError)

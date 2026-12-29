@@ -70,6 +70,8 @@ type Record struct {
 	Private bool      `json:"private"`
 	At      time.Time `json:"at"`
 	Verdict Verdict   `json:"verdict"`
+	// Unfinished says why a newer try than Verdict did not finish, "" when none failed.
+	Unfinished string `json:"unfinished,omitempty"`
 }
 
 // ErrCannotStart means something about this computer keeps every review from starting for now.
@@ -78,10 +80,17 @@ var ErrCannotStart = errors.New("no review can start now")
 // ErrNoRoom means the disk is too full to start a review.
 var ErrNoRoom = fmt.Errorf("%w: too little free disk space", ErrCannotStart)
 
+type approved struct {
+	Head    string `json:"head"`
+	Private bool   `json:"private"`
+}
+
 // state is the file's content.
 type state struct {
-	LastID  int64    `json:"last_id"`
-	Records []Record `json:"records"`
+	// Approved is the commit the owner approved, by address in lower case.
+	Approved map[string]approved `json:"approved,omitempty"`
+	LastID   int64               `json:"last_id"`
+	Records  []Record            `json:"records"`
 }
 
 // Store keeps the reviews in a private file.
