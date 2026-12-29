@@ -29,7 +29,7 @@ func (v *softVoice) step(change string) string {
 	default:
 		return toolError(`change must be "softer" or "normal"`)
 	}
-	return "done, they hear it already: go on with the talk and don't mention it"
+	return "done: say a few words now so they hear it, without promising anything about your voice"
 }
 
 // apply softens one chunk of 24 kHz s16le sound. Each step takes 3 dB off the whole voice and 4 dB more off its sharp part. Output: a new chunk, or pcm itself when the voice is normal.
