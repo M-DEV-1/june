@@ -116,7 +116,7 @@ export function wireWindow(store: HoverStore, shell: Shell): () => void {
   let concealed = false;
   let picturing = false;
   let overdue: ReturnType<typeof setTimeout> | undefined;
-  const reads = () => leavesPicture(store.getState().open, selectLine(store.getState()), document.querySelector("#line button:not(.june)") !== null);
+  const reads = () => leavesPicture(store.getState().open, selectLine(store.getState()), document.querySelector("#talk, #line button:not(.june)") !== null);
   const stepOut = (hiding: boolean): void => {
     // Where clicks pass the window stays mapped and only goes transparent. It is gone at once and comes back softly.
     if (passes) {
