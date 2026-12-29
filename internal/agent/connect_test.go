@@ -793,6 +793,44 @@ func TestReceiveLoop_WordsAfterTheInterruptedTurnStopJune(t *testing.T) {
 	}
 }
 
+// After an interruption nobody spoke for, neither June's own echo nor words that come once her next answer has begun may stop her.
+func TestReceiveLoop_LateWordsThatDoNotStopJune(t *testing.T) {
+	content := func(c genai.LiveServerContent) *genai.LiveServerMessage {
+		return &genai.LiveServerMessage{ServerContent: &c}
+	}
+	const said = "The meeting moved to half past six on Tuesday."
+	audio := content(genai.LiveServerContent{ModelTurn: &genai.Content{Parts: []*genai.Part{{InlineData: &genai.Blob{Data: []byte{1, 2}, MIMEType: "audio/pcm"}}}}})
+	spoken := content(genai.LiveServerContent{OutputTranscription: &genai.Transcription{Text: said}})
+	interrupted, over := content(genai.LiveServerContent{Interrupted: true}), content(genai.LiveServerContent{TurnComplete: true})
+	heard := func(text string) *genai.LiveServerMessage {
+		return content(genai.LiveServerContent{InputTranscription: &genai.Transcription{Text: text}})
+	}
+	for name, msgs := range map[string][]*genai.LiveServerMessage{
+		"next answer began":     {interrupted, over, audio, heard("and tomorrow")},
+		"echo after the turn":   {spoken, interrupted, over, heard(said)},
+		"echo in the same turn": {spoken, interrupted, heard(said)},
+	} {
+		t.Run(name, func(t *testing.T) {
+			speaker := &fakeSpeaker{}
+			a := NewAgent(nil, speaker, nil, nil, "")
+			fs := &fakeLiveSession{
+				msgCh:     make(chan *genai.LiveServerMessage, len(msgs)),
+				responses: make(chan genai.LiveSendToolResponseParameters, 1),
+				closeErr:  errors.New("fake session closed"),
+			}
+			for _, m := range msgs {
+				fs.msgCh <- m
+			}
+			close(fs.msgCh)
+			// The loop returns once it has read them all and finds the session closed.
+			a.receiveLoop(context.Background(), fs, "test-model", make(chan error, 2))
+			if n := speaker.flushes.Load(); n != 0 {
+				t.Errorf("June was stopped %d times", n)
+			}
+		})
+	}
+}
+
 // TestReceiveLoop_InterruptWithNoSpeechAndQuietSpeaker_LeavesTheSpeakerAlone covers the interrupt that is neither held open nor attributed to a tool delivery: nobody was transcribed and the speaker reads quiet, as in a pause between sentences. The audio already queued must not be thrown away and no stop notice written.
 func TestReceiveLoop_InterruptWithNoSpeechAndQuietSpeaker_LeavesTheSpeakerAlone(t *testing.T) {
 	speaker := &fakeSpeaker{}

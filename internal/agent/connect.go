@@ -727,6 +727,8 @@ func (a *Agent) receiveLoop(ctx context.Context, session liveSession, model stri
 
 	// pendingBargeIn is when an Interrupted arrived while June was speaking with nothing yet in the input transcript. Zero means none is waiting. A user transcript inside bargeInConfirmWindow turns it into a real barge-in; anything else lets it expire, which is what the room and the ceiling fan do.
 	var pendingBargeIn time.Time
+	// heldTurnOver is set once the turn of that Interrupted has ended, after which the next audio is a new answer.
+	var heldTurnOver bool
 
 	// recentJuneSpeech holds June's last few completed utterances, for telling the mic hearing her own voice apart from the user talking (see matchesRecentJuneSpeech). Session-scoped in the same way as the buffers above.
 	var recentJuneSpeech []juneUtterance
@@ -893,7 +895,7 @@ func (a *Agent) receiveLoop(ctx context.Context, session liveSession, model stri
 					keepOpen()
 				}
 				// The late half of a barge-in: an Interrupted came in while June was talking and nothing had been transcribed yet, and this is that speech arriving. Cut her off now rather than letting her talk over the user for the rest of the sentence.
-				if waited := time.Since(pendingBargeIn); !pendingBargeIn.IsZero() && waited < bargeInConfirmWindow {
+				if waited := time.Since(pendingBargeIn); !pendingBargeIn.IsZero() && waited < bargeInConfirmWindow && !matchesRecentJuneSpeech(recentJuneSpeech, strings.TrimSpace(inputTranscriptBuf.String()), time.Now()) {
 					pendingBargeIn = time.Time{}
 					slog.Info("barge-in confirmed by a late transcript", "waited", waited)
 					flushJuneSpeech()
@@ -950,14 +952,14 @@ func (a *Agent) receiveLoop(ctx context.Context, session liveSession, model stri
 			interruptedByUser := flushInputTranscript()
 			// Nobody has said anything yet and June's own speaker is audibly running. This is either the room (a ceiling fan produced 47 of these in 17 minutes, every one flushing the audio mid-sentence) or a real interruption whose transcript has not landed yet — the server raises Interrupted on voice detection, and the words follow a few hundred milliseconds later. Hold it open instead of deciding now: the InputTranscription branch above cuts June off if speech arrives inside bargeInConfirmWindow, and nothing happens if it does not.
 			if !interruptedByUser && a.speaker.CurrentAmplitude() > SpeakerAudible {
-				pendingBargeIn = time.Now()
+				pendingBargeIn, heldTurnOver = time.Now(), false
 				slog.Debug("barge-in held open: no user transcript yet while june is speaking")
 				continue
 			}
 			pendingBargeIn = time.Time{}
 			if !interruptedByUser {
 				// The speaker can be quiet between two words with more queued, so words that come late still stop it.
-				pendingBargeIn = time.Now()
+				pendingBargeIn, heldTurnOver = time.Now(), false
 			}
 			slog.Info("barge-in detected: server interrupted model generation", "user_spoke", interruptedByUser)
 			flushJuneSpeech()
@@ -1010,6 +1012,10 @@ func (a *Agent) receiveLoop(ctx context.Context, session liveSession, model stri
 					}
 					audioBytes += len(part.InlineData.Data)
 					beginReply()
+					// Late words belong to the answer that was cut off and must not stop this one.
+					if heldTurnOver {
+						pendingBargeIn = time.Time{}
+					}
 					a.speaker.Play(part.InlineData.Data)
 				}
 			}
@@ -1045,6 +1051,7 @@ func (a *Agent) receiveLoop(ctx context.Context, session liveSession, model stri
 			}
 			flushJuneSpeech()
 			flushTurnUsage()
+			heldTurnOver = true
 			select {
 			case a.TextResponseChan <- ResponseChunk{TurnBoundary: true}:
 			default:
