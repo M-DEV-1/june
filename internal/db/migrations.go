@@ -304,14 +304,14 @@ var migrations = []Migration{
 	);
 
 	-- Mirrored into memory_fts exactly like threads, so diary entries surface through the existing query_memory path with no agent changes.
-	-- Two sorts of kind are left out, both bare markers rewritten on a schedule rather than anything June wrote: TaskNoticeWatermarkKind, whose content is a note id the proactive loop rewrites on most ticks (see diary.go), and every JobMarkerKindPrefix kind, whose content is the RFC 3339 moment one metered background job last ran (see cmd/daemon.go).
+	-- MomentsKind is left out because it only retells diary days that are already indexed. Two other sorts of kind are left out, both bare markers rewritten on a schedule rather than anything June wrote: TaskNoticeWatermarkKind, whose content is a note id the proactive loop rewrites on most ticks (see diary.go), and every JobMarkerKindPrefix kind, whose content is the RFC 3339 moment one metered background job last ran (see cmd/daemon.go).
 	-- The insert is written as INSERT ... SELECT ... WHERE rather than a trigger-level WHEN so the update trigger's DELETE still runs for every kind, which is what clears a marker row an older database had already mirrored.
 	-- Dropped first so a database created before the watermark was excluded picks up the new bodies.
 	DROP TRIGGER IF EXISTS diary_ai;
 	DROP TRIGGER IF EXISTS diary_au;
 	CREATE TRIGGER IF NOT EXISTS diary_ai AFTER INSERT ON diary BEGIN
 		INSERT INTO memory_fts(content, source, ref_id)
-			SELECT NEW.content, 'diary', NEW.id WHERE NEW.kind <> '` + TaskNoticeWatermarkKind + `' AND NEW.kind NOT LIKE '` + JobMarkerKindPrefix + `%';
+			SELECT NEW.content, 'diary', NEW.id WHERE NEW.kind NOT IN ('` + TaskNoticeWatermarkKind + `', '` + MomentsKind + `') AND NEW.kind NOT LIKE '` + JobMarkerKindPrefix + `%';
 	END;
 	CREATE TRIGGER IF NOT EXISTS diary_ad AFTER DELETE ON diary BEGIN
 		DELETE FROM memory_fts WHERE source='diary' AND ref_id = OLD.id;
@@ -319,7 +319,7 @@ var migrations = []Migration{
 	CREATE TRIGGER IF NOT EXISTS diary_au AFTER UPDATE ON diary BEGIN
 		DELETE FROM memory_fts WHERE source='diary' AND ref_id = OLD.id;
 		INSERT INTO memory_fts(content, source, ref_id)
-			SELECT NEW.content, 'diary', NEW.id WHERE NEW.kind <> '` + TaskNoticeWatermarkKind + `' AND NEW.kind NOT LIKE '` + JobMarkerKindPrefix + `%';
+			SELECT NEW.content, 'diary', NEW.id WHERE NEW.kind NOT IN ('` + TaskNoticeWatermarkKind + `', '` + MomentsKind + `') AND NEW.kind NOT LIKE '` + JobMarkerKindPrefix + `%';
 	END;
 
 	-- dream_runs: one row per night of the overnight dreaming loop, keyed by the

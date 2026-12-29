@@ -98,6 +98,7 @@ type Store interface {
 	DiaryEntry(ctx context.Context, day, kind string) (string, error)
 	DiaryDays(ctx context.Context, from, to string) ([]db.DiaryDay, error)
 	DiaryEntriesThrough(ctx context.Context, kind, through string) ([]db.DiaryDay, error)
+	SetDiaryEntry(ctx context.Context, day, kind, content string) error
 
 	// The screen-tool runs the procedures stage reads back, and the note path it writes each goal's procedure through.
 	ActRuns(ctx context.Context, limit int) ([]db.ActRun, error)
@@ -166,6 +167,8 @@ type Runner struct {
 	// failNight and failCount bound how often one night retries after a stage error — see failedAttemptCap. In memory only: a daemon restart gives the night a fresh budget, which is the right call, since a restart is often the fix.
 	failNight string
 	failCount int
+	// momentsTried is the last night the moments call was looked at, so it is made once a night at most.
+	momentsTried string
 }
 
 // New builds a Runner from the store, a one-shot brain, the machine probes, and the two local hours that bound the window.
@@ -261,7 +264,8 @@ func (r *Runner) Tick(ctx context.Context) {
 		slog.Warn("dreaming: reading the run row failed", "night", night, "error", err)
 		return
 	}
-	if exists && run.Finished {
+	finished := exists && run.Finished
+	if finished && r.momentsTried == night {
 		return
 	}
 	locked := r.probes.SessionLocked()
@@ -280,6 +284,10 @@ func (r *Runner) Tick(ctx context.Context) {
 		if !r.probes.RecorderQuiescent() {
 			return
 		}
+	}
+	if finished {
+		r.firstMoments(ctx, night)
+		return
 	}
 	dayEntry, err := r.store.DiaryEntry(ctx, night, "day")
 	if err != nil {
@@ -454,6 +462,9 @@ func (r *Runner) dream(ctx context.Context, night string, run db.DreamRun, exist
 	// Last before the report and with no token of its own, because it does nothing while an offer stands. A failure costs the night nothing.
 	if err := r.habitsStage(ctx, night); err != nil {
 		slog.Warn("dreaming: could not look for a habit", "night", night, "error", err)
+	}
+	if err := r.momentsStage(ctx, night); err != nil {
+		slog.Warn("dreaming: could not write the moments", "night", night, "error", err)
 	}
 	if err := r.finish(ctx, night, r.now().Sub(started), hyp, undRan, comp, notes); err != nil {
 		slog.Warn("dreaming: finishing the night failed", "night", night, "error", err)

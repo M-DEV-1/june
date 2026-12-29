@@ -33,12 +33,20 @@ type fakeBrain struct {
 
 	// hypErr, when set, fails both of the hypothesis stage's calls, the judging and the extraction.
 	hypErr error
+
+	moments      string
+	momentsErr   error
+	momentPrompt string
 }
 
 func (f *fakeBrain) fn(ctx context.Context, prompt string) (string, error) {
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	switch {
+	case strings.HasPrefix(prompt, momentsInstruction):
+		f.asked = append(f.asked, "moments")
+		f.momentPrompt = prompt
+		return f.moments, f.momentsErr
 	case strings.Contains(prompt, "testing your private hypotheses"):
 		f.asked = append(f.asked, "verdicts")
 		return f.verdicts, f.hypErr
@@ -150,6 +158,7 @@ func TestTick_ConditionsGate(t *testing.T) {
 			if err := s.FinishDreamRun(ctx, night, "done", "done"); err != nil {
 				t.Fatal(err)
 			}
+			setDiary(t, s, night, db.MomentsKind, "Priya burnt the rice and blamed the pan.")
 		}, false},
 		{"everything satisfied", nil, true},
 	}
@@ -222,8 +231,8 @@ func TestTick_ResumeSkipsDoneStages(t *testing.T) {
 	r := newRunner(store, brain, yesProbes(), at(23, 30))
 	r.Tick(ctx)
 
-	if asked := brain.askedKinds(); len(asked) != 2 || asked[0] != "und" || asked[1] != "report" {
-		t.Errorf("asked = %v, want the understanding rewrite followed by the diary-writing call", asked)
+	if asked := brain.askedKinds(); !slices.Equal(asked, []string{"und", "moments", "report"}) {
+		t.Errorf("asked = %v, want the understanding rewrite, the moments and the diary-writing call", asked)
 	}
 	run, _, _ := store.DreamRun(ctx, night)
 	if !run.Finished || run.StagesDone != "hyp und compact procedures lessons prune" {
