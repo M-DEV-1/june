@@ -897,10 +897,14 @@ func (a *Agent) receiveLoop(ctx context.Context, session liveSession, model stri
 					pendingBargeIn = time.Time{}
 					slog.Info("barge-in confirmed by a late transcript", "waited", waited)
 					flushJuneSpeech()
+					cutOff := a.speaker.CurrentAmplitude() > SpeakerAudible
 					a.speaker.Flush()
-					select {
-					case a.TextResponseChan <- ResponseChunk{Text: "[june stopped]", Sender: SenderSystem}:
-					default:
+					// In silence the reply may have been over already, so nothing says it was stopped.
+					if cutOff {
+						select {
+						case a.TextResponseChan <- ResponseChunk{Text: "[june stopped]", Sender: SenderSystem}:
+						default:
+						}
 					}
 				}
 			}
@@ -951,6 +955,10 @@ func (a *Agent) receiveLoop(ctx context.Context, session liveSession, model stri
 				continue
 			}
 			pendingBargeIn = time.Time{}
+			if !interruptedByUser {
+				// The speaker can be quiet between two words with more queued, so words that come late still stop it.
+				pendingBargeIn = time.Now()
+			}
 			slog.Info("barge-in detected: server interrupted model generation", "user_spoke", interruptedByUser)
 			flushJuneSpeech()
 			// With no user speech behind it the interrupt is the room, so the audio already queued is left to finish and no notice is written: it explains a cut-off answer, and it was written 62 times in one day telling the user they interrupted a reply they never touched.
@@ -1037,8 +1045,6 @@ func (a *Agent) receiveLoop(ctx context.Context, session liveSession, model stri
 			}
 			flushJuneSpeech()
 			flushTurnUsage()
-			// A barge-in still waiting for its transcript goes with the turn: the turn it would have cut off has already ended on its own.
-			pendingBargeIn = time.Time{}
 			select {
 			case a.TextResponseChan <- ResponseChunk{TurnBoundary: true}:
 			default:
