@@ -87,7 +87,9 @@ type Item struct {
 	Review *pulls.Record `json:"review,omitempty"`
 	// Draft is the whole stored reply of a ready draft, which a press on send gives back.
 	Draft string `json:"draft"`
-	Asks  bool   `json:"asks"`
+	// Message is all a waiting session said since the owner's last words.
+	Message string `json:"message,omitempty"`
+	Asks    bool   `json:"asks"`
 	// Say means the owner's words can be given to the session from here (see Service.Say).
 	Say bool `json:"say"`
 	// SayLater means they cannot yet, since the session is still open somewhere June cannot type into, but can once it has ended.
@@ -698,7 +700,7 @@ func (s *Service) build(ctx context.Context, days int) (List, error) {
 				}
 			}
 			it = s.continued(it, f, r, id, now)
-			it.ID, it.Tool = "session:"+id, r.tool
+			it.ID, it.Tool, it.Message = "session:"+id, r.tool, it.said
 			items = append(items, it)
 		}
 	}

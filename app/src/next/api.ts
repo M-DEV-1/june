@@ -378,6 +378,8 @@ export type WorkItem = {
   allow?: boolean;
   /** On a review item, the finished review of a pull request. */
   review?: Review | null;
+  /** All a waiting session said since the owner's last words. */
+  message?: string;
   /** The whole reply June wrote, on a draft. */
   draft?: string;
   /** The coding tool it runs in, and the shell command that reopens a session. */

@@ -142,7 +142,8 @@ func addClaude(s *session, line []byte) {
 			s.Open = true
 		}
 		if t := text(r.Message.Content); t != "" {
-			s.Question, s.Reply = question(t), tail(t)
+			// Reply is everything said since the owner's words, since what a closing question refers to is often in an earlier message of the turn.
+			s.Question, s.Reply = question(t), util.LastRunes(strings.TrimSpace(s.Reply+"\n\n"+t), replyRunes)
 		}
 	case "user":
 		if r.IsMeta {
