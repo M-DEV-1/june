@@ -1,6 +1,7 @@
 package work
 
 import (
+	"cmp"
 	"context"
 	"encoding/json"
 	"errors"
@@ -250,6 +251,7 @@ func (s *Service) Say(ctx context.Context, id, text, question string) error {
 		return err
 	}
 	path, uuid, dir := s.find(id)
+	s.hold(uuid, text, question)
 	r := s.readerOf(path)
 	pid := s.openAs(running(r.live), r, uuid, dir)
 	if pid == 0 {
@@ -274,6 +276,36 @@ func (s *Service) Say(ctx context.Context, id, text, question string) error {
 	}
 	s.record(it, "took")
 	return nil
+}
+
+// held is a question the owner asked back: their words as typed, and the decision the card showed then.
+type held struct {
+	Words    string `json:"words"`
+	Question string `json:"question"`
+}
+
+// hold remembers the decision when the owner's words ask something back, and forgets it when they decide. Words that never reach the session match no turn, so they hold nothing.
+func (s *Service) hold(uuid, words, question string) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if !strings.ContainsAny(words, "?？؟") {
+		delete(s.cache.Held, uuid)
+		return
+	}
+	if s.cache.Held == nil {
+		s.cache.Held = map[string]held{}
+	}
+	s.cache.Held[uuid] = held{words, question}
+}
+
+// answered brings a session back to the owner once its turn on their question has ended, with the answer and the decision, also when the answer asks nothing. The caller holds the lock.
+func (s *Service) answered(it Item, f session, uuid string, now time.Time) Item {
+	h, ok := s.cache.Held[uuid]
+	if !ok || it.State == Done || f.Open || f.Reply == "" || f.Asked != h.Words {
+		return it
+	}
+	it.State, it.Running, it.Question, it.said, it.Answered = NeedsYou, false, cmp.Or(f.Question, h.Question), f.Reply, true
+	return settle(it, now)
 }
 
 // waiting returns the session's item as it is after a scan, or an ErrSay unless it still waits with the question the owner saw and its file has been read to the end.

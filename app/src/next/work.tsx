@@ -201,8 +201,8 @@ function Front({ part, item, hands }: { part: PagePart; item: WorkItem; hands: H
         </ul>
       ) : null}
       {item.message && !verdict ? (
-        // It stands open when June has written nothing about it yet.
-        <details className="mt-2 text-base text-muted-foreground" open={!part.about}>
+        // It stands open when it holds the answer to their question, or June has written nothing about it yet.
+        <details className="mt-2 text-base text-muted-foreground" open={item.answered || !part.about}>
           <summary className="w-fit cursor-pointer rounded-sm">The whole message</summary>
           <p className="pt-2 text-pretty wrap-anywhere whitespace-pre-wrap">{item.message}</p>
         </details>
