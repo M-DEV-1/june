@@ -1,4 +1,4 @@
-/* June's bar: one opaque surface on a transparent window, which springs between a few sizes: 14 high at rest, 36 with something to show, about 78 when it asks. Light and dark come from the tokens the main window has too. */
+/* June's bar: one opaque surface on a transparent window, which springs between a few sizes: 14 high at rest, 36 with something to show, 46 for a talk, a dictation or a call, about 78 when it asks. Light and dark come from the tokens the main window has too. */
 @import "@fontsource-variable/geist";
 @import "./shared/tokens.css";
 :root { --surface: #fdfcff; --edge: 0 0 0 1px #17112b1f inset; --fg: #17112b; --mute: #5a4a9e; --line: #5b42f326; --well: #5b42f31f; --well-fg: #2d1f8f; --mark: #fde68a; }
@@ -9,7 +9,7 @@ html, body { margin: 0; background: transparent; }
 body { padding: 8px 18px 12px; color: var(--fg); font: 13px/1.25 var(--face-sans); overflow: hidden; }
 button { border: 0; background: none; color: inherit; font: inherit; cursor: pointer; }
 /* What can be pressed is 26 high and takes a press on 32. */
-.side, .quiet, .row button { position: relative; flex: none; min-height: 26px; padding: 0 11px; border-radius: 13px; background: var(--well); color: var(--well-fg); font-size: 12.5px; font-weight: 500; }
+.side, .quiet, .row button:not(.stop) { position: relative; flex: none; min-height: 26px; padding: 0 11px; border-radius: 13px; background: var(--well); color: var(--well-fg); font-size: 12.5px; font-weight: 500; }
 :is(.side, .quiet, .row button)::after { content: ""; position: absolute; inset: -3px 0; }
 :is(button, summary):focus-visible { outline: 2px solid rgb(var(--px-v)); outline-offset: 2px; }
 p, h1, ul { margin: 0; }
@@ -24,7 +24,7 @@ p, h1, ul { margin: 0; }
 /* In a window as tall as the screen a longer bar scrolls. A window sized to the bar must not limit it (see shell.ts). */
 [data-tall] #sheet.wide { max-height: calc(100vh - 20px); overflow-y: auto; }
 @keyframes show { from { opacity: 0; transform: translateY(4px); } }
-.words, .says > span, .asks > section, .pill .side, #more > div > * { animation: show 220ms 140ms both; }
+.words, .asks > section, .pill .side, #more > div > * { animation: show 220ms 140ms both; }
 
 /* The pill: dots at the left, and beside them words of at most two lines and what can be pressed. */
 .pill { display: flex; align-items: center; gap: 10px; width: 296px; height: 36px; padding: 0 14px; cursor: pointer; }
@@ -42,19 +42,21 @@ p, h1, ul { margin: 0; }
 .side { margin-left: auto; }
 .clock { flex: none; color: var(--mute); font-variant-numeric: tabular-nums; }
 
-/* The stop button: a thin ring and a small square in the red of the others on a call. */
+/* The one stop button, in the frame, the one-line pill and the open bar: a ring and a square in June's dots. */
 .stop { position: relative; flex: none; display: grid; place-items: center; width: 30px; height: 30px; margin-left: auto; padding: 0; border-radius: 15px; }
+.stop canvas { display: block; }
 .stop::after { content: ""; position: absolute; inset: -3px; }
-.stop svg { display: block; fill: rgb(var(--px-r)); stroke: rgb(var(--px-r)); stroke-width: 1.5; }
-.stop circle { fill: none; }
-.stop rect { stroke: none; }
 .pill .stop { margin-right: -8px; }
+.row .stop { margin-left: 0; }
 
 /* The frame of a talk, a dictation and a call recording. Nothing in it changes place or size. */
 #surface:has(.frame) { border-radius: 23px; }
-.pill.frame { width: 360px; height: 46px; gap: 0; padding: 0 8px 0 16px; cursor: default; }
+.pill.frame { position: relative; width: 360px; height: 46px; gap: 0; padding: 0 8px 0 16px; cursor: default; }
 .pill.frame .stop { margin-right: 0; }
 .frame .june { gap: 0; }
+/* What waits stands in the gap before stop, so it moves nothing when it comes. */
+.waiting { position: absolute; right: 41px; top: 21px; }
+.waiting canvas { display: block; }
 .wave { flex: none; display: grid; place-items: center; width: 80px; height: 28px; }
 .mid { flex: 1; min-width: 0; height: 36px; margin: 0 10px 0 12px; display: flex; align-items: center; gap: 6px; }
 .mid:has([data-roll]) { align-items: flex-start; }
@@ -132,4 +134,4 @@ details > :not(summary) { max-height: 160px; overflow: auto; color: var(--fg); w
 .told { display: flex; align-items: center; gap: 10px; color: var(--mute); }
 .job { display: flex; align-items: center; justify-content: space-between; gap: 12px; }
 .job small { display: block; color: var(--mute); font-size: 13px; }
-@media (prefers-reduced-motion: reduce) { .words, .says > span, .asks > section, .pill .side, #more > div > * { animation: none; } }
+@media (prefers-reduced-motion: reduce) { .words, .asks > section, .pill .side, #more > div > * { animation: none; } }

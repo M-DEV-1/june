@@ -30,7 +30,7 @@ export function Dots({ px, since, came, ...about }: { px: Picture; since?: numbe
     const touch = touched && { dot: Math.round((touched.x - canvas.current!.getBoundingClientRect().left) / PITCH), ago: (Date.now() - touched.at) / 1000 };
     dots(canvas.current!, id, still ? STILL_S : (Date.now() - began) / 1000, { ...QUIET, ...feed, touch, mic, speaker });
   });
-  const calm = (px === "rest" || px === "jobs") && !came;
+  const calm = (px === "rest" || px === "jobs" || px === "wait") && !came;
   const away = useHover((s) => selectAway(s) || (calm && s.alone));
   // A change shows in its first frame and does not wait for the next one.
   useLayoutEffect(() => paint.current());
@@ -40,7 +40,7 @@ export function Dots({ px, since, came, ...about }: { px: Picture; since?: numbe
     const step = () => {
       // Once the quiet thread is drawn it is left as it is until the next light, unless something waits and breathes.
       const was = quiet;
-      const silent = (px === "hear" || px === "speak") && Math.max(sound.now.mic, sound.now.speaker, now.current.mic, now.current.speaker) < HEARD;
+      const silent = (px === "hear" || px === "speak") && !now.current.about.recording && Math.max(sound.now.mic, sound.now.speaker, now.current.mic, now.current.speaker) < HEARD;
       quiet = silent || (px === "rest" && calm && !now.current.about.waits && pauses((Date.now() - now.current.since) / 1000));
       if (quiet && was) return;
       now.current.mic = ease(now.current.mic, sound.now.mic);
@@ -59,5 +59,5 @@ export function Dots({ px, since, came, ...about }: { px: Picture; since?: numbe
       document.removeEventListener("visibilitychange", run);
     };
   }, [px, calm, away]);
-  return <canvas ref={canvas} aria-hidden="true" data-px={px} />;
+  return <canvas ref={canvas} aria-hidden="true" data-px={px} data-recording={about.recording || undefined} />;
 }

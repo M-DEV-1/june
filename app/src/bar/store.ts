@@ -299,6 +299,7 @@ const slice = createSlice({
     dictateStops: (s, a: PayloadAction<boolean>) => void (s.dictateStopping = a.payload),
     calls: (s, a: PayloadAction<number>) => void (s.calling = a.payload),
     resumes: (s) => void (s.resume = true),
+    summoned: (s) => void (s.summoned = true),
     pageShown: (s, a: PayloadAction<number>) => void (s.seenAt = a.payload),
   },
 });

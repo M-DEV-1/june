@@ -10,6 +10,7 @@ export interface Feed extends LevelDetail {
   jobs: Job[];
   /** How many things wait for the owner. */
   waits: number;
+  recording?: boolean;
   /** The dot of the resting thread the pointer came to, and how many seconds ago. */
   touch?: { dot: number; ago: number };
 }
@@ -57,6 +58,9 @@ const spiral = (x: number, y: number, t: number): [number, Ink] => {
 /** A job's block with the gap after it, how many dots a block has, and how many jobs get one. */
 const [BLOCK, FULL, BLOCKS] = [5, 20, 5];
 
+/** The recording's own light, one column wide. */
+const recording = (r: number, t: number): ReturnType<Dot> => [r === MID ? breath(0, t) : 0.1, "r"];
+
 export const D = {
   /* The last dots are amber, one for each thing that waits. The pointer lights the thread outward from where it came. */
   rest: [11, 1, (c, _r, t, { waits, touch }) => {
@@ -71,7 +75,14 @@ export const D = {
   speak: [20, 7, (c, r, t, { speaker }) => [wave(c, 20, r, speaker, t), "v", Math.abs(r - MID) / MID]],
   ponder: [7, 7, (c, r, t) => spiral(c - MID, r - MID, t)],
   /* The owner's side, the recording's own light, and the others' side. */
-  record: [17, 7, (c, r, t, { mic, speaker }) => (c === 8 ? [r === MID ? breath(0, t) : 0.1, "r"] : c < 8 ? [wave(c, 8, r, mic, t), "you"] : [wave(c - 9, 8, r, speaker, t), "r"])],
+  record: [17, 7, (c, r, t, { mic, speaker }) => (c === 8 ? recording(r, t) : c < 8 ? [wave(c, 8, r, mic, t), "you"] : [wave(c - 9, 8, r, speaker, t), "r"])],
+  /* Stop: a ring with a square in it. */
+  stop: [7, 7, (c, r) => {
+    const far = Math.hypot(c - MID, r - MID);
+    return [(far > 2.7 && far < 3.3) || Math.max(Math.abs(c - MID), Math.abs(r - MID)) < 2 ? 1 : 0, "r"];
+  }],
+  /* Something waits while the frame is taken: the resting thread's amber dot alone. */
+  wait: [1, 1, (_c, _r, t) => [breath(0, t), "a"]],
   /* One block for each job. It fills with what the job has done, and is never quite full before the job ends. */
   jobs: [24, 7, (c, r, t, { jobs }) => {
     const job = jobs[Math.floor(c / BLOCK)];
@@ -132,7 +143,8 @@ export function dots(cv: HTMLCanvasElement, id: Picture, t: number, feed: Feed =
   const read = (ink: Ink | "tip") => (rgb[ink] ??= getComputedStyle(cv).getPropertyValue(`--px-${ink}`).split(",").map(Number));
   for (let c = 0; c < n; c++)
     for (let r = 0; r < m; r++) {
-      const [lit, ink, tip = 0] = dot(c, r, t, feed);
+      // A call recorded under a talk has its light in the middle of the talk's picture.
+      const [lit, ink, tip = 0] = feed.recording && c === n >> 1 ? recording(r, t) : dot(c, r, t, feed);
       if (lit <= 0) continue;
       const a = Math.min(1, lit);
       // The owner's white has no hue, so its unlit dots are June's.

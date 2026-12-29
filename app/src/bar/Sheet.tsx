@@ -11,6 +11,7 @@ import { isJobLive } from "../shared/job";
 import { costLine } from "../next/format";
 import { stepLabel } from "../state";
 import { AT_WORK, type Stage } from "../step";
+import { Stop } from "./talk";
 import { Dots } from "./Dots";
 import { useHover, useRun, useTall } from "./hooks";
 import { Deaf, Going } from "./Line";
@@ -187,7 +188,7 @@ function Jobs({ jobs }: { jobs: Hover["jobs"] }) {
   return jobs.map((j) => (
     <div key={j.id} className="job">
       <p dir="auto">{j.title}{j.doing && <small dir="auto">{j.doing}</small>}</p>
-      <button type="button" className="quiet" aria-label={`Stop ${j.title}`} onClick={() => run(stopJob(j.id))}>Stop</button>
+      <Stop label={`Stop ${j.title}`} onStop={() => void run(stopJob(j.id))} />
     </div>
   ));
 }
@@ -246,7 +247,7 @@ export function Sheet() {
         )}
         {told && <p className="told" role="status">{told}</p>}
         <Jobs jobs={running} />
-        {call && !talk && <div className="row"><button type="button" onClick={() => void run(stopCall())}>Stop recording</button></div>}
+        {call && !talk && <div className="row"><Stop label="Stop recording" onStop={() => void run(stopCall())} /></div>}
       </Deaf>
     </div>
   );

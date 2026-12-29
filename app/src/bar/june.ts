@@ -129,6 +129,8 @@ export const send = (event: Event): Run => (dispatch, get) => {
     dispatch(close());
     if (resume) dispatch(h.resumes());
   }
+  // A talk during a call leaves June on the screen, where the call and its stop are.
+  if (before.voice && !view.voice && get().call) dispatch(h.summoned());
   if (before.voice && !view.voice && (get().resume || view.hint)) dispatch(open(get().resume));
   if (effect?.kind === "close") dispatch(close());
   if (effect?.kind === "openNotice") dispatch(showIn(effect.place, effect.id));

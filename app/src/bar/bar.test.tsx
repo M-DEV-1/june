@@ -1142,6 +1142,42 @@ describe("a call", () => {
   });
 });
 
+describe("a talk during a call", () => {
+  async function both() {
+    const it = await bar();
+    it.daemon.meetingLive.mockResolvedValue({ window: "Platform sync", started_at: new Date().toISOString() });
+    it.send({ type: "recording", text: "on" });
+    await go(5000);
+    await it.hotkey();
+    fireEvent.keyDown(field(), { code: "Space", key: " ", shiftKey: true });
+    await go();
+    return it;
+  }
+
+  it("shows the recording's light and what waits, and lands on the call's stop, which an early second press does not press", async () => {
+    const { daemon, work, voice } = await both();
+    expect([line(), one(".wave canvas")?.dataset.recording, one(".waiting")]).toEqual(["voice", "true", null]);
+    expect(all("#talk .sr").map((s) => s.textContent)).toContain("The call is being recorded.");
+    await work([row("job:a", "Ship it?")]);
+    voice({ type: "line", text: "open" });
+    expect([pictures(), all("#talk .sr").map((s) => s.textContent).join()]).toEqual([["hear", "wait"], expect.stringContaining("Something waits for you.")]);
+    press("Stop talking");
+    await go(100);
+    expect([line(), one("#surface")!.hidden]).toEqual(["record", false]);
+    press("Stop recording");
+    expect(daemon.meetingStop).not.toHaveBeenCalled();
+    await go(900);
+    press("Stop recording");
+    expect(daemon.meetingStop).toHaveBeenCalledTimes(1);
+  });
+
+  it("leaves June's own picture of the screen with its words", async () => {
+    const { conceal } = await both();
+    conceal(true);
+    expect(document.body.style.opacity).toBe("0");
+  });
+});
+
 describe("talking", () => {
   it("takes the line, stops there also when June is gone, and gives half a question back with the keyboard", async () => {
     const { daemon, hotkey, voice } = await bar();
@@ -1221,6 +1257,16 @@ describe("talking", () => {
     expect(JSON.parse(localStorage.getItem("june-open-at")!).place).toBe("settings");
   });
 
+  it("leaves a bar that was open folded, also when stopped before the session began", async () => {
+    const { daemon, hotkey } = await bar();
+    daemon.voiceStart.mockImplementationOnce(() => new Promise(() => {}));
+    await hotkey();
+    flushSync(() => fireEvent.keyDown(field(), { code: "Space", key: " ", shiftKey: true }));
+    fireEvent.keyDown(document.body, { key: "Escape" });
+    await go();
+    expect([line(), isOpen()]).toEqual(["rest", false]);
+  });
+
   it("shows the talk at the press, while the microphone is still being opened, and can be stopped there", async () => {
     const { daemon, hotkey } = await bar({ list: [row("job:a", "Ship it?")] });
     let refuse = (_: Error) => {};
@@ -1228,7 +1274,7 @@ describe("talking", () => {
     await hotkey();
     type("half a question");
     flushSync(() => fireEvent.keyDown(field(), { code: "Space", key: " ", shiftKey: true }));
-    expect([line(), pictures(), head()]).toEqual(["voice", ["ponder"], undefined]);
+    expect([line(), pictures(), head()]).toEqual(["voice", ["ponder", "wait"], undefined]);
     fireEvent.keyDown(document.body, { key: "Escape" });
     refuse(new Error("voice session was stopped while starting"));
     await go();

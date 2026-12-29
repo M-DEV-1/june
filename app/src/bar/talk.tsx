@@ -1,8 +1,8 @@
 /** June's frame while the owner talks, dictates or records a call: the sound at the left, at most the newest two lines of words, and stop. It is one size from start to end. */
 
-import { useEffect, useState, type ReactNode } from "react";
+import { useEffect, useLayoutEffect, useRef, useState, type ReactNode } from "react";
 
-import type { Picture } from "../pixels";
+import { dots, type Picture } from "../pixels";
 import { Dots } from "./Dots";
 import { createEar, STEP_MS } from "./ear";
 import { sound } from "./talking";
@@ -16,6 +16,10 @@ export interface Talking {
   back?: "kept" | "late";
   mic?: "ok" | "quiet" | "silent" | "muted";
   nothingHeard?: boolean;
+  /** A call is being recorded at the same time. */
+  recording?: boolean;
+  /** Something waits for the owner, which shows when the talk ends. */
+  waits?: boolean;
   /** The last words June made out, and what she has said to them. */
   heard: string;
   said: string;
@@ -71,18 +75,26 @@ const ICONS = {
   line: <><path d="M1.6 5.4a8 8 0 0 1 10.8 0M3.7 7.7a5 5 0 0 1 6.6 0M1.5 1.5l11 11" /><circle cx="7" cy="10.6" r=".6" /></>,
 };
 
-/** The one stop button, a ring with a square in it, used by every stop in the bar's pill. */
-export const Stop = ({ label, onStop }: { label: string; onStop: () => void }) => (
-  <button type="button" className="stop" aria-label={label} onClick={(e) => (e.stopPropagation(), onStop())}>
-    <svg width="30" height="30" viewBox="0 0 30 30" aria-hidden="true"><circle cx="15" cy="15" r="12.75" /><rect x="10.5" y="10.5" width="9" height="9" rx="2" /></svg>
-  </button>
-);
+/** The one stop button, a ring with a square in June's dots. It is still, so it is drawn when it comes up and again only when the theme or the pixel ratio changes. */
+export function Stop({ label, onStop }: { label: string; onStop: () => void }) {
+  const canvas = useRef<HTMLCanvasElement>(null);
+  useLayoutEffect(() => {
+    const paint = () => dots(canvas.current!, "stop", 0);
+    paint();
+    const themed = new MutationObserver(paint);
+    themed.observe(document.documentElement, { attributeFilter: ["data-theme"] });
+    // A change of the pixel ratio resizes the page.
+    window.addEventListener("resize", paint);
+    return () => (themed.disconnect(), window.removeEventListener("resize", paint));
+  }, []);
+  return <button type="button" className="stop" aria-label={label} onClick={(e) => (e.stopPropagation(), onStop())}><canvas ref={canvas} aria-hidden="true" /></button>;
+}
 
 /** The fixed frame: the dots in their own place, then the middle, then what can be pressed. */
 export const Frame = ({ dots, children }: { dots: ReactNode; children: ReactNode }) => <><span className="wave">{dots}</span><span className="mid">{children}</span></>;
 
 export function Talk({ onStop, ...now }: Talking & { onStop: () => void }) {
-  const { state, line, heard, said } = now;
+  const { state, line, heard, said, recording, waits } = now;
   const [ear] = useState(createEar);
   const [wordless, setWordless] = useState(false);
   const sentence = says({ ...now, wordless });
@@ -97,11 +109,13 @@ export function Talk({ onStop, ...now }: Talking & { onStop: () => void }) {
 
   return (
     <div className="pill frame">
-      <Frame dots={<Dots px={px} />}>
+      <Frame dots={<Dots px={px} recording={recording} />}>
         {sentence.icon && <svg className="ico" viewBox="0 0 14 14" data-icon={sentence.icon} aria-hidden="true">{ICONS[sentence.icon]}</svg>}
         {shown && <span className="says" data-look={sentence.look} data-roll={[heard, said].includes(shown) || undefined} dir="auto" aria-hidden="true"><span>{shown}</span></span>}
       </Frame>
       <span className="sr" role="status">{useSettled(sentence.words)}</span>
+      <span className="sr" aria-live="polite">{[recording && "The call is being recorded.", waits && "Something waits for you."].filter(Boolean).join(" ")}</span>
+      {waits && <span className="waiting"><Dots px="wait" /></span>}
       {state !== "writing" && <Stop label={line ? "Stop talking" : "Stop dictation"} onStop={onStop} />}
     </div>
   );

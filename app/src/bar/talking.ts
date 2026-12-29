@@ -3,7 +3,7 @@
 import * as daemon from "../daemon";
 import type { DaemonEvent } from "../shared/wire";
 import type { LevelDetail } from "../waveform";
-import { connect, open, send, tell } from "./june";
+import { close, connect, open, send, tell } from "./june";
 import { h, type Run } from "./store";
 
 /** How long the field shows why a dictation gave nothing. */
@@ -39,8 +39,12 @@ export const toggleVoice = (): Run<Promise<void>> => async (dispatch, get) => {
   }
 };
 /** A June that cannot be reached is not listening either. */
-export const stopVoice = (): Run<Promise<void>> => async (dispatch) => {
+export const stopVoice = (): Run<Promise<void>> => async (dispatch, get) => {
+  const { calling, view, keys, call } = get();
+  if (call) dispatch(h.summoned());
   dispatch(h.calls(0));
+  // Stopped before the session began, the bar folds as it does for one that ran, unless half a question is on the line.
+  if (calling && !view.voice && !(keys && view.input.trim())) dispatch(close());
   await daemon.voiceStop().catch(() => {});
   dispatch(send({ kind: "voiceOff" }));
 };

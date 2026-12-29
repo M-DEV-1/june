@@ -12,9 +12,9 @@ import { answered, headOf, lastTurn, NOTICE, type Asked, type Hover } from "./st
 
 /** The bar holds something of the owner's own, which stays until they end it. */
 export const mine = (s: Hover) => s.talking || onAir(s);
-/** What keeps an open bar open once the owner has turned to something else. A talk goes on in the pill, so it keeps nothing open. */
+/** What keeps an open bar open once the owner has turned to something else. A talk goes on in its frame, so it keeps nothing open. */
 export const stays = (s: Hover) => !s.view.voice && mine(s);
-/** A talk or a dictation has the pill. */
+/** A talk or a dictation has the bar, as its fixed frame. */
 export const onAir = (s: Hover) => s.calling > 0 || !!s.view.voice || !!s.view.dictating;
 export const selectAway = (s: Hover) => !!s.call && s.announced && !s.summoned && !s.sending && !s.going.length && !onAir(s);
 
