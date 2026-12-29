@@ -886,6 +886,21 @@ func TestCutInTellsAVoiceFromTheRoom(t *testing.T) {
 	}
 }
 
+func TestCutInWordsCountOnlyWhileJuneWaits(t *testing.T) {
+	var in cutIn
+	now := time.Now()
+	if in.heard(now) {
+		t.Error("words with nothing to interrupt stopped June")
+	}
+	in.arm(now)
+	if !in.heard(now.Add(bargeInHold / 2)) {
+		t.Error("words right after a cut-in did not stop June")
+	}
+	if in.heard(now.Add(bargeInHold / 2)) {
+		t.Error("June was stopped twice")
+	}
+}
+
 func TestReceiveLoop_HushedUntilCalledByName(t *testing.T) {
 	speaker := &fakeSpeaker{}
 	a := NewAgent(nil, speaker, nil, nil, "")

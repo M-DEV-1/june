@@ -28,6 +28,15 @@ func (c *cutIn) arm(now time.Time) {
 	c.mu.Unlock()
 }
 
+// heard ends the wait because words were made out. Output: whether June was waiting for a sign of the user.
+func (c *cutIn) heard(now time.Time) bool {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	waiting := now.Before(c.until)
+	c.until = time.Time{}
+	return waiting
+}
+
 func (c *cutIn) disarm() {
 	c.mu.Lock()
 	c.until = time.Time{}

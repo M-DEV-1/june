@@ -451,6 +451,12 @@ func (a *Agent) Connect(ctx context.Context, micChan <-chan []byte, opened func(
 		question = a.unheard.question()
 	}
 	go a.audioSendLoop(sessCtx, session, question, micChan, errChan)
+	a.onWords = func() {
+		if a.cutIn.heard(time.Now()) {
+			slog.Info("barge-in confirmed by the first words")
+			a.speaker.Flush()
+		}
+	}
 	a.words.start(ctx)
 	opened()
 
