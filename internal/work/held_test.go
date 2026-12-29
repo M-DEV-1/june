@@ -1,27 +1,46 @@
 package work
 
 import (
+	"errors"
 	"testing"
 	"time"
 )
 
-func TestAQuestionAskedBackBringsTheDecisionWithItsAnswer(t *testing.T) {
+func TestOnlySentWordsAreHeld(t *testing.T) {
+	for name, box := range map[string]string{"sent": emptyBox, "refused": boxOf("half")} {
+		p := paned(t, inHerdr...)
+		p.herdr(t, "idle", paneSession, `{"visible_idle":true}`)
+		p.screens(t, box, boxOf("which one"), emptyBox)
+		before := held{Words: "why", Question: "Merge it?", Given: true}
+		p.cache.Held = map[string]held{paneSession: before}
+		err := p.Say(t.Context(), "session:"+paneSession, "which one", "Merge it?")
+		now := p.cache.Held[paneSession]
+		if refused := errors.Is(err, ErrSay); refused != (name == "refused") || refused && now != before || !refused && now.Words != "which one" {
+			t.Errorf("%s: error %v, held %+v", name, err, now)
+		}
+	}
+}
+
+func TestTypedWordsBringTheDecisionBackUntilTheOwnerSaysOtherwise(t *testing.T) {
 	now := time.Now()
-	for _, c := range []struct {
-		words, reply, ends, want string
-		open, answered           bool
+	for name, c := range map[string]struct {
+		f              session
+		given          bool
+		answered, kept bool
 	}{
-		{words: "what are they?", reply: "The lexer.", want: "Cut it?", answered: true},
-		{words: "what are they?", reply: "The lexer. Now?", ends: "Now?", want: "Now?", answered: true},
-		{words: "what are they?", reply: "The lexer.", open: true},
-		{words: "what are they?"},
-		{words: "yes", reply: "Done."},
+		"reply":                 {f: session{Asked: "which?", Reply: "The lexer."}, answered: true, kept: true},
+		"new question":          {f: session{Asked: "which?", Reply: "Now?", Question: "Now?"}, kept: true},
+		"still at work":         {f: session{Asked: "which?", Reply: "The", Open: true}, kept: true},
+		"not yet in the file":   {f: session{Asked: "before", Reply: "Cut it?"}, kept: true},
+		"file never names them": {f: session{Asked: "before", Reply: "The lexer."}, given: true, answered: true, kept: true},
+		"said something else":   {f: session{Asked: "never mind", Reply: "Fine."}},
 	} {
 		s := &Service{}
-		s.hold("a", c.words, "Cut it?")
-		it := s.answered(Item{State: InProgress}, session{Asked: c.words, Reply: c.reply, Question: c.ends, Open: c.open, Last: now}, "a", now)
-		if it.Answered != c.answered || it.Question != c.want {
-			t.Errorf("%+v: got %q, answered %v", c, it.Question, it.Answered)
+		s.hold("session:a", "a", held{Words: "which?", Question: "Cut it?", Was: "before", Given: c.given})
+		c.f.Last = now
+		it := s.answered(Item{State: InProgress}, c.f, "a", now)
+		if _, kept := s.cache.Held["a"]; it.Answered != c.answered || kept != c.kept {
+			t.Errorf("%s: answered %v, kept %v", name, it.Answered, kept)
 		}
 	}
 }

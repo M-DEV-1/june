@@ -1,7 +1,6 @@
 package work
 
 import (
-	"cmp"
 	"context"
 	"encoding/json"
 	"errors"
@@ -251,11 +250,15 @@ func (s *Service) Say(ctx context.Context, id, text, question string) error {
 		return err
 	}
 	path, uuid, dir := s.find(id)
-	s.hold(uuid, text, question)
 	r := s.readerOf(path)
 	pid := s.openAs(running(r.live), r, uuid, dir)
 	if pid == 0 {
-		return s.wentOn(ctx, id, s.continueSession(r, path, uuid, dir, text, nil))
+		was := s.asked(path)
+		err := s.continueSession(r, path, uuid, dir, text, nil)
+		if err == nil {
+			s.hold(id, uuid, held{Words: text, Question: question, Was: was, Given: true})
+		}
+		return s.wentOn(ctx, id, err)
 	}
 	p, ok := paneOf(ctx, pid)
 	if !ok || p.say == nil {
@@ -264,12 +267,14 @@ func (s *Service) Say(ctx context.Context, id, text, question string) error {
 	if len([]rune(text)) > sayRunes {
 		return refused{why: "That answer is too long to type into that session. Open it to give the answer there."}
 	}
+	was := s.asked(path)
 	if err := p.say(ctx, p, uuid, text); err != nil {
 		if no := (refused{}); errors.As(err, &no) && no.look {
 			s.show(ctx, pid)
 		}
 		return err
 	}
+	s.hold(id, uuid, held{Words: text, Question: question, Was: was})
 	it := s.item(ctx, id)
 	if err := s.SetMark(ctx, id, MarkHidden); err != nil {
 		return err
@@ -278,33 +283,46 @@ func (s *Service) Say(ctx context.Context, id, text, question string) error {
 	return nil
 }
 
-// held is a question the owner asked back: their words as typed, and the decision the card showed then.
+// held is the owner's typed words and the decision the card showed then, which may still be open once the session has replied. Was is their words before these, and Given means the session's file was seen to hold them.
 type held struct {
 	Words    string `json:"words"`
 	Question string `json:"question"`
+	Was      string `json:"was,omitempty"`
+	Given    bool   `json:"given,omitempty"`
 }
 
-// hold remembers the decision when the owner's words ask something back, and forgets it when they decide. Words that never reach the session match no turn, so they hold nothing.
-func (s *Service) hold(uuid, words, question string) {
+func (s *Service) asked(path string) string {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	if !strings.ContainsAny(words, "?？؟") {
+	return s.cache.Files[path].Asked
+}
+
+// hold remembers the decision behind words that were sent, and forgets it when they are one of the card's own choices.
+func (s *Service) hold(id, uuid string, h held) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if s.cache.Page != nil && slices.ContainsFunc(s.cache.Page.Parts, func(p Part) bool { return p.Item == id && slices.Contains(p.Replies, h.Words) }) {
 		delete(s.cache.Held, uuid)
 		return
 	}
 	if s.cache.Held == nil {
 		s.cache.Held = map[string]held{}
 	}
-	s.cache.Held[uuid] = held{words, question}
+	s.cache.Held[uuid] = h
 }
 
-// answered brings a session back to the owner once its turn on their question has ended, with the answer and the decision, also when the answer asks nothing. The caller holds the lock.
+// answered brings a session back to the owner when its turn on their words ended without a new question, with the reply and the earlier decision, until the page's writer says that is settled. Other words from them since drop it. The caller holds the lock.
 func (s *Service) answered(it Item, f session, uuid string, now time.Time) Item {
 	h, ok := s.cache.Held[uuid]
-	if !ok || it.State == Done || f.Open || f.Reply == "" || f.Asked != h.Words {
+	took := f.Asked == tail(h.Words)
+	if ok && !took && f.Asked != h.Was {
+		delete(s.cache.Held, uuid)
 		return it
 	}
-	it.State, it.Running, it.Question, it.said, it.Answered = NeedsYou, false, cmp.Or(f.Question, h.Question), f.Reply, true
+	if !ok || !took && !h.Given || it.State == Done || f.Open || f.Reply == "" || f.Question != "" {
+		return it
+	}
+	it.State, it.Running, it.Question, it.said, it.Answered, it.back = NeedsYou, false, h.Question, f.Reply, true, h
 	return settle(it, now)
 }
 

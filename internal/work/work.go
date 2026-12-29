@@ -87,7 +87,7 @@ type Item struct {
 	Review *pulls.Record `json:"review,omitempty"`
 	// Draft is the whole stored reply of a ready draft, which a press on send gives back.
 	Draft string `json:"draft"`
-	// Message is all a waiting session said since the owner's last words, and Answered means it answers a question they asked back.
+	// Message is all a waiting session said since the owner's last words, and Answered means it is the reply to their typed words, with the earlier question still to be judged or still open.
 	Message  string `json:"message,omitempty"`
 	Answered bool   `json:"answered,omitempty"`
 	Asks     bool   `json:"asks"`
@@ -113,6 +113,8 @@ type Item struct {
 	key, mark string
 	// due is when it has to be done, if June has read that from its words.
 	due due
+	// back is what an Answered item was brought back for.
+	back held
 	// said is the end of the session's last reply, which the page's writer reads for an item that waits for the owner.
 	said string
 	// more is the raw words behind an item's question, shown behind the fold, and say what a finished job of June's reported it did.
@@ -181,7 +183,7 @@ type cache struct {
 	Tried map[string]tried `json:"tried"`
 	// GoalSeq is the highest number a goal's id has had, so an id is never given twice.
 	GoalSeq int `json:"goal_seq"`
-	// Held holds, by session id, a question the owner asked back from a card and the decision that waits behind it.
+	// Held holds, by session id, the owner's typed words from a card and the decision that may still wait behind them.
 	Held map[string]held `json:"held,omitempty"`
 }
 
