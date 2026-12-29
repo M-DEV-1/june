@@ -352,6 +352,13 @@ describe("voice", () => {
     expect(run(ev("line", "open"), { kind: "voiceLineLate" }).voiceLineLate).toBe(false);
     // The next words June makes out end both.
     expect(run(...down, ev("line", "open"), ev("nothing_heard"), ev("heard", "hi"))).toMatchObject({ voiceNothingHeard: false, voiceBack: undefined });
+    // Words still being spoken are not filed, and the final ones take their place.
+    const during = run(...down, ev("nothing_heard"), ev("hearing", "what is leaf"), ev("hearing", "what is left"));
+    expect(during).toMatchObject({ voiceHearing: "what is left", voiceNothingHeard: false });
+    expect(during.matters).toEqual(run(...down).matters);
+    const final = run(...down, ev("hearing", "what is left"), ev("heard", "what is left"));
+    expect(final.voiceHearing).toBeUndefined();
+    expect(final.matters[final.matters.length - 1].turns[0].q).toBe("what is left");
     expect(run(...down, ev("state", "idle"))).toMatchObject({ voice: "", hint: NO_LINE });
     expect(run(ev("line", "open"), ev("state", "idle")).hint).toBe("");
   });

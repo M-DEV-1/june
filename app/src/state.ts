@@ -80,7 +80,9 @@ export type View = {
   voiceBack?: "kept" | "late";
   /** What the microphone gives, straight from the daemon's "mic" events. */
   voiceMic?: VoiceMic;
-  /** June has heard sound for some seconds and made out no word of it. The next "heard" ends it. */
+  /** The owner's words of a sentence they are still saying, "" or unset when there are none. The final "heard" takes their place. */
+  voiceHearing?: string;
+  /** Speech ended some seconds ago and no word was made out of it. More sound or words end it. */
   voiceNothingHeard?: boolean;
   /** The notice card showing right now, undefined when none is. It is nothing to do with the ask on the rest of the card: a notice arriving mid-question leaves that question exactly as it was. */
   notice?: Notice;
@@ -617,6 +619,7 @@ export function step(
           voiceBack: undefined,
           voiceMic: undefined,
           voiceNothingHeard: false,
+          voiceHearing: undefined,
           dictating: false,
           hint: "",
         },
@@ -681,6 +684,7 @@ export function step(
         return { view: { ...view, voiceLine: ev.text as VoiceLine, voiceLineLate: false, voiceBack: back } };
       }
       if (ev.type === "mic") return { view: { ...view, voiceMic: ev.text as VoiceMic } };
+      if (ev.type === "hearing") return { view: { ...view, voiceHearing: ev.text ?? "", voiceNothingHeard: false } };
       if (ev.type === "nothing_heard") return { view: { ...view, voiceNothingHeard: true } };
 
       const m = currentMatter(view);
@@ -719,7 +723,7 @@ export function step(
         default:
           return { view };
       }
-      const understood = ev.type === "heard" ? { voiceNothingHeard: false, voiceBack: undefined } : {};
+      const understood = ev.type === "heard" ? { voiceNothingHeard: false, voiceBack: undefined, voiceHearing: undefined } : {};
       return { view: { ...view, ...understood, matters: patchCurrent(view, { turns }) } };
     }
 
