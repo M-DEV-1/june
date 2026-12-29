@@ -478,6 +478,7 @@ func startDaemonServices(ctx context.Context, listener net.Listener) (stop func(
 	askAgent.Browser = browser.New(filepath.Join(config.DataDir(), "browser"))
 	// The window's asks and the live voice session spend the interactive share of the same daily Gemini count the nightly jobs are held to, so the reserve is real.
 	askAgent.SetRequestGate(&geminiRequestGate{state: geminiQuota, opts: geminiQuotaOpts, forAsks: true})
+	const deepJob = "deep"
 	// meteredJobBrain builds the brain one unattended duty answers through: the router's providers in order, cfg's own provider first, each on the background model config.BackgroundBrainConfig picks for job and metered against the shared Gemini quota. Codex answers through the ask agent's own ChatGPT login, which is the only way it can answer a prompt. Input: the duty's brain config and its background-model job name. Output: the routed, tallied brain.
 	codexAsker := agent.CodexBrain{Agent: askAgent}
 	meteredJobBrain := func(cfg config.BrainConfig, job string) brain.Brain {
@@ -488,8 +489,11 @@ func startDaemonServices(ctx context.Context, listener net.Listener) (stop func(
 				c.Model, c.Binary = "", ""
 			}
 			c.Provider = provider
+			if job != deepJob {
+				c = config.BackgroundBrainConfig(c, job)
+			}
 			// The tally is inside the routing rather than around it, so a duty that was handed on is counted against the provider that actually answered it and not against the one that refused. A job round is filed under the same name, for the same reason (see routedJobModel).
-			return reportAnswerer(brainProviderName(c), tally.Wrap(brainProviderName(c), brain.Metered(config.BackgroundBrainConfig(c, job), apiKey, geminiQuota, false, geminiQuotaOpts, codexAsker), store))
+			return reportAnswerer(brainProviderName(c), tally.Wrap(brainProviderName(c), brain.Metered(c, apiKey, geminiQuota, false, geminiQuotaOpts, codexAsker), store))
 		}
 		// cfg.Provider is asked first: a background_brains entry pins a duty to a plan on purpose, and the router's global order must not answer it somewhere the user did not choose.
 		return spend.Named(strings.ReplaceAll(job, "_", " "), brain.RoutedFor(cfg.Provider, build))
@@ -501,6 +505,11 @@ func startDaemonServices(ctx context.Context, listener net.Listener) (stop func(
 		c := liveConfig.Get()
 		return !c.SetupDone && c.Window
 	}
+	// branch's questions about the user's life go to the picked brain, or the router's, on its own model rather than the background one.
+	deep := spend.Named("deep question", func(ctx context.Context, prompt string) (string, error) {
+		return meteredJobBrain(liveConfig.Get().Brain, deepJob)(ctx, hide.Secrets(prompt))
+	})
+	agent.SetDeepBrain(deep)
 	go pauses.watch(ctx)
 	// The config file is the switch for start-on-login: make the on-disk login entry agree with it on every daemon start, so a config edited by hand (or an entry left behind by an older build) is corrected here rather than drifting. Windows' own startup switch is read first, and a change made there is taken into the config (see reconcileAutostart).
 	reconcileAutostart(liveConfig)

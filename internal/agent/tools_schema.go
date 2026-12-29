@@ -328,22 +328,18 @@ func toolDefinitions() []*genai.Tool {
 			{
 				Behavior: genai.BehaviorNonBlocking,
 				Name:     "branch",
-				Description: "Resolve one open-ended question or research task that needs cross-referencing " +
-					"several searches to build a complete answer (e.g. \"catch me up on everything about the " +
-					"Riddler project\", or a question spanning multiple topics/timeframes), instead of calling " +
-					"query_memory/recall repeatedly yourself. THIS IS ALSO THE ONLY WAY TO REACH THE WEB: it is the one tool with live search, " +
-					"so anything outside the user's own life, news, prices, documentation, a fact you are not certain of, goes here. " +
-					"Never open a browser to answer a question; opening a page shows it to the user and tells you nothing. " +
-					"Each result comes back with its page's URL, so when the user asks to see one, pass that URL straight to open_url; never type out a URL you did not get from a result, since a guessed one lands the user on a missing page. " +
-					"Runs an internal multi-step search in the " +
-					"background and returns only the final synthesized answer; you will not see, and must not " +
-					"need, its intermediate steps. Prefer query_memory/recall directly for a single simple lookup.",
+				Description: "Think harder about one question. where=their_life: anything about the user that needs reading over days or weeks and judging (the funniest thing they did, how they have been, what they keep putting off, what was decided about something over a month). " +
+					"where=world: THE ONLY WAY TO REACH THE WEB, for anything outside their life or a fact you are not certain of; never open a browser to answer. Results carry page URLs: pass one to open_url when asked, never type your own. " +
+					"It takes a while: think aloud like a person (\"hmm, give me a second... let me think\"), never announce a tool or a search, and carry on with the answer when it comes. Use query_memory or recall for one simple lookup.",
 				Parameters: &genai.Schema{
 					Type: genai.TypeObject,
 					Properties: map[string]*genai.Schema{
-						"task": {Type: genai.TypeString, Description: "The open-ended question or research task to resolve."},
+						"task":  {Type: genai.TypeString, Description: "The question, in full."},
+						"where": {Type: genai.TypeString, Enum: []string{"their_life", "world"}, Description: "Where the answer lies."},
+						"since": {Type: genai.TypeString, Description: "Optional, their_life only. Start of the period, same formats as query_memory. Defaults to 60 days back."},
+						"until": {Type: genai.TypeString, Description: "Optional, their_life only. End of the period. Defaults to now."},
 					},
-					Required: []string{"task"},
+					Required: []string{"task", "where"},
 				},
 			},
 			{

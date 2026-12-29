@@ -36,6 +36,9 @@ type toolTestBrain struct {
 	windowEpisodes  []db.Episode
 	windowSummaries []db.WindowSummary
 	subjectRecall   []db.MemoryHit
+	// diaryDays is what DiaryDays returns, and diaryFrom/diaryTo the period it was asked for.
+	diaryDays          []db.DiaryDay
+	diaryFrom, diaryTo string
 	// understanding is what DiaryEntry("", "understanding") returns, the doc both ask prompts carry.
 	understanding string
 
@@ -1874,4 +1877,8 @@ func TestExecuteTool_Do_NeverClaimsAChainIsRunningWhenItIsNot(t *testing.T) {
 			}
 		})
 	}
+}
+func (b *toolTestBrain) DiaryDays(ctx context.Context, from, to string) ([]db.DiaryDay, error) {
+	b.diaryFrom, b.diaryTo = from, to
+	return b.diaryDays, nil
 }
