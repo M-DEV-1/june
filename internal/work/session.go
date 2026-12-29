@@ -9,6 +9,8 @@ import (
 	"strings"
 	"time"
 	"unicode"
+
+	"june/internal/util"
 )
 
 const (
@@ -124,8 +126,7 @@ const saidRunes = 1800
 
 // tail returns the end of a message with its lines kept, at most saidRunes long.
 func tail(t string) string {
-	r := []rune(strings.TrimSpace(t))
-	return strings.TrimSpace(string(r[max(0, len(r)-saidRunes):]))
+	return strings.TrimSpace(util.LastRunes(strings.TrimSpace(t), saidRunes))
 }
 
 // read returns old brought up to date with the file, reading only the bytes added since, or the whole file when it got shorter.

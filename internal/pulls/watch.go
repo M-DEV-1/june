@@ -29,8 +29,8 @@ type Watcher struct {
 	approving sync.Mutex
 }
 
-// gh runs one gh command without prompts. Output: what it printed.
-func gh(ctx context.Context, args ...string) ([]byte, error) {
+// GH runs one gh command without prompts. Output: what it printed.
+func GH(ctx context.Context, args ...string) ([]byte, error) {
 	ctx, cancel := context.WithTimeout(ctx, time.Minute)
 	defer cancel()
 	cmd := exec.CommandContext(ctx, "gh", args...)
@@ -40,7 +40,7 @@ func gh(ctx context.Context, args ...string) ([]byte, error) {
 }
 
 func ghJSON(ctx context.Context, v any, args ...string) error {
-	out, err := gh(ctx, args...)
+	out, err := GH(ctx, args...)
 	if err != nil {
 		return err
 	}
@@ -80,7 +80,7 @@ func (w *Watcher) Approve(ctx context.Context, id int64) error {
 		return ErrMoved
 	}
 	// The commit is named, so a push made just now is not approved with it.
-	if _, err := gh(ctx, "api", "--method", "POST", fmt.Sprintf("repos/%s/pulls/%d/reviews", r.Repo, r.Number), "-f", "event=APPROVE", "-f", "commit_id="+r.Verdict.Head); err != nil {
+	if _, err := GH(ctx, "api", "--method", "POST", fmt.Sprintf("repos/%s/pulls/%d/reviews", r.Repo, r.Number), "-f", "event=APPROVE", "-f", "commit_id="+r.Verdict.Head); err != nil {
 		return fmt.Errorf("gh could not approve: %w", err)
 	}
 	w.Store.drop(r.URL)

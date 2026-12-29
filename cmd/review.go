@@ -218,10 +218,7 @@ func ghPrivate(ctx context.Context, name string) string { return ghRepo(ctx, nam
 
 // ghRepo asks the gh command for one field of the named repository. Output: "" when gh cannot tell.
 func ghRepo(ctx context.Context, name, field string) string {
-	cmd := exec.CommandContext(ctx, "gh", "repo", "view", name, "--json", field, "--jq", "."+field)
-	cmd.Env = append(os.Environ(), "GH_PROMPT_DISABLED=1")
-	util.HideConsole(cmd)
-	out, err := cmd.Output()
+	out, err := pulls.GH(ctx, "repo", "view", name, "--json", field, "--jq", "."+field)
 	if err != nil {
 		return ""
 	}
