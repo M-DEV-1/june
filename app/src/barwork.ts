@@ -49,6 +49,8 @@ export interface WorkRow {
   /** On a session, whether its question is something it was refused, which can be allowed from here. */
   allow?: boolean;
   resume?: string;
+  message?: string;
+  answered?: boolean;
   /** On a "review:N" item, the finished review. */
   review?: Review | null;
 }
@@ -68,6 +70,9 @@ export type Need = Ask & {
   allow?: boolean;
   /** On a session, the command that reopens it. */
   resume?: string;
+  /** All a waiting session said in its last turn, and whether that replies to the owner's typed words. */
+  message?: string;
+  answered?: boolean;
   review?: Review | null;
   /** The daemon refused to approve this review as it stands. */
   refused?: boolean;
@@ -79,7 +84,7 @@ export function needs(rows: WorkRow[], page?: { needs?: string[] | null; parts: 
     const r = rows.find((row) => row.id === id);
     const part = page?.parts?.find((p) => p.item === id);
     const line = part?.text;
-    return r && line ? [{ id, line, about: part.about ?? "", pr: r.pr, title: r.title ?? "", question: r.question ?? "", dir: r.dir ?? "", draft: r.draft, source: r.source, asks: r.asks ?? false, say: r.say, say_later: r.say_later, allow: r.allow, resume: r.resume, review: r.review }] : [];
+    return r && line ? [{ id, line, about: part.about ?? "", pr: r.pr, title: r.title ?? "", question: r.question ?? "", dir: r.dir ?? "", draft: r.draft, source: r.source, asks: r.asks ?? false, say: r.say, say_later: r.say_later, allow: r.allow, resume: r.resume, message: r.message, answered: r.answered, review: r.review }] : [];
   });
 }
 

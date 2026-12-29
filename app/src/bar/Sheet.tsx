@@ -23,7 +23,7 @@ import { selectCard, selectPlace, stillWaits } from "./shown";
 import { h, lastTurn, NOTICE, type Asked, type Hover } from "./store";
 
 /** Text as it was written, with nothing in it read as markup but what markdown.ts lets through. */
-const Fold = ({ line, children }: { line: string; children: ReactNode }) => <details><summary dir="auto">{line}</summary>{children}</details>;
+const Fold = ({ line, open, children }: { line: string; open?: boolean; children: ReactNode }) => <details open={open}><summary dir="auto">{line}</summary>{children}</details>;
 
 /** June's face, where she speaks to the owner. */
 const Face = ({ state }: { state: JuneState }) => <span className="face" aria-hidden="true">{face(state)}</span>;
@@ -163,15 +163,16 @@ function Card({ card: { lead, question, step }, id, aimed }: { card: Box; id: st
     <section className="card" aria-label={question?.text ?? lead}>
       <div className="hers"><Face state="noticed" /><h1 dir="auto">{question?.text ?? lead}</h1></div>
       {need && question.where && !aimed && <small dir="auto">{question.where}</small>}
+      {question?.asked && <p className={need?.allow ? "cmd" : "asked"} dir="auto">{question.asked}</p>}
       {question?.about && <p className="about" dir="auto">{question.about}</p>}
       {!!question?.points?.length && <ul>{question.points.map((p) => <li key={p} dir="auto">{p}</li>)}</ul>}
-      {question?.asked && <p className={need?.allow ? "cmd" : "asked"} dir="auto">{question.asked}</p>}
       {question?.rest && <Fold line={question.points ? "Where and how to fix them" : "The rest of what it asked"}><p dir="auto">{question.rest}</p></Fold>}
+      {need?.message && <Fold key={id} line="The whole message" open={need.answered || !question?.about}><div className="made" dir="auto">{need.message}</div></Fold>}
       {question && !need && question.where && <p className="about" dir="auto">{question.where}</p>}
       {question?.draft && <Draft id={id} text={draft} label={need?.review ? "The note" : "The reply"} />}
       {need?.source === "session" && !need.say && <p className="about">{cannotReach(need)}</p>}
       {recent && <p className="about" role="status" dir="auto">{recent.says}</p>}
-      {recent?.turns && <div className="made" dir="auto" ref={(el) => void (el && (el.scrollTop = el.scrollHeight))}>{recent.turns}</div>}
+      {recent?.turns && !need?.message && <div className="made" dir="auto" ref={(el) => void (el && (el.scrollTop = el.scrollHeight))}>{recent.turns}</div>}
       {step && !aimed && <StepPart item={step.item} stage={step.stage} />}
       {!aimed && question && question.replies.length > 0 && !step && (
         <div className="row">
