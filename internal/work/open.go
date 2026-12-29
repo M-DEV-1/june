@@ -124,6 +124,31 @@ const startWait = time.Second
 // seenWait is how long a session started in a terminal is waited for, to bring its window forward. It is a variable so a test need not wait that long.
 var seenWait = 5 * time.Second
 
+// Recent is what June shows of a session when it cannot bring its window forward. Input: the item's id. Output: one line that says where the session is, or that June has nothing saved of it, and its last turns as plain text, "" when there are none.
+func (s *Service) Recent(id string) (says, turns string) {
+	path, uuid, dir := s.find(id)
+	if path == "" {
+		return "June has no saved turns of this session.", ""
+	}
+	r := s.readerOf(path)
+	switch pid := s.openAs(running(r.live), r, uuid, dir); {
+	case pid == ownTurn:
+		says = "June is running a turn of it now, in " + dir + "."
+	case pid == 0:
+		says = "It is not running now. Its folder is " + dir + "."
+	default:
+		where := "a terminal"
+		if p, ok := claimed(pid); ok {
+			where = "a " + strings.ToLower(p.idVar[:strings.IndexByte(p.idVar, '_')]) + " pane"
+		}
+		says = "It is running in " + where + " in " + dir + "."
+	}
+	if turns = lastTurns(path, "You:", r.tool+":"); turns == "" {
+		says += " June has no saved turns of it."
+	}
+	return says, turns
+}
+
 // Open brings the session in front of the owner and, once it is there, puts its question off until the session moves again. A session that is open in a terminal is shown there (see show), and when it cannot be the answer is ErrOpen with the folder it is open in. Any other session has its own tool started on it in the desktop's terminal, in the session's folder. The id, the tool and the folder are the ones June read from the session file, and each reaches the terminal as its own argument.
 func (s *Service) Open(ctx context.Context, id string) error {
 	path, uuid, dir := s.find(id)

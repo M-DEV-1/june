@@ -67,6 +67,14 @@ func WorkOpen(svc *work.Service) http.HandlerFunc {
 	}
 }
 
+// WorkRecent handles GET /work/{id}/recent with {"says","turns"}: what a window shows when a session could not be opened (see work.Service.Recent).
+func WorkRecent(svc *work.Service) http.HandlerFunc {
+	return func(w http.ResponseWriter, r *http.Request) {
+		says, turns := svc.Recent(r.PathValue("id"))
+		util.WriteJSON(w, map[string]string{"says": says, "turns": turns})
+	}
+}
+
 // WorkSay handles POST /work/{id}/say with {"text","question"}, the owner's own words and the question they answer: it types them into that session and answers 204, or 409 with the reason when nothing was sent. Any other error means June cannot tell whether they arrived.
 func WorkSay(svc *work.Service) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {

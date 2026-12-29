@@ -48,8 +48,8 @@ func turnOf(line []byte) (owner bool, said string, ok bool) {
 	return false, "", false
 }
 
-// lastTurns reads the end of a session file and returns its last messages, the owner's and the tool's, text only, in order and with their lines kept. Input: the file. Output: whole turns from the end that fit endRunes, or the end of the last one when it alone is longer; "" when the file cannot be read or holds none.
-func lastTurns(path string) string {
+// lastTurns reads the end of a session file and returns its last messages, the owner's and the tool's, each under the label given for its writer, text only, in order and with their lines kept. Input: the file. Output: whole turns from the end that fit endRunes, or the end of the last one when it alone is longer; "" when the file cannot be read or holds none.
+func lastTurns(path, ownerSaid, toolSaid string) string {
 	f, err := os.Open(path)
 	if err != nil {
 		return ""
@@ -72,9 +72,9 @@ func lastTurns(path string) string {
 	var turns []string
 	for _, line := range lines {
 		if owner, said, ok := turnOf(line); ok && said != "" {
-			who := "The tool replied:"
+			who := toolSaid
 			if owner {
-				who = "They wrote:"
+				who = ownerSaid
 			}
 			turns = append(turns, who+"\n"+said)
 		}

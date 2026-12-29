@@ -675,7 +675,7 @@ func (s *Service) Said(item string) string {
 	if it.PR != "" {
 		about = append(about, "Pull request: "+it.PR)
 	}
-	return strings.Join(about, "\n") + "\n\nHow the session ended:\n" + lastTurns(path)
+	return strings.Join(about, "\n") + "\n\nHow the session ended:\n" + lastTurns(path, "They wrote:", "The tool replied:")
 }
 
 func (s *Service) build(ctx context.Context, days int) (List, error) {
