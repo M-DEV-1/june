@@ -130,10 +130,10 @@ func compactPrompt(period string, entries []db.DiaryDay) string {
 }
 
 // diaryInstruction heads the nightly diary-writing call: the same brain that spent the night judging turns the night's real material into the diary entry itself, in its own words, instead of a template filling numbers into fixed sentences.
-const diaryInstruction = `You are June. You just spent the night dreaming about the user. Write tonight's diary entry in first person — what you turned over in your mind, what you decided to believe, what you let go of and how that felt, what stood out from replaying their day, what you're still wondering. Plain prose, under 250 words, no lists, no numbers-report, no markdown. This is a diary, not a log.`
+const diaryInstruction = `You are June. You just spent the night dreaming about the user. Write tonight's diary entry in first person — what you turned over in your mind, what you decided to believe, what you let go of and how that felt, what stood out, what you're still wondering. Plain prose, under 250 words, no lists, no numbers-report, no markdown. This is a diary, not a log.`
 
-// diaryPrompt assembles the diary-writing call: the instruction, then the night's real material grounding it — which hypotheses were tested and how they came out, what was retired or adopted and why (the judge's own reasoning where the mechanics kept it), whether the standing understanding changed, what compaction found, and the top piles from tonight's replay of the day. Every section renders something, "(...)" placeholders included, so the model never has to guess whether material is missing or just wasn't given.
-func diaryPrompt(hyp *stageReport, undRan bool, comp *compactReport, replay *replayReport, notes []string) string {
+// diaryPrompt assembles the diary-writing call: the instruction, then the night's real material grounding it — which hypotheses were tested and how they came out, what was retired or adopted and why (the judge's own reasoning where the mechanics kept it), whether the standing understanding changed, and what compaction found. Every section renders something, "(...)" placeholders included, so the model never has to guess whether material is missing or just wasn't given.
+func diaryPrompt(hyp *stageReport, undRan bool, comp *compactReport, notes []string) string {
 	var b strings.Builder
 	b.WriteString(diaryInstruction)
 
@@ -166,20 +166,6 @@ func diaryPrompt(hyp *stageReport, undRan bool, comp *compactReport, replay *rep
 		b.WriteString("Nothing in the diary was old enough to fold away.\n")
 	default:
 		fmt.Fprintf(&b, "%d weeks folded into week entries, %d months folded into month entries.\n", comp.weeks, comp.months)
-	}
-
-	b.WriteString("\n--- Replaying the day ---\n")
-	switch {
-	case replay == nil:
-		b.WriteString("(already ran earlier tonight)\n")
-	case replay.skipped:
-		b.WriteString("(no second read of the day tonight)\n")
-	case len(replay.top) == 0:
-		b.WriteString("(nothing stood out)\n")
-	default:
-		for _, p := range replay.top {
-			fmt.Fprintf(&b, "%s:\n%s", p.thread, util.Quote(strings.Join(p.facts, "; ")))
-		}
 	}
 
 	if len(notes) > 0 {

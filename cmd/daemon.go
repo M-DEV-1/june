@@ -620,20 +620,6 @@ func startDaemonServices(ctx context.Context, listener net.Listener) (stop func(
 		dreamer.SetBrain(meteredJobBrain(appConfig.Dream.Brain, config.JobDream))
 		dreamer.CurfewExempt = p != config.BrainClaudeCLI
 	}
-	// Nightly dual-run: a local Gemma shadows the primary dream brain on the same prompts, replies logged for comparison, never acted on. The daemon owns the llama-server child for exactly one night's run — started before the stages, stopped after. The binary is the same llama-server the embedder already runs (appConfig.Embed.LlamaServer); a config with a dream model_path but no embed.llama_server falls back to PATH.
-	// The shadow loads the same local model, so it is off when the local text model is.
-	if appConfig.Dream.ModelPath != "" && usesLocalText {
-		port := appConfig.Dream.DreamPort()
-		binary := appConfig.Embed.LlamaServer
-		if binary == "" {
-			binary = "llama-server"
-		}
-		dreamer.ShadowLifecycle = dream.NewLlamaServerLifecycle(binary, appConfig.Dream.ModelPath, port, appConfig.Dream.Device)
-		dreamer.Shadow = tally.Wrap("llama-shadow", spend.Named("dream shadow", brain.LlamaServer(fmt.Sprintf("http://127.0.0.1:%d", port), 600)), store)
-		if embedEngine != nil {
-			dreamer.GPUReleaser = embedEngine.StopIfIdle
-		}
-	}
 	go every(ctx, 5*time.Minute, "dreaming", unlessPaused(func() { dreamer.Tick(ctx) }))
 
 	// age out old episode JPEGs every 24 hours. Screen text is no longer cleared here: all captured text ever recorded is only 7.4 MB, and it is the source of truth for memory, so there is no storage reason to lose it.

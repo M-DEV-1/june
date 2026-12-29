@@ -13,7 +13,7 @@ import (
 	"june/internal/config"
 )
 
-// The happy path: the server's OpenAI-shaped reply is read off its message content, and the request carries the shadow's required shape — a single user message, and thinking left enabled so the reasoning trace comes back too.
+// The happy path: the server's OpenAI-shaped reply is read off its message content, and the request carries the required shape — a single user message, and thinking left enabled so the reasoning trace comes back too.
 func TestLlamaServer_HappyPath(t *testing.T) {
 	var gotBody map[string]any
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -43,7 +43,7 @@ func TestLlamaServer_HappyPath(t *testing.T) {
 	}
 	kwargs, _ := gotBody["chat_template_kwargs"].(map[string]any)
 	if kwargs["enable_thinking"] != true {
-		t.Errorf("chat_template_kwargs = %v, want enable_thinking:true so the shadow's reasoning trace comes back", gotBody["chat_template_kwargs"])
+		t.Errorf("chat_template_kwargs = %v, want enable_thinking:true so the reasoning trace comes back", gotBody["chat_template_kwargs"])
 	}
 }
 

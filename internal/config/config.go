@@ -133,25 +133,20 @@ type MeetingsConfig struct {
 // OfferEnabled reports whether the prompt should be shown, treating an absent setting as on.
 func (m MeetingsConfig) OfferEnabled() bool { return m.Offer == nil || *m.Offer }
 
-// DreamConfig sets when the overnight dreaming loop may run, and reserves the knobs the later local-model slice will need.
+// DreamConfig sets when the overnight dreaming loop may run.
 type DreamConfig struct {
 	// Hour is the local hour after which a night may be dreamt; a night the machine slept through is dreamt the next day instead, whenever it sits idle on mains. Zero means DefaultDreamHour, negative disables dreaming.
 	Hour int `json:"hour"`
-	// ModelPath is the GGUF the future local dreaming model loads. Unused this slice.
+	// ModelPath is the GGUF the local text model loads when the local_text block names none.
 	ModelPath string `json:"model_path"`
-	// Port is the loopback port reserved for the future local dreaming model server.
-	Port int `json:"port"`
 	// Brain overrides which backend dreams. An empty provider means the main Brain block — but a dream brain that is not claude-cli is exempt from the Claude window curfew, which is the point of setting one: the other paid CLIs can dream all night without touching the user's Claude usage windows.
 	Brain BrainConfig `json:"brain"`
-	// Device is the llama.cpp Vulkan device name for the shadow model (e.g. "Vulkan1"); empty means let llama-server choose.
+	// Device is the llama.cpp Vulkan device name for the local text model (e.g. "Vulkan1"); empty means let llama-server choose.
 	Device string `json:"device"`
 }
 
 // DefaultDreamHour is the local hour the dreaming window opens when the config leaves it zero.
 const DefaultDreamHour = 23
-
-// DefaultDreamPort continues the daemon's port run (6942 IPC, 6943 embeddings) with the next one up.
-const DefaultDreamPort = 6944
 
 // DreamHour returns the effective local hour the dreaming window opens: zero becomes DefaultDreamHour, a negative value passes through and means dreaming is disabled.
 func (d DreamConfig) DreamHour() int {
@@ -159,14 +154,6 @@ func (d DreamConfig) DreamHour() int {
 		return DefaultDreamHour
 	}
 	return d.Hour
-}
-
-// DreamPort returns the reserved local-model port, defaulting to DefaultDreamPort.
-func (d DreamConfig) DreamPort() int {
-	if d.Port <= 0 {
-		return DefaultDreamPort
-	}
-	return d.Port
 }
 
 // ProactiveConfig sets the local hours after which the two daily proactive seams may run. A zero hour means the default (a config written before this block existed keeps working), and a negative hour disables that seam entirely.
@@ -336,7 +323,7 @@ type LocalTextConfig struct {
 	TimeoutSeconds int `json:"timeout_seconds"`
 }
 
-// DefaultLocalTextPort continues the port run (6942 IPC, 6943 embeddings, 6944 the dream shadow) with the next one up, so the working-state server and a night's dream shadow can hold their own models at once.
+// DefaultLocalTextPort is the local text server's port, after 6942 for IPC and 6943 for embeddings.
 const DefaultLocalTextPort = 6945
 
 // DefaultLocalTextIdleTimeout is how long the local text server may idle before the daemon reaps it, in milliseconds to match the JSON field. Fifteen minutes: longer than the ten-minute working-state floor, so a working session keeps one loaded model rather than paying the reload on every derive, and short enough that a machine left alone gets the memory back.

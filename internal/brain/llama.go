@@ -8,7 +8,7 @@ import (
 	"june/internal/spend"
 )
 
-// LlamaServer answers on a llama-server June runs itself, with the model's thinking turned on. The dream shadow and the local text engine use it. Input: the server's root ("http://127.0.0.1:6944") and a hard timeout in seconds. Output: the reply's text.
+// LlamaServer answers on a llama-server June runs itself, with the model's thinking turned on. The local text engine uses it. Input: the server's root ("http://127.0.0.1:6944") and a hard timeout in seconds. Output: the reply's text.
 func LlamaServer(baseURL string, timeoutSeconds int) Brain {
 	address, _ := agent.ServerAddress(baseURL, "")
 	server := agent.ModelServer{Address: address, Model: "local"}
