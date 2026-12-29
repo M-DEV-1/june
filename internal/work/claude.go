@@ -142,7 +142,7 @@ func addClaude(s *session, line []byte) {
 			s.Open = true
 		}
 		if t := text(r.Message.Content); t != "" {
-			// Reply is everything said since the owner's words, since what a closing question refers to is often in an earlier message of the turn.
+			// Reply is everything said in this turn, since what a closing question refers to is often in an earlier message of the turn.
 			s.Question, s.Reply = question(t), util.LastRunes(strings.TrimSpace(s.Reply+"\n\n"+t), replyRunes)
 		}
 	case "user":
@@ -160,8 +160,12 @@ func addClaude(s *session, line []byte) {
 			return
 		}
 		s.Open = true
+		// Words from anyone begin a turn, and the reply is that turn's alone. A tool's result has none.
+		if t != "" {
+			s.Question, s.Reply = "", ""
+		}
 		if r.Origin.Kind == "human" {
-			s.Human, s.Question, s.Asked, s.Reply = true, "", tail(t), ""
+			s.Human, s.Asked = true, tail(t)
 			if s.Prompt == "" {
 				s.Prompt = util.Runes(strings.Join(strings.Fields(t), " "), titleRunes)
 			}

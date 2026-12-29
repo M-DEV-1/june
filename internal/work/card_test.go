@@ -20,3 +20,15 @@ func TestSaidLinesKeepsTheLines(t *testing.T) {
 		t.Errorf("got %q", got)
 	}
 }
+
+func TestATurnBegunByAnyoneHoldsOnlyItsOwnReply(t *testing.T) {
+	for _, origin := range []string{"human", "task-notification", "peer"} {
+		s := session{Question: "Ship it?", Reply: "Ship it?"}
+		addClaude(&s, []byte(`{"type":"user","origin":{"kind":"`+origin+`"},"message":{"content":"go on"}}`))
+		addClaude(&s, []byte(`{"type":"user","message":{"content":[{"type":"tool_result"}]}}`))
+		addClaude(&s, []byte(`{"type":"assistant","message":{"stop_reason":"end_turn","content":"Done."}}`))
+		if s.Reply != "Done." {
+			t.Errorf("%s: reply %q", origin, s.Reply)
+		}
+	}
+}

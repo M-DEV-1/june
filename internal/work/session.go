@@ -121,7 +121,7 @@ func question(reply string) string {
 	return ""
 }
 
-// saidRunes is how much of the end of the owner's message is kept, and replyRunes how much of the tool's answer to it, which the card shows and the page's writer reads.
+// saidRunes is how much of the end of the owner's message is kept, and replyRunes how much of a turn's replies, which the card shows and the page's writer reads.
 const saidRunes, replyRunes = 1800, 6000
 
 // tail returns the end of a message with its lines kept, at most saidRunes long.
