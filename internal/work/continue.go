@@ -214,20 +214,6 @@ func (s *Service) continued(it Item, f session, r reader, uuid string, now time.
 	return settle(it, now)
 }
 
-// took reports whether the session file at path holds the owner's words as a turn added after June last read it.
-func took(path string, was session, words string) (found bool) {
-	info, err := os.Stat(path)
-	if err != nil || info.Size() < was.Offset {
-		return false
-	}
-	_, _ = read(path, info.Size(), was, func(_ *session, line []byte) {
-		var r record
-		_ = json.Unmarshal(line, &r)
-		found = found || r.Type == "user" && !r.IsMeta && !r.Sidechain && strings.TrimSpace(text(r.Message.Content)) == words
-	})
-	return found
-}
-
 // goOn continues an ended session with the owner's words, by its tool's own command in the session's folder, and leaves it running, outside June's own systemd unit where it can. Input: the session's reader, file, id and folder, the words, and the rules the owner allows for this turn alone. Output: nil once the session's file holds the words; ErrSay when the tool ended without them; any other error when June had to stop it and cannot tell.
 func (s *Service) goOn(r reader, path, uuid, dir, words string, allow []string) error {
 	if !r.canGoOn(dir) {

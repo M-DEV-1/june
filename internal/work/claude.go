@@ -167,3 +167,17 @@ func addClaude(s *session, line []byte) {
 		}
 	}
 }
+
+// took reports whether the session file at path holds the owner's words as a turn added after June last read it.
+func took(path string, was session, words string) (found bool) {
+	info, err := os.Stat(path)
+	if err != nil || info.Size() < was.Offset {
+		return false
+	}
+	_, _ = read(path, info.Size(), was, func(_ *session, line []byte) {
+		var r record
+		_ = json.Unmarshal(line, &r)
+		found = found || r.Type == "user" && !r.IsMeta && !r.Sidechain && strings.TrimSpace(text(r.Message.Content)) == words
+	})
+	return found
+}
