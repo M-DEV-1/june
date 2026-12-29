@@ -80,6 +80,8 @@ type ResponseChunk struct {
 	Sender string
 	// TurnBoundary marks the end of one model turn (Text is empty on this chunk) — the UI closes the current june message block on receipt so the next june chunk starts a fresh one instead of merging into whatever came before.
 	TurnBoundary bool
+	// Partial marks Text as all the owner's words so far of a sentence still being spoken, for display only.
+	Partial bool
 }
 
 const (
@@ -197,6 +199,8 @@ type Agent struct {
 	ending atomic.Bool
 	// unanswered is the spokenWords June has not answered, so a session that replaces a lost one can be told them (see redeliverQuestion). Unset or empty means there are none.
 	unanswered atomic.Value
+	// words shows the owner's words as they speak, nil when nothing asked for that.
+	words *liveWords
 	// unheard is the speech of the current live session the server has not transcribed or replied to.
 	unheard unheardSpeech
 	cutIn   cutIn

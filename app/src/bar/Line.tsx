@@ -163,11 +163,13 @@ function Talks() {
   const run = useRun();
   const beside = useHover((s) => ({ recording: !!s.call, waits: selectPlace(s).of > 0 || !!s.trouble || s.unsent.length > 0 }), shallowEqual);
   const talking = useHover((s) => {
-    const { voice, voiceState = "idle", voiceLine: line, voiceLineLate: lineLate, voiceBack: back, voiceMic: mic, voiceNothingHeard: nothingHeard } = s.view;
+    const { voice, voiceState = "idle", voiceLine: line, voiceLineLate: lineLate, voiceBack: back, voiceMic: mic, voiceNothingHeard: nothingHeard, voiceHearing: hearing } = s.view;
     if (s.calling && !voice) return { state: "listening" as const, line: "connecting" as const, heard: "", said: "" };
     if (!voice) return { state: s.dictateStopping ? ("writing" as const) : ("dictating" as const), heard: "", said: "" };
     const turn = lastTurn(s);
-    return { state: voiceState === "idle" ? ("listening" as const) : voiceState, line, lineLate, back, mic, nothingHeard, heard: turn?.q ?? "", said: turn?.a ?? "" };
+    // Words still being spoken join a sentence June has not answered, just as the final "heard" will.
+    const words = hearing ? `${turn && !turn.a ? turn.q : ""} ${hearing}`.trim() : "";
+    return { state: voiceState === "idle" ? ("listening" as const) : voiceState, line, lineLate, back, mic, nothingHeard, hearing: words, heard: turn?.q ?? "", said: turn?.a ?? "" };
   }, shallowEqual);
   return <Talk {...talking} {...beside} onStop={() => void run("line" in talking ? stopVoice() : endDictation())} />;
 }

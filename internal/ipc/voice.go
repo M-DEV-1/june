@@ -65,8 +65,17 @@ const (
 	lineReconnecting = "reconnecting"
 )
 
-// nothingHeardAfter is how long June may be listening without making out a word before a "nothing_heard" event says so.
-const nothingHeardAfter = 8 * time.Second
+// nothingHeardAfter is how long after speech-like sound has ended without a word made out of it a "nothing_heard" event says so.
+const nothingHeardAfter = 5 * time.Second
+
+// speechTicks is how many loud microphone readings, 400 ms of them, make a sound speech-like rather than a knock, and speechPause the longest quiet inside one sound.
+const (
+	speechTicks = 8
+	speechPause = time.Second
+)
+
+// hearingFor is how long words still being spoken stay shown when nothing more and no final sentence comes.
+const hearingFor = 4 * time.Second
 
 // levelTickInterval is how often a running voice session samples the microphone's and the speaker's amplitude for the window's waveform.
 const levelTickInterval = 50 * time.Millisecond
@@ -74,8 +83,8 @@ const levelTickInterval = 50 * time.Millisecond
 // levelChangeThreshold is how far a reading has to move from the last one broadcast, on either channel, before levels sends again. A session sitting in silence reads the same near-zero amplitude tick after tick, so without this it would still cost a "level" event twenty times a second for nothing on screen.
 const levelChangeThreshold = 0.005
 
-// levels samples mic's and speaker's amplitude every levelTickInterval and broadcasts a "level" event carrying both as JSON in Detail — {"mic":0.0-1.0,"speaker":0.0-1.0} — so the window can drive its waveform from the two CurrentAmplitude() calls (see internal/audio/capture_linux.go and player_linux.go). Input: the session's context (levels returns once it is cancelled, so the ticker starts and stops with the session itself), the session's id to stamp the event with, the mic and speaker the session opened, and the channel watch reads each speaker reading from. Output: none. A reading within levelChangeThreshold of the last one sent on both channels is skipped, so a silent session emits nothing.
-func (v *VoiceSession) levels(ctx context.Context, id string, mic audio.Microphone, speaker audio.Speaker, playing chan<- float64) {
+// levels samples mic's and speaker's amplitude every levelTickInterval and broadcasts a "level" event carrying both as JSON in Detail — {"mic":0.0-1.0,"speaker":0.0-1.0} — so the window can drive its waveform from the two CurrentAmplitude() calls (see internal/audio/capture_linux.go and player_linux.go). Input: the session's context (levels returns once it is cancelled, so the ticker starts and stops with the session itself), the session's id to stamp the event with, the mic and speaker the session opened, and the channel watch gets each reading on. Output: none. A reading within levelChangeThreshold of the last one sent on both channels is skipped, so a silent session emits nothing.
+func (v *VoiceSession) levels(ctx context.Context, id string, mic audio.Microphone, speaker audio.Speaker, playing chan<- loudness) {
 	ticker := time.NewTicker(levelTickInterval)
 	defer ticker.Stop()
 	lastMic, lastSpeaker := -1.0, -1.0 // unreachable by a real amplitude, so the first sample always sends even if it happens to be silence.
@@ -89,7 +98,7 @@ func (v *VoiceSession) levels(ctx context.Context, id string, mic audio.Micropho
 			}
 			m, s := mic.CurrentAmplitude(), speaker.CurrentAmplitude()
 			select {
-			case playing <- s:
+			case playing <- loudness{m, s}:
 			default: // watch is busy filing something and takes the next one.
 			}
 			if math.Abs(m-lastMic) < levelChangeThreshold && math.Abs(s-lastSpeaker) < levelChangeThreshold {
@@ -100,6 +109,9 @@ func (v *VoiceSession) levels(ctx context.Context, id string, mic audio.Micropho
 		}
 	}
 }
+
+// loudness is one reading of the microphone and the speaker, each 0 to 1.
+type loudness struct{ mic, speaker float64 }
 
 // VoiceSession runs the Gemini Live voice loop inside the daemon, so the desktop window gets a voice conversation without needing its own audio stack. At most one session exists at a time. Everything it hears, says and calls is broadcast on the same hub /events already serves, tagged with the session's id, so the window reads voice off the stream it is already reading.
 type VoiceSession struct {
@@ -118,10 +130,10 @@ type VoiceSession struct {
 	// line and micState are the last "line" and "mic" events sent, for a window that opens mid-session. micState is "" on a microphone that cannot say.
 	line     string
 	micState string
-	// opened is when the line last opened.
-	opened time.Time
 	// quietAfter is nothingHeardAfter, a field so a test can shrink it.
 	quietAfter time.Duration
+	// hearingFor is the constant of the same name, a field so a test can shrink it.
+	hearingFor time.Duration
 	cancel     context.CancelFunc
 	done       chan struct{}
 	mic        audio.Microphone
@@ -142,7 +154,7 @@ var errNoVoiceKey = errors.New("no Gemini API key")
 
 // NewVoice builds the daemon's voice session. Input: the server whose hub the session broadcasts on and whose live activity buffer the handshake reads, the store the agent uses as its memory and the session files each turn's token count in, the Gemini API key, and the way a spoken chain of work reaches the job runner — ActJobs.Spoken in the daemon, nil for a session that cannot start one, which makes the do tool say so. Output: the session, idle; register its Start, Stop and Status methods on the mux (see cmd/daemon.go for the route names).
 func NewVoice(s *Server, store *db.Store, apiKey string, runJob func(context.Context, agent.JobRequest) (string, error)) *VoiceSession {
-	v := &VoiceSession{hub: s.hub, store: store, state: "idle", touch: s.use.touch, quietAfter: nothingHeardAfter}
+	v := &VoiceSession{hub: s.hub, store: store, state: "idle", touch: s.use.touch, quietAfter: nothingHeardAfter, hearingFor: hearingFor}
 	v.open = func() (audio.Microphone, audio.Speaker, voiceRunner, error) {
 		// Checked before either device is touched, so a machine with no key never has its microphone opened for a session that cannot connect.
 		if strings.TrimSpace(apiKey) == "" {
@@ -167,6 +179,7 @@ func newVoiceAgent(s *Server, mic audio.Microphone, speaker audio.Speaker, store
 	a := agent.NewAgent(mic, speaker, store, nil, apiKey)
 	a.SetModel(config.VoiceModel())
 	a.SetVoice(config.LoadConfig().Voice)
+	a.ShowLiveWords()
 	// The handshake's "[working]" context comes from the same live activity buffer the window's read routes draw on, which the daemon already wired into the server.
 	if s.screen != nil {
 		a.SetBufferProvider(s.screen)
@@ -221,14 +234,11 @@ func (v *VoiceSession) setPart(id, typ string, part *string, now string) {
 	v.emit(id, typ, now)
 }
 
-// quietSince is when a stretch of hearing nothing began. Input: the session and when June last heard or did anything. Output: that time or when the line opened, whichever is later, and false while the line is down.
-func (v *VoiceSession) quietSince(id string, busy time.Time) (time.Time, bool) {
+// lineIsOpen reports whether id is the running session and its line is open.
+func (v *VoiceSession) lineIsOpen(id string) bool {
 	v.mu.Lock()
 	defer v.mu.Unlock()
-	if v.opened.After(busy) {
-		busy = v.opened
-	}
-	return busy, v.id == id && v.line == lineOpen
+	return v.id == id && v.line == lineOpen
 }
 
 // Start handles POST /voice/start. Input: no body. Output: 405 for any method but POST — a GET would otherwise open the microphone; 202 with JSON {"id": string} once the microphone, the speaker and the live session are up, or 409 when a session is already running (or was stopped while this call was still opening its hardware), 503 with a plain sentence when there is no Gemini API key and so nothing to talk to, or 500 when the audio devices cannot be opened. The session then runs in the background and everything it hears and says arrives on /events under that id.
@@ -295,7 +305,7 @@ func (v *VoiceSession) Start(w http.ResponseWriter, r *http.Request) {
 	v.emit(id, "state", "listening")
 	v.setPart(id, "line", &v.line, lineConnecting)
 	v.touched()
-	playing := make(chan float64)
+	playing := make(chan loudness)
 	go v.watch(ctx, id, run, playing)
 	go v.dial(ctx, id, run, micChan, done)
 	go v.levels(ctx, id, mic, speaker, playing)
@@ -339,9 +349,6 @@ func (v *VoiceSession) dial(ctx context.Context, id string, run voiceRunner, mic
 		slog.Info("daemon voice session dialing", "id", id, "failures_so_far", failures)
 		started := time.Now()
 		err := run.Run(ctx, micChan, func() {
-			v.mu.Lock()
-			v.opened = time.Now()
-			v.mu.Unlock()
 			v.setPart(id, "line", &v.line, lineOpen)
 		})
 		if ctx.Err() != nil {
@@ -464,16 +471,22 @@ func (t *voiceTranscript) file(role string, held *strings.Builder) {
 // voiceQuietAfter is how long the speaker must be silent before the session is shown as listening, so a pause between two sentences does not count.
 const voiceQuietAfter = 700 * time.Millisecond
 
-// watch turns the agent's own channels into events on the hub for as long as the session runs: what the user said becomes "heard", some seconds of hearing nothing "nothing_heard", what June said becomes "said", each tool call becomes "tool", and the session's state changes become "state". It also files the conversation as voice turns, and files what is left when the session ends.
-func (v *VoiceSession) watch(ctx context.Context, id string, run voiceRunner, playing <-chan float64) {
+// watch turns the agent's own channels into events on the hub for as long as the session runs: what the user said becomes "heard", words still being spoken "hearing", speech-like sound that gave no word "nothing_heard", what June said becomes "said", each tool call becomes "tool", and the session's state changes become "state". It also files the conversation as voice turns, and files what is left when the session ends.
+func (v *VoiceSession) watch(ctx context.Context, id string, run voiceRunner, playing <-chan loudness) {
 	transcript := &voiceTranscript{store: v.store}
 	defer transcript.flush()
 	// June's words are generated seconds before they have all been played, so the speaker says whether she is still speaking. thinking is what she is doing once it is silent.
 	thinking, lastAudible := false, time.Now()
 	// replyOver is whether the last thing June said is finished or cut off, so what she says next needs a space before it.
 	replyOver := false
-	// busy is when June last heard or did anything, and told the start of the quiet stretch "nothing_heard" was last sent for.
-	var busy, told time.Time
+	// loud counts the loud readings no word has come of yet, the last at loudAt. told is true after "nothing_heard" until more sound or words come.
+	var loud int
+	var loudAt time.Time
+	told := false
+	// juneAt is when June was last audible, since the microphone may go on hearing her for a moment.
+	var juneAt time.Time
+	// hearingAt is when words still being spoken last came, zero when none are shown.
+	var hearingAt time.Time
 	settle := func() {
 		if time.Since(lastAudible) < voiceQuietAfter {
 			return
@@ -488,30 +501,48 @@ func (v *VoiceSession) watch(ctx context.Context, id string, run voiceRunner, pl
 		select {
 		case <-ctx.Done():
 			return
-		case level := <-playing:
-			if level > agent.SpeakerAudible {
-				lastAudible = time.Now()
+		case l := <-playing:
+			if l.speaker > agent.SpeakerAudible {
+				lastAudible, juneAt = time.Now(), time.Now()
 				v.setState(id, "speaking")
 			} else {
 				settle()
 			}
-			if thinking || level > agent.SpeakerAudible {
-				busy = time.Now()
-			} else if since, open := v.quietSince(id, busy); open && since != told && time.Since(since) >= v.quietAfter {
-				told = since
+			if !hearingAt.IsZero() && time.Since(hearingAt) >= v.hearingFor {
+				hearingAt = time.Time{}
+				v.emit(id, "hearing", "")
+			}
+			switch {
+			case thinking || l.speaker > agent.SpeakerAudible || !v.lineIsOpen(id):
+				loud = 0
+			case l.mic >= agent.SpeechLevel && time.Since(juneAt) >= voiceQuietAfter:
+				if loud < speechTicks && time.Since(loudAt) > speechPause {
+					loud = 0
+				}
+				loud, loudAt = loud+1, time.Now()
+				// Sound is coming in again, so what was said of the last one is taken back.
+				if told {
+					told = false
+					v.emit(id, "hearing", "")
+				}
+			case loud >= speechTicks && time.Since(loudAt) >= v.quietAfter:
+				loud, told = 0, true
 				v.emit(id, "nothing_heard", "")
 			}
 		case chunk := <-run.Text():
 			switch {
 			case chunk.TurnBoundary:
-				busy = time.Now()
+				loud = 0
 				transcript.flush()
 				replyOver = true
 				thinking, lastAudible = false, time.Now()
 				// The end-of-turn marker is the one thing the live session sends per turn, so it is where the turn's token count is read and filed.
 				v.recordTurnUsage(run.Usage())
+			case chunk.Partial:
+				loud, told, hearingAt = 0, false, time.Now()
+				v.emit(id, "hearing", chunk.Text)
 			case chunk.Sender == agent.SenderYou:
-				busy = time.Now()
+				loud, told, hearingAt = 0, false, time.Time{}
 				transcript.heard(chunk.Text)
 				v.emit(id, "heard", chunk.Text)
 				if isStopPhrase(chunk.Text) {
