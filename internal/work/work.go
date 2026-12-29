@@ -533,11 +533,6 @@ func (s *Service) publish(ctx context.Context) {
 	}
 	asks, ended := 0, 0
 	for _, j := range jobs {
-		// A quiet review never pings.
-		var c struct{ Ask codejob.Ask }
-		if _ = json.Unmarshal(j.Checkpoint, &c); c.Ask.Quiet {
-			continue
-		}
 		if j.State == "stuck" {
 			asks++
 		}

@@ -211,10 +211,9 @@ func (r *Runner) removeOld() {
 
 func (r *Runner) jobDir(id string) string { return filepath.Join(r.dir, id) }
 
-// Ask is how a review job runs. Tool is one of Names, or "" for the owner's usual one, Model and Effort are the tool's own names, "" for its usual ones, a Quiet job is shown nowhere while it runs, Shape is the JSON schema of an object the reply must also hold under "review", "" for none.
+// Ask is how a review job runs. Tool is one of Names, or "" for the owner's usual one, Model and Effort are the tool's own names, "" for its usual ones, Shape is the JSON schema of an object the reply must also hold under "review", "" for none.
 type Ask struct {
 	Tool   string `json:"tool,omitempty"`
-	Quiet  bool   `json:"quiet,omitempty"`
 	Model  string `json:"model,omitempty"`
 	Effort string `json:"effort,omitempty"`
 	Shape  string `json:"shape,omitempty"`

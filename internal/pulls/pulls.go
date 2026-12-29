@@ -1,4 +1,4 @@
-// Package pulls holds what June's reviews of pull requests found, watches for the ones that wait on the owner, and approves one when the owner presses.
+// Package pulls holds what June's reviews of pull requests found, and approves one when the owner presses.
 package pulls
 
 import (
@@ -72,42 +72,33 @@ type Record struct {
 	Verdict Verdict   `json:"verdict"`
 }
 
-// ErrCannotStart means something about this computer keeps every review from starting for now, so the one asked for is not counted and is tried again.
+// ErrCannotStart means something about this computer keeps every review from starting for now.
 var ErrCannotStart = errors.New("no review can start now")
 
 // ErrNoRoom means the disk is too full to start a review.
 var ErrNoRoom = fmt.Errorf("%w: too little free disk space", ErrCannotStart)
 
-// state is the file's content. Since is how far back the first look reached, Starts when the reviews of the last day began, Tried the head last started on for each address, so a review that failed is not begun again, and Told when the owner last heard why none can start, with Why the sentence they heard.
+// state is the file's content.
 type state struct {
-	Since   time.Time         `json:"since"`
-	LastID  int64             `json:"last_id"`
-	Starts  []time.Time       `json:"starts"`
-	Tried   map[string]string `json:"tried"`
-	Records []Record          `json:"records"`
-	Told    time.Time         `json:"told,omitzero"`
-	Why     string            `json:"why,omitempty"`
+	Records []Record `json:"records"`
 }
 
-// Store keeps the watcher's state in a private file.
+// Store keeps the reviews in a private file.
 type Store struct {
 	path string
 	mu   sync.Mutex
 	s    state
 }
 
-// Open reads the store at path, which need not exist yet. A file that cannot be understood is kept aside, and ids then start from the time, so that an old id never names another pull request.
+// Open reads the store at path, which need not exist yet. A file that cannot be understood is kept aside.
 func Open(path string) *Store {
 	st := &Store{path: path}
 	if b, err := os.ReadFile(path); err == nil {
 		if err := json.Unmarshal(b, &st.s); err != nil {
 			aside := fmt.Sprintf("%s.damaged-%d", path, time.Now().Unix())
 			slog.Warn("reviews: could not read what was kept", "kept_as", aside, "error", errors.Join(err, os.Rename(path, aside)))
-			st.s = state{LastID: time.Now().Unix()}
+			st.s = state{}
 		}
-	}
-	if st.s.Tried == nil {
-		st.s.Tried = map[string]string{}
 	}
 	return st
 }

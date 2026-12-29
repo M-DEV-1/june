@@ -1,7 +1,6 @@
 package cmd
 
 import (
-	"cmp"
 	"context"
 	"errors"
 	"fmt"
@@ -906,20 +905,10 @@ func startDaemonServices(ctx context.Context, listener net.Listener) (stop func(
 	workList.Listening = func() bool { return ipcServer.Subscribed(0) }
 	kept := pulls.Open(filepath.Join(config.DataDir(), "reviews.json"))
 	workList.Reviews = kept.Records
-	ahead := &pulls.Watcher{Store: kept, Press: learned.Press, Less: learned.Less, Changed: func() { go workList.Refresh(ctx) }, PerDay: reviewsPerDay,
-		Why: func(err error) string {
-			if errors.Is(err, pulls.ErrNoRoom) {
-				return "The disk is too full for it."
-			}
-			return cmp.Or(ipc.StepSentence(err), "The coding tool did not start. Check that it is installed and up to date.")
-		},
-		Tell: func(why string) { go proactive.Notify("dialog-warning", "June cannot review pull requests now", why) },
-		Busy: func() bool { return daemon.IsPaused() || meetingRecorder.Active() }}
+	approver := &pulls.Watcher{Store: kept, Press: learned.Press, Changed: func() { go workList.Refresh(ctx) }}
 	emitCode := ipc.CodeEmitter(ipcServer)
 	codeJobs, err := codejob.New(store, filepath.Join(config.DataDir(), "jobs"), func(j codejob.CodeJob, moved bool) {
-		if !j.Ask.Quiet {
-			emitCode(j)
-		}
+		emitCode(j)
 		if moved {
 			go workList.Refresh(ctx)
 		}
@@ -935,9 +924,6 @@ func startDaemonServices(ctx context.Context, listener net.Listener) (stop func(
 		}
 		review := reviewer(codeJobs, workList.Dirs, filepath.Join(config.DataDir(), "jobs"), func() config.ReviewConfig { return liveConfig.Get().Review })
 		drafts.Review = account(review, kept)
-		ahead.Review = func(ctx context.Context, url string, before *pulls.Verdict) (pulls.Verdict, bool, error) {
-			return review(context.WithValue(ctx, quietKey{}, true), url, before)
-		}
 	}
 	go workList.Run(ctx)
 	askAgent.AnswerJob = ipc.JobAnswer(actJobs, ipcServer.CodeJobs)
@@ -980,7 +966,7 @@ func startDaemonServices(ctx context.Context, listener net.Listener) (stop func(
 	registerDaemonRoutes(mux, routeDependencies{
 		work:            workList,
 		inbox:           drafts,
-		reviews:         ahead,
+		reviews:         approver,
 		rules:           learned,
 		ctx:             ctx,
 		auth:            auth,

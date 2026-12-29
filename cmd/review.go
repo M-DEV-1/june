@@ -35,9 +35,6 @@ Reply with status "done", a few lines in text on what the change does, and under
 // reviewShape is the JSON schema of a verdict.
 const reviewShape = `{"type":"object","properties":{"verdict":{"type":"string","enum":["ready","not_ready","unfinished"]},"why":{"type":"string"},"must_fix":{"type":"array","maxItems":3,"items":{"type":"object","properties":{"breaks":{"type":"string"},"where":{"type":"string"},"fix":{"type":"string"},"checked":{"type":"string"}},"required":["breaks","where","fix","checked"],"additionalProperties":false}},"note":{"type":"string"},"done":{"type":"array","items":{"type":"string"}}},"required":["verdict","why","must_fix","note","done"],"additionalProperties":false}`
 
-// reviewsPerDay is the most pull requests June reviews ahead in any 24 hours, since each takes a whole coding job.
-const reviewsPerDay = 6
-
 // guideRunes is the most of the owner's guide that a review is given.
 const guideRunes = 8000
 
@@ -125,8 +122,8 @@ func reviewer(jobs *codejob.Runner, dirs func() []string, folder string, setting
 			private, confirmed = said != "false", said == "true"
 		}
 		repo, depth := ownersCopy(ctx, dirs(), pull[1]), "--no-tags"
-		// Without the owner's copy, gh is asked for the size only where its login is in use anyway: for a private repository, and for the watcher.
-		if repo != "" || private || quietly(ctx) {
+		// Without the owner's copy, gh is asked for the size only of a private repository, where its login is in use anyway.
+		if repo != "" || private {
 			if err := room(folder, repoSize(ctx, repo, pull[1])); err != nil {
 				return none, private, err
 			}
@@ -172,7 +169,7 @@ func reviewer(jobs *codejob.Runner, dirs func() []string, folder string, setting
 			}
 			guide = util.Runes(string(text), guideRunes)
 		}
-		job, err := jobs.StartReview(ctx, reviewPrompt(guide, before), repo, ref, codejob.Ask{Tool: tool, Model: set.Model, Effort: set.Effort, Shape: reviewShape, Quiet: quietly(ctx)})
+		job, err := jobs.StartReview(ctx, reviewPrompt(guide, before), repo, ref, codejob.Ask{Tool: tool, Model: set.Model, Effort: set.Effort, Shape: reviewShape})
 		if err != nil {
 			return none, private, err
 		}
@@ -199,12 +196,7 @@ func reviewer(jobs *codejob.Runner, dirs func() []string, folder string, setting
 	}
 }
 
-// quietKey marks a context whose review shows nothing while it runs.
-type quietKey struct{}
-
-func quietly(ctx context.Context) bool { return ctx.Value(quietKey{}) != nil }
-
-// account turns a reviewer into what the inbox asks for: the review of a link as text. A verdict the watcher stored for the same head is used without a new review.
+// account turns a reviewer into what the inbox asks for: the review of a link as text. A verdict stored for the same head is used without a new review.
 func account(review func(context.Context, string, *pulls.Verdict) (pulls.Verdict, bool, error), kept *pulls.Store) func(context.Context, string) (string, bool, error) {
 	return func(ctx context.Context, link string) (string, bool, error) {
 		var before *pulls.Verdict
