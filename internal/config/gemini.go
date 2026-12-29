@@ -16,6 +16,8 @@ const (
 	Live25Model = "gemini-2.5-flash-native-audio-preview-12-2025"
 	// Live38Model is Gemini 3.8 Live. The id carries no "flash" and no "-preview", unlike the other two. It supports Google Search grounding and interleaved thinking; it does not take a thinking level or a thinking budget, affective dialog has been removed from the API for it, and proactive audio is permanently on with no field to switch it off — so it always decides for itself whether audio was aimed at it. All of that is what ai.google.dev/gemini-api/docs/models/gemini-3.8-live said on 2026-09-17; none of it has been probed against June's own handshake, and grounding is left off in liveToolsFor until it is.
 	Live38Model = "gemini-3.8-live"
+	// Live4Model is Gemini 4 Live. It takes a thinking level, always decides whether audio was meant for it, and refuses a proactive audio switch and affective dialog.
+	Live4Model = "gemini-4-live"
 
 	// for background tasks like memory compiler.
 	// gemini-3.5-flash-lite supersedes 3.1 at the same cost-effective positioning (2026-07-21), verified current against ai.google.dev.
@@ -42,6 +44,7 @@ var LiveVoiceModels = []struct {
 }{
 	{Live31Model, "Gemini 3.1 Flash Live", "Fast — about two seconds to first word, one tone, hears everything"},
 	{Live38Model, "Gemini 3.8 Live", "Always decides whether the audio was meant for it, and cannot be told not to"},
+	{Live4Model, "Gemini 4 Live", "Quick, about half a second to first word, and the best company; decides whether the audio was meant for it"},
 	{Live25Model, "Gemini 2.5 Native Audio", "Warm — five to eight seconds, but it has moods and can ignore the room"},
 }
 

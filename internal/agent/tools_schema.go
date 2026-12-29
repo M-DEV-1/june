@@ -2,7 +2,6 @@ package agent
 
 import (
 	"regexp"
-	"strings"
 
 	"google.golang.org/genai"
 
@@ -462,7 +461,7 @@ func liveTools() []*genai.Tool {
 func liveToolsFor(model string) []*genai.Tool {
 	tools := dropDeclarations(toolDefinitions(), approvalGatedTools)
 	// Flip point for gemini-3.8-live: its docs list Google Search grounding as supported (read 2026-09-17), so once someone dials a real session with grounding sent beside the function tools and it survives past the first word, exempt config.Live38Model from this branch the way thinkingConfigFor already does. Until that probe it stays off, because a 429 closes the whole voice session a quarter second after connect while a missing web search only degrades it.
-	if strings.HasPrefix(model, "gemini-3") {
+	if model != config.Live25Model {
 		return tools
 	}
 	return append(tools, &genai.Tool{GoogleSearch: &genai.GoogleSearch{}})

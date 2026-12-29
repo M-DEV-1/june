@@ -80,7 +80,7 @@ func thinkingConfigFor(model string) *genai.ThinkingConfig {
 	if model == config.Live38Model {
 		return cfg
 	}
-	if strings.HasPrefix(model, "gemini-3") {
+	if model != config.Live25Model {
 		cfg.ThinkingLevel = genai.ThinkingLevelLow
 		return cfg
 	}
@@ -117,7 +117,7 @@ func compressionConfig() *genai.ContextWindowCompressionConfig {
 // Returning nil rather than a config with ProactiveAudio=false leaves the field off the wire entirely, so the API keeps its own default instead of June pinning it.
 // affectiveDialogFor enables the 2.5 model's affective dialog, which matches the reply's tone to how the user sounds. Input: the Live model name. Output: true for the 2.5 native-audio model, nil for the gemini-3 live models, which reject the field.
 func affectiveDialogFor(model string) *bool {
-	if strings.HasPrefix(model, "gemini-3") {
+	if model != config.Live25Model {
 		return nil
 	}
 	return genai.Ptr(true)
@@ -184,7 +184,7 @@ func proactivityConfig(enabled bool) *genai.ProactivityConfig {
 // nil means the opposite thing for gemini-3.8-live: proactive audio is permanently enabled there and has no field to set, so the model always decides whether audio was aimed at it and the config file's switch cannot turn that off. Documented at ai.google.dev/gemini-api/docs/models/gemini-3.8-live on 2026-09-17, not probed.
 func proactivityConfigFor(model string, enabled bool) *genai.ProactivityConfig {
 	// The field is only accepted under API version v1alpha, which the live client sets; a probe on 2026-09-03 without it got `Unknown name "proactivity" at 'setup'`, so a client change here must keep v1alpha.
-	if !enabled || strings.HasPrefix(model, "gemini-3") {
+	if !enabled || model != config.Live25Model {
 		return nil
 	}
 	return &genai.ProactivityConfig{ProactiveAudio: genai.Ptr(true)}
