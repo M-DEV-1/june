@@ -764,6 +764,35 @@ func TestReceiveLoop_NoiseInterruptWhileJuneSpeaks_IsNotABargeIn(t *testing.T) {
 	}
 }
 
+// The server ends the turn right after it reports an interruption, while June's queued words still play and the user's own words are yet to come.
+func TestReceiveLoop_WordsAfterTheInterruptedTurnStopJune(t *testing.T) {
+	for name, amplitude := range map[string]float64{"speaking": 0.4, "between two words": 0} {
+		t.Run(name, func(t *testing.T) {
+			speaker := &fakeSpeaker{}
+			speaker.setAmplitude(amplitude)
+			a := NewAgent(nil, speaker, nil, nil, "")
+			fs := &fakeLiveSession{
+				msgCh:     make(chan *genai.LiveServerMessage, 4),
+				responses: make(chan genai.LiveSendToolResponseParameters, 1),
+				closeErr:  errors.New("fake session closed"),
+			}
+			ctx, cancel := context.WithCancel(context.Background())
+			defer cancel()
+			go a.receiveLoop(ctx, fs, "test-model", make(chan error, 2))
+
+			fs.msgCh <- &genai.LiveServerMessage{ServerContent: &genai.LiveServerContent{Interrupted: true}}
+			fs.msgCh <- &genai.LiveServerMessage{ServerContent: &genai.LiveServerContent{TurnComplete: true}}
+			fs.msgCh <- &genai.LiveServerMessage{ServerContent: &genai.LiveServerContent{InputTranscription: &genai.Transcription{Text: "wait, not that one"}}}
+
+			for deadline := time.Now().Add(2 * time.Second); speaker.flushes.Load() == 0; time.Sleep(time.Millisecond) {
+				if time.Now().After(deadline) {
+					t.Fatal("June's queued words were left to play over the user")
+				}
+			}
+		})
+	}
+}
+
 // TestReceiveLoop_InterruptWithNoSpeechAndQuietSpeaker_LeavesTheSpeakerAlone covers the interrupt that is neither held open nor attributed to a tool delivery: nobody was transcribed and the speaker reads quiet, as in a pause between sentences. The audio already queued must not be thrown away and no stop notice written.
 func TestReceiveLoop_InterruptWithNoSpeechAndQuietSpeaker_LeavesTheSpeakerAlone(t *testing.T) {
 	speaker := &fakeSpeaker{}
