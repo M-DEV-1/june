@@ -36,6 +36,8 @@ type JuneConfig struct {
 	// Voice is the Gemini Live prebuilt voice name used for the assistant's spoken output (see AvailableVoices).
 	// Defaults to DefaultVoice when unset.
 	Voice string `json:"voice"`
+	// VoiceSoftness is how many steps softer than normal the user last asked June to sound, kept for the next talk.
+	VoiceSoftness int `json:"voice_softness,omitempty"`
 	// LiveModel is the bidirectional Live API model the voice session dials, one of config.LiveVoiceModels. Empty, or a name June does not know, runs on DefaultVoiceModel. It is a choice rather than a constant because the two models trade tone against latency and neither answer is right for everyone: see LiveVoiceModels in gemini.go for the measured numbers.
 	LiveModel string `json:"live_model,omitempty"`
 	// Autostart is whether the daemon should be launched when the user logs in. Defaults to false — an upgrading user must opt in to a screen-recording daemon starting at login, not get one installed silently — and the daemon reconciles the on-disk autostart entry to match this field on every startup.

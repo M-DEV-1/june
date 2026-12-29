@@ -124,7 +124,9 @@ type loudness struct{ mic, speaker float64 }
 
 // VoiceSession runs the Gemini Live voice loop inside the daemon, so the desktop window gets a voice conversation without needing its own audio stack. At most one session exists at a time. Everything it hears, says and calls is broadcast on the same hub /events already serves, tagged with the session's id, so the window reads voice off the stream it is already reading.
 type VoiceSession struct {
-	hub *hub
+	// Settings keeps how soft June sounds from one talk to the next, nil when nothing keeps it.
+	Settings *LiveConfig
+	hub      *hub
 	// store is the token ledger a finished turn is filed in, so the voice model shows up on the usage screen next to the typed one. nil files nothing, for a daemon or a test running without a store.
 	store *db.Store
 	// open builds the microphone, the speaker and the agent for one session. A field rather than a call so the tests can substitute fakes for the user's real hardware.
@@ -178,7 +180,15 @@ func NewVoice(s *Server, store *db.Store, apiKey string, runJob func(context.Con
 			mic.Close()
 			return nil, nil, nil, fmt.Errorf("speaker: %w", err)
 		}
-		return mic, speaker, liveAgent{newVoiceAgent(s, mic, speaker, store, apiKey, runJob)}, nil
+		a := newVoiceAgent(s, mic, speaker, store, apiKey, runJob)
+		if v.Settings != nil {
+			a.KeepSoftness(v.Settings.Get().VoiceSoftness, func(steps int) {
+				if err := v.Settings.Update(func(c *config.JuneConfig) { c.VoiceSoftness = steps }); err != nil {
+					slog.Warn("voice: could not keep how soft June sounds", "error", err)
+				}
+			})
+		}
+		return mic, speaker, liveAgent{a}, nil
 	}
 	return v
 }

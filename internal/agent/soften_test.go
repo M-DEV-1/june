@@ -20,7 +20,8 @@ func TestSoftVoice_TakesMoreOffTheSharpPart(t *testing.T) {
 		}
 		return 10 * math.Log10(sum)
 	}
-	var v softVoice
+	kept := -1
+	v := softVoice{save: func(steps int) { kept = steps }}
 	low, high := level(&v, 200), level(&v, 5000)
 	for range maxSoftness {
 		v.step("softer")
@@ -33,6 +34,9 @@ func TestSoftVoice_TakesMoreOffTheSharpPart(t *testing.T) {
 	v.step("softer")
 	if l := level(&v, 200); math.Abs(l-low) > 0.1 {
 		t.Error("the voice went on getting softer past its last step")
+	}
+	if kept != maxSoftness {
+		t.Errorf("kept %d steps for the next talk, want %d", kept, maxSoftness)
 	}
 	v.step("normal")
 	if pcm := []byte{1, 2}; &v.apply(pcm)[0] != &pcm[0] {

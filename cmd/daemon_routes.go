@@ -207,6 +207,7 @@ func registerDaemonRoutes(mux *http.ServeMux, d routeDependencies) {
 
 	// The window's voice: the daemon runs the Gemini Live loop, and what the session hears, says and calls rides the /events stream above. Route bodies are in internal/ipc/voice.go.
 	voiceSession := ipc.NewVoice(ipcServer, store, apiKey, actJobs.Spoken)
+	voiceSession.Settings = liveConfig
 	d.busy.watchVoice(voiceSession)
 	mux.HandleFunc("/voice/start", authAsking(voiceSession.Start))
 	mux.HandleFunc("/voice/stop", auth(voiceSession.Stop))

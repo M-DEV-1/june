@@ -17,17 +17,31 @@ const (
 type softVoice struct {
 	steps atomic.Int32
 	low   float64
+	// save keeps the choice for the next talk, nil when nothing keeps it.
+	save func(steps int)
+}
+
+// KeepSoftness starts June as soft as the user last asked for, and hands each later choice to save.
+func (a *Agent) KeepSoftness(steps int, save func(steps int)) {
+	a.soft.steps.Store(int32(min(max(steps, 0), maxSoftness)))
+	a.soft.save = save
 }
 
 // step softens the voice once more, or brings it back to normal. Output: what the model is told.
 func (v *softVoice) step(change string) string {
 	switch change {
 	case "softer":
-		v.steps.Store(min(v.steps.Load()+1, maxSoftness))
+		if v.steps.Add(1) > maxSoftness {
+			v.steps.Store(maxSoftness)
+			return "nothing changed, this is as soft as your voice goes: tell them the volume keys do the rest"
+		}
 	case "normal":
 		v.steps.Store(0)
 	default:
 		return toolError(`change must be "softer" or "normal"`)
+	}
+	if v.save != nil {
+		v.save(int(v.steps.Load()))
 	}
 	return "done: say a few words now so they hear it, without promising anything about your voice"
 }
