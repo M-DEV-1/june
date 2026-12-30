@@ -610,6 +610,9 @@ func (a *Agent) runTool(ctx context.Context, name string, args map[string]any) s
 		if errText != "" {
 			return errText
 		}
+		if secretField(target.field, target.window) && entersText(keys) {
+			return fmt.Sprintf("Stopped before pressing %s on %s %q in %q, I never type passwords, card numbers or other secrets, so say it yourself.", keys, target.field.Role, target.field.Label, target.window)
+		}
 		// Every key passes the gate against the control the keys will reach (see keysGoTo).
 		if stop := a.mayAct(ctx, step{how: "key", keys: keys, addressBar: a.inAddressBar(ctx), commits: commits, item: target.field, window: target.window}); stop != "" {
 			return fmt.Sprintf("Stopped before pressing %s on %s %q in %q, %s", keys, target.field.Role, target.field.Label, target.window, stop)

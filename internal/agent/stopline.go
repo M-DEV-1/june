@@ -10,6 +10,7 @@ import (
 	"unicode"
 
 	"june/internal/act"
+	"june/internal/input"
 	"june/internal/tracker"
 )
 
@@ -37,6 +38,20 @@ func irreversible(item act.Item, window string, typed bool) bool {
 func secretField(item act.Item, window string) bool {
 	return item.Role == "password text" || secretPattern.MatchString(item.Label+" "+window)
 }
+
+// entersText reports whether a key or chord can put characters into a field: a paste, or any key without Ctrl, Alt or Super that does not only move, delete or leave.
+func entersText(keys string) bool {
+	if presses(keys, "ctrl", "control") && presses(keys, "v") || presses(keys, "shift") && presses(keys, "insert") {
+		return true
+	}
+	if presses(keys, "ctrl", "control", "alt", "super", "meta", "cmd") {
+		return false
+	}
+	return slices.ContainsFunc(input.KeyNames(keys), func(k string) bool { return !slices.Contains(quietKeys, k) })
+}
+
+// quietKeys are the keys that type nothing.
+var quietKeys = strings.Fields("shift enter return escape esc tab up down left right home end pageup pgup pagedown pgdn backspace delete f1 f2 f3 f4 f5 f6 f7 f8 f9 f10 f11 f12")
 
 // yesWords are the words that say yes, and fillerWords what may stand beside them in an answer.
 var yesWords, fillerWords = strings.Fields("yes yeah yea yep yup y k sure ok okay fine alright good go do confirm confirmed"), strings.Fields("ahead for it that this the now please thanks use sounds")
