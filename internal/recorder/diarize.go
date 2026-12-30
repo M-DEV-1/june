@@ -232,6 +232,26 @@ func (s sentence) finished() bool {
 	return len(s.words) == 0 || endsSentence(s.words[len(s.words)-1])
 }
 
+// otherVoice reports whether two pieces of speech clearly differ in voice: each is nearly all one voice, and not the same one.
+func (s sentence) otherVoice(next sentence) bool {
+	a, b := s.mainVoice(), next.mainVoice()
+	return a >= 0 && b >= 0 && a != b
+}
+
+// mainVoice is the voice that spoke nearly all of the sentence, or -1 when none did.
+func (s sentence) mainVoice() int {
+	var all time.Duration
+	for _, d := range s.heard {
+		all += d
+	}
+	for voice, d := range s.heard {
+		if float64(d) > mainVoiceShare*float64(all) {
+			return voice
+		}
+	}
+	return -1
+}
+
 // speaker is the label of the voice that spoke most of the sentence, the lower cluster number on a tie, or side alone when no turn touches it.
 func (s sentence) speaker(side string) string {
 	best, bestTime := -1, time.Duration(0)
@@ -247,7 +267,7 @@ func (s sentence) speaker(side string) string {
 }
 
 // assignSpeakers adds to one side's label the voice that spoke each sentence, and leaves the user's own lines and the unheard stretches alone.
-// The label is chosen per sentence, not per whisper segment. Whisper cuts on its own timing, into segments of up to half a minute that can hold several people and can end halfway through a sentence, and giving such a segment one label put one person's words under another's name. A sentence cut by a segment boundary is put back together first, so a person never changes in the middle of one.
+// The label is chosen per sentence, not per whisper segment. Whisper cuts on its own timing, into segments of up to half a minute that can hold several people and can end halfway through a sentence, and giving such a segment one label put one person's words under another's name. A sentence cut by a segment boundary is put back together first, unless a pause or a clear change of voice falls at the cut.
 // A sentence that overlaps no turn at all keeps the side's own label: the diarizer discards speech shorter than its own floor, and a stretch it never covered is one it has no opinion about, which is different from one it placed.
 // Input: the transcript's segments and the diarizer's turns, both on the recording's clock. Output: the segments in time order, one segment per sentence and named per cluster.
 func assignSpeakers(segs []Segment, turns []diarTurn) []Segment {
@@ -268,7 +288,7 @@ func assignSpeakers(segs []Segment, turns []diarTurn) []Segment {
 		}
 		side = seg.Speaker
 		for i, s := range sentencesIn(seg, turns) {
-			if n := len(pending); i == 0 && n > 0 && !pending[n-1].finished() {
+			if n := len(pending); i == 0 && n > 0 && !pending[n-1].finished() && s.start-pending[n-1].end < turnSilence && !pending[n-1].otherVoice(s) {
 				pending[n-1].end = s.end
 				pending[n-1].words = append(pending[n-1].words, s.words...)
 				for voice, d := range s.heard {
