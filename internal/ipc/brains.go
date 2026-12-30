@@ -18,10 +18,9 @@ import (
 	"time"
 
 	"june/internal/agent"
-	"june/internal/util"
-
 	"june/internal/brain"
 	"june/internal/config"
+	"june/internal/util"
 )
 
 // agyModelsTimeout is how long `agy models` is given. It is long because agy fetches its roster over the network: measured 6.5 seconds on 2026-09-07, so a three-second deadline killed every call and the Antigravity row published an empty model list for as long as it existed. The read runs in the background off a ten-minute cache, so a generous deadline costs a request nothing.
@@ -522,6 +521,7 @@ func agyModels() []string {
 	ctx, cancel := context.WithTimeout(context.Background(), agyModelsTimeout)
 	defer cancel()
 	cmd := exec.CommandContext(ctx, "agy", "models")
+	cmd.Env = util.StartupEnviron()
 	// In a process group (a Job Object on Windows) of its own, so a timeout ends the helpers agy starts along with agy itself: killed alone, agy left them running, outside any job, past the daemon's own exit. internal/agent/agy.go runs agy the same way.
 	util.OwnProcessGroup(cmd)
 	cmd.Cancel = func() error { return util.KillProcessGroup(cmd) }
