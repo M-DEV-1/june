@@ -210,11 +210,13 @@ var cannedLine = regexp.MustCompile(`(?i)thanks? (you )?for watching|subscribe (
 // Thresholds for the repeat rules below, all counted in one stream.
 // minLoopRun is how many copies it takes before a repeat is a loop rather than someone saying the same thing twice.
 // loopShingleWords is the width of the word window suppressDriftingLoop matches on.
-// loopGapWords is the most words from the start of one copy to the start of the next for the two to be the same loop; the copies in real loops were 7 to 13 words long.
+// loopCopies, loopGapWords and loopShare say what makes close copies a loop: how many there are, the most words from the start of one to the start of the next, and how much of the whole stretch is repeated words. People do say a thing three times in a row, and speech that only shares its phrases has new words between them.
 const (
 	minLoopRun       = 3
 	loopShingleWords = 4
-	loopGapWords     = 16
+	loopCopies       = 4
+	loopGapWords     = 40
+	loopShare        = 0.8
 )
 
 // dropHallucinations removes whisper's repetition artefacts from one stream's segments, keeping the first copy of each. It collapses identical consecutive segments, then identical consecutive sentences inside a segment, then loops whose copies are close but not identical.
@@ -239,7 +241,7 @@ func dropHallucinations(segs []Segment) []Segment {
 }
 
 // suppressDriftingLoop catches whisper's decoding loop, where copies follow one another with small changes of wording or cut, so no two segments need be identical.
-// A run of loopShingleWords words (lower-cased, punctuation trimmed) that comes minLoopRun times or more, each within loopGapWords of the one before, loses every copy after the first. Input: segments. Output: the same segments without the looped words, and without the ones left empty.
+// It finds every run of loopShingleWords words (lower-cased, punctuation trimmed) that comes loopCopies times or more, each within loopGapWords of the one before, and drops every copy after the first where such runs make up loopShare of the stretch. Input: segments. Output: the same segments without the looped words, and without the ones left empty.
 func suppressDriftingLoop(segs []Segment) []Segment {
 	type word struct {
 		segIdx int
@@ -263,22 +265,45 @@ func suppressDriftingLoop(segs []Segment) []Segment {
 		at[k] = append(at[k], i)
 	}
 
-	drop := make([]bool, len(words))
+	var runs [][]int
+	repeated := make([]bool, len(words))
 	for _, starts := range at {
 		for i := 0; i < len(starts); {
 			j := i + 1
 			for j < len(starts) && starts[j]-starts[j-1] <= loopGapWords {
 				j++
 			}
-			if j-i >= minLoopRun {
-				for _, start := range starts[i+1 : j] {
-					// A copy that overlaps the first one drops only the words past it.
-					for w := max(start, starts[i]+loopShingleWords); w < start+loopShingleWords; w++ {
-						drop[w] = true
+			if j-i >= loopCopies {
+				runs = append(runs, starts[i:j])
+				for _, start := range starts[i:j] {
+					for w := start; w < start+loopShingleWords; w++ {
+						repeated[w] = true
 					}
 				}
 			}
 			i = j
+		}
+	}
+	// before[i] is how many of the first i words are repeated ones.
+	before := make([]int, len(words)+1)
+	for i, r := range repeated {
+		before[i+1] = before[i]
+		if r {
+			before[i+1]++
+		}
+	}
+
+	drop := make([]bool, len(words))
+	for _, run := range runs {
+		first, end := run[0], run[len(run)-1]+loopShingleWords
+		if float64(before[end]-before[first]) < loopShare*float64(end-first) {
+			continue
+		}
+		for _, start := range run[1:] {
+			// A copy that overlaps the first one drops only the words past it.
+			for w := max(start, first+loopShingleWords); w < start+loopShingleWords; w++ {
+				drop[w] = true
+			}
 		}
 	}
 

@@ -247,7 +247,7 @@ func TestDropHallucinations_KeepsPhrasesThatRecurFarApart(t *testing.T) {
 	for range 200 {
 		n := 0
 		filler := func() string {
-			words := make([]string, loopGapWords+rng.Intn(40))
+			words := make([]string, 8+rng.Intn(40))
 			for i := range words {
 				words[i] = fmt.Sprintf("w%d", n)
 				n++
@@ -302,5 +302,30 @@ func TestDropHallucinations_CollapsesADriftingLoopToOneCopy(t *testing.T) {
 				t.Fatalf("a loop of %q became %q", sentence, got)
 			}
 		}
+	}
+}
+
+// People repeat themselves: a thing said three times over, and clauses that open alike, stay whole.
+func TestDropHallucinations_KeepsWhatPeopleRepeat(t *testing.T) {
+	for _, said := range []string{
+		"I think that is right. Yeah I think that is right. I think that is right too.",
+		"one two three four five one two three four five one two three four five go",
+		"we need to check the roof, we need to check the doors and locks, we need to check the old pump outside, we need to check the lights in the hall, then lunch",
+	} {
+		if got := renderTranscript(dropHallucinations([]Segment{{Text: said}})); got != renderTranscript([]Segment{{Text: said}}) {
+			t.Errorf("%q became %q", said, got)
+		}
+	}
+}
+
+// A long sentence that loops with one word changed each time is said once.
+func TestDropHallucinations_CollapsesALoopOfALongSentence(t *testing.T) {
+	long := "the committee will look at the second draft of the plan on the day after the holidays and then send it to number"
+	var segs []Segment
+	for i := range 8 {
+		segs = append(segs, Segment{Text: fmt.Sprintf("%s %d", long, i)})
+	}
+	if got := renderTranscript(dropHallucinations(segs)); strings.Count(got, "second draft of the plan") != 1 {
+		t.Errorf("the loop became %q", got)
 	}
 }
