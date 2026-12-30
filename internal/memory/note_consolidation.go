@@ -54,7 +54,7 @@ Return ONLY a JSON array, the final canonical fact set, no commentary. Each item
 Current facts:
 %s`, util.Quote(strings.Join(numbered, "\n")))
 
-	text, err := g.text(ctx, config.JobNoteConsolidation, prompt, true)
+	text, err := g.text(ctx, config.JobNoteConsolidation, prompt, mergedNotesShape)
 	if err != nil {
 		return nil, fmt.Errorf("consolidate notes: %w", err)
 	}

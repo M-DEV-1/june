@@ -146,7 +146,7 @@ Summaries:
 %s`, priorBlock, util.Quote(strings.Join(numbered, "\n")))
 
 	// The daily request gate is asked inside text before the call, so a spent Gemini allowance refuses there and falls through to the fallback text path like a real 429 would.
-	text, err := g.text(ctx, config.JobEpisodicCompaction, prompt, false)
+	text, err := g.text(ctx, config.JobEpisodicCompaction, prompt, nil)
 	if err != nil {
 		if fallback, ok := g.fallbackText(ctx, err, prompt); ok {
 			return fallback, nil
