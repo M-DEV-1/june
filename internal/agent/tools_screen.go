@@ -1038,10 +1038,10 @@ func (a *Agent) freshRect(ctx context.Context, it act.Item) (x, y, w, h int, err
 	}
 	x, y, w, h, err := a.extents(ctx, it.Ref)
 	if err != nil {
-		return 0, 0, 0, 0, toolError(fmt.Sprintf("could not read where [%d] %s %q is on the screen, so I won't ring it; look again with observe_screen: %v", it.N, it.Role, it.Label, err))
+		return 0, 0, 0, 0, toolError(fmt.Sprintf("could not read where [%d] %s %q is on the screen, so I did nothing there; look again with observe_screen: %v", it.N, it.Role, it.Label, err))
 	}
 	if w <= 0 || h <= 0 {
-		return 0, 0, 0, 0, toolError(fmt.Sprintf("[%d] %s %q is not showing on the screen now, so there is nothing to ring; look again with observe_screen", it.N, it.Role, it.Label))
+		return 0, 0, 0, 0, toolError(fmt.Sprintf("[%d] %s %q is not showing on the screen now, so I did nothing there; look again with observe_screen", it.N, it.Role, it.Label))
 	}
 	return x, y, w, h, ""
 }
@@ -1270,8 +1270,7 @@ func (a *Agent) frontWindowChanged(ctx context.Context) string {
 	}
 	app, title, _, err := a.observe(ctx)
 	if err != nil {
-		// The real error, if there is one, surfaces from stillThere or the click itself right after this.
-		return ""
+		return toolError("I cannot read which window is in front, so I did not click; call observe_screen again")
 	}
 	if app == last.app {
 		return ""

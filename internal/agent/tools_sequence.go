@@ -23,6 +23,8 @@ const (
 type sequenceStep struct {
 	x, y  int
 	label string
+	// item is what observe_screen listed there, nil when it listed nothing.
+	item *act.Item
 }
 
 // clickSequence fires several taps back to back with no model round trip between them, for UI that does not survive one: a menu that closes when focus moves, a hover card, a toast, an overlay a first click opens and a second click has to hit before it repaints. Every step is consent-checked against what is known of the screen before any tap fires, so a burst cannot slip an irreversible click past the checks a single click would face. Input: the click arguments, whose own n or x/y is the first tap and whose "then" list carries the rest, plus an optional "gap_ms". Output: one line naming every tap that landed, or the step that stopped it and why.
@@ -54,7 +56,7 @@ func (a *Agent) clickSequence(ctx context.Context, args map[string]any) string {
 			// A step that names nothing is an error the model can mend, not a stop line: a refusal opening "Stopped before" is put to the user as a job's one question (see internal/actjob), and a bad number or a point with no picture behind it is nothing the user can answer.
 			return toolError(fmt.Sprintf("no tap fired: step %d, %s", i+1, strings.TrimPrefix(errText, "error: ")))
 		}
-		if stop := a.guardPoint(ctx, "click", args, resolved.x, resolved.y, window); stop != "" {
+		if stop := a.guardPoint(ctx, "click", args, resolved, window); stop != "" {
 			return fmt.Sprintf("Stopped before any tap fired: step %d, %s", i+1, stop)
 		}
 		steps = append(steps, resolved)
@@ -130,26 +132,37 @@ func (a *Agent) resolveStep(ctx context.Context, step map[string]any) (sequenceS
 		if errText != "" {
 			return sequenceStep{}, errText
 		}
-		x, y, w, h, frErr := a.freshRect(ctx, it)
-		if frErr != "" {
-			x, y, w, h = it.X, it.Y, it.W, it.H
+		if errText := a.frontWindowChanged(ctx); errText != "" {
+			return sequenceStep{}, errText
 		}
-		return sequenceStep{x: x + w/2, y: y + h/2, label: it.Label}, ""
+		x, y, w, h, errText := a.freshRect(ctx, it)
+		if errText != "" {
+			return sequenceStep{}, errText
+		}
+		return sequenceStep{x: x + w/2, y: y + h/2, label: it.Label, item: &it}, ""
 	}
 	x, y, errText := a.picturePoint(ctx, step)
 	if errText != "" {
 		return sequenceStep{}, errText
 	}
-	label := ""
+	return a.pointStep(ctx, x, y), ""
+}
+
+// pointStep is the step at a screen point, with whatever observe_screen listed there.
+func (a *Agent) pointStep(ctx context.Context, x, y int) sequenceStep {
 	if it, ok := itemAt(a.seen(ctx), x, y); ok {
-		label = it.Label
+		return sequenceStep{x: x, y: y, label: it.Label, item: &it}
 	}
-	return sequenceStep{x: x, y: y, label: label}, ""
+	return sequenceStep{x: x, y: y}
 }
 
 // guardPoint runs the checks on a press at a point: a secret field, then the gate. Output: "" when the tap may fire, or the sentence explaining why it may not.
-func (a *Agent) guardPoint(ctx context.Context, how string, args map[string]any, x, y int, window string) string {
-	it, ok := itemAt(a.seen(ctx), x, y)
+func (a *Agent) guardPoint(ctx context.Context, how string, args map[string]any, at sequenceStep, window string) string {
+	x, y, ok := at.x, at.y, at.item != nil
+	var it act.Item
+	if ok {
+		it = *at.item
+	}
 	if ok && secretField(it, window) {
 		return fmt.Sprintf("%d,%d lands on %s %q in %q, which holds a password or another secret. Click it yourself if you want it focused.", x, y, it.Role, it.Label, window)
 	}
@@ -199,26 +212,27 @@ func (a *Agent) clickNumbered(ctx context.Context, args map[string]any) string {
 	if errText != "" {
 		return errText
 	}
-	window := a.currentWindow(ctx)
+	// Read fresh, so a page that now says Checkout is judged as that.
+	window := a.frontWindow(ctx)
 	commits, _ := args["commits"].(string)
 	if stop := a.mayAct(ctx, step{how: "click", commits: commits, item: it, window: window}); stop != "" {
 		return a.stopBeforeClick(ctx, it, window, stop)
 	}
 	// The tap is shown at the element's live centre before the click fires, not only on the pointer fallback below: most clicks go through doAction, and those clicks deserve the same pointer indicator.
 	fx, fy, fw, fh, frErr := a.freshRect(ctx, it)
-	if frErr != "" {
-		fx, fy, fw, fh = it.X, it.Y, it.W, it.H
-	}
 	cx, cy := fx+fw/2, fy+fh/2
-	a.tapAt(cx, cy, it.Label)
+	if frErr == "" {
+		a.tapAt(cx, cy, it.Label)
+	}
 	action, err := a.doAction(ctx, it.Ref)
 	if errors.Is(err, tracker.ErrActionUnconfirmed) {
 		return a.unconfirmedPress(ctx, it, window, action)
 	}
 	if err != nil {
 		// An element with no accessibility action to fire is clicked where it sits instead: the real pointer moves to the centre of its rectangle, which is in screen pixels already. The tap already flew there above, so this branch does not tap again.
-		if it.W <= 0 || it.H <= 0 {
-			return toolError(fmt.Sprintf("could not click [%d] %s %q: %v", it.N, it.Role, it.Label, err))
+		// Where it was listed may be something else by now, so the pointer only goes where it is read to be.
+		if frErr != "" {
+			return toolError(fmt.Sprintf("could not click [%d] %s %q: %v; %s", it.N, it.Role, it.Label, err, strings.TrimPrefix(frErr, "error: ")))
 		}
 		dev, errText := a.inputDevice(ctx)
 		if errText != "" {
@@ -289,7 +303,7 @@ func (a *Agent) clickPoint(ctx context.Context, args map[string]any) string {
 	if it, ok := itemAt(a.seen(ctx), x, y); ok {
 		lands = fmt.Sprintf("; the point lands on [%d] %s %q", it.N, it.Role, it.Label)
 	}
-	if stop := a.guardPoint(ctx, "click", args, x, y, window); stop != "" {
+	if stop := a.guardPoint(ctx, "click", args, a.pointStep(ctx, x, y), window); stop != "" {
 		return "Stopped before clicking " + stop
 	}
 	dev, errText := a.inputDevice(ctx)
@@ -323,7 +337,7 @@ func (a *Agent) rightClick(ctx context.Context, args map[string]any) string {
 	}
 	// The same stop line a left click at that point would face. Opening a menu commits to nothing on its own, but the point is resolved against the same listing, and a control this session may not press is not one it may open a menu on either.
 	window := a.frontWindow(ctx)
-	if stop := a.guardPoint(ctx, "right", args, step.x, step.y, window); stop != "" {
+	if stop := a.guardPoint(ctx, "right", args, step, window); stop != "" {
 		return "Stopped before right-clicking: " + stop
 	}
 	dev, errText := a.inputDevice(ctx)
