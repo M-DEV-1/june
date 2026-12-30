@@ -139,7 +139,7 @@ func (m *pulseMic) StartCapture(ctx context.Context) (<-chan []byte, error) {
 		stream.Stop()
 		stream.Close()
 		c.Close()
-		close(micChan)
+		m.closeChan(micChan)
 		m.mu.Lock()
 		m.isCapturing = false
 		m.mu.Unlock()
@@ -182,6 +182,8 @@ func (m *pulseMic) writeFn(in []int16) (int, error) {
 
 	m.storeAmp(in)
 
+	m.mu.Lock()
+	defer m.mu.Unlock()
 	select {
 	case m.micChan <- buf:
 	default:
@@ -196,6 +198,17 @@ func (m *pulseMic) writeFn(in []int16) (int, error) {
 		}
 	}
 	return len(in), nil
+}
+
+// closeChan closes a capture's channel, which writeFn may still be called for, since the audio library does not wait for its callback when a stream closes.
+func (m *pulseMic) closeChan(ch chan []byte) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	if m.micChan == ch {
+		// A send on a nil channel is never ready, so a late callback drops its chunk.
+		m.micChan = nil
+	}
+	close(ch)
 }
 
 // watchMutes keeps the mute switches up to date until ctx ends.
