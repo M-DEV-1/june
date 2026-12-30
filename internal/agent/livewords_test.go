@@ -136,7 +136,11 @@ func TestLiveWordsCountsOpenedConnectionsAndGivesUp(t *testing.T) {
 		w.allow = func() error { counted.Add(1); return nil }
 		ctx, cancel := context.WithCancel(context.Background())
 		w.start(ctx)
-		time.Sleep(300 * time.Millisecond)
+		for end := time.Now().Add(5 * time.Second); dials.Load() < wordsMaxFailures && time.Now().Before(end); {
+			time.Sleep(5 * time.Millisecond)
+		}
+		// Long enough for a try too many to show.
+		time.Sleep(200 * time.Millisecond)
 		cancel()
 		srv.Close()
 		want := int32(0)
