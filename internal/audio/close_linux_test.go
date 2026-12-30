@@ -3,10 +3,12 @@
 package audio
 
 import (
+	"context"
 	"io"
 	"os"
 	"path/filepath"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 )
@@ -57,5 +59,27 @@ func TestClockedFile_WritesNothingOnceClosed(t *testing.T) {
 		}
 		out.Close()
 		stop()
+	}
+}
+
+func TestMic_CloseWaitsForTheStreamToClose(t *testing.T) {
+	ch := make(chan []byte, 2)
+	done := make(chan struct{})
+	var torn, early atomic.Bool
+	ctx, cancel := context.WithCancel(context.Background())
+	m := &pulseMic{micChan: ch, isCapturing: true, cancel: cancel, done: done}
+	m.releaseEchoCancel = func() { early.Store(!torn.Load()) }
+	stop := callbacks(func() { m.writeFn([]int16{1, 2}) })
+	defer stop()
+	go func() {
+		<-ctx.Done()
+		time.Sleep(10 * time.Millisecond)
+		m.closeChan(ch)
+		torn.Store(true)
+		close(done)
+	}()
+	m.Close()
+	if early.Load() || !torn.Load() {
+		t.Fatal("Close went on before the stream was closed")
 	}
 }

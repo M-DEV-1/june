@@ -38,6 +38,8 @@ type pulseMic struct {
 	quiet     atomic.Bool
 	// micMuted and speakerMuted are the switches in the computer's sound settings, read by watchMutes.
 	micMuted, speakerMuted atomic.Bool
+	// done is closed once the capture's stream and channel are closed.
+	done chan struct{}
 	// releaseEchoCancel unloads the echo canceller the voice session loaded. nil on every other mic.
 	releaseEchoCancel func()
 }
@@ -47,6 +49,9 @@ const micQueue = 300
 
 // micSilentAfter is how long a microphone may give no sound at all before it counts as silent.
 const micSilentAfter = 5 * time.Second
+
+// micCloseWait is the longest Close waits for the capture's stream to close.
+const micCloseWait = 500 * time.Millisecond
 
 // muteCheckEvery is how often a voice session reads the mute switches.
 const muteCheckEvery = time.Second
@@ -126,6 +131,8 @@ func (m *pulseMic) StartCapture(ctx context.Context) (<-chan []byte, error) {
 
 	m.mu.Lock()
 	m.stream = stream
+	done := make(chan struct{})
+	m.done = done
 	m.mu.Unlock()
 
 	stream.Start()
@@ -143,6 +150,7 @@ func (m *pulseMic) StartCapture(ctx context.Context) (<-chan []byte, error) {
 		m.mu.Lock()
 		m.isCapturing = false
 		m.mu.Unlock()
+		close(done)
 	}()
 
 	return micChan, nil
@@ -292,12 +300,18 @@ func (m *pulseMic) CurrentAmplitude() float64 {
 
 func (m *pulseMic) Close() error {
 	m.mu.Lock()
-	m.isCapturing = false
 	if m.cancel != nil {
 		m.cancel()
 	}
-	release := m.releaseEchoCancel
+	release, done := m.releaseEchoCancel, m.done
 	m.mu.Unlock()
+	// The stream closes in a few round trips to the audio server; the limit is for a server that has stopped answering.
+	if done != nil {
+		select {
+		case <-done:
+		case <-time.After(micCloseWait):
+		}
+	}
 	if release != nil {
 		release()
 	}
