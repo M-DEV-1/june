@@ -114,6 +114,24 @@ func TestLiveWordsCallsOnceForASentenceThatArrivesFinished(t *testing.T) {
 	}
 }
 
+// The transcriber can hear June's own voice right at first and wrong at the end.
+func TestLiveWordsAMisheardEndOfAnEchoStopsNothing(t *testing.T) {
+	w, _ := testWords("", 4)
+	calls := 0
+	w.onWords = func() { calls++ }
+	now := time.Now()
+	w.june = juneUtterance{text: "No problem at all", end: now}
+	w.show("no problem", "", now)
+	w.show("", "know the problem tall", now)
+	if calls != 0 {
+		t.Error("June's own voice counted as theirs")
+	}
+	w.show("", "hold on", now)
+	if calls != 1 {
+		t.Error("their next sentence did not count")
+	}
+}
+
 func TestLiveWordsCountsOpenedConnectionsAndGivesUp(t *testing.T) {
 	up := websocket.Upgrader{}
 	var dials atomic.Int32

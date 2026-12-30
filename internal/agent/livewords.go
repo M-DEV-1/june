@@ -48,7 +48,9 @@ type liveWords struct {
 	at   time.Time
 	// open is true while a sentence has had partials and no final, skip while that sentence is one the voice model has already reported, and told once onWords was called for it.
 	open, skip, told bool
-	june             juneUtterance
+	// echo is true once words of the open sentence were June's own, whose final can be misheard.
+	echo bool
+	june juneUtterance
 }
 
 // ShowLiveWords makes the next voice talk send the owner's words as they are spoken, as ResponseChunk{Partial: true}.
@@ -210,7 +212,7 @@ func (w *liveWords) take(interim, final string, now time.Time) bool {
 	w.mu.Lock()
 	defer w.mu.Unlock()
 	if now.Sub(w.at) > wordsStale {
-		w.done, w.open, w.skip, w.told = "", false, false, false
+		w.done, w.open, w.skip, w.told, w.echo = "", false, false, false, false
 	}
 	w.at = now
 	skip := w.skip
@@ -219,12 +221,14 @@ func (w *liveWords) take(interim, final string, now time.Time) bool {
 	if !w.open {
 		w.skip = false
 	}
-	latest := final + interim
-	if skip || matchesRecentJuneSpeech([]juneUtterance{w.june}, latest, now) {
+	latest, echo := final+interim, w.echo
+	june := matchesRecentJuneSpeech([]juneUtterance{w.june}, latest, now)
+	w.echo = w.open && (echo || june)
+	if skip || june {
 		return false
 	}
 	text := strings.TrimSpace(w.done + " " + latest)
-	first := !w.told
+	first := !w.told && (w.open || !echo)
 	w.told = w.open
 	if !w.open {
 		w.done = text
