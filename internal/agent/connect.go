@@ -127,13 +127,19 @@ func affectiveDialogFor(model string) *bool {
 	return genai.Ptr(true)
 }
 
-// turnClock measures how long the model takes to start speaking after the user stops. Input: the time of each transcribed fragment of user speech and the time of each audio chunk the model plays. Output: the gap from the last user fragment to the first audio chunk, reported once per model turn. The reference points are OpenAI's GPT-Live demo, measured 2026-09-03: about 0.1 s to a reply, 0.6 s to a one-word status when it delegates.
+// turnClock measures how long the model takes to start speaking after the user stops. Input: when the microphone last heard the user and the time of each audio chunk the model plays. Output: the gap between them at the first audio chunk, reported once per model turn. The reference points are OpenAI's GPT-Live demo, measured 2026-09-03: about 0.1 s to a reply, 0.6 s to a one-word status when it delegates.
 type turnClock struct {
 	lastUser time.Time
 	reported bool
+	// done is when the last turn ended, so a voice heard before it is not timed again.
+	done time.Time
 }
 
-func (c *turnClock) userSpoke(t time.Time) { c.lastUser = t }
+func (c *turnClock) userSpoke(t time.Time) {
+	if t.After(c.done) {
+		c.lastUser = t
+	}
+}
 
 func (c *turnClock) firstSound(t time.Time) (time.Duration, bool) {
 	if c.reported || c.lastUser.IsZero() {
@@ -143,7 +149,7 @@ func (c *turnClock) firstSound(t time.Time) (time.Duration, bool) {
 	return t.Sub(c.lastUser), true
 }
 
-func (c *turnClock) turnDone() { c.reported = false; c.lastUser = time.Time{} }
+func (c *turnClock) turnDone(t time.Time) { *c = turnClock{done: t} }
 
 // ensureTurnID mints a fresh id for the voice session's current model turn if none is set yet, and returns it either way. Called at the first sign of a turn's content (receiveLoop's ModelTurn handling), so the first tool call and every one after it in the same turn share the same id. Input: none. Output: the turn's id.
 func (a *Agent) ensureTurnID() string {
@@ -927,7 +933,7 @@ func (a *Agent) receiveLoop(ctx context.Context, session liveSession, model stri
 			a.unheard.markHeard()
 			if !isNonSpeechTranscript(it.Text) {
 				lastHeard = time.Now()
-				clock.userSpoke(lastHeard)
+				clock.userSpoke(a.unheard.lastVoice())
 				heard := strings.TrimSpace(inputTranscriptBuf.String())
 				theirs := !addsNothing(heard, justSaid())
 				if theirs {
@@ -1081,7 +1087,7 @@ func (a *Agent) receiveLoop(ctx context.Context, session liveSession, model stri
 		// TurnComplete/GenerationComplete mark the end of one model turn — the boundary the UI needs so it stops merging this turn's june chunks into whatever arrives for the NEXT turn (see streamLine's TurnBoundary handling). The SDK can signal either depending on realtime-playback timing, so both are checked; Interrupted (handled above) already breaks the merge chain on its own since it emits a system-sender chunk.
 		if msg.ServerContent != nil && (msg.ServerContent.TurnComplete || msg.ServerContent.GenerationComplete) {
 			a.endTurn()
-			clock.turnDone()
+			clock.turnDone(time.Now())
 			// Forgotten before the flush below, which may set it again from speech that arrived after the turn's last word. Only TurnComplete counts: GenerationComplete can arrive part-way through a run of tool calls that is still one turn.
 			if msg.ServerContent.TurnComplete {
 				lastUserSaid = ""
