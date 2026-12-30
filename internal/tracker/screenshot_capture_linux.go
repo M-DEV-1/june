@@ -5,6 +5,7 @@ package tracker
 import (
 	"bytes"
 	"context"
+	"errors"
 	"fmt"
 	"image"
 	"slices"
@@ -95,8 +96,19 @@ func shellPictured(ctx context.Context, all []deskWindow) (string, image.Rectang
 			shellLast.Store(front.id)
 		}
 	}
+	// An empty or late list looks the same as a bare desktop, so no window in front is never the whole screen.
+	if front.id == 0 {
+		return "", image.Rectangle{}, errFrontUnknown
+	}
 	app, rect, err := mayPicture(front, showing)
-	if w := focus(); err == nil && front.id != 0 && w != nil {
+	if err == nil && (rect.Dx() < minLookSide || rect.Dy() < minLookSide) {
+		rect = image.Rectangle{}
+		if blockedOver(deskWindow{}, showing) {
+			err = errors.New("something I don't look at is on the screen, so I took no picture")
+		}
+	}
+	// An empty title would match any of the application's windows on the bus.
+	if w := focus(); err == nil && front.name != "" && w != nil {
 		if ref, busApp, _, ok := onBus(ctx, w.conn, front.pid, front.name); ok {
 			busApp, title := unframed(busApp, getName(ctx, w.conn, ref))
 			return busApp, rect, blockedErr(busApp, title)
