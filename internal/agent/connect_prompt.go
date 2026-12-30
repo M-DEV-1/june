@@ -9,6 +9,7 @@ import (
 
 	"google.golang.org/genai"
 
+	"june/internal/config"
 	"june/internal/db"
 	"june/internal/util"
 )
@@ -160,7 +161,7 @@ func capChars(s string, maxChars int) string {
 
 // systemInstructionText builds June's system prompt. Extracted from Connect() so it's testable without dialing a real websocket, same pattern as realtimeInputConfig/thinkingConfig.
 func systemInstructionText(now time.Time, goos, goarch, personal, contextStr string) string {
-	return voicePersona + "\n" + stopLineText + "\nThe computer: " + goos + " / " + goarch + ", " + util.DesktopLine() + "." + systemInstructionTail(now, personal, contextStr)
+	return voicePersona + "\n" + stopLineText + "\nThe computer: " + goos + " / " + goarch + ", " + util.DesktopLine() + ".\nThe voice model you speak through is " + config.VoiceModel() + "." + systemInstructionTail(now, personal, contextStr)
 }
 
 // voicePersona is who June is in a talk. It is short on purpose: the same model with the same memories went flat under the long instructions a typed ask gets (compared 2026-12-30), so how a tool is used belongs in that tool's description.
