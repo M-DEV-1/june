@@ -208,54 +208,38 @@ func parseSegments(out, speaker string, offset time.Duration) []Segment {
 var cannedLine = regexp.MustCompile(`(?i)thanks? (you )?for watching|subscribe (to (my|our|the) channel|for more videos)|like and subscribe|hit the bell icon|copyright ©|all rights reserved|no part of this recording may be reproduced|leave (a|your) message after the (tone|beep)|when you have finished,? please hang up`)
 
 // Thresholds for the repeat rules below, all counted in one stream.
-// minLoopRun is how many identical segments in a row it takes before the run is a loop rather than someone saying the same short thing twice.
-// minScatteredRepeats is how many times one sentence has to appear across the whole stream before it is treated as invented.
-// loopPhraseMinWords and loopPhraseMaxWords bound what counts as a loopable sentence: below the floor it is an acknowledgement people really do repeat all meeting ("Okay.", "Yeah."), above the ceiling nobody produces the same wording by chance and it is more likely a real repeated reading.
-// loopShingleWords is the width of the word window suppressDriftingLoop matches on; see that function for why a loop needs this rather than an exact match.
+// minLoopRun is how many copies it takes before a repeat is a loop rather than someone saying the same thing twice.
+// loopShingleWords is the width of the word window suppressDriftingLoop matches on.
+// loopGapWords is the most words from the start of one copy to the start of the next for the two to be the same loop; the copies in real loops were 7 to 13 words long.
 const (
-	minLoopRun          = 3
-	minScatteredRepeats = 3
-	loopPhraseMinWords  = 4
-	loopPhraseMaxWords  = 12
-	loopShingleWords    = 4
+	minLoopRun       = 3
+	loopShingleWords = 4
+	loopGapWords     = 16
 )
 
-// dropHallucinations removes whisper's repetition artefacts from one stream's segments, which is most of what makes a transcript of a quiet call unreadable. It does four things, in order: it drops every copy of a sentence that appears minScatteredRepeats times or more across the stream, it collapses a run of minLoopRun or more identical consecutive segments down to the first, it collapses a sentence repeated minLoopRun times or more inside a single segment's text down to one copy, and it runs suppressDriftingLoop over what is left to catch the same loop when no two copies of it were byte-identical.
-// The order matters: the scattered pass usually leaves the acknowledgements that were interleaved with the invented sentence sitting next to each other, and the run pass then collapses them.
+// dropHallucinations removes whisper's repetition artefacts from one stream's segments, keeping the first copy of each. It collapses identical consecutive segments, then identical consecutive sentences inside a segment, then loops whose copies are close but not identical.
 func dropHallucinations(segs []Segment) []Segment {
-	counts := make(map[string]int, len(segs))
-	for _, s := range segs {
-		counts[s.Text]++
-	}
-
-	var kept []Segment
-	for _, s := range segs {
-		if counts[s.Text] >= minScatteredRepeats && loopablePhrase(s.Text) {
-			continue
-		}
-		s.Text = collapseRepeatedPhrases(s.Text)
-		kept = append(kept, s)
-	}
-
 	var out []Segment
-	for i := 0; i < len(kept); {
+	for i := 0; i < len(segs); {
 		j := i
-		for j < len(kept) && kept[j].Text == kept[i].Text {
+		for j < len(segs) && segs[j].Text == segs[i].Text {
 			j++
 		}
+		kept := segs[i:j]
 		if j-i >= minLoopRun {
-			out = append(out, kept[i])
-		} else {
-			out = append(out, kept[i:j]...)
+			kept = segs[i : i+1]
+		}
+		for _, s := range kept {
+			s.Text = collapseRepeatedPhrases(s.Text)
+			out = append(out, s)
 		}
 		i = j
 	}
 	return suppressDriftingLoop(out)
 }
 
-// suppressDriftingLoop catches the loop the exact-match rules above miss: whisper's self-conditioning does not repeat a sentence byte for byte, it slides a decode window a little further into it each time and sometimes swaps or drops a word ("55%" for "56%", "in a positive mood" for "not in a positive mood"), so no two copies of a real hallucination loop are identical. Two 2026-09 recordings show both kinds of drift, one after the other, for most of a 15-minute and a 90-minute call.
-// It pools every remaining segment's words into one stream and counts each run of loopShingleWords consecutive words (lower-cased, punctuation trimmed). A word covered by a run that recurs minScatteredRepeats times or more anywhere in the stream is dropped outright — a repeat that far apart is the decoder, not someone repeating themselves that many times verbatim — and a segment left with no surviving words is dropped here, not passed back empty for the caller to filter.
-// Input: segments already past the three exact-match rules. Output: the same segments with looped words removed and empty ones gone.
+// suppressDriftingLoop catches whisper's decoding loop, where copies follow one another with small changes of wording or cut, so no two segments need be identical.
+// A run of loopShingleWords words (lower-cased, punctuation trimmed) that comes minLoopRun times or more, each within loopGapWords of the one before, loses every copy after the first. Input: segments. Output: the same segments without the looped words, and without the ones left empty.
 func suppressDriftingLoop(segs []Segment) []Segment {
 	type word struct {
 		segIdx int
@@ -268,55 +252,53 @@ func suppressDriftingLoop(segs []Segment) []Segment {
 			words = append(words, word{i, w, strings.ToLower(strings.Trim(w, ".,!?;:\"'()"))})
 		}
 	}
-	if len(words) < loopShingleWords {
-		return segs
-	}
 
-	shingle := func(i int) string {
+	at := map[string][]int{}
+	for i := 0; i+loopShingleWords <= len(words); i++ {
 		keys := make([]string, loopShingleWords)
 		for j := range keys {
 			keys[j] = words[i+j].key
 		}
-		return strings.Join(keys, " ")
-	}
-	counts := make(map[string]int, len(words))
-	for i := 0; i+loopShingleWords <= len(words); i++ {
-		counts[shingle(i)]++
+		k := strings.Join(keys, " ")
+		at[k] = append(at[k], i)
 	}
 
 	drop := make([]bool, len(words))
-	for i := 0; i+loopShingleWords <= len(words); i++ {
-		if counts[shingle(i)] >= minScatteredRepeats {
-			for j := i; j < i+loopShingleWords; j++ {
-				drop[j] = true
+	for _, starts := range at {
+		for i := 0; i < len(starts); {
+			j := i + 1
+			for j < len(starts) && starts[j]-starts[j-1] <= loopGapWords {
+				j++
 			}
+			if j-i >= minLoopRun {
+				for _, start := range starts[i+1 : j] {
+					// A copy that overlaps the first one drops only the words past it.
+					for w := max(start, starts[i]+loopShingleWords); w < start+loopShingleWords; w++ {
+						drop[w] = true
+					}
+				}
+			}
+			i = j
 		}
 	}
 
 	bySeg := make(map[int][]string, len(segs))
 	for i, w := range words {
-		if drop[i] {
-			continue
+		if !drop[i] {
+			bySeg[w.segIdx] = append(bySeg[w.segIdx], w.raw)
 		}
-		bySeg[w.segIdx] = append(bySeg[w.segIdx], w.raw)
 	}
-
 	var out []Segment
 	for i, s := range segs {
-		surviving, ok := bySeg[i]
-		if !ok {
-			continue
+		if surviving, ok := bySeg[i]; ok {
+			// A segment that lost nothing comes back byte for byte.
+			if len(surviving) != len(strings.Fields(s.Text)) {
+				s.Text = strings.Join(surviving, " ")
+			}
+			out = append(out, s)
 		}
-		s.Text = strings.Join(surviving, " ")
-		out = append(out, s)
 	}
 	return out
-}
-
-// loopablePhrase reports whether text is the shape of a sentence whisper loops on: long enough that repeating it verbatim is not something a person does, short enough to be one of the stock sentences the model falls back on when it hears nothing.
-func loopablePhrase(text string) bool {
-	n := len(strings.Fields(text))
-	return n >= loopPhraseMinWords && n <= loopPhraseMaxWords
 }
 
 // sentenceSplit cuts a segment's text after each sentence-ending punctuation mark, keeping the mark with the sentence it ends.

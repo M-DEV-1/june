@@ -2,6 +2,8 @@ package recorder
 
 import (
 	"context"
+	"fmt"
+	"math/rand"
 	"os"
 	"path/filepath"
 	"strings"
@@ -234,6 +236,71 @@ func TestTranscribeWAV_ReadsHindiAgain(t *testing.T) {
 		segs, err := transcribeWAV(context.Background(), bin, testWAV(t), speakerCall, 0)
 		if err != nil || len(segs) != 1 || segs[0].Text != c.want {
 			t.Errorf("%s, second reading %q: got %+v, %v, want %q", c.language, c.second, segs, err, c.want)
+		}
+	}
+}
+
+// Common phrases and whole sentences that come back far apart in ordinary speech are all kept.
+func TestDropHallucinations_KeepsPhrasesThatRecurFarApart(t *testing.T) {
+	rng := rand.New(rand.NewSource(4))
+	phrases := []string{"at the end of", "I think we should", "one of the things"}
+	for range 200 {
+		n := 0
+		filler := func() string {
+			words := make([]string, loopGapWords+rng.Intn(40))
+			for i := range words {
+				words[i] = fmt.Sprintf("w%d", n)
+				n++
+			}
+			return strings.Join(words, " ")
+		}
+		phrase := phrases[rng.Intn(len(phrases))]
+		var segs []Segment
+		for range 3 + rng.Intn(20) {
+			segs = append(segs, Segment{Text: phrase + " " + filler()}, Segment{Text: "let us move to the next item."}, Segment{Text: filler()})
+		}
+		want := renderTranscript(append([]Segment{}, segs...))
+		if got := renderTranscript(dropHallucinations(segs)); got != want {
+			t.Fatalf("words were lost:\n%s\nbecame\n%s", want, got)
+		}
+	}
+}
+
+// A loop of one sentence, cut into segments anywhere and with words added or swapped between copies, collapses to one copy.
+func TestDropHallucinations_CollapsesADriftingLoopToOneCopy(t *testing.T) {
+	rng := rand.New(rand.NewSource(5))
+	for range 200 {
+		sentence := strings.Fields("so now you have used a total of the budget")[:7+rng.Intn(4)]
+		var words []string
+		for c := range 5 + rng.Intn(20) {
+			one := append([]string{}, sentence...)
+			if c > 0 && rng.Intn(4) == 0 {
+				one[len(one)-1] = fmt.Sprintf("x%d", c)
+			}
+			if c > 0 && rng.Intn(4) == 0 {
+				one = append(one, "yes", "okay")
+			}
+			words = append(words, one...)
+		}
+		var segs []Segment
+		for len(words) > 0 {
+			k := min(len(words), 1+rng.Intn(25))
+			segs = append(segs, Segment{Text: strings.Join(words[:k], " ")})
+			words = words[k:]
+		}
+		var kept []string
+		for _, s := range dropHallucinations(segs) {
+			kept = append(kept, strings.Fields(s.Text)...)
+		}
+		got := strings.Join(kept, " ")
+		// Words that differ between copies are said once, so they stay; every stretch of the repeated sentence is there once.
+		if !strings.HasPrefix(got, strings.Join(sentence, " ")) {
+			t.Fatalf("the first copy of %q was cut: %q", sentence, got)
+		}
+		for i := 0; i+loopShingleWords <= len(sentence); i++ {
+			if w := strings.Join(sentence[i:i+loopShingleWords], " "); strings.Count(got, w) != 1 {
+				t.Fatalf("a loop of %q became %q", sentence, got)
+			}
 		}
 	}
 }
