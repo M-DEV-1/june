@@ -324,7 +324,15 @@ type clockedFile struct {
 	start   time.Time
 	samples int64
 	aligned bool
+	closed  bool
 	failed  error
+}
+
+// close waits for a write in progress and drops every later one, so that the caller may close the writer.
+func (f *clockedFile) close() {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.closed = true
 }
 
 // lineUp makes the next samples go in at the time they arrive, with silence before them.
@@ -337,6 +345,9 @@ func (f *clockedFile) lineUp() {
 func (f *clockedFile) write(in []int16) (int, error) {
 	f.mu.Lock()
 	defer f.mu.Unlock()
+	if f.closed {
+		return len(in), nil
+	}
 	return len(in), f.writeAt(in, time.Now())
 }
 
@@ -392,4 +403,7 @@ func (c *MeetingCapture) Stop() {
 	c.mic.stream.Close()
 	c.call.stream.Close()
 	c.client.Close()
+	// The audio library does not wait for a callback when a stream closes, and the caller closes the writers next.
+	c.mic.file.close()
+	c.call.file.close()
 }

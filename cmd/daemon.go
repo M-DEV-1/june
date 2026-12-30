@@ -345,9 +345,6 @@ func startDaemonServices(ctx context.Context, listener net.Listener) (stop func(
 
 	daemon.SetInCall(meetingRecorder.Active)
 	daemon.SetSeenAgain(compiler.SeenAgain)
-	// tracker loop entry point
-	go daemon.Start(ctx)
-
 	// unlessPaused leaves out a job June runs of her own accord while she is paused, which she is until first-run setup is done.
 	unlessPaused := func(job func()) func() {
 		return func() {
@@ -608,7 +605,6 @@ func startDaemonServices(ctx context.Context, listener net.Listener) (stop func(
 		scheduler.Say(proactive.Notice{Title: "June learned something (see Settings)", Body: says, Place: "settings", Kind: "note", Actions: proactive.OpenOnly})
 	})
 	scheduler.Press, scheduler.Less = learned.Press, learned.Less
-	go scheduler.Run(ctx)
 
 	// overnight dreaming: while the machine idles on mains between the dream hour and the morning brief, test the diary's accumulated hypotheses, adopt new ones, rewrite the understanding doc, and leave a morning report in the diary. Judge-only this slice — every call goes to the brain.
 	dreamBriefHour, _ := appConfig.Proactive.Hours()
@@ -781,6 +777,8 @@ func startDaemonServices(ctx context.Context, listener net.Listener) (stop func(
 		}
 		return win.X, win.Y, win.W, win.H, true
 	})
+	// tracker loop entry point, started once every reader it uses is wired.
+	go daemon.Start(ctx)
 	go func() {
 		raiser, err := window.New()
 		if err != nil {
@@ -953,6 +951,8 @@ func startDaemonServices(ctx context.Context, listener net.Listener) (stop func(
 	scheduler.SetRoutineAsk(func(ctx context.Context, r db.Routine) (string, error) {
 		return ipcServer.AskRoutine(ctx, r, askAgent.AskUnattended)
 	})
+	// Started once every duty above is wired into it.
+	go scheduler.Run(ctx)
 
 	// local http for IPC between the daemon and its clients (window, tray, the june command)
 	mux := http.NewServeMux()
