@@ -911,6 +911,7 @@ func (a *Agent) receiveLoop(ctx context.Context, session liveSession, model stri
 				if theirs && !pendingBargeIn.IsZero() && !matchesRecentJuneSpeech(recentJuneSpeech, heard, time.Now()) {
 					slog.Info("barge-in confirmed by a late transcript", "waited", time.Since(pendingBargeIn))
 					pendingBargeIn = time.Time{}
+					a.cutIn.disarm()
 					flushJuneSpeech()
 					a.speaker.Flush()
 					// In silence the reply may have been over already, so nothing says it was stopped.

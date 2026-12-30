@@ -1594,3 +1594,21 @@ func TestReceiveLoop_LostSession_AgesWordsFromWhenTheyWereSpoken(t *testing.T) {
 		t.Errorf("the words are dated %v after they were spoken", words.at.Sub(spokenBy))
 	}
 }
+
+// runTalk gives one session's messages to receiveLoop and returns when it has read them all.
+func runTalk(a *Agent, contents ...genai.LiveServerContent) {
+	fs := &fakeLiveSession{msgCh: make(chan *genai.LiveServerMessage, len(contents)), responses: make(chan genai.LiveSendToolResponseParameters, 1), closeErr: errors.New("fake session closed")}
+	for i := range contents {
+		fs.msgCh <- &genai.LiveServerMessage{ServerContent: &contents[i]}
+	}
+	close(fs.msgCh)
+	a.receiveLoop(context.Background(), fs, "test-model", make(chan error, 2))
+}
+
+func TestReceiveLoop_AStoppedReplyLeavesNoCutInArmed(t *testing.T) {
+	a := NewAgent(nil, &fakeSpeaker{}, nil, nil, "")
+	runTalk(a, genai.LiveServerContent{Interrupted: true}, genai.LiveServerContent{InputTranscription: &genai.Transcription{Text: "hang on a moment"}})
+	if a.cutIn.heard(time.Now()) {
+		t.Error("the cut-in is still armed")
+	}
+}
