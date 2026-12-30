@@ -1650,3 +1650,14 @@ func TestReceiveLoop_HushOutlastsTheSentenceThatAskedForIt(t *testing.T) {
 		t.Error("the end of their sentence lifted the hush")
 	}
 }
+
+// The voice prompt names the voice model the config chose, whichever that is.
+func TestVoiceInstruction_NamesTheConfiguredVoiceModel(t *testing.T) {
+	defer config.SetVoiceModel(config.VoiceModel())
+	for _, m := range config.LiveVoiceModels {
+		config.SetVoiceModel(m.Name)
+		if text := systemInstructionText(time.Now(), "linux", "amd64", "", ""); !strings.Contains(text, m.Name) {
+			t.Errorf("voice instruction does not name %s", m.Name)
+		}
+	}
+}

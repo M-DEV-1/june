@@ -84,6 +84,13 @@ func (u *unheardSpeech) add(pcm []byte, juneAudible bool, now time.Time) {
 	u.last = now
 }
 
+// lastVoice is when the microphone last heard sound as loud as speech while June was silent, zero when it has heard none.
+func (u *unheardSpeech) lastVoice() time.Time {
+	u.mu.Lock()
+	defer u.mu.Unlock()
+	return u.last
+}
+
 // markHeard records that the server has heard the current stretch, however much longer it goes on.
 func (u *unheardSpeech) markHeard() {
 	u.mu.Lock()
