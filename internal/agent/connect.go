@@ -644,12 +644,13 @@ func freshBranchNotes(notes []branchNote, now time.Time) []branchNote {
 	return kept
 }
 
-// branchNoteText is what the model is told about one background search that finished while the socket was down. Input: the note. Output: one sentence, saying the result or the failure.
+// branchNoteText is what the model is told about one background search that finished while the socket was down. Input: the note. Output: the result or failure, quoted and marked as not said by the user, since it is sent in the user's role.
 func branchNoteText(n branchNote) string {
+	outcome := "came back"
 	if strings.HasPrefix(n.result, "error") {
-		return fmt.Sprintf("The background search for %s failed: %s", n.task, n.result)
+		outcome = "failed"
 	}
-	return fmt.Sprintf("The background search for %s came back: %s", n.task, n.result)
+	return fmt.Sprintf("(This is not the user speaking. The background search for %q %s.)\n%s", n.task, outcome, util.Quote(n.result))
 }
 
 // sendUserText sends one text turn to the model in the user's role. Input: the session and the text. Output: the send's error.
