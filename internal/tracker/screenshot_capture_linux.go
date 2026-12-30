@@ -7,6 +7,8 @@ import (
 	"context"
 	"fmt"
 	"image"
+	"slices"
+	"sync/atomic"
 )
 
 // minLookSide is the smallest a front window may measure and still be captured on its own. Anything smaller is a window that reported nonsense — a Wayland client answering with a rectangle it made up — and the whole screen is sent instead, which is never wrong, only wider.
@@ -48,9 +50,23 @@ var frontOnScreen = func(ctx context.Context) (string, image.Rectangle, error) {
 	case backendHypr:
 		other, _ = t.hyprWindow()
 	}
+	if shellWindows != nil {
+		if all, err := deskWindows(ctx); err == nil {
+			return shellPictured(ctx, all)
+		}
+	}
 	if w := focus(); w != nil {
-		if ref, app, ok := w.state.get(); ok && app != "" {
-			rect, _ := frontWindowRect(ctx)
+		ref, app, ok := w.state.get()
+		if fref, fapp, found := compositorFront(ctx, w.conn); found {
+			ref, app, ok = fref, fapp, true
+		}
+		if ok && app != "" {
+			if other != nil {
+				if err := blockedErr(other.App, other.Title); err != nil {
+					return "", image.Rectangle{}, err
+				}
+			}
+			rect, _ := windowRect(ctx, w, ref)
 			if rect.Dx() < minLookSide || rect.Dy() < minLookSide {
 				rect = image.Rectangle{}
 			}
@@ -64,21 +80,34 @@ var frontOnScreen = func(ctx context.Context) (string, image.Rectangle, error) {
 	return "", image.Rectangle{}, errFrontUnknown
 }
 
-// frontWindowRect reads where the window in front sits on the screen, so a look is of that window rather than of the whole desktop. Input: a context. Output: the rectangle in screen coordinates, and false when no window has focus on the accessibility bus or it reports no rectangle.
-// It is the same read observe_screen's listing is corrected by (see correctListing): the window's own frame, moved by windowShift, because a native Wayland client cannot know where it is and answers with its own window coordinates.
-func frontWindowRect(ctx context.Context) (image.Rectangle, bool) {
-	w := focus()
-	if w == nil {
-		return image.Rectangle{}, false
+// shellLast is the last window shellPictured saw in front that was neither June's nor a helper.
+var shellLast atomic.Uintptr
+
+// shellPictured applies mayPicture to the focused window of the shell's list, passing over June's own, and names it as the accessibility bus does when the bus has it.
+func shellPictured(ctx context.Context, all []deskWindow) (string, image.Rectangle, error) {
+	showing := slices.DeleteFunc(slices.Clone(all), func(w deskWindow) bool { return w.hidden })
+	var front deskWindow
+	if i := slices.IndexFunc(showing, func(w deskWindow) bool { return w.front }); i >= 0 {
+		front = showing[i]
+		if IsJuneWindow(front.app, front.name) || front.helper && offLimits(front.app, front.name) == "" {
+			front = lastUsed(showing, shellLast.Load())
+		} else {
+			shellLast.Store(front.id)
+		}
 	}
-	ref, _, ok := w.state.get()
-	// The compositor's focused window wins here for the same reason it does in Observe: a look must be of the window the user sees in front, and the bus's own idea of focus drifts between two windows of one application.
-	if fref, _, found := compositorFront(ctx, w.conn); found {
-		ref, ok = fref, true
+	app, rect, err := mayPicture(front, showing)
+	if w := focus(); err == nil && front.id != 0 && w != nil {
+		if ref, busApp, _, ok := onBus(ctx, w.conn, front.pid, front.name); ok {
+			busApp, title := unframed(busApp, getName(ctx, w.conn, ref))
+			return busApp, rect, blockedErr(busApp, title)
+		}
 	}
-	if !ok {
-		return image.Rectangle{}, false
-	}
+	return app, rect, err
+}
+
+// windowRect reads where a window on the accessibility bus sits on the screen, and false when it reports no rectangle.
+// The window's own frame is moved by shiftOf, because a native Wayland client cannot know where it is and answers with its own window coordinates.
+func windowRect(ctx context.Context, w *focusWatcher, ref aref) (image.Rectangle, bool) {
 	frame, _, ok := windowOf(ctx, w.conn, ref)
 	if !ok || frame.W <= 0 || frame.H <= 0 {
 		return image.Rectangle{}, false
