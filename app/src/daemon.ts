@@ -178,9 +178,16 @@ export async function workList(): Promise<{ headline: { ask: Ask | null }; items
   return readJson("/work");
 }
 
-/** What June shows of a session it could not open (GET /work/{id}/recent). Output: the sentence that says so and where the session is, and its last turns as plain text. */
-export async function workRecent(id: string): Promise<{ says: string; turns: string }> {
-  const found = await readJson<{ says: string; turns: string }>(`/work/${encodeURIComponent(id)}/recent`);
+/** What June shows of a session it could not open: the sentence that says so and where the session is, and its last turns as plain text. */
+export type Recent = { says: string; turns: string };
+
+/** Reads GET /work/{id}/recent for the bar. The main window asks through its own store and shares recentSaid. */
+export async function workRecent(id: string): Promise<Recent> {
+  return recentSaid(await readJson<Recent>(`/work/${encodeURIComponent(id)}/recent`));
+}
+
+/** Words the daemon's answer. Input: the answer, or nothing when there was none. */
+export function recentSaid(found: Recent | null | undefined): Recent {
   return { says: found ? `June could not open it. ${found.says}` : "June could not open it, and her background service did not answer. Try again in a moment.", turns: found?.turns ?? "" };
 }
 

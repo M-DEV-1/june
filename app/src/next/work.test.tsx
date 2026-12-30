@@ -77,6 +77,17 @@ test("a session's question is opened in the terminal with one press, and is then
   expect(await screen.findByText("Nothing needs you")).toBeTruthy();
 });
 
+test("a session that cannot be opened shows its last turns, asked for with the window's own key", async () => {
+  vi.stubGlobal("__TAURI_INTERNALS__", { invoke: async (name: string) => (name === "ipc_token" ? "secret" : undefined) });
+  renderApp({ work: [session], page: page("", part(session)) }, { place: "work" });
+  daemonBut((url, request) => {
+    if (url.endsWith("/open")) return new Response("", { status: 409 });
+    if (url.endsWith("/recent")) return request.headers.get("X-June-Token") ? Response.json({ says: "It runs in /code/tide.", turns: "claude: Merge it?" }) : new Response("", { status: 401 });
+  });
+  await press("Open it");
+  expect(await screen.findByText("claude: Merge it?")).toBeTruthy();
+});
+
 test("an answer, pressed or in words, waits three seconds with Undo and then goes with the question the owner saw", { timeout: 30000 }, async () => {
   const { calls } = renderApp({ work: [ask], page: page("One is stuck", part(ask, { replies: ["Use tabs"] })) }, { place: "work" });
   await press("Use tabs");

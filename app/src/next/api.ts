@@ -7,7 +7,7 @@ import { createApi, fetchBaseQuery, type BaseQueryFn, type FetchArgs, type Fetch
 import { invoke } from "@tauri-apps/api/core";
 
 import type { Said } from "../box";
-import { workRecent } from "../daemon";
+import { type Recent, recentSaid } from "../daemon";
 import { TOKEN_HEADER, devToken } from "../shared/token";
 import { openStream, type DaemonEvent, type Evidence, type Spend } from "../shared/wire";
 import { DAEMON_HOST_PORT } from "./daemon-url";
@@ -864,8 +864,8 @@ export const juneApi = createApi({
       onQueryStarted: ({ id, mark }, api) => (mark ? moveWork(id, mark === "done" ? "done" : "set_aside", api) : undefined),
     }),
     /** What to show of a session that could not be opened: where it is, and its last turns as plain text. */
-    recentWork: build.query<{ says: string; turns: string }, string>({
-      queryFn: async (id) => ({ data: await workRecent(id) }),
+    recentWork: build.query<Recent, string>({
+      queryFn: async (id, _api, _extra, baseQuery) => ({ data: recentSaid((await baseQuery(`/work/${encodeURIComponent(id)}/recent`)).data as Recent | undefined) }),
     }),
     /** Opens a session in the owner's terminal. The daemon answers 409 when it is already open there. */
     openWork: build.mutation<unknown, string>({
