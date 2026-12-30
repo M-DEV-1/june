@@ -15,6 +15,8 @@ import (
 	"strconv"
 	"strings"
 	"time"
+
+	"june/internal/util"
 )
 
 // paneTimeout bounds one command to a terminal multiplexer.
@@ -40,7 +42,7 @@ func (p pane) run(ctx context.Context, name string, args ...string) ([]byte, err
 	ctx, cancel := context.WithTimeout(ctx, paneTimeout)
 	defer cancel()
 	cmd := exec.CommandContext(ctx, name, args...)
-	cmd.Env = append(noPane(os.Environ()), p.env...)
+	cmd.Env = append(noPane(util.StartupEnviron()), p.env...)
 	// A child that keeps the output open must not hold June up after the command is stopped.
 	cmd.WaitDelay = 100 * time.Millisecond
 	return cmd.Output()

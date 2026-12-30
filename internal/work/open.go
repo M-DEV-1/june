@@ -13,6 +13,8 @@ import (
 	"strconv"
 	"strings"
 	"time"
+
+	"june/internal/util"
 )
 
 var (
@@ -171,7 +173,7 @@ func (s *Service) Open(ctx context.Context, id string) error {
 		return err
 	}
 	cmd := exec.Command(term[0], append(term[1:], args...)...)
-	cmd.Dir = dir
+	cmd.Dir, cmd.Env = dir, util.StartupEnviron()
 	if err := cmd.Start(); err != nil {
 		return err
 	}

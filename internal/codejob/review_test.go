@@ -1,6 +1,7 @@
 package codejob
 
 import (
+	"encoding/json"
 	"slices"
 	"strings"
 	"testing"
@@ -22,5 +23,22 @@ func TestAReviewIsGivenOnlyWhatReads(t *testing.T) {
 	codex := strings.Join(codexLimits(nil, "g", true), " ")
 	if !strings.Contains(codex, `":workspace_roots"={"."="read"}`) || strings.Contains(codex, `="write"`) || !strings.Contains(codex, "network={enabled=false}") {
 		t.Errorf("codex limits %s", codex)
+	}
+}
+
+// git can be made to write through the permission rules, so the sandbox itself keeps a review's copy read-only.
+func TestReviewCopyIsReadOnly(t *testing.T) {
+	for _, review := range []bool{true, false} {
+		var got struct {
+			Sandbox struct {
+				Filesystem struct{ DenyWrite []string }
+			}
+		}
+		if err := json.Unmarshal([]byte(claudeSettings(nil, "/clone", "/cache", review)), &got); err != nil {
+			t.Fatal(err)
+		}
+		if slices.Contains(got.Sandbox.Filesystem.DenyWrite, "/clone") != review {
+			t.Errorf("review=%v denies writes to %v", review, got.Sandbox.Filesystem.DenyWrite)
+		}
 	}
 }

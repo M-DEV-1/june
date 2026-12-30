@@ -14,6 +14,15 @@ func CodexHome() string {
 	return cmp.Or(os.Getenv("CODEX_HOME"), filepath.Join(home, ".codex"))
 }
 
+// codexKeyNames are the variables the config.toml in dir names as the keys of its model providers.
+func codexKeyNames(dir string) (names []string) {
+	raw, _ := os.ReadFile(filepath.Join(dir, "config.toml"))
+	for _, m := range regexp.MustCompile(`\benv_key\s*=\s*["']([^"']+)["']`).FindAllStringSubmatch(string(raw), -1) {
+		names = append(names, m[1])
+	}
+	return names
+}
+
 // CodexSetting reads a text setting from the top of the config.toml in dir. Output: its value, or "" when it is not set there.
 func CodexSetting(dir, key string) string {
 	raw, _ := os.ReadFile(filepath.Join(dir, "config.toml"))

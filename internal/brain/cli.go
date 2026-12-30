@@ -264,6 +264,9 @@ func runCLI(ctx context.Context, binary string, timeoutSeconds int, args []strin
 		cmd.Dir = place.dir
 	}
 	cmd.Env = place.env
+	if cmd.Env == nil {
+		cmd.Env = util.ToolEnviron(binary)
+	}
 	// Its own process group (a Job Object on Windows), so the kill below reaches the children a CLI spawns as well as the CLI, and none of them can hold stdout open after the CLI itself is gone.
 	util.OwnProcessGroup(cmd)
 	var stderr bytes.Buffer
@@ -326,9 +329,9 @@ func runCLI(ctx context.Context, binary string, timeoutSeconds int, args []strin
 	}
 }
 
-// cliPlace is where and under what environment runCLI starts a child. The zero value is the daemon's own environment in the temp directory, which is what claude and grok get; an agy duty gets a throwaway HOME and an empty workspace of its own.
+// cliPlace is where and under what environment runCLI starts a child. The zero value is util.ToolEnviron in the temp directory, which is what claude and grok get; an agy duty gets a throwaway HOME and an empty workspace of its own.
 type cliPlace struct {
-	// env is the child's whole environment, nil for the daemon's own.
+	// env is the child's whole environment, nil for util.ToolEnviron.
 	env []string
 	// dir is the child's working directory, "" for the temp directory.
 	dir string
