@@ -67,7 +67,7 @@ const calledBack = 5 * time.Minute
 
 // kickoff is what June is told as a call opens. The owner called to say something, so she only picks up. Input: how long ago the last talk ended.
 func kickoff(since time.Duration) string {
-	if since < calledBack {
+	if since >= 0 && since < calledBack {
 		return "(The user has called you straight back, so the last call simply goes on.) Pick up with one or two words, such as \"yeah?\", and listen."
 	}
 	return "(The user has just called you.) Pick up with a short hello of a few words, unlike the openings already used, and listen. Say nothing yet of their screen, their work, their messages or anything they have to do: they called to tell you something."

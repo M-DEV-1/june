@@ -54,7 +54,7 @@ func joined(lines []string, _ time.Time) string { return strings.Join(lines, "\n
 
 // Only a call right after the last one goes on with it, and one after no known talk is a new one.
 func TestKickoffKnowsACallBack(t *testing.T) {
-	for since, back := range map[time.Duration]bool{8 * time.Second: true, calledBack: false, time.Since(time.Time{}): false} {
+	for since, back := range map[time.Duration]bool{8 * time.Second: true, -time.Hour: false, calledBack: false, time.Since(time.Time{}): false} {
 		if got := strings.Contains(kickoff(since), "straight back"); got != back {
 			t.Errorf("a call %s after the last one goes on with it = %v", since, got)
 		}

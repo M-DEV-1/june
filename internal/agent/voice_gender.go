@@ -4,6 +4,7 @@ import (
 	"cmp"
 	"context"
 	"encoding/json"
+	"fmt"
 	"log/slog"
 	"net/http"
 	"net/url"
@@ -34,9 +35,8 @@ func voiceGender(ctx context.Context, apiKey, voice, language string) func() str
 		query := url.Values{"language_code": {cmp.Or(language, "en-US")}, "type": {"prebuilt"}, "page_size": {"1000"}}
 		gender, err := listedGender(ctx, voicesURL+"?"+query.Encode(), apiKey, voice)
 		if err != nil {
-			slog.Debug("voice: its gender is not known", "voice", voice, "error", err)
-		}
-		if gender != "" {
+			slog.Warn("voice: its gender is not known", "voice", voice, "error", err)
+		} else {
 			voiceGenders.Store(voice, gender)
 		}
 		found <- gender
@@ -56,6 +56,9 @@ func listedGender(ctx context.Context, address, apiKey, voice string) (string, e
 		return "", err
 	}
 	defer resp.Body.Close()
+	if resp.StatusCode != http.StatusOK {
+		return "", fmt.Errorf("the list of voices answered %s", resp.Status)
+	}
 	var list struct {
 		Voices []struct{ ID, Gender string }
 	}
