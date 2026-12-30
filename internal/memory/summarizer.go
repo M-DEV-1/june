@@ -6,6 +6,8 @@ import (
 	"errors"
 	"fmt"
 	"june/internal/util"
+	"maps"
+	"slices"
 	"strings"
 	"sync"
 
@@ -90,10 +92,10 @@ func (g *GeminiSummarizer) jobBackend(job string) TextBackend {
 	return g.jobBackends[job]
 }
 
-// text answers one background duty's prompt. Input: the config.Job* name the duty runs as, the prompt, and whether the answer must be JSON. Output: the model's text, or an error — errNoModelText when the model answered with nothing, the provider's own error otherwise.
+// text answers one background duty's prompt. Input: the config.Job* name the duty runs as, the prompt, and the shape of the JSON it must answer in, nil for plain text. Output: the model's text, or an error — errNoModelText when the model answered with nothing, the provider's own error otherwise.
 // A duty with a backend installed goes to it and the metered request gate is never consulted, because a backend is by definition not the metered API and reserving a slot for it would spend the allowance the move was meant to protect. A duty with no backend takes the same direct Gemini call every duty took before this existed.
 // A backend cannot be told to answer in JSON the way the SDK can with ResponseMIMEType, so a JSON duty routed to one gets whatever that provider wraps its JSON in; the daemon strips a markdown fence when it installs the backend, which is where the knowledge of that lives.
-func (g *GeminiSummarizer) text(ctx context.Context, job, prompt string, wantJSON bool) (string, error) {
+func (g *GeminiSummarizer) text(ctx context.Context, job, prompt string, shape *genai.Schema) (string, error) {
 	ctx = spend.For(ctx, strings.ReplaceAll(job, "_", " "))
 	if g.own != nil {
 		if own := g.own(); own != nil {
@@ -111,8 +113,8 @@ func (g *GeminiSummarizer) text(ctx context.Context, job, prompt string, wantJSO
 		return "", err
 	}
 	var cfg *genai.GenerateContentConfig
-	if wantJSON {
-		cfg = &genai.GenerateContentConfig{ResponseMIMEType: "application/json"}
+	if shape != nil {
+		cfg = &genai.GenerateContentConfig{ResponseMIMEType: "application/json", ResponseSchema: shape}
 	}
 	return hide.Call(ctx, prompt, func(hidden string) (string, error) { return g.generate(ctx, model, hidden, genai.Text(hidden), cfg) })
 }
@@ -125,10 +127,12 @@ func (g *GeminiSummarizer) generate(ctx context.Context, model, words string, co
 			return "", err
 		}
 		spend.ReportGemini(ctx, resp.UsageMetadata)
-		if len(resp.Candidates) == 0 || len(resp.Candidates[0].Content.Parts) == 0 {
+		// An answer can come in several parts.
+		text := resp.Text()
+		if text == "" {
 			return "", errNoModelText
 		}
-		return resp.Candidates[0].Content.Parts[0].Text, nil
+		return text, nil
 	})(ctx, words)
 }
 
@@ -193,7 +197,7 @@ Be deterministic. Do not invent facts. Merge wording when updating.`,
 		util.Quote(strings.Join(candidates, "\n")))
 
 	_, genSpan := tracer.Start(ctx, "Generate.ReconcileNotes")
-	text, err := g.text(ctx, config.JobPersonalContext, prompt, true)
+	text, err := g.text(ctx, config.JobPersonalContext, prompt, noteOpsShape)
 	if err != nil {
 		genSpan.RecordError(err)
 		genSpan.End()
@@ -218,6 +222,32 @@ const attributionRules = `Rules:
 - "novel" is true only if this throughline appears genuinely new.
 - "identity" holds ONLY durable facts about the PERSON (identity, lasting preferences, skills, relationships). Projects and shows are threads, NOT identity. Usually empty.`
 
+// noteOpsShape, mergedNotesShape and attributionShape are the JSON the duties must answer in, field for field what NoteOp, MergedNote and ThreadAttribution read.
+var (
+	word         = &genai.Schema{Type: genai.TypeString}
+	number       = &genai.Schema{Type: genai.TypeInteger}
+	noteOpsShape = listOf(object(map[string]*genai.Schema{
+		"action": {Type: genai.TypeString, Enum: []string{"add", "update", "skip"}}, "id": number, "content": word,
+	}))
+	mergedNotesShape = listOf(object(map[string]*genai.Schema{"text": word, "from": listOf(number)}))
+	attributionShape = object(map[string]*genai.Schema{
+		"threads": listOf(object(map[string]*genai.Schema{
+			"id": number, "subject": word, "state": word, "summary": word, "novel": {Type: genai.TypeBoolean},
+			"kind": {Type: genai.TypeString, Enum: []string{"work", "project", "entertainment", "learning", "routine", "person"}},
+		})),
+		"identity": listOf(word),
+	})
+)
+
+func listOf(item *genai.Schema) *genai.Schema {
+	return &genai.Schema{Type: genai.TypeArray, Items: item}
+}
+
+// object is a JSON object that must hold every one of its fields.
+func object(fields map[string]*genai.Schema) *genai.Schema {
+	return &genai.Schema{Type: genai.TypeObject, Properties: fields, Required: slices.Sorted(maps.Keys(fields))}
+}
+
 // AttributeThreads maps recent screen activity onto ongoing threads, one update per concurrent throughline (so watching + coding never collapse into one thread) with the SPECIFIC state within each, plus any durable PERSON facts as identity.
 func (g *GeminiSummarizer) AttributeThreads(ctx context.Context, activities []tracker.Activity, existing []Thread) (*ThreadAttribution, error) {
 	tracer := obs.GetTracer(ctx, "june.memory")
@@ -234,7 +264,7 @@ func (g *GeminiSummarizer) AttributeThreads(ctx context.Context, activities []tr
 	prompt := AttributePrompt(activities, existing, identity)
 
 	_, genSpan := tracer.Start(ctx, "Generate.AttributeThreads")
-	text, err := g.text(ctx, config.JobEpisodeSummary, prompt, true)
+	text, err := g.text(ctx, config.JobEpisodeSummary, prompt, attributionShape)
 	if err != nil {
 		genSpan.RecordError(err)
 		genSpan.End()

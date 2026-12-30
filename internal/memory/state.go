@@ -172,7 +172,7 @@ func (g *GeminiSummarizer) DeriveState(ctx context.Context, recentSummaries []st
 	prompt := fmt.Sprintf("%s\n\n%s", stateInstruction, util.Quote(strings.Join(parts, "\n\n")))
 
 	_, genSpan := tracer.Start(ctx, "Generate.DeriveState")
-	text, err := g.text(ctx, config.JobWorkingState, prompt, false)
+	text, err := g.text(ctx, config.JobWorkingState, prompt, nil)
 	if err != nil {
 		genSpan.RecordError(err)
 		genSpan.End()

@@ -250,6 +250,8 @@ func (c *Compiler) processFlush(ctx context.Context, buf []tracker.Activity, sin
 	attr, err := c.llm.AttributeThreads(attrCtx, buf, existingThreads)
 	cancelAttr()
 	if err != nil || attr == nil || len(attr.Threads) == 0 {
+		// Its captures stay without a thread, so the reason is kept.
+		slog.Warn("flush: no thread for this stretch, keeping it raw", "captures", len(buf), "error", err)
 		c.writeFallbackNode(ctx, buf, since)
 	} else {
 		// one update per concurrent thread: refresh its state and log an episodic summary node so history, FTS, and compaction keep working unchanged.
