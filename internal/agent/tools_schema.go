@@ -442,7 +442,7 @@ func toolDefinitions() []*genai.Tool {
 				Behavior: genai.BehaviorNonBlocking,
 				Name:     softenTool,
 				Description: "Change how your own voice sounds to them. This is the only way to do it: saying you are softer changes nothing unless you call this. " +
-					"Call it each time they want you lower, softer, quieter, calmer or less sharp, again if it is still too much, and with normal when they want the usual voice back. It stays that way in later talks.",
+					"Call it each time they want you lower, softer, quieter, calmer or less sharp, again if it is still too much (every new request for a change is another call), and with normal when they want the usual voice back. It stays that way in later talks.",
 				Parameters: &genai.Schema{
 					Type:       genai.TypeObject,
 					Properties: map[string]*genai.Schema{"change": {Type: genai.TypeString, Enum: []string{"softer", "normal"}, Description: "softer takes one more step down each time"}},

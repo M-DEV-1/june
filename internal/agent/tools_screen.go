@@ -17,6 +17,7 @@ import (
 
 	"june/internal/act"
 	"june/internal/browser"
+	"june/internal/db"
 	"june/internal/input"
 	"june/internal/tracker"
 	"june/internal/window"
@@ -120,6 +121,23 @@ func withReviseHint(result string) string {
 		return result
 	}
 	return result + reviseHint
+}
+
+// openWindowNote follows an empty memory search, so that it is not told as news that nothing is there now.
+const openWindowNote = "\n(this is only what June kept from the screen; observe_screen reads a window that is open now.)"
+
+// seenNote follows memory hits taken from the screen, saying what they are and how old the newest is. Output: "" when every hit is a note.
+func seenNote(hits []db.MemoryHit) string {
+	var last time.Time
+	for _, h := range hits {
+		if h.Source != "note" && h.CreatedAt.After(last) {
+			last = h.CreatedAt
+		}
+	}
+	if last.IsZero() {
+		return ""
+	}
+	return "\n(what June saw on the screen up to " + last.Local().Format(db.SeenLayout) + ", not the messages themselves; observe_screen reads a window that is open now.)"
 }
 
 // browserKeysHint is appended to an observe_screen result when the window in front is a browser. A browser's tab strip and address bar are chrome, not page content, so the Linux walk never lists them (the Windows walk lists the address bar, which is why the hint says "may not" rather than "never": a hint that contradicts the lines above it is one the model stops trusting), and a model that only knows what the listing holds reads that absence as "there is nothing here to close a tab with" and says out loud that it cannot. On 2026-09-12 that happened three times in one session — refusing to switch a tab, refusing to close tabs, refusing to open a link — with press_key available the whole time.

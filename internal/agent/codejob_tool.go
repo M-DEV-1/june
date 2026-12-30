@@ -30,7 +30,7 @@ var codeJobTool = &genai.FunctionDeclaration{
 		Properties: map[string]*genai.Schema{
 			"action":   {Type: genai.TypeString, Enum: []string{"start", "status", "about", "pr", "review", "answer", "later", "stop"}},
 			"goal":     {Type: genai.TypeString, Description: "What to do and how to know it is done."},
-			"dir":      {Type: genai.TypeString, Description: "A directory inside the git repository."},
+			"dir":      {Type: genai.TypeString, Description: "The git repository: an absolute path, one from their home folder, or a project's plain name. When the error names several, ask which."},
 			"cli":      {Type: genai.TypeString, Enum: codejob.Names(), Description: "The coding tool, only when the user names one."},
 			"id":       {Type: genai.TypeString},
 			"text":     {Type: genai.TypeString},
@@ -173,8 +173,15 @@ func (a *Agent) codeJob(ctx context.Context, args map[string]any) string {
 	}
 	// A job of the same project that waits for an answer is named first, so a new one is started on purpose and not in place of an answer.
 	if fresh, _ := args["new"].(bool); arg("action") == "start" && !fresh && a.Waits != nil {
+		dir := arg("dir")
+		if a.CodeJobs != nil {
+			// A dir that means no one repository is left for Start to report.
+			if found, err := a.CodeJobs.Dir(ctx, dir); err == nil {
+				dir = found
+			}
+		}
 		for _, w := range a.Waits(ctx) {
-			if in, err := filepath.Rel(w.Dir, arg("dir")); err == nil && strings.HasPrefix(w.ID, "job:") && w.Dir != "" && filepath.IsLocal(in) {
+			if in, err := filepath.Rel(w.Dir, dir); err == nil && strings.HasPrefix(w.ID, "job:") && w.Dir != "" && filepath.IsLocal(in) {
 				return fmt.Sprintf("Nothing was started. Job %s in this project waits for an answer to %q. If their words answer that, use action answer with that id and question; to start another job all the same, call start again with new set to true.", strings.TrimPrefix(w.ID, "job:"), w.Question)
 			}
 		}
