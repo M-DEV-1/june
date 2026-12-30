@@ -1335,7 +1335,7 @@ func TestConnect_StuckContextRead_DoesNotHoldTheDial(t *testing.T) {
 
 // TestVoiceInstruction_RepliesInEnglishByDefault verifies the voice prompt tells the model to answer in English unless asked otherwise, since the input transcript carries no language hint and can mislabel the language.
 func TestVoiceInstruction_RepliesInEnglishByDefault(t *testing.T) {
-	text := systemInstructionText(time.Now(), "linux", "amd64", "", "")
+	text := systemInstructionText(time.Now(), "linux", "amd64", "", "", "")
 	if !strings.Contains(text, "Reply in English") {
 		t.Error("voice instruction does not default replies to English")
 	}
@@ -1656,7 +1656,7 @@ func TestVoiceInstruction_NamesTheConfiguredVoiceModel(t *testing.T) {
 	defer config.SetVoiceModel(config.VoiceModel())
 	for _, m := range config.LiveVoiceModels {
 		config.SetVoiceModel(m.Name)
-		if text := systemInstructionText(time.Now(), "linux", "amd64", "", ""); !strings.Contains(text, m.Name) {
+		if text := systemInstructionText(time.Now(), "linux", "amd64", "", "", ""); !strings.Contains(text, m.Name) {
 			t.Errorf("voice instruction does not name %s", m.Name)
 		}
 	}

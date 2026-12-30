@@ -31,7 +31,7 @@ func TestLastTalkCarriesItsEndAndTheOpenings(t *testing.T) {
 		}
 	}
 	a := NewAgent(nil, nil, store, nil, "key")
-	got := strings.Join(a.lastTalk(t.Context(), time.Now().Add(5*time.Minute)), "\n")
+	got := joined(a.lastTalk(t.Context(), time.Now().Add(5*time.Minute)))
 	for _, want := range []string{"5 minutes ago", "talk 4 turn 5", "talk 4 turn 2", "opening 2", "opening 4"} {
 		if !strings.Contains(got, want) {
 			t.Errorf("missing %q in:\n%s", want, got)
@@ -45,7 +45,18 @@ func TestLastTalkCarriesItsEndAndTheOpenings(t *testing.T) {
 	if len(got) > 1100 {
 		t.Errorf("%d bytes, want about 1000 (250 tokens)", len(got))
 	}
-	if old := a.lastTalk(t.Context(), time.Now().Add(25*time.Hour)); old != nil {
+	if old, _ := a.lastTalk(t.Context(), time.Now().Add(25*time.Hour)); old != nil {
 		t.Errorf("a day-old talk gave %q", old)
+	}
+}
+
+func joined(lines []string, _ time.Time) string { return strings.Join(lines, "\n") }
+
+// Only a call right after the last one goes on with it, and one after no known talk is a new one.
+func TestKickoffKnowsACallBack(t *testing.T) {
+	for since, back := range map[time.Duration]bool{8 * time.Second: true, calledBack: false, time.Since(time.Time{}): false} {
+		if got := strings.Contains(kickoff(since), "straight back"); got != back {
+			t.Errorf("a call %s after the last one goes on with it = %v", since, got)
+		}
 	}
 }

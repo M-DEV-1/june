@@ -345,6 +345,9 @@ func (a *Agent) Connect(ctx context.Context, micChan <-chan []byte, opened func(
 	defer cancelGather()
 	gatherCtx, gatherSpan := tracer.Start(gatherCtx, "Agent.GatherContext")
 
+	// Voice is configurable in the window's settings (see config.SessionVoice).
+	voiceName, language := config.SessionVoice(a.GetVoice(), config.VoiceModel())
+	gender := voiceGender(gatherCtx, a.apiKey, voiceName, language)
 	windows := a.openAtStart(gatherCtx)
 	_, ctxSpan := tracer.Start(gatherCtx, "Agent.GetImplicitContext")
 	resp, err := a.brain.GetImplicitContext(gatherCtx)
@@ -367,7 +370,8 @@ func (a *Agent) Connect(ctx context.Context, micChan <-chan []byte, opened func(
 		contextParts = append(contextParts, "Things you remember about them:", m)
 	}
 
-	contextParts = append(contextParts, a.lastTalk(gatherCtx, time.Now())...)
+	last, ended := a.lastTalk(gatherCtx, time.Now())
+	contextParts = append(contextParts, last...)
 
 	contextStr := strings.Join(contextParts, "\n")
 
@@ -377,13 +381,12 @@ func (a *Agent) Connect(ctx context.Context, micChan <-chan []byte, opened func(
 		slog.Warn("personal context fetch failed, continuing without it", "error", err)
 	}
 	personal := personalContextBlock(personalEntries)
+	sounds := voiceLine(gender())
 	gatherSpan.End()
 
 	tools := liveTools()
 
 	// config
-	// Voice is configurable in the window's settings (see config.SessionVoice).
-	voiceName, language := config.SessionVoice(a.GetVoice(), config.VoiceModel())
 	span.SetAttributes(attribute.String("agent.voice", voiceName))
 
 	// priorHandle is whatever session-resumption handle a previous connection captured (see LiveServerSessionResumptionUpdate handling in receiveLoop).
@@ -416,7 +419,7 @@ func (a *Agent) Connect(ctx context.Context, micChan <-chan []byte, opened func(
 		SystemInstruction: &genai.Content{
 			Role: "system",
 			Parts: []*genai.Part{
-				{Text: systemInstructionText(time.Now(), runtime.GOOS, runtime.GOARCH, personal, contextStr)},
+				{Text: systemInstructionText(time.Now(), runtime.GOOS, runtime.GOARCH, sounds, personal, contextStr)},
 			},
 		},
 	}
@@ -452,7 +455,7 @@ func (a *Agent) Connect(ctx context.Context, micChan <-chan []byte, opened func(
 	// Only greet on a genuinely first-time connect (no stored resumption handle) — a resumed session is already mid-conversation from the server's point of view, and repeating the "just came online" greeting would talk over what the user already heard.
 	lost := a.lostQuestion(time.Now())
 	if priorHandle == "" && lost == (spokenWords{}) {
-		if err := a.sendUserText(session, "(A call has just started and the user is here.) Speak first, warm and brief, with no preamble and no narrating what you'll do. If your last call ended only minutes ago, pick it up from where it was instead of greeting them again. Otherwise say hello the way a friend who's been around all day would, in words unlike the openings already used. Mention something real from their day only if it lands naturally."); err != nil {
+		if err := a.sendUserText(session, kickoff(time.Since(ended))); err != nil {
 			span.RecordError(err)
 			slog.Error("failed to send initial client turn", "error", err)
 		}

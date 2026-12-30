@@ -19,5 +19,6 @@ func TestMain(m *testing.M) {
 	}
 	keyboardHolder = func(context.Context) (act.Node, bool) { return act.Node{}, false }
 	keyboardContents = func(context.Context) (act.Node, bool) { return act.Node{}, false }
+	voicesURL = "http://127.0.0.1:1" // No test asks Google.
 	os.Exit(m.Run())
 }
