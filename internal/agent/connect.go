@@ -382,11 +382,8 @@ func (a *Agent) Connect(ctx context.Context, micChan <-chan []byte, opened func(
 	tools := liveTools()
 
 	// config
-	// Voice is configurable in the window's settings (see config.AvailableVoices); falls back to config.DefaultVoice if unset or invalid.
-	voiceName := a.GetVoice()
-	if _, ok := config.NormalizeVoice(voiceName); voiceName == "" || !ok {
-		voiceName = config.DefaultVoice
-	}
+	// Voice is configurable in the window's settings (see config.SessionVoice).
+	voiceName, language := config.SessionVoice(a.GetVoice(), config.VoiceModel())
 	span.SetAttributes(attribute.String("agent.voice", voiceName))
 
 	// priorHandle is whatever session-resumption handle a previous connection captured (see LiveServerSessionResumptionUpdate handling in receiveLoop).
@@ -402,6 +399,7 @@ func (a *Agent) Connect(ctx context.Context, micChan <-chan []byte, opened func(
 					VoiceName: voiceName,
 				},
 			},
+			LanguageCode: language,
 		},
 		// Requesting session resumption (even with an empty handle) makes the server send SessionResumptionUpdate messages so a handle can be captured for a future reconnect; a non-empty handle here resumes the previous session instead of starting cold.
 		SessionResumption:   &genai.SessionResumptionConfig{Handle: priorHandle},

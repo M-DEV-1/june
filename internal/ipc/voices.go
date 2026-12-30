@@ -5,6 +5,7 @@ import (
 	"context"
 	"errors"
 	"net/http"
+	"slices"
 
 	"june/internal/agent"
 	"june/internal/config"
@@ -119,6 +120,10 @@ func writeVoices(w http.ResponseWriter, cfg config.JuneConfig) {
 	list := make([]VoiceView, 0, len(config.AvailableVoices))
 	for _, name := range config.AvailableVoices {
 		list = append(list, VoiceView{Name: name, Trait: config.VoiceTrait(name), Current: name == current})
+	}
+	// A voice from Google's library is shown while it is the one in use, since the list holds only the thirty.
+	if !slices.Contains(config.AvailableVoices, current) {
+		list = append(list, VoiceView{Name: current, Trait: "Google's voice library", Current: true})
 	}
 	// The model the config names, not the one the daemon is running on: a change takes effect on the next session, and the picker has to show what was chosen rather than what is still connected.
 	chosen := cfg.LiveModel

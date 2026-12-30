@@ -9,6 +9,7 @@ import (
 	"log/slog"
 	"os"
 	"path/filepath"
+	"regexp"
 	"runtime"
 	"slices"
 	"strings"
@@ -434,13 +435,35 @@ func VoiceTrait(name string) string {
 	return voiceTraits[canonical]
 }
 
-// NormalizeVoice case-insensitively matches name against AvailableVoices and returns the canonical spelling.
+// libraryVoice matches the id of a voice in Google's extended voice library, such as "en-gb-narrator-2": a language, a region and a name.
+var libraryVoice = regexp.MustCompile(`^([a-z]{2,3})-([a-z0-9]{2,3})-[a-z0-9]+(?:-[a-z0-9]+)*$`)
+
+// SessionVoice is the voice and the language code a talk on one Live model dials with. Input: the configured voice and the model. Output: DefaultVoice for a voice that is unknown or that the model cannot speak in, and a language only for a library voice, whose accent is lost without it.
+func SessionVoice(name, model string) (voice, language string) {
+	voice, ok := NormalizeVoice(name)
+	if !ok {
+		return DefaultVoice, ""
+	}
+	m := libraryVoice.FindStringSubmatch(voice)
+	if m == nil {
+		return voice, ""
+	}
+	if model != Live1Model && model != Live4Model {
+		return DefaultVoice, ""
+	}
+	return voice, m[1] + "-" + strings.ToUpper(m[2])
+}
+
+// NormalizeVoice case-insensitively matches name against AvailableVoices, or takes the id of a library voice, and returns the canonical spelling.
 // ok is false when name isn't a known voice.
 func NormalizeVoice(name string) (canonical string, ok bool) {
 	for _, v := range AvailableVoices {
 		if strings.EqualFold(v, name) {
 			return v, true
 		}
+	}
+	if id := strings.ToLower(name); libraryVoice.MatchString(id) {
+		return id, true
 	}
 	return "", false
 }
