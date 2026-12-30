@@ -43,3 +43,24 @@ func TestAttributeThreadsReadsAnAnswerInParts(t *testing.T) {
 		t.Error("the model was not told the shape to answer in")
 	}
 }
+
+// While Gemini is overloaded the other brain says what the activity was, so it still gets its thread.
+func TestAttributeThreadsFallsBackWhenGeminiIsOverloaded(t *testing.T) {
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		w.WriteHeader(http.StatusServiceUnavailable)
+		_, _ = io.WriteString(w, `{"error":{"code":503,"message":"busy","status":"UNAVAILABLE"}}`)
+	}))
+	defer srv.Close()
+	client, err := genai.NewClient(t.Context(), &genai.ClientConfig{APIKey: "test", Backend: genai.BackendGeminiAPI, HTTPOptions: genai.HTTPOptions{BaseURL: srv.URL}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	g := &GeminiSummarizer{client: client}
+	g.SetBackgroundFallback(func(context.Context, string) (string, error) {
+		return `{"threads":[{"subject":"garden plan","id":0,"kind":"project"}],"identity":[]}`, nil
+	})
+	got, err := g.AttributeThreads(t.Context(), []tracker.Activity{{App: "Editor", Title: "plan"}}, nil)
+	if err != nil || len(got.Threads) != 1 {
+		t.Errorf("got %+v, %v", got, err)
+	}
+}

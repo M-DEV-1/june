@@ -272,6 +272,11 @@ func (g *GeminiSummarizer) AttributeThreads(ctx context.Context, activities []tr
 	_, genSpan := tracer.Start(ctx, "Generate.AttributeThreads")
 	text, err := g.text(ctx, config.JobEpisodeSummary, prompt, attributionShape)
 	if err != nil {
+		if fallback, ok := g.fallbackText(ctx, err, prompt); ok {
+			text, err = fallback, nil
+		}
+	}
+	if err != nil {
 		genSpan.RecordError(err)
 		genSpan.End()
 		return nil, fmt.Errorf("attribute threads: %w", err)

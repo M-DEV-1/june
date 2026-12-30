@@ -258,10 +258,7 @@ func startDaemonServices(ctx context.Context, listener net.Listener) (stop func(
 			if !agent.ServerChosen() {
 				return nil
 			}
-			return func(ctx context.Context, prompt string) (string, error) {
-				text, err := own(ctx, prompt)
-				return brain.StripFence(text), err
-			}
+			return unfenced(own)
 		})
 		// The summarizer's own direct Gemini calls (ReconcileNotes, AttributeThreads, DeriveState, ConsolidateNotes) count against the same shared daily cap as every other background brain here, rather than running unmetered.
 		summarizer.SetRequestGate(&geminiRequestGate{state: geminiQuota, opts: geminiQuotaOpts})
@@ -521,7 +518,7 @@ func startDaemonServices(ctx context.Context, listener net.Listener) (stop func(
 	// Every memory duty the config names a provider for is pointed at it here; a duty named nowhere stays on the Gemini API. StripFence is applied because three of these duties parse the answer as JSON and a CLI login wraps JSON in a markdown fence where the SDK could simply be told to answer in JSON, and this is the one place that knows a CLI is involved.
 	if summarizer != nil {
 		// A background summary whose Gemini call comes back 429 or 503 goes through the router rather than being lost.
-		summarizer.SetBackgroundFallback(memory.TextBackend(liveJobBrain("memory_fallback")))
+		summarizer.SetBackgroundFallback(unfenced(liveJobBrain("memory_fallback")))
 		if textEngine != nil {
 			// This is what takes the five-minute working-state job off the user's free-tier daily request allowance. A derive the local model cannot answer — the card is held by a whisper decode, or the server would not start — goes through the router instead of being lost. A background_brains entry for the same job overrides both, because naming a provider in the config is the more deliberate act.
 			summarizer.SetJobBackend(config.JobWorkingState, memory.TextBackend(fallThrough(textEngine.Generate, liveJobBrain(config.JobWorkingState))))
@@ -531,21 +528,14 @@ func startDaemonServices(ctx context.Context, listener net.Listener) (stop func(
 		}
 		if localMemory {
 			// With no key the compiler's own duties run on the local model too: attributing a flush to threads, reconciling the notes it names, and the periodic consolidation and compaction. They are not handed on to the router when the local model cannot answer — a flush happens many times an hour and each would be a full command-line run on the user's plan — and a duty that fails keeps its raw activity log and runs again on its next tick.
-			local := memory.TextBackend(func(ctx context.Context, prompt string) (string, error) {
-				text, err := textEngine.Generate(ctx, prompt)
-				return brain.StripFence(text), err
-			})
+			local := unfenced(textEngine.Generate)
 			for _, job := range []string{config.JobEpisodeSummary, config.JobPersonalContext, config.JobNoteConsolidation, config.JobEpisodicCompaction} {
 				summarizer.SetJobBackend(job, local)
 			}
 			slog.Info("no GEMINI_API_KEY: the memory duties run on the local text model", "jobs", []string{config.JobWorkingState, config.JobEpisodeSummary, config.JobPersonalContext, config.JobNoteConsolidation, config.JobEpisodicCompaction})
 		}
 		for job, cfg := range appConfig.BackgroundBrains {
-			jobBrain := meteredJobBrain(cfg, job)
-			summarizer.SetJobBackend(job, func(ctx context.Context, prompt string) (string, error) {
-				text, err := jobBrain(ctx, prompt)
-				return brain.StripFence(text), err
-			})
+			summarizer.SetJobBackend(job, unfenced(meteredJobBrain(cfg, job)))
 			slog.Info("background duty routed to its own brain", "job", job, "provider", brainProviderName(cfg))
 		}
 	}
@@ -1096,4 +1086,12 @@ func onOff(b bool) string {
 		return "on"
 	}
 	return "off"
+}
+
+// unfenced gives the memory duties a brain whose answers carry no code fence, since several of them read the answer as JSON.
+func unfenced(b brain.Brain) memory.TextBackend {
+	return func(ctx context.Context, prompt string) (string, error) {
+		text, err := b(ctx, prompt)
+		return brain.StripFence(text), err
+	}
 }
