@@ -173,6 +173,9 @@ func (d *Daemon) Resume() {
 	d.paused.Store(false)
 }
 
+// pausedSince reports whether June is paused, or was paused since pauseChanges read n, so that what was read meanwhile must be thrown away.
+func (d *Daemon) pausedSince(n uint64) bool { return d.paused.Load() || d.pauseChanges.Load() != n }
+
 // IsPaused reports whether tracking is currently paused.
 func (d *Daemon) IsPaused() bool { return d.paused.Load() }
 
@@ -379,9 +382,13 @@ func (d *Daemon) captureAndEmit(ctx context.Context, ev Activity, capture func(A
 	if !d.capturing.CompareAndSwap(false, true) {
 		return false
 	}
+	pauses := d.pauseChanges.Load()
 	go func() {
 		defer d.capturing.Store(false)
 		out := capture(ev)
+		if d.pausedSince(pauses) {
+			return
+		}
 		// The capture reads whatever has focus while it runs, which is up to three seconds after the tick loop decided which window this episode is for and ran skipReason against it. So the window is read again here, and text that came out of a different application is dropped rather than filed under this one: dwell in Brave, Alt-Tab to KeePassXC, and the vault's contents were written as app=Brave with the blocklist never consulted.
 		moved := d.movedOn(ev)
 		if moved {
@@ -511,7 +518,11 @@ func (d *Daemon) watchMeetingWindow(ctx context.Context) {
 			if d.paused.Load() || d.screenLocked() {
 				continue
 			}
+			pauses := d.pauseChanges.Load()
 			app, title, text, ok := d.meeting()
+			if d.pausedSince(pauses) {
+				continue
+			}
 			// Logged either way, because a silent watcher makes "no call is open" and "this never ran" look identical — which is exactly what happened on 2026-09-01, when two recorded meetings produced no meeting-window episode and nothing on disk could say which of the two it was.
 			if !ok {
 				slog.Debug("no call window on screen", "checked", "meeting watcher")
