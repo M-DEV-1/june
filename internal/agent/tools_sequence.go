@@ -54,7 +54,11 @@ func (a *Agent) clickSequence(ctx context.Context, args map[string]any) string {
 		resolved, errText := a.resolveStep(ctx, step)
 		if errText != "" {
 			// A step that names nothing is an error the model can mend, not a stop line: a refusal opening "Stopped before" is put to the user as a job's one question (see internal/actjob), and a bad number or a point with no picture behind it is nothing the user can answer.
-			return toolError(fmt.Sprintf("no tap fired: step %d, %s", i+1, strings.TrimPrefix(errText, "error: ")))
+			next := "call observe_screen and go on in a new call"
+			if i > 0 {
+				next = fmt.Sprintf("click the steps before it, call observe_screen, and go on from step %d in a new call", i+1)
+			}
+			return toolError(fmt.Sprintf("no tap fired: step %d, %s. Nothing was tapped before it; %s", i+1, strings.TrimPrefix(errText, "error: "), next))
 		}
 		if stop := a.guardPoint(ctx, "click", args, resolved, window); stop != "" {
 			return fmt.Sprintf("Stopped before any tap fired: step %d, %s", i+1, stop)

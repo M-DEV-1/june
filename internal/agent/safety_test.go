@@ -64,3 +64,13 @@ func TestSecretKey(t *testing.T) {
 		t.Error("a window's title must stop characters and not Space")
 	}
 }
+
+// A sequence that stops says which step, and how to go on.
+func TestClickSequence_SaysHowToGoOn(t *testing.T) {
+	a, _ := actingAgent(t)
+	a.executeTool(context.Background(), "observe_screen", map[string]any{})
+	got := a.executeTool(context.Background(), "click", map[string]any{"commits": "nothing", "n": float64(1), "then": []any{map[string]any{"n": float64(99)}}})
+	if !strings.Contains(got, "step 2") || !strings.Contains(got, "new call") {
+		t.Errorf("result = %q", got)
+	}
+}
