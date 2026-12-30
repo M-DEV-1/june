@@ -7,6 +7,7 @@ import (
 	"errors"
 	"fmt"
 	"io/fs"
+	"maps"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -351,12 +352,13 @@ func (s *Service) files() map[string]fs.FileInfo {
 	return out
 }
 
-// Dirs returns the folders the sessions ran in.
+// Dirs returns the folders the sessions ran in, the latest used first.
 func (s *Service) Dirs() []string {
 	s.mu.Lock()
 	defer s.mu.Unlock()
+	files := slices.SortedFunc(maps.Values(s.cache.Files), func(a, b session) int { return b.Last.Compare(a.Last) })
 	var dirs []string
-	for _, f := range s.cache.Files {
+	for _, f := range files {
 		if f.Dir != "" && !slices.Contains(dirs, f.Dir) {
 			dirs = append(dirs, f.Dir)
 		}

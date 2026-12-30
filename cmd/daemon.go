@@ -918,6 +918,7 @@ func startDaemonServices(ctx context.Context, listener net.Listener) (stop func(
 		slog.Error("code jobs are off: could not load them", "error", err)
 	} else {
 		codeJobs.Usual = func() []string { return append([]string{liveConfig.Get().CodeTool}, workList.Tools(ctx)...) }
+		codeJobs.Projects = workList.Dirs
 		askAgent.CodeJobs, ipcServer.CodeJobs = codeJobs, codeJobs
 		workList.StartJob = func(ctx context.Context, goal, dir string) error {
 			_, err := codeJobs.Start(ctx, goal, dir, "")

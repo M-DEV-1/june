@@ -103,6 +103,8 @@ type Runner struct {
 
 	// Usual lists the coding tools a job that names none may run on, best first: the owner's choice, then those they used last.
 	Usual func() []string
+	// Projects lists the folders of the owner's projects, latest first, for a dir given by name.
+	Projects func() []string
 
 	mu     sync.Mutex
 	jobs   map[string]*CodeJob
@@ -243,6 +245,10 @@ func (r *Runner) start(ctx context.Context, goal, dir, cli string, ask Ask, refs
 	}
 	if err := checkLimits(ctx, cli); err != nil {
 		return CodeJob{}, fmt.Errorf("%w: %w: %w", ErrBadRequest, ErrTool, err)
+	}
+	dir, err := r.Dir(ctx, dir)
+	if err != nil {
+		return CodeJob{}, err
 	}
 	repo, err := git(ctx, dir, "rev-parse", "--show-toplevel")
 	if err != nil {
