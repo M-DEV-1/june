@@ -416,6 +416,8 @@ func (p *pausedExec) ScreenPaused(context.Context) bool { return p.paused.Load()
 
 // TestRunner_WaitsWhileJuneIsPaused checks that a job runs no tool and spends none of its time while June is paused, says why, still honours its own pause, and carries on by itself once both are over.
 func TestRunner_WaitsWhileJuneIsPaused(t *testing.T) {
+	// Long enough for a slow machine, and the pause below outlasts it.
+	const wall = 3 * time.Second
 	exec := &pausedExec{}
 	thinking, think := make(chan struct{}, 9), make(chan struct{})
 	next := script(stepReply("click", "S16 E8"), stepReply("click", "S16 E8"), doneReply("Playing."))
@@ -424,7 +426,7 @@ func TestRunner_WaitsWhileJuneIsPaused(t *testing.T) {
 		<-think
 		return next(ctx, prompt)
 	})
-	id, err := r.Start(context.Background(), "play S16 E8", Opts{Budget: Budget{Wall: time.Second}})
+	id, err := r.Start(context.Background(), "play S16 E8", Opts{Budget: Budget{Wall: wall}})
 	if err != nil {
 		t.Fatalf("Start: %v", err)
 	}
@@ -433,7 +435,7 @@ func TestRunner_WaitsWhileJuneIsPaused(t *testing.T) {
 	exec.paused.Store(true)
 	close(think)
 	waitState(t, r, id, Paused)
-	time.Sleep(1200 * time.Millisecond)
+	time.Sleep(wall + 200*time.Millisecond)
 	if got := exec.names(); !slices.Equal(got, []string{"observe_screen"}) {
 		t.Errorf("tools run while June was paused: %v, want only the reading from before", got)
 	}
