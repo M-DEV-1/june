@@ -195,47 +195,7 @@ func (s step) why() string {
 // askedStep is the step the owner was last asked about, and the turn that asked.
 type askedStep struct {
 	key, turn, verb string
-	// says holds the words of a step that may be agreed to by saying it back, or nil.
-	says []string
-}
-
-// movingVerbs start a step that only opens, plays or moves around.
-var movingVerbs = strings.Fields("open play watch show view scroll pause resume")
-
-// grave matches words of a step that only a yes may agree to: it sends, pays, deletes, publishes, books, approves, signs in or does a second thing.
-var grave = regexp.MustCompile(`(?i)&|\b(?:and|then|send|sent|submit|post|publi|pa(?:y|id)|buy|bought|purchas|order|checkout|check out|delet|remov|eras|book|approv|accept|confirm|merg|subscri|unsubscri|shar|repl|tweet|messag|email|invit|call|sign|log|authori|allow|agree|grant|transfer|donat|install|upload|save|account|pull request|yes)`)
-
-// doubtWords make an answer a refusal or a question, so a step that holds one cannot be said back.
-var doubtWords = strings.Fields("not no never don't dont won't can't cannot without stop wait maybe perhaps if or but should shall can could would will may might why what which who how when where is are does did")
-
-// words splits text into lower-case words, keeping apostrophes.
-func words(text string) []string {
-	return strings.FieldsFunc(strings.ReplaceAll(strings.ToLower(text), "’", "'"), func(r rune) bool { return !unicode.IsLetter(r) && !unicode.IsNumber(r) && r != '\'' })
-}
-
-// sayable returns the words of a step the owner may agree to by saying it back: the model's account of it starts with a moving verb, and neither that, the control nor the window says anything grave. Output: nil for every other step.
-func (s step) sayable() []string {
-	said := words(s.commits)
-	all := s.commits + " " + s.item.Label + " " + s.window
-	if len(said) == 0 || !slices.Contains(movingVerbs, said[0]) || s.how != "click" || s.why() != "" || grave.MatchString(all) || actionPattern.MatchString(all) {
-		return nil
-	}
-	return said
-}
-
-// saidBack reports whether an answer is the asked step in the question's own words: it names the step's verb and holds only words of the step, yes words and fillers.
-func (q askedStep) saidBack(answer string) bool {
-	if len(q.says) == 0 || strings.Contains(answer, "?") {
-		return false
-	}
-	named := false
-	for _, w := range words(answer) {
-		if slices.Contains(doubtWords, w) || !slices.Contains(q.says, w) && !slices.Contains(yesWords, w) && !slices.Contains(fillerWords, w) && w != "let's" {
-			return false
-		}
-		named = named || w == q.says[0]
-	}
-	return named
+	at              time.Time
 }
 
 // yesLasts is how long a yes stands. A job on its default budget works for less, so this ends only a yes from before the laptop slept or before the job waited on another question, neither of which is a pause.
@@ -288,15 +248,17 @@ func (a *Agent) mayAct(ctx context.Context, s step) string {
 	defer pending.mu.Unlock()
 	approved := pending.approved.stands(onPage)
 	said := goAllowed(ctx) || goAhead(question, verb)
-	answering := pending.asked.key != "" && (pending.asked.turn != turn || approved)
+	// A job may wait hours for its owner, but words said in a talk long after the question do not answer it.
+	fresh := state.job || time.Since(pending.asked.at) < yesLasts
+	answering := pending.asked.key != "" && (approved || fresh && pending.asked.turn != turn)
 	switch {
-	case pending.asked.key == key && (approved || answering && (said || s.sayable() != nil && pending.asked.saidBack(question))):
+	case pending.asked.key == key && (approved || said && answering):
 	case !answering && state.spent != turn && (goAllowed(ctx) || verb != "" && consented(question, verb)):
 		state.spent = turn
 	case why == noName && s.how == "click":
 		return sayWhat
 	default:
-		pending.asked, pending.approved = askedStep{key, turn, verb, s.sayable()}, yes{}
+		pending.asked, pending.approved = askedStep{key, turn, verb, time.Now().Round(0)}, yes{}
 		prompt := consentMark + "go ahead\" and I will."
 		if verb != "" {
 			prompt = consentPrompt(verb)
@@ -316,7 +278,7 @@ func (a *Agent) Approve(ctx context.Context, answer string) {
 		// The owner said yes to a login that was not used, so it is asked about again instead of taken as a no.
 		s.loginTried = ""
 	}
-	if s.approved = (yes{}); goAhead(answer, s.asked.verb) || s.asked.saidBack(answer) {
+	if s.approved = (yes{}); goAhead(answer, s.asked.verb) {
 		s.approved = yesNow()
 	} else if s.limits != nil && s.limits.send != nil {
 		s.limits.send.mu.Lock()
