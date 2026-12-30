@@ -39,7 +39,7 @@ type liveWords struct {
 	queue    chan []byte
 	once     sync.Once
 	retry    time.Duration
-	// onWords is called once per sentence, at its first partial that is not June's own words.
+	// onWords is called once per sentence, at the first words of it that are not June's own, partial or final.
 	onWords func()
 
 	mu sync.Mutex
@@ -205,7 +205,7 @@ func (w *liveWords) show(interim, final string, now time.Time) {
 	}
 }
 
-// take does show's work under the lock. Output: whether these are the first partial words of a sentence that are the owner's.
+// take does show's work under the lock. Output: whether these are the first words of a sentence that are the owner's.
 func (w *liveWords) take(interim, final string, now time.Time) bool {
 	w.mu.Lock()
 	defer w.mu.Unlock()
@@ -224,7 +224,7 @@ func (w *liveWords) take(interim, final string, now time.Time) bool {
 		return false
 	}
 	text := strings.TrimSpace(w.done + " " + latest)
-	first := w.open && !w.told
+	first := !w.told
 	w.told = w.open
 	if !w.open {
 		w.done = text
