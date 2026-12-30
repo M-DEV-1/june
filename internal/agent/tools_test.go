@@ -39,6 +39,8 @@ type toolTestBrain struct {
 	// diaryDays is what DiaryDays returns, and diaryFrom/diaryTo the period it was asked for.
 	diaryDays          []db.DiaryDay
 	diaryFrom, diaryTo string
+	// momentSets is what DiaryEntriesThrough returns.
+	momentSets []db.DiaryDay
 	// understanding is what DiaryEntry("", "understanding") returns, the doc both ask prompts carry.
 	understanding string
 
@@ -166,7 +168,7 @@ func (b *toolTestBrain) DiaryEntry(ctx context.Context, day, kind string) (strin
 	return "", nil
 }
 func (b *toolTestBrain) DiaryEntriesThrough(context.Context, string, string) ([]db.DiaryDay, error) {
-	return nil, nil
+	return b.momentSets, nil
 }
 func (b *toolTestBrain) PersonalContext(ctx context.Context) ([]db.PersonalEntry, error) {
 	if b.personalErr != nil {
