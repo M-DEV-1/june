@@ -222,8 +222,8 @@ func sameThroughline(u ThreadUpdate, threads []Thread) bool {
 	}
 	stems := func(subject string) []string {
 		var out []string
-		for _, w := range strings.FieldsFunc(strings.ToLower(subject), func(r rune) bool { return !unicode.IsLetter(r) && !unicode.IsNumber(r) }) {
-			if r := []rune(w); len(r) > 3 || r[0] > unicode.MaxASCII {
+		for _, w := range strings.FieldsFunc(strings.ToLower(subject), func(r rune) bool { return !unicode.IsLetter(r) && !unicode.IsMark(r) && !unicode.IsNumber(r) }) {
+			if r := []rune(w); len(r) > 3 {
 				out = append(out, string(r[:min(len(r), 5)]))
 			}
 		}

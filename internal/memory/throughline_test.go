@@ -11,7 +11,7 @@ func TestSameThroughline(t *testing.T) {
 		same    bool
 	}{
 		{4, "parcel redelivery", true}, {4, "Parcels to the office", true}, {4, "holiday party plans", false}, {4, "", true},
-		{5, "भुगतान", true}, {5, "parcel", false}, {9, "anything", true}, {0, "anything", true},
+		{5, "भुगतान", true}, {5, "शादी की तैयारी", false}, {5, "parcel", false}, {9, "anything", true}, {0, "anything", true},
 	} {
 		if got := sameThroughline(ThreadUpdate{ID: c.id, Subject: c.subject}, threads); got != c.same {
 			t.Errorf("%q into thread %d = %v", c.subject, c.id, got)
