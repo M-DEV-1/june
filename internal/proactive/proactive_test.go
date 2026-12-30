@@ -26,9 +26,7 @@ func TestScheduler_Close_WritesDiaryUnderstandingAndNotifies(t *testing.T) {
 	ctx := context.Background()
 	store := dbtest.Open(t)
 
-	if _, err := store.LogEpisode(ctx, "code", "june — diary.go", "building the diary seam"); err != nil {
-		t.Fatalf("LogEpisode: %v", err)
-	}
+	logSummary(t, store, "building the diary seam")
 	if err := store.SetPersonalContext(ctx, "identity", "The user is Zemna."); err != nil {
 		t.Fatalf("SetPersonalContext: %v", err)
 	}
@@ -90,12 +88,9 @@ func TestScheduler_Close_WritesDiaryUnderstandingAndNotifies(t *testing.T) {
 func TestScheduler_Close_RetriesAfterBrainFailure(t *testing.T) {
 	ctx := context.Background()
 	store := dbtest.Open(t)
-	if _, err := store.LogEpisode(ctx, "code", "june", "working"); err != nil {
-		t.Fatalf("LogEpisode: %v", err)
-	}
 
 	failing := true
-	s := New(store, func(ctx context.Context, prompt string) (string, error) {
+	s := New(summarised{store}, func(ctx context.Context, prompt string) (string, error) {
 		if failing {
 			return "", fmt.Errorf("brain down")
 		}
@@ -306,7 +301,7 @@ func TestScheduler_Brief_LeavesOutWorkTheEvidenceSaysIsDone(t *testing.T) {
 	}
 }
 
-// With nothing owed, because the only items were filed today or have already been in two briefs, the brief makes no model call and posts no notice.
+// With nothing owed, because the only items were filed today or have already been in a brief, the brief makes no model call and posts no notice.
 func TestScheduler_Brief_SaysNothingWhenNothingIsOwed(t *testing.T) {
 	ctx := context.Background()
 	store := dbtest.Open(t)
@@ -332,7 +327,7 @@ func TestScheduler_Brief_SaysNothingWhenNothingIsOwed(t *testing.T) {
 		s.briefHour = 0
 		s.tick(ctx)
 	}
-	quiet(aged{store}) // already in two briefs
+	quiet(aged{store}) // already in a brief
 	openItem(t, store, "Me", "book the room", memory.PriorityHigh, 0)
 	quiet(store) // both filed today
 }
@@ -522,4 +517,33 @@ func TestScheduler_Close_GivesEachDayItsOwnDeadline(t *testing.T) {
 			t.Errorf("%s diary entry = %q, want it written under its own deadline", day.Format(time.DateOnly), entry)
 		}
 	}
+}
+
+// logSummary files one screen summary for right now.
+func logSummary(t *testing.T, store *db.Store, text string) {
+	t.Helper()
+	if err := store.LogSemanticNode(t.Context(), memory.TaskSummary{TaskName: "june", Summary: text, Since: time.Now().Add(-time.Minute)}); err != nil {
+		t.Fatal(err)
+	}
+}
+
+// A day June has only bare captures of gives the diary nothing to write from, so no entry is made up and what June knows of the user stays as it was.
+func TestScheduler_Close_WritesNothingWithoutMaterial(t *testing.T) {
+	store := dbtest.Open(t)
+	if _, err := store.LogEpisode(t.Context(), "code", "june", "working"); err != nil {
+		t.Fatal(err)
+	}
+	s := New(store, func(context.Context, string) (string, error) {
+		t.Error("the brain was asked to write about nothing")
+		return "x", nil
+	}, func(string, string) {}, config.ProactiveConfig{BriefHour: -1})
+	s.closeHour = 0
+	s.tick(t.Context())
+}
+
+// summarised is a store in which every day has one screen summary, for a test that moves the clock.
+type summarised struct{ *db.Store }
+
+func (summarised) SummaryTimeline(context.Context, time.Time, time.Time) ([]db.WindowSummary, error) {
+	return []db.WindowSummary{{Content: "working"}}, nil
 }

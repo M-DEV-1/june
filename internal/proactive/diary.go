@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"june/internal/util"
 	"log/slog"
+	"slices"
 	"strings"
 	"time"
 
@@ -41,7 +42,7 @@ func (s *Scheduler) closeOneDay(ctx context.Context, duty string, at time.Time) 
 	if existing != "" {
 		return
 	}
-	if !s.hadActivity(ctx, at) {
+	if !s.hasMaterial(ctx, at) {
 		return
 	}
 	if err := s.closeDay(ctx, at, day); err != nil {
@@ -52,14 +53,20 @@ func (s *Scheduler) closeOneDay(ctx context.Context, duty string, at time.Time) 
 	s.succeeded(duty)
 }
 
-// hadActivity reports whether the machine was in use on one local day — a day that sat powered off or idle has no day to write about. Input: a moment on that day. Output: true when the newest episode falls on it, or when the day recorded any screen summary at all. The newest episode only ever answers for the last day the machine was awake, so a day being caught up after a sleep is answered from its own timeline instead. Episodes are stored in UTC; the day comparison is local.
-func (s *Scheduler) hadActivity(ctx context.Context, at time.Time) bool {
-	last, err := s.store.MemoryAsOf(ctx, "episode:recent")
-	if err == nil && !last.IsZero() && last.Local().Format(time.DateOnly) == at.Format(time.DateOnly) {
+// hasMaterial reports whether one local day left anything to write about: a screen summary or a meeting's minutes. Input: a moment on that day.
+func (s *Scheduler) hasMaterial(ctx context.Context, at time.Time) bool {
+	summaries, err := s.store.SummaryTimeline(ctx, db.DayStart(at), at)
+	if err == nil && len(summaries) > 0 {
 		return true
 	}
-	summaries, err := s.store.SummaryTimeline(ctx, db.DayStart(at), at)
-	return err == nil && len(summaries) > 0
+	minutes, err := s.minutesOf(ctx, at)
+	return err == nil && len(minutes) > 0
+}
+
+// minutesOf returns the minutes written on one local day, up to at.
+func (s *Scheduler) minutesOf(ctx context.Context, at time.Time) ([]db.Note, error) {
+	notes, err := s.store.NotesOfKindSince(ctx, "meeting", db.DayStart(at))
+	return slices.DeleteFunc(notes, func(n db.Note) bool { return n.CreatedAt.After(at) }), err
 }
 
 // closeDay writes the diary entry and the rewritten understanding doc for one day. The kind='day' row is written last because it marks the day done.
@@ -117,7 +124,7 @@ func (s *Scheduler) composeDiaryPrompt(ctx context.Context, now time.Time) (stri
 	if err != nil {
 		return "", err
 	}
-	minutes, err := s.store.NotesOfKindSince(ctx, "meeting", dayStart)
+	minutes, err := s.minutesOf(ctx, now)
 	if err != nil {
 		return "", err
 	}

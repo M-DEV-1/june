@@ -53,7 +53,7 @@ const briefInstruction = `You are June, writing the user's morning brief, a desk
 
 Principles:
 - At most three short lines, plain text, no markdown, no greeting, no sign-off.
-- Each line states something the user owes, and to whom when the material says.
+- Each line states something the user owes, and to whom only when the item itself names that person. A meeting's title is no person.
 - Name only the listed action items. The minutes are context for them; never invent items.
 - Never ask a question, and never mention June or its faults.`
 
@@ -85,7 +85,7 @@ func (s *Scheduler) deliverBrief(ctx context.Context, now time.Time, day string)
 
 	b.WriteString("\n--- Open action items ---\n")
 	for _, a := range owed {
-		item := fmt.Sprintf("[%s] %s — %s (from %s, raised %s)\n", a.Priority, a.Owner, a.Text, a.Source, a.Raised.Format(time.DateOnly))
+		item := fmt.Sprintf("[%s] %s — %s (raised in the meeting titled %q on %s)\n", a.Priority, a.Owner, a.Text, a.Source, a.Raised.Format(time.DateOnly))
 		b.WriteString(util.Quote(item))
 	}
 
@@ -111,7 +111,7 @@ func (s *Scheduler) deliverBrief(ctx context.Context, now time.Time, day string)
 const briefClosingWindow = 7 * 24 * time.Hour
 
 // maxBriefsPerItem is how many morning briefs may name one action item.
-const maxBriefsPerItem = 2
+const maxBriefsPerItem = 1
 
 // owedItems returns the user's open action items the brief may name, high priority first and then oldest. An item qualifies if it was filed before today and fewer than maxBriefsPerItem briefs have gone out on later days.
 func (s *Scheduler) owedItems(ctx context.Context, now time.Time) ([]memory.ActionItem, error) {
