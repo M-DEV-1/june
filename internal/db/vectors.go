@@ -104,7 +104,7 @@ func (s *Store) storeVectors(ctx context.Context, r sourceRow, vecs [][]float32,
 const vectorScanners = 4
 
 // nearest returns the n passages closest in meaning to query, nearest first, by comparing it with every stored vector. A since or until that is not zero keeps only rows dated inside that range.
-func (s *Store) nearest(ctx context.Context, query []float32, n int, since, until time.Time) ([]match, error) {
+func (s *Store) nearest(ctx context.Context, query []float32, n int, domain string, since, until time.Time) ([]match, error) {
 	var last int64
 	if err := s.db.QueryRowContext(ctx, `SELECT IFNULL(MAX(rowid), 0) FROM memory_vectors`).Scan(&last); err != nil {
 		return nil, fmt.Errorf("scan vectors: %w", err)
@@ -115,7 +115,7 @@ func (s *Store) nearest(ctx context.Context, query []float32, n int, since, unti
 	var wg sync.WaitGroup
 	for i := range vectorScanners {
 		wg.Go(func() {
-			parts[i], errs[i] = s.nearestBetween(ctx, q, n, since, until, last*int64(i)/vectorScanners, last*int64(i+1)/vectorScanners)
+			parts[i], errs[i] = s.nearestBetween(ctx, q, n, domain, since, until, last*int64(i)/vectorScanners, last*int64(i+1)/vectorScanners)
 		})
 	}
 	wg.Wait()
@@ -128,7 +128,7 @@ func (s *Store) nearest(ctx context.Context, query []float32, n int, since, unti
 }
 
 // nearestBetween is nearest over the vectors whose rowid is above after and at most upTo, for a query already quantized.
-func (s *Store) nearestBetween(ctx context.Context, q []int32, n int, since, until time.Time, after, upTo int64) ([]match, error) {
+func (s *Store) nearestBetween(ctx context.Context, q []int32, n int, domain string, since, until time.Time, after, upTo int64) ([]match, error) {
 	scan, args := `SELECT source, ref_id, chunk, vec FROM memory_vectors WHERE rowid > ? AND rowid <= ?`, []any{after, upTo}
 	var where []string
 	if !since.IsZero() {
@@ -136,6 +136,10 @@ func (s *Store) nearestBetween(ctx context.Context, q []int32, n int, since, unt
 	}
 	if !until.IsZero() {
 		where, args = append(where, "created_at <= ?"), append(args, sqliteUTC(until))
+	}
+	if domain != "" {
+		// Notes and threads have no domain to filter on.
+		where, args = append(where, "(source IN ('note', 'thread') OR domain = ?)"), append(args, domain)
 	}
 	if len(where) > 0 {
 		scan += ` AND (source, ref_id) IN (SELECT source, id FROM (` + allSourceRows + `) WHERE ` + strings.Join(where, " AND ") + `)`

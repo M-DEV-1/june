@@ -408,7 +408,7 @@ func buildFTSMatch(query string) string {
 // SearchMemory runs FTS5 over summaries + notes. Returns top 10 by rank.
 // Empty query -> empty result, no error.
 func (s *Store) SearchMemory(ctx context.Context, query string) ([]MemoryHit, error) {
-	return s.searchMemoryWindow(ctx, query, "", time.Time{}, time.Time{}, 10)
+	return s.searchMemoryWindow(ctx, query, "", "", time.Time{}, time.Time{}, 10)
 }
 
 // sqliteUTC renders t the way every timestamp column in this store is written (UTC "YYYY-MM-DD HH:MM:SS"), so bound parameters compare correctly against stored values.
@@ -427,8 +427,8 @@ const ftsRowTime = `(CASE source
 	ELSE (SELECT created_at FROM nodes WHERE id = ref_id)
 END)`
 
-// searchMemoryWindow is SearchMemory constrained to rows whose timestamp falls in [since, until] and, when source is not "", to that one source; limit caps the rows returned. Both the window and the source are part of the WHERE clause, before the LIMIT, so a sparse window or a single-source caller still yields its rows instead of being crowded out by rows that rank higher — filtering after a cross-source LIMIT 10 returned nothing whenever ten other rows outranked the best note.
-func (s *Store) searchMemoryWindow(ctx context.Context, query, source string, since, until time.Time, limit int) ([]MemoryHit, error) {
+// searchMemoryWindow is SearchMemory constrained to rows whose timestamp falls in [since, until] to that one source when source is not "", and to one domain when domain is not ""; limit caps the rows returned. All of these are part of the WHERE clause, before the LIMIT, so a sparse window or a single-source caller still yields its rows instead of being crowded out by rows that rank higher — filtering after a cross-source LIMIT 10 returned nothing whenever ten other rows outranked the best note.
+func (s *Store) searchMemoryWindow(ctx context.Context, query, source, domain string, since, until time.Time, limit int) ([]MemoryHit, error) {
 	tracer := obs.GetTracer(ctx, "june.db")
 	ctx, span := tracer.Start(ctx, "DB.SearchMemory")
 	defer span.End()
@@ -446,6 +446,11 @@ func (s *Store) searchMemoryWindow(ctx context.Context, query, source string, si
 	if source != "" {
 		where += " AND source = ?"
 		args = append(args, source)
+	}
+	if domain != "" {
+		// Only summaries and digests in this index have a domain.
+		where += " AND (source NOT IN ('summary','digest') OR ref_id IN (SELECT id FROM nodes WHERE domain = ?))"
+		args = append(args, domain)
 	}
 	if !since.IsZero() {
 		where += " AND " + ftsRowTime + " >= ?"

@@ -205,7 +205,7 @@ func (s *Store) RelevantNotes(ctx context.Context, focus string, limit int) ([]s
 	if rows <= 0 {
 		rows = 10
 	}
-	hits, err := s.searchMemoryWindow(ctx, focus, "note", time.Time{}, time.Time{}, rows)
+	hits, err := s.searchMemoryWindow(ctx, focus, "note", "", time.Time{}, time.Time{}, rows)
 	if err != nil {
 		return nil, err
 	}

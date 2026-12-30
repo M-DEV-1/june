@@ -5,6 +5,7 @@ package db
 import (
 	"context"
 	"fmt"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -274,5 +275,60 @@ func TestReplaceAllNotes_ArchivesTheOldFacts(t *testing.T) {
 	}
 	if !got["the user likes tea"] || !got["the user likes coffee"] {
 		t.Fatalf("archived contents = %v, want both originals", got)
+	}
+}
+
+type funcEmbedder func(string) []float32
+
+func (f funcEmbedder) Embed(_ context.Context, _, text string) ([]float32, error) {
+	return f(text), nil
+}
+
+// A search of one domain still finds that domain when the other holds more and better matches, by words and by meaning.
+func TestHybridSearch_DomainFilterAppliesBeforeTheCut(t *testing.T) {
+	ctx := context.Background()
+	store := newStore(t)
+	add := func(domain, text string) {
+		id, err := store.LogEpisode(ctx, "App", text, text)
+		if err != nil {
+			t.Fatalf("LogEpisode: %v", err)
+		}
+		if _, err := store.db.Exec(`UPDATE episodes SET domain = ? WHERE id = ?`, domain, id); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := store.db.Exec(`INSERT INTO nodes (type, content, domain) VALUES ('summary', ?, ?)`, "summary of "+text, domain); err != nil {
+			t.Fatal(err)
+		}
+	}
+	for i := range 3 * lexicalListSize {
+		add("work", fmt.Sprintf("kiln kiln %d", i))
+	}
+	add("personal", "a long evening spent reading about which kiln would fit in the garden shed")
+	found := func(query string) (sources []string) {
+		hits, err := store.HybridSearch(ctx, query, "personal", 10)
+		if err != nil {
+			t.Fatalf("HybridSearch: %v", err)
+		}
+		for _, h := range hits {
+			if h.Domain != "personal" {
+				t.Fatalf("a %q hit from the other domain: %q", h.Domain, h.Content)
+			}
+			sources = append(sources, h.Source)
+		}
+		slices.Sort(sources)
+		return sources
+	}
+	want := []string{"episode", "summary"}
+	if got := found("kiln"); !slices.Equal(got, want) {
+		t.Errorf("by words: %v, want %v", got, want)
+	}
+	useVectors(t, store, funcEmbedder(func(text string) []float32 {
+		if strings.Contains(text, "garden") {
+			return []float32{0.8, 0.6, 0}
+		}
+		return []float32{1, 0, 0}
+	}))
+	if got := found("pottery"); !slices.Equal(got, want) {
+		t.Errorf("by meaning: %v, want %v", got, want)
 	}
 }

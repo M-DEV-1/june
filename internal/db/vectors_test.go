@@ -66,7 +66,7 @@ func TestNearest_MatchesAnExactFloatSearch(t *testing.T) {
 				scores = append(scores, actRunCosine(query, vec))
 			}
 			slices.Sort(scores)
-			hits, err := store.nearest(ctx, query, n, time.Time{}, time.Time{})
+			hits, err := store.nearest(ctx, query, n, "", time.Time{}, time.Time{})
 			if err != nil || len(hits) != n {
 				t.Fatalf("nearest returned %d hits, error %v; want %d", len(hits), err, n)
 			}
@@ -162,7 +162,7 @@ func TestNearest_SearchesInsideATimeRange(t *testing.T) {
 		{start.AddDate(1, 0, 0), time.Time{}, 0},
 		{time.Time{}, time.Time{}, n},
 	} {
-		hits, err := store.nearest(context.Background(), query, n, c.since, c.until)
+		hits, err := store.nearest(context.Background(), query, n, "", c.since, c.until)
 		if err != nil || len(hits) != c.want {
 			t.Errorf("%v to %v: %d hits, error %v; want %d", c.since, c.until, len(hits), err, c.want)
 		}
