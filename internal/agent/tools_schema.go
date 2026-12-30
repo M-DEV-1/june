@@ -402,7 +402,7 @@ func toolDefinitions() []*genai.Tool {
 				Name:     "revise",
 				Description: "Fix or remove something June remembered wrong, or something on the task list: a note, an action item, a thread, or a task. " +
 					"Look it up first with query_memory or recall to get its ref, the \"[note#N]\" or \"[thread#N]\" a result showed you, then call this. A task's ref is the \"task#N\" add_task handed back, or its id in user_tasks. " +
-					"Pass content to correct the text. For an action item, pass state (open, done, or dropped) instead, never leave a task the user says is done still open, and priority (high, normal, or low) when they say how much it matters. " +
+					"Pass content to correct the text. When they say a thing is over or has changed, set its thread to how it stands now right then. For an action item, pass state (open, done, or dropped) instead, never leave a task the user says is done still open, and priority (high, normal, or low) when they say how much it matters. " +
 					"Pass remove to delete a note or a task entirely (a thread cannot be removed, only corrected). A task the user says to drop is deleted, since the list has nowhere to keep a dropped one. " +
 					"Never say you cannot change something on the list.",
 				Parameters: &genai.Schema{

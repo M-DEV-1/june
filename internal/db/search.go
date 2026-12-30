@@ -665,9 +665,9 @@ func (s *Store) GetImplicitContext(ctx context.Context) ([]string, error) {
 	if terr == nil {
 		for _, t := range threads {
 			if t.State != "" {
-				branch = append(branch, fmt.Sprintf("[thread:%s] %s — %s", t.Kind, t.Subject, t.State))
+				branch = append(branch, fmt.Sprintf("[thread#%d] (%s) %s — %s", t.ID, t.Kind, t.Subject, t.State))
 			} else {
-				branch = append(branch, fmt.Sprintf("[thread:%s] %s", t.Kind, t.Subject))
+				branch = append(branch, fmt.Sprintf("[thread#%d] (%s) %s", t.ID, t.Kind, t.Subject))
 			}
 		}
 	}
