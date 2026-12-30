@@ -42,6 +42,7 @@ func TestAskVoiceAnswersFromTheToolResult(t *testing.T) {
 			case strings.Contains(text, `"setup"`):
 				send(`{"setupComplete":{}}`)
 			case strings.Contains(text, `"clientContent"`) || strings.Contains(text, `"client_content"`):
+				time.Sleep(50 * time.Millisecond) // Longer than one tick of the clock on Windows.
 				send(`{"serverContent":{"outputTranscription":{"text":"Let me look."}}}`, `{"toolCall":{"functionCalls":[{"id":"1","name":"look","args":{}}]}}`)
 			case strings.Contains(text, "here is the picture"):
 				sawPicture = strings.Contains(text, base64.StdEncoding.EncodeToString(shot))
