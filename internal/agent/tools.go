@@ -732,7 +732,7 @@ func (a *Agent) runTool(ctx context.Context, name string, args map[string]any) s
 			// "Nothing exists" and "the filters removed everything" are different answers and the model has to be able to tell them apart — answering the second as the first is how a question about episodes watched today got a flat no while the rows sat in the store.
 			desc := filterDescription(app, since, until)
 			if desc == "" {
-				return "no memory matches"
+				return "no memory matches" + openWindowNote
 			}
 			total := found
 			if total == 0 && timed {
@@ -744,9 +744,9 @@ func (a *Agent) runTool(ctx context.Context, name string, args map[string]any) s
 			if total > 0 {
 				return fmt.Sprintf("%d matches, none %s", total, desc)
 			}
-			return "no memory matches"
+			return "no memory matches" + openWindowNote
 		}
-		return withReviseHint(strings.Join(db.FormatHits(hits, queryMemoryRunes), "\n"))
+		return withReviseHint(strings.Join(db.FormatHits(hits, queryMemoryRunes), "\n")) + seenNote(hits)
 
 	case "query_store":
 		if msg := checkArgs(args, "query"); msg != "" {
@@ -1249,7 +1249,7 @@ func resultSummary(name, result string) string {
 	if strings.HasPrefix(result, "Stopped before ") {
 		return "stopped"
 	}
-	switch result {
+	switch strings.TrimSuffix(result, openWindowNote) {
 	case "no memory matches", "no memory of that subject", "no episodes in that window", "no rows matched":
 		return "0 hits"
 	case "saved":
