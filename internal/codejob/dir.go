@@ -14,35 +14,38 @@ const suggested = 5
 
 // Dir finds the repository a job's dir means, for Start and the code_job tool. Input: an absolute path, "~", a path from the home folder in any letter case, or the name of a project in Projects. Output: the absolute folder, or an ErrBadRequest that names the projects it could be.
 func (r *Runner) Dir(ctx context.Context, dir string) (string, error) {
+	home, _ := os.UserHomeDir()
 	top := func(folder string) string {
-		repo, err := git(ctx, folder, "rev-parse", "--show-toplevel")
-		if err != nil {
-			return ""
+		out, err := git(ctx, folder, "rev-parse", "--show-toplevel")
+		repo := filepath.FromSlash(out)
+		if err != nil || repo == home {
+			return "" // A home folder that is itself a repository is no project.
 		}
-		return filepath.FromSlash(repo)
+		return repo
 	}
+	// A review starts from a copy June keeps with her jobs, which she names by its full path.
+	if filepath.IsAbs(dir) && top(dir) != "" {
+		return dir, nil
+	}
+	mine := func(repo string) bool { return strings.HasPrefix(repo, r.dir+string(filepath.Separator)) }
 	var known []string
 	if r.Projects != nil {
 		for _, p := range r.Projects() {
-			if repo := top(p); repo != "" && !slices.Contains(known, repo) && !strings.HasPrefix(repo, r.dir+string(filepath.Separator)) {
+			if repo := top(p); repo != "" && !slices.Contains(known, repo) && !mine(repo) {
 				known = append(known, repo)
 			}
 		}
 	}
 	var found []string
 	add := func(repo string) {
-		if repo != "" && !slices.Contains(found, repo) {
+		if repo != "" && !slices.Contains(found, repo) && !mine(repo) {
 			found = append(found, repo)
 		}
 	}
-	home, _ := os.UserHomeDir()
 	rel, tilde := strings.CutPrefix(dir, "~")
 	tilde = tilde && (rel == "" || os.IsPathSeparator(rel[0]))
 	switch {
 	case filepath.IsAbs(dir):
-		if top(dir) != "" {
-			return dir, nil
-		}
 	case tilde:
 		rel = filepath.Clean("." + rel)
 	default:

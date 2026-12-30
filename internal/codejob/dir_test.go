@@ -41,4 +41,12 @@ func TestDir(t *testing.T) {
 	if got, err := r.Dir(t.Context(), "."); err == nil || got == wd {
 		t.Errorf(`Dir(".") = %q`, got)
 	}
+	// June's own copies are never found by name, and a home folder that is a repository does not stand for what is in it.
+	repo("jobs", "copy")
+	repo()
+	for _, dir := range []string{"jobs/copy", "~", "work"} {
+		if got, err := r.Dir(t.Context(), dir); err == nil {
+			t.Errorf("Dir(%q) = %q", dir, got)
+		}
+	}
 }
