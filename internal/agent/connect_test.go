@@ -1618,12 +1618,12 @@ func TestReceiveLoop_AStoppedReplyLeavesNoCutInArmed(t *testing.T) {
 
 func TestAShortWordIsNotAnEchoOfALongerOne(t *testing.T) {
 	const june = "I know, not yesterday. I was waiting for the goodbye."
-	for _, theirs := range []string{"no", "Yes.", "wait", "good"} {
+	for theirs, stops := range map[string]int32{"No.": 1, "Yes!": 1, "wait,": 1, "good.": 1, "no": 0, "yester": 0} {
 		a, speaker := NewAgent(nil, &fakeSpeaker{}, nil, nil, ""), &fakeSpeaker{}
 		a.speaker = speaker
 		runTalk(a, genai.LiveServerContent{OutputTranscription: &genai.Transcription{Text: june}}, genai.LiveServerContent{Interrupted: true}, genai.LiveServerContent{InputTranscription: &genai.Transcription{Text: theirs}})
-		if textsNearDuplicate(june, theirs) || speaker.flushes.Load() != 1 {
-			t.Errorf("%q was taken for June's own voice", theirs)
+		if got := speaker.flushes.Load(); got != stops {
+			t.Errorf("%q stopped June %d times, want %d", theirs, got, stops)
 		}
 	}
 	for _, echo := range []string{"I know", "Waiting.", "Good bye", "I was wait"} {

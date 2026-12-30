@@ -44,8 +44,8 @@ const (
 // bargeInHold is how long June stays silent after an Interrupted, and after each loud sound that follows it, waiting for a sign that it was the user and not the room. Their words come 0.7 to 1 s after they stop speaking (measured 2026-12-30).
 const bargeInHold = 1500 * time.Millisecond
 
-// hushTail is how long after a hush newly transcribed words are still the end of the sentence that asked for it. A variable only so a test can shrink it.
-var hushTail = 2 * time.Second
+// hushTail is how long after a hush newly transcribed words are still the end of the sentence that asked for it (see bargeInHold for the measured delay). A variable only so a test can shrink it.
+var hushTail = time.Second
 
 // SpeakerAudible is the speaker level above which June counts as audibly speaking. The speaker reports RMS scaled to [0,1] (see the audio package), where an idle stream sits at ~0 and speech runs 0.2-0.6, so this sits just above silence. The agent uses it to tell June's own voice in the room from someone cutting in, and the voice session to show her as speaking for as long as she is heard.
 const SpeakerAudible = 0.05
@@ -933,8 +933,9 @@ func (a *Agent) receiveLoop(ctx context.Context, session liveSession, model stri
 					keepOpen()
 				}
 				// The late half of a barge-in: an Interrupted came before any words, and these are the words. They stop the interrupted answer for as long as it is the latest one.
-				// Whole words count here, or a "no" would be lost to June's "not".
-				if !pendingBargeIn.IsZero() && len(normalizeToWords(heard)) > 0 && !textsNearDuplicate(justSaid(), heard) && !matchesRecentJuneSpeech(recentJuneSpeech, heard, time.Now()) {
+				// A "no" can be the start of June's own "not" until its mark comes, since the models no longer set Finished.
+				theirs = theirs || strings.ContainsAny(heard[max(len(heard)-1, 0):], ".,!?") && len(normalizeToWords(heard)) > 0 && !textsNearDuplicate(justSaid(), heard)
+				if theirs && !pendingBargeIn.IsZero() && !matchesRecentJuneSpeech(recentJuneSpeech, heard, time.Now()) {
 					slog.Info("barge-in confirmed by a late transcript", "waited", time.Since(pendingBargeIn))
 					pendingBargeIn = time.Time{}
 					a.cutIn.disarm()
