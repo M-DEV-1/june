@@ -43,7 +43,7 @@ func viewRoutine(r db.Routine) RoutineView {
 		Schedule:      r.Schedule,
 		Enabled:       r.Enabled,
 		LastRun:       lastRun,
-		LastAnswer:    r.LastAnswer,
+		LastAnswer:    strings.TrimSpace(strings.TrimPrefix(r.LastAnswer, db.RoutineBlocked)),
 		ScheduleError: scheduleError,
 	}
 }
@@ -168,8 +168,9 @@ func (s *Server) runRoutine(r db.Routine) {
 		slog.Error("routine: could not record the run", "id", id, "error", err)
 		return
 	}
-	if answer != db.RoutineNothing {
-		s.sayNotice(Notice{Title: r.Heading(), Body: answer, Place: "routine", ID: strconv.FormatInt(id, 10), Kind: "routine"})
+	// They pressed for this run, so a reason they were told before is told again.
+	if news := db.RoutineNews(answer, ""); news != "" {
+		s.sayNotice(Notice{Title: r.Heading(), Body: news, Place: "routine", ID: strconv.FormatInt(id, 10), Kind: "routine"})
 	}
 }
 

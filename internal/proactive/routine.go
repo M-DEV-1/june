@@ -294,7 +294,7 @@ func (s *Scheduler) markRun(id int64, at time.Time) {
 	s.lastRun[id] = at
 }
 
-// runRoutine puts one routine's instruction to the daemon's ask path, records the answer as its last run, and posts a notice for anything but an exact "NOTHING" answer.
+// runRoutine puts one routine's instruction to the daemon's ask path, records the answer as its last run, and posts a notice for what db.RoutineNews finds worth telling.
 // The run is stamped with the clock as it stands once the ask returns, not the moment the tick started: a "when" routine whose ask took longer than its own throttle used to come back due the instant it returned, and asked continuously from then on.
 // A run the store will not record is still posted and still remembered in memory — the answer has already been paid for, and re-asking every minute while the disk is full costs a full tool-loop ask each time.
 // TryStart/Finish stop this from overlapping a POST /routines/{id}/run for the same routine: if one is already in flight (either path), this tick skips the routine silently rather than asking and recording its result a second time.
@@ -320,8 +320,8 @@ func (s *Scheduler) runRoutine(ctx context.Context, r db.Routine) error {
 	if err := s.store.SetRoutineRun(ctx, r.ID, ranAt, answer); err != nil {
 		slog.Warn("routines: could not record a routine's run, posting its answer anyway", "id", r.ID, "error", err)
 	}
-	if answer != db.RoutineNothing {
-		s.say(Notice{Title: r.Heading(), Body: answer, Place: "routine", ID: strconv.FormatInt(r.ID, 10), Kind: "routine"})
+	if news := db.RoutineNews(answer, r.LastAnswer); news != "" {
+		s.say(Notice{Title: r.Heading(), Body: news, Place: "routine", ID: strconv.FormatInt(r.ID, 10), Kind: "routine"})
 	}
 	return nil
 }

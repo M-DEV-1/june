@@ -13,7 +13,19 @@ import (
 const RoutineNothing = "NOTHING"
 
 // RoutineSuffix is appended to a routine's own instruction before it is asked, so the model answers in a shape both a notice and GET /routines can use. Shared by internal/ipc and internal/proactive.
-const RoutineSuffix = "\n\nAnswer in one or two sentences, with the reason, or reply exactly NOTHING if there is nothing worth saying."
+const RoutineSuffix = "\n\nAnswer in one or two sentences, with the reason, or reply exactly NOTHING if there is nothing worth saying. If something kept you from getting what this asks for, start with " + RoutineBlocked + " and say in one sentence what the user can do about it."
+
+// RoutineBlocked starts an answer that says why a routine could not do its work. It is told once and not again while the routine stays blocked.
+const RoutineBlocked = "BLOCKED:"
+
+// RoutineNews is what a routine's answer has to tell the user, "" for nothing. Input: its answer and the one before.
+func RoutineNews(answer, before string) string {
+	reason, blocked := strings.CutPrefix(answer, RoutineBlocked)
+	if answer == RoutineNothing || blocked && strings.HasPrefix(before, RoutineBlocked) {
+		return ""
+	}
+	return strings.TrimSpace(reason)
+}
 
 // Routine is one user-authored scheduled instruction. LastRun is the zero time until it has fired at least once; LastAnswer is what the model answered the last time it ran, "NOTHING" included.
 type Routine struct {

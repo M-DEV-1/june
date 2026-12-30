@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -283,5 +284,32 @@ func TestThreeHabitsRunADayTheLongestWaitingFirst(t *testing.T) {
 		if got := strings.Join(ran, ""); got != want {
 			t.Errorf("day %d ran %q, want %q", day, got, want)
 		}
+	}
+}
+
+// A routine that cannot do its work says so once, stays quiet while that lasts, and speaks again when it has something.
+func TestABlockedRoutineIsToldOnce(t *testing.T) {
+	store := dbtest.Open(t)
+	id, err := store.AddRoutine(t.Context(), "list what is new", "every 1 hour")
+	if err != nil {
+		t.Fatal(err)
+	}
+	var sent []string
+	SetNoticeSender(func(n Notice) bool { sent = append(sent, n.Body); return true })
+	t.Cleanup(func() { SetNoticeSender(nil) })
+	s := New(store, func(context.Context, string) (string, error) { return "", nil },
+		func(string, string) {}, config.ProactiveConfig{BriefHour: -1, CloseHour: -1})
+	for _, answer := range []string{db.RoutineBlocked + " Sign in first.", db.RoutineBlocked + " Please sign in.", "Two are new.", db.RoutineBlocked + " Sign in again."} {
+		s.SetRoutineAsk(func(context.Context, db.Routine) (string, error) { return answer, nil })
+		r, err := store.RoutineByID(t.Context(), id)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := s.runRoutine(t.Context(), r); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if want := []string{"Sign in first.", "Two are new.", "Sign in again."}; !slices.Equal(sent, want) {
+		t.Errorf("told %q, want %q", sent, want)
 	}
 }
