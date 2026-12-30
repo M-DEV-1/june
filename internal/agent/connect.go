@@ -44,6 +44,9 @@ const (
 // bargeInHold is how long June stays silent after an Interrupted, and after each loud sound that follows it, waiting for a sign that it was the user and not the room. Their words come 0.7 to 1 s after they stop speaking (measured 2026-12-30).
 const bargeInHold = 1500 * time.Millisecond
 
+// hushTail is how long after a hush newly transcribed words are still the end of the sentence that asked for it. A variable only so a test can shrink it.
+var hushTail = 2 * time.Second
+
 // SpeakerAudible is the speaker level above which June counts as audibly speaking. The speaker reports RMS scaled to [0,1] (see the audio package), where an idle stream sits at ~0 and speech runs 0.2-0.6, so this sits just above silence. The agent uses it to tell June's own voice in the room from someone cutting in, and the voice session to show her as speaking for as long as she is heard.
 const SpeakerAudible = 0.05
 
@@ -239,14 +242,33 @@ func commonSubsequenceLength(a, b []string) int {
 	return dp[len(a)][len(b)]
 }
 
-// textsNearDuplicate reports whether two transcripts are close enough to be the same speech heard twice, case and trailing punctuation aside. Input: two transcripts. Output: true when one normalized text contains the other, or at least 80% of the shorter one's words appear in the same order within the longer one.
+// saidWithin reports whether part's letters appear in whole from the start of a word, however either splits them. A single word must also end where a word of whole does, so "no" is not in "not", unless unfinished says more of it may be coming.
+func saidWithin(part, whole []string, unfinished bool) bool {
+	letters := strings.Join(part, "")
+	for i := range whole {
+		if !strings.HasPrefix(strings.Join(whole[i:], ""), letters) {
+			continue
+		}
+		n := 0
+		for _, word := range whole[i:] {
+			if n += len(word); n >= len(letters) {
+				break
+			}
+		}
+		if unfinished || len(part) > 1 || n == len(letters) {
+			return true
+		}
+	}
+	return len(part) == 0
+}
+
+// textsNearDuplicate reports whether two transcripts are close enough to be the same speech heard twice, case and trailing punctuation aside. Input: two transcripts. Output: true when one text is said within the other (see saidWithin), or at least 80% of the shorter one's words appear in the same order within the longer one.
 func textsNearDuplicate(a, b string) bool {
 	wordsA, wordsB := normalizeToWords(a), normalizeToWords(b)
 	if len(wordsA) == 0 || len(wordsB) == 0 {
 		return false
 	}
-	joinedA, joinedB := strings.Join(wordsA, " "), strings.Join(wordsB, " ")
-	if strings.Contains(joinedA, joinedB) || strings.Contains(joinedB, joinedA) {
+	if saidWithin(wordsA, wordsB, false) || saidWithin(wordsB, wordsA, false) {
 		return true
 	}
 	shorter := len(wordsA)
@@ -256,10 +278,10 @@ func textsNearDuplicate(a, b string) bool {
 	return float64(commonSubsequenceLength(wordsA, wordsB))/float64(shorter) >= 0.8
 }
 
-// addsNothing reports whether words heard during June's goodbye are no reason to stay open. Input: everything heard so far and what June said. Output: true when there are no words, when June's words contain them with spaces and punctuation ignored ("Good bye" in "Goodbye!"), or when at least 80% of them appear in hers in order. Unlike textsNearDuplicate it is false for her goodbye heard back with new words after it.
+// addsNothing reports whether words heard during June's goodbye are no reason to stay open. Input: everything heard so far and what June said. Output: true when there are no words, when they are said within June's words ("Good bye" in "Goodbye!", see saidWithin), or when at least 80% of them appear in hers in order. Unlike textsNearDuplicate it is false for her goodbye heard back with new words after it.
 func addsNothing(heard, june string) bool {
 	heardWords, juneWords := normalizeToWords(heard), normalizeToWords(june)
-	if strings.Contains(strings.Join(juneWords, ""), strings.Join(heardWords, "")) {
+	if saidWithin(heardWords, juneWords, true) {
 		return true
 	}
 	return float64(commonSubsequenceLength(heardWords, juneWords)) >= 0.8*float64(len(heardWords))
@@ -622,12 +644,13 @@ func freshBranchNotes(notes []branchNote, now time.Time) []branchNote {
 	return kept
 }
 
-// branchNoteText is what the model is told about one background search that finished while the socket was down. Input: the note. Output: one sentence, saying the result or the failure.
+// branchNoteText is what the model is told about one background search that finished while the socket was down. Input: the note. Output: the result or failure, quoted and marked as not said by the user, since it is sent in the user's role.
 func branchNoteText(n branchNote) string {
+	outcome := "came back"
 	if strings.HasPrefix(n.result, "error") {
-		return fmt.Sprintf("The background search for %s failed: %s", n.task, n.result)
+		outcome = "failed"
 	}
-	return fmt.Sprintf("The background search for %s came back: %s", n.task, n.result)
+	return fmt.Sprintf("(This is not the user speaking. The background search for %q %s.)\n%s", n.task, outcome, util.Quote(n.result))
 }
 
 // sendUserText sends one text turn to the model in the user's role. Input: the session and the text. Output: the send's error.
@@ -725,8 +748,8 @@ func (a *Agent) receiveLoop(ctx context.Context, session liveSession, model stri
 	var clock turnClock
 	var inputTranscriptBuf strings.Builder
 
-	// lastHeard is when the newest words in inputTranscriptBuf arrived, which can be long before they are flushed.
-	var lastHeard time.Time
+	// lastHeard is when the newest words in inputTranscriptBuf arrived, which can be long before they are flushed, and hushedAt when June last called hush.
+	var lastHeard, hushedAt time.Time
 
 	// outputTranscriptBuf accumulates OutputTranscription chunks — June's own reply — for the turn currently being spoken, mirroring inputTranscriptBuf. Session-scoped in the same way.
 	var outputTranscriptBuf strings.Builder
@@ -832,7 +855,9 @@ func (a *Agent) receiveLoop(ctx context.Context, session liveSession, model stri
 		}
 		slog.Info("user said (voice)", "text", utterance)
 		// A hush lasts until they next say something. Left to the model, June stayed silent through the next question.
-		a.hushed.Store(false)
+		if lastHeard.Sub(hushedAt) >= hushTail {
+			a.hushed.Store(false)
+		}
 		lastUserSaid = utterance
 		userSpoke, spoken = true, false
 		a.words.heard()
@@ -908,9 +933,11 @@ func (a *Agent) receiveLoop(ctx context.Context, session liveSession, model stri
 					keepOpen()
 				}
 				// The late half of a barge-in: an Interrupted came before any words, and these are the words. They stop the interrupted answer for as long as it is the latest one.
-				if theirs && !pendingBargeIn.IsZero() && !matchesRecentJuneSpeech(recentJuneSpeech, heard, time.Now()) {
+				// Whole words count here, or a "no" would be lost to June's "not".
+				if !pendingBargeIn.IsZero() && len(normalizeToWords(heard)) > 0 && !textsNearDuplicate(justSaid(), heard) && !matchesRecentJuneSpeech(recentJuneSpeech, heard, time.Now()) {
 					slog.Info("barge-in confirmed by a late transcript", "waited", time.Since(pendingBargeIn))
 					pendingBargeIn = time.Time{}
+					a.cutIn.disarm()
 					flushJuneSpeech()
 					a.speaker.Flush()
 					// In silence the reply may have been over already, so nothing says it was stopped.
@@ -1089,6 +1116,7 @@ func (a *Agent) receiveLoop(ctx context.Context, session liveSession, model stri
 				// Here and not in the tool, whose goroutine can come after they have already spoken again.
 				if fc.Name == hushTool {
 					a.hushed.Store(true)
+					hushedAt = time.Now()
 					a.speaker.Flush()
 				}
 				// What June said before a lookup was not the answer, which is still to come.

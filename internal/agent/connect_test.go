@@ -903,6 +903,9 @@ func TestCutInWordsCountOnlyWhileJuneWaits(t *testing.T) {
 }
 
 func TestReceiveLoop_HushedUntilTheUserSpeaks(t *testing.T) {
+	// The question below follows the hush at once, not seconds later as speech would.
+	defer func(d time.Duration) { hushTail = d }(hushTail)
+	hushTail = 0
 	speaker := &fakeSpeaker{}
 	a := NewAgent(nil, speaker, nil, nil, "")
 	content := func(c genai.LiveServerContent) *genai.LiveServerMessage {
@@ -1592,5 +1595,58 @@ func TestReceiveLoop_LostSession_AgesWordsFromWhenTheyWereSpoken(t *testing.T) {
 	<-ended
 	if words := a.unanswered.Load().(spokenWords); words.at.After(spokenBy) {
 		t.Errorf("the words are dated %v after they were spoken", words.at.Sub(spokenBy))
+	}
+}
+
+// runTalk gives one session's messages to receiveLoop and returns when it has read them all.
+func runTalk(a *Agent, contents ...genai.LiveServerContent) {
+	fs := &fakeLiveSession{msgCh: make(chan *genai.LiveServerMessage, len(contents)), responses: make(chan genai.LiveSendToolResponseParameters, 1), closeErr: errors.New("fake session closed")}
+	for i := range contents {
+		fs.msgCh <- &genai.LiveServerMessage{ServerContent: &contents[i]}
+	}
+	close(fs.msgCh)
+	a.receiveLoop(context.Background(), fs, "test-model", make(chan error, 2))
+}
+
+func TestReceiveLoop_AStoppedReplyLeavesNoCutInArmed(t *testing.T) {
+	a := NewAgent(nil, &fakeSpeaker{}, nil, nil, "")
+	runTalk(a, genai.LiveServerContent{Interrupted: true}, genai.LiveServerContent{InputTranscription: &genai.Transcription{Text: "hang on a moment"}})
+	if a.cutIn.heard(time.Now()) {
+		t.Error("the cut-in is still armed")
+	}
+}
+
+func TestAShortWordIsNotAnEchoOfALongerOne(t *testing.T) {
+	const june = "I know, not yesterday. I was waiting for the goodbye."
+	for _, theirs := range []string{"no", "Yes.", "wait", "good"} {
+		a, speaker := NewAgent(nil, &fakeSpeaker{}, nil, nil, ""), &fakeSpeaker{}
+		a.speaker = speaker
+		runTalk(a, genai.LiveServerContent{OutputTranscription: &genai.Transcription{Text: june}}, genai.LiveServerContent{Interrupted: true}, genai.LiveServerContent{InputTranscription: &genai.Transcription{Text: theirs}})
+		if textsNearDuplicate(june, theirs) || speaker.flushes.Load() != 1 {
+			t.Errorf("%q was taken for June's own voice", theirs)
+		}
+	}
+	for _, echo := range []string{"I know", "Waiting.", "Good bye", "I was wait"} {
+		if !textsNearDuplicate(june, echo) || !addsNothing(echo, june) {
+			t.Errorf("%q was not taken for June's own voice", echo)
+		}
+	}
+}
+
+// The rest of the sentence that asked for quiet can be transcribed after June has hushed.
+func TestReceiveLoop_HushOutlastsTheSentenceThatAskedForIt(t *testing.T) {
+	a := NewAgent(nil, &fakeSpeaker{}, nil, nil, "")
+	heard := func(text string) *genai.LiveServerMessage {
+		return &genai.LiveServerMessage{ServerContent: &genai.LiveServerContent{InputTranscription: &genai.Transcription{Text: text}}}
+	}
+	msgs := []*genai.LiveServerMessage{heard("Be quiet"), {ToolCall: &genai.LiveServerToolCall{FunctionCalls: []*genai.FunctionCall{{ID: "1", Name: hushTool}}}}, heard(" for a second."), {ServerContent: &genai.LiveServerContent{TurnComplete: true}}}
+	fs := &fakeLiveSession{msgCh: make(chan *genai.LiveServerMessage, len(msgs)), responses: make(chan genai.LiveSendToolResponseParameters, 1), closeErr: errors.New("fake session closed")}
+	for _, m := range msgs {
+		fs.msgCh <- m
+	}
+	close(fs.msgCh)
+	a.receiveLoop(context.Background(), fs, "test-model", make(chan error, 2))
+	if !a.Hushed() {
+		t.Error("the end of their sentence lifted the hush")
 	}
 }

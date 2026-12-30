@@ -198,7 +198,7 @@ func (s *Store) RecallSubject(ctx context.Context, subject string, limit int) ([
 	if subject == "" || limit <= 0 {
 		return nil, nil
 	}
-	out, err := s.searchMemoryWindow(ctx, subject, "thread", time.Time{}, time.Time{}, limit)
+	out, err := s.searchMemoryWindow(ctx, subject, "thread", "", time.Time{}, time.Time{}, limit)
 	if err != nil {
 		return nil, err
 	}
@@ -225,7 +225,7 @@ func (s *Store) SearchEpisodesSince(ctx context.Context, query string, since tim
 // searchEpisodes collects the first ten episodes eachEpisode gives.
 func (s *Store) searchEpisodes(ctx context.Context, query string, since time.Time) ([]MemoryHit, error) {
 	var out []MemoryHit
-	err := s.eachEpisode(ctx, query, since, time.Time{}, 10, func(h MemoryHit) bool {
+	err := s.eachEpisode(ctx, query, "", since, time.Time{}, 10, func(h MemoryHit) bool {
 		out = append(out, h)
 		return true
 	})
@@ -233,7 +233,7 @@ func (s *Store) searchEpisodes(ctx context.Context, query string, since time.Tim
 }
 
 // eachEpisode gives use the episodes matching query, best first, one at a time so that their texts are not all in memory, until use returns false. It is SearchEpisodes constrained to episodes whose created_at falls in [since, until]; a zero bound is open on that side, and limit caps the rows returned. The window sits in the WHERE clause, before the LIMIT — see searchMemoryWindow for why.
-func (s *Store) eachEpisode(ctx context.Context, query string, since, until time.Time, limit int, use func(MemoryHit) bool) error {
+func (s *Store) eachEpisode(ctx context.Context, query, domain string, since, until time.Time, limit int, use func(MemoryHit) bool) error {
 	tracer := obs.GetTracer(ctx, "june.db")
 	ctx, span := tracer.Start(ctx, "DB.SearchEpisodes")
 	defer span.End()
@@ -247,6 +247,10 @@ func (s *Store) eachEpisode(ctx context.Context, query string, since, until time
 
 	where := "episodes_fts MATCH ?"
 	args := []any{safe}
+	if domain != "" {
+		where += " AND episodes.domain = ?"
+		args = append(args, domain)
+	}
 	if !since.IsZero() {
 		where += " AND episodes.created_at >= ?"
 		args = append(args, sqliteUTC(since))

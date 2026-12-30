@@ -93,7 +93,7 @@ func TestUnattendedAsk_SearchesWithoutNames(t *testing.T) {
 	a.AllowEvalWrites()
 	a.webSearch = func(_ context.Context, task string) (string, error) { return "found " + task + " and Marisol", nil }
 	_, err := askHidden(t.Context(), "news on Marisol", func(ctx context.Context, _ string) (TurnTrace, error) {
-		if got := a.evalExecute(ctx, "branch", map[string]any{"task": "Person_1"}); got != "found Person_1 and Person_1" {
+		if got := a.evalExecute(ctx, "branch", map[string]any{"task": "Person_1", "where": "world"}); got != "found Person_1 and Person_1" {
 			t.Errorf("the search gave %q", got)
 		}
 		return TurnTrace{}, nil

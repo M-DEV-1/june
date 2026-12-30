@@ -838,10 +838,14 @@ func (a *Agent) runTool(ctx context.Context, name string, args map[string]any) s
 		if !ok || strings.TrimSpace(task) == "" {
 			return toolError("branch needs the question to work on")
 		}
+		where, _ := args["where"].(string)
+		if where != "their_life" && where != "world" {
+			return toolError(`branch needs where to be "their_life" or "world"`)
+		}
 		if !takeBranch(ctx) {
 			return toolError(fmt.Sprintf("I have already run %d background searches for this; answer from what they found, or use query_memory or recall", maxBranchesPerAsk))
 		}
-		if where, _ := args["where"].(string); where == "their_life" {
+		if where == "their_life" {
 			return a.askLife(ctx, task, args)
 		}
 		// webSearch calls a real search engine directly (Exa, falling back to Tavily) — the cheapest and fastest path. When neither is configured or both fail, the task goes to whichever brain the router says has a web search of its own, the same way a typed ask does, instead of telling the model the web is out of reach.

@@ -161,19 +161,8 @@ func lexicalTermOverlap(content string, terms []string) int {
 	return n
 }
 
-// domainTaggedSources are the hit sources whose backing table has a domain column, so a domain filter can genuinely narrow them. A note, thread or diary row has no domain at all, and filtering those on exact equality drops every one of them rather than narrowing them.
-var domainTaggedSources = map[string]bool{"episode": true, "summary": true, "digest": true}
-
-// domainMatches reports whether a candidate survives a domain filter. Input: the candidate's source and domain, and the requested domain. Output: true when the source carries no domain to filter on, or when its domain is the requested one.
-func domainMatches(source, domain, filter string) bool {
-	if !domainTaggedSources[source] {
-		return true
-	}
-	return domain == filter
-}
-
 // HybridSearch fuses lexical (FTS5) and vector search over episodes, summaries, notes, and threads via reciprocalRankFusion, and returns the top `limit` as MemoryHit.
-// If domainFilter is "work" or "personal", results are hard-filtered to that domain (both the lexical SQL query and the vector search's `where` clause). If domainFilter is "", no hard filter is applied, but candidates matching the store's inferred current domain (see currentDomain) get domainBoostFactor applied to their fused score before the final sort.
+// If domainFilter is "work" or "personal", results are hard-filtered to that domain before each candidate list is cut to size; notes and threads have no domain and always pass. If domainFilter is "", no hard filter is applied, but candidates matching the store's inferred current domain (see currentDomain) get domainBoostFactor applied to their fused score before the final sort.
 // If the Store has no embedder/vector index configured (both nil — the default for a bare db.New(":memory:")), HybridSearch degrades gracefully to lexical-only fusion rather than erroring.
 func (s *Store) HybridSearch(ctx context.Context, query, domainFilter string, limit int) ([]MemoryHit, error) {
 	return s.hybridSearch(ctx, query, domainFilter, time.Time{}, time.Time{}, limit, false)
@@ -209,11 +198,11 @@ func (s *Store) hybridSearch(ctx context.Context, query, domainFilter string, si
 	vectorDone := make(chan struct{})
 	go func() {
 		defer close(vectorDone)
-		vector, vectorErr = s.vectorCandidates(ctx, query, since, until, deep)
+		vector, vectorErr = s.vectorCandidates(ctx, query, domainFilter, since, until, deep)
 	}()
 
 	// lexical candidates: reuse the existing FTS5 paths, don't reimplement.
-	memHits, err := s.searchMemoryWindow(ctx, query, "", since, until, pool)
+	memHits, err := s.searchMemoryWindow(ctx, query, "", domainFilter, since, until, pool)
 	if err != nil {
 		return nil, err
 	}
@@ -241,21 +230,18 @@ func (s *Store) hybridSearch(ctx context.Context, query, domainFilter string, si
 			createdAt: h.CreatedAt,
 		})
 	}
-	otherDomain := func(c rrfCandidate) bool {
-		return domainFilter != "" && !domainMatches(c.source, c.domain, domainFilter)
-	}
 	// buildFTSMatch ORs the query's terms, so once the query has three or more, a hit holding only one of them is a coincidence unless that one is in its title, which says what the capture is of.
 	queryTerms := tokenizeQuery(query)
 	coincidence := func(held int) bool { return len(queryTerms) >= 3 && held < 2 }
 	lexical = slices.DeleteFunc(lexical, func(c rrfCandidate) bool {
-		return otherDomain(c) || coincidence(lexicalTermOverlap(c.content, queryTerms))
+		return coincidence(lexicalTermOverlap(c.content, queryTerms))
 	})
 	lexical = distinctFirst(lexicalListSize, queryTerms, lexical)
 
 	// Full-text rank favours a short title over a long capture that holds more of the query, and many captures of one window over the one of another. So reading goes on until enough windows have a match that holds all of the query.
 	var episodes []rrfCandidate
 	fullWindows := map[string]bool{}
-	err = s.eachEpisode(ctx, query, since, until, pool, func(h MemoryHit) bool {
+	err = s.eachEpisode(ctx, query, domainFilter, since, until, pool, func(h MemoryHit) bool {
 		c := rrfCandidate{
 			passage:   passage{source: h.Source, refID: h.RefID},
 			content:   h.Content,
@@ -267,7 +253,7 @@ func (s *Store) hybridSearch(ctx context.Context, query, domainFilter string, si
 		}
 		held := lexicalTermOverlap(c.title+" "+c.content, queryTerms)
 		c.missing = len(queryTerms) - held
-		if otherDomain(c) || coincidence(held) && lexicalTermOverlap(c.title, queryTerms) == 0 {
+		if coincidence(held) && lexicalTermOverlap(c.title, queryTerms) == 0 {
 			return true
 		}
 		if c.missing <= 0 {
@@ -295,8 +281,6 @@ func (s *Store) hybridSearch(ctx context.Context, query, domainFilter string, si
 	if vectorErr != nil {
 		slog.Warn("hybrid search: vector search failed, degrading to lexical-only", "error", vectorErr)
 	}
-	vector = slices.DeleteFunc(vector, otherDomain)
-
 	// What is found by its meaning counts as lacking no word. So the fullest match found by words alone does too, or a capture that holds one word of two would come after all of those. Only one does, since common words match many captures.
 	fullest := -1
 	for i, c := range episodes {
@@ -347,7 +331,7 @@ func (s *Store) hybridSearch(ctx context.Context, query, domainFilter string, si
 }
 
 // vectorCandidates returns the rows with the passages closest in meaning to query, nearest first, with what they say now. A deep search has the nearest row of every source among them, however much closer another source is. Output: nothing when the Store has no embedder or vector index.
-func (s *Store) vectorCandidates(ctx context.Context, query string, since, until time.Time, deep bool) ([]rrfCandidate, error) {
+func (s *Store) vectorCandidates(ctx context.Context, query, domain string, since, until time.Time, deep bool) ([]rrfCandidate, error) {
 	s.mu.RLock()
 	emb, dim, floor := s.embedder, s.vectorDim, s.vectorFloor
 	s.mu.RUnlock()
@@ -360,7 +344,7 @@ func (s *Store) vectorCandidates(ctx context.Context, query string, since, until
 	}
 	ctx, span := obs.StartSpan(ctx, "DB.VectorSearch")
 	defer span.End()
-	matches, err := s.nearest(ctx, vec, hybridVectorPoolSize, since, until)
+	matches, err := s.nearest(ctx, vec, hybridVectorPoolSize, domain, since, until)
 	if err != nil {
 		return nil, err
 	}

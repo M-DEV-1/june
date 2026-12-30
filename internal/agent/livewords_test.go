@@ -101,6 +101,19 @@ func TestLiveWordsHidesEchoAndReportedSentences(t *testing.T) {
 	}
 }
 
+func TestLiveWordsCallsOnceForASentenceThatArrivesFinished(t *testing.T) {
+	w, _ := testWords("", 4)
+	calls := 0
+	w.onWords = func() { calls++ }
+	now := time.Now()
+	w.show("", "stop for a second", now)
+	w.show("and", "", now)
+	w.show("", "and listen", now)
+	if calls != 2 {
+		t.Fatalf("%d calls for 2 sentences", calls)
+	}
+}
+
 func TestLiveWordsCountsOpenedConnectionsAndGivesUp(t *testing.T) {
 	up := websocket.Upgrader{}
 	var dials atomic.Int32
