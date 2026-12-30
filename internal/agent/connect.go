@@ -239,14 +239,33 @@ func commonSubsequenceLength(a, b []string) int {
 	return dp[len(a)][len(b)]
 }
 
-// textsNearDuplicate reports whether two transcripts are close enough to be the same speech heard twice, case and trailing punctuation aside. Input: two transcripts. Output: true when one normalized text contains the other, or at least 80% of the shorter one's words appear in the same order within the longer one.
+// saidWithin reports whether part's letters appear in whole from the start of a word, however either splits them. A single word must also end where a word of whole does, so "no" is not in "not", unless unfinished says more of it may be coming.
+func saidWithin(part, whole []string, unfinished bool) bool {
+	letters := strings.Join(part, "")
+	for i := range whole {
+		if !strings.HasPrefix(strings.Join(whole[i:], ""), letters) {
+			continue
+		}
+		n := 0
+		for _, word := range whole[i:] {
+			if n += len(word); n >= len(letters) {
+				break
+			}
+		}
+		if unfinished || len(part) > 1 || n == len(letters) {
+			return true
+		}
+	}
+	return len(part) == 0
+}
+
+// textsNearDuplicate reports whether two transcripts are close enough to be the same speech heard twice, case and trailing punctuation aside. Input: two transcripts. Output: true when one text is said within the other (see saidWithin), or at least 80% of the shorter one's words appear in the same order within the longer one.
 func textsNearDuplicate(a, b string) bool {
 	wordsA, wordsB := normalizeToWords(a), normalizeToWords(b)
 	if len(wordsA) == 0 || len(wordsB) == 0 {
 		return false
 	}
-	joinedA, joinedB := strings.Join(wordsA, " "), strings.Join(wordsB, " ")
-	if strings.Contains(joinedA, joinedB) || strings.Contains(joinedB, joinedA) {
+	if saidWithin(wordsA, wordsB, false) || saidWithin(wordsB, wordsA, false) {
 		return true
 	}
 	shorter := len(wordsA)
@@ -256,10 +275,10 @@ func textsNearDuplicate(a, b string) bool {
 	return float64(commonSubsequenceLength(wordsA, wordsB))/float64(shorter) >= 0.8
 }
 
-// addsNothing reports whether words heard during June's goodbye are no reason to stay open. Input: everything heard so far and what June said. Output: true when there are no words, when June's words contain them with spaces and punctuation ignored ("Good bye" in "Goodbye!"), or when at least 80% of them appear in hers in order. Unlike textsNearDuplicate it is false for her goodbye heard back with new words after it.
+// addsNothing reports whether words heard during June's goodbye are no reason to stay open. Input: everything heard so far and what June said. Output: true when there are no words, when they are said within June's words ("Good bye" in "Goodbye!", see saidWithin), or when at least 80% of them appear in hers in order. Unlike textsNearDuplicate it is false for her goodbye heard back with new words after it.
 func addsNothing(heard, june string) bool {
 	heardWords, juneWords := normalizeToWords(heard), normalizeToWords(june)
-	if strings.Contains(strings.Join(juneWords, ""), strings.Join(heardWords, "")) {
+	if saidWithin(heardWords, juneWords, true) {
 		return true
 	}
 	return float64(commonSubsequenceLength(heardWords, juneWords)) >= 0.8*float64(len(heardWords))
@@ -908,7 +927,8 @@ func (a *Agent) receiveLoop(ctx context.Context, session liveSession, model stri
 					keepOpen()
 				}
 				// The late half of a barge-in: an Interrupted came before any words, and these are the words. They stop the interrupted answer for as long as it is the latest one.
-				if theirs && !pendingBargeIn.IsZero() && !matchesRecentJuneSpeech(recentJuneSpeech, heard, time.Now()) {
+				// Whole words count here, or a "no" would be lost to June's "not".
+				if !pendingBargeIn.IsZero() && len(normalizeToWords(heard)) > 0 && !textsNearDuplicate(justSaid(), heard) && !matchesRecentJuneSpeech(recentJuneSpeech, heard, time.Now()) {
 					slog.Info("barge-in confirmed by a late transcript", "waited", time.Since(pendingBargeIn))
 					pendingBargeIn = time.Time{}
 					a.cutIn.disarm()

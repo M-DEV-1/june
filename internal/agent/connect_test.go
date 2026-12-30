@@ -1612,3 +1612,20 @@ func TestReceiveLoop_AStoppedReplyLeavesNoCutInArmed(t *testing.T) {
 		t.Error("the cut-in is still armed")
 	}
 }
+
+func TestAShortWordIsNotAnEchoOfALongerOne(t *testing.T) {
+	const june = "I know, not yesterday. I was waiting for the goodbye."
+	for _, theirs := range []string{"no", "Yes.", "wait", "good"} {
+		a, speaker := NewAgent(nil, &fakeSpeaker{}, nil, nil, ""), &fakeSpeaker{}
+		a.speaker = speaker
+		runTalk(a, genai.LiveServerContent{OutputTranscription: &genai.Transcription{Text: june}}, genai.LiveServerContent{Interrupted: true}, genai.LiveServerContent{InputTranscription: &genai.Transcription{Text: theirs}})
+		if textsNearDuplicate(june, theirs) || speaker.flushes.Load() != 1 {
+			t.Errorf("%q was taken for June's own voice", theirs)
+		}
+	}
+	for _, echo := range []string{"I know", "Waiting.", "Good bye", "I was wait"} {
+		if !textsNearDuplicate(june, echo) || !addsNothing(echo, june) {
+			t.Errorf("%q was not taken for June's own voice", echo)
+		}
+	}
+}
