@@ -85,9 +85,14 @@ func codexCheck() error {
 
 // claudeSettings is the settings file that limits a claude job's commands and file tools to its copy, its Go build cache and the readable paths.
 func claudeSettings(paths []string, clone, cache string, review bool) string {
+	// A review's copy is read-only to its commands, since git can be made to write whatever the permission rules say.
+	deny := []string{}
+	if review {
+		deny = []string{clone}
+	}
 	b, _ := json.Marshal(map[string]any{
 		"sandbox": map[string]any{"enabled": true, "failIfUnavailable": true, "autoAllowBashIfSandboxed": !review, "allowUnsandboxedCommands": false,
-			"filesystem": map[string]any{"denyRead": []string{"~/"}, "allowRead": append([]string{clone, cache}, paths...), "allowWrite": []string{cache}}},
+			"filesystem": map[string]any{"denyRead": []string{"~/"}, "allowRead": append([]string{clone, cache}, paths...), "allowWrite": []string{cache}, "denyWrite": deny}},
 		"permissions": map[string]any{"blockReadsOutsideWorkingDirectories": true},
 	})
 	return string(b)
