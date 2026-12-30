@@ -44,6 +44,9 @@ const (
 // bargeInHold is how long June stays silent after an Interrupted, and after each loud sound that follows it, waiting for a sign that it was the user and not the room. Their words come 0.7 to 1 s after they stop speaking (measured 2026-12-30).
 const bargeInHold = 1500 * time.Millisecond
 
+// hushTail is how long after a hush newly transcribed words are still the end of the sentence that asked for it. A variable only so a test can shrink it.
+var hushTail = 2 * time.Second
+
 // SpeakerAudible is the speaker level above which June counts as audibly speaking. The speaker reports RMS scaled to [0,1] (see the audio package), where an idle stream sits at ~0 and speech runs 0.2-0.6, so this sits just above silence. The agent uses it to tell June's own voice in the room from someone cutting in, and the voice session to show her as speaking for as long as she is heard.
 const SpeakerAudible = 0.05
 
@@ -744,8 +747,8 @@ func (a *Agent) receiveLoop(ctx context.Context, session liveSession, model stri
 	var clock turnClock
 	var inputTranscriptBuf strings.Builder
 
-	// lastHeard is when the newest words in inputTranscriptBuf arrived, which can be long before they are flushed.
-	var lastHeard time.Time
+	// lastHeard is when the newest words in inputTranscriptBuf arrived, which can be long before they are flushed, and hushedAt when June last called hush.
+	var lastHeard, hushedAt time.Time
 
 	// outputTranscriptBuf accumulates OutputTranscription chunks — June's own reply — for the turn currently being spoken, mirroring inputTranscriptBuf. Session-scoped in the same way.
 	var outputTranscriptBuf strings.Builder
@@ -851,7 +854,9 @@ func (a *Agent) receiveLoop(ctx context.Context, session liveSession, model stri
 		}
 		slog.Info("user said (voice)", "text", utterance)
 		// A hush lasts until they next say something. Left to the model, June stayed silent through the next question.
-		a.hushed.Store(false)
+		if lastHeard.Sub(hushedAt) >= hushTail {
+			a.hushed.Store(false)
+		}
 		lastUserSaid = utterance
 		userSpoke, spoken = true, false
 		a.words.heard()
@@ -1110,6 +1115,7 @@ func (a *Agent) receiveLoop(ctx context.Context, session liveSession, model stri
 				// Here and not in the tool, whose goroutine can come after they have already spoken again.
 				if fc.Name == hushTool {
 					a.hushed.Store(true)
+					hushedAt = time.Now()
 					a.speaker.Flush()
 				}
 				// What June said before a lookup was not the answer, which is still to come.

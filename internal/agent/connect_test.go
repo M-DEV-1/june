@@ -903,6 +903,9 @@ func TestCutInWordsCountOnlyWhileJuneWaits(t *testing.T) {
 }
 
 func TestReceiveLoop_HushedUntilTheUserSpeaks(t *testing.T) {
+	// The question below follows the hush at once, not seconds later as speech would.
+	defer func(d time.Duration) { hushTail = d }(hushTail)
+	hushTail = 0
 	speaker := &fakeSpeaker{}
 	a := NewAgent(nil, speaker, nil, nil, "")
 	content := func(c genai.LiveServerContent) *genai.LiveServerMessage {
@@ -1627,5 +1630,23 @@ func TestAShortWordIsNotAnEchoOfALongerOne(t *testing.T) {
 		if !textsNearDuplicate(june, echo) || !addsNothing(echo, june) {
 			t.Errorf("%q was not taken for June's own voice", echo)
 		}
+	}
+}
+
+// The rest of the sentence that asked for quiet can be transcribed after June has hushed.
+func TestReceiveLoop_HushOutlastsTheSentenceThatAskedForIt(t *testing.T) {
+	a := NewAgent(nil, &fakeSpeaker{}, nil, nil, "")
+	heard := func(text string) *genai.LiveServerMessage {
+		return &genai.LiveServerMessage{ServerContent: &genai.LiveServerContent{InputTranscription: &genai.Transcription{Text: text}}}
+	}
+	msgs := []*genai.LiveServerMessage{heard("Be quiet"), {ToolCall: &genai.LiveServerToolCall{FunctionCalls: []*genai.FunctionCall{{ID: "1", Name: hushTool}}}}, heard(" for a second."), {ServerContent: &genai.LiveServerContent{TurnComplete: true}}}
+	fs := &fakeLiveSession{msgCh: make(chan *genai.LiveServerMessage, len(msgs)), responses: make(chan genai.LiveSendToolResponseParameters, 1), closeErr: errors.New("fake session closed")}
+	for _, m := range msgs {
+		fs.msgCh <- m
+	}
+	close(fs.msgCh)
+	a.receiveLoop(context.Background(), fs, "test-model", make(chan error, 2))
+	if !a.Hushed() {
+		t.Error("the end of their sentence lifted the hush")
 	}
 }
