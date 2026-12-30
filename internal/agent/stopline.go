@@ -39,10 +39,22 @@ func secretField(item act.Item, window string) bool {
 	return item.Role == "password text" || secretPattern.MatchString(item.Label+" "+window)
 }
 
+// secretKey reports whether a key press would put something into a secret field. Space presses buttons too, so only the field itself makes it one, not the window's title.
+func secretKey(keys string, field act.Item, window string) bool {
+	if presses(keys, "space") {
+		window = ""
+	}
+	return secretField(field, window) && entersText(keys)
+}
+
 // entersText reports whether a key or chord can put characters into a field: a paste, or any key without Ctrl, Alt or Super that does not only move, delete or leave.
 func entersText(keys string) bool {
 	if presses(keys, "ctrl", "control") && presses(keys, "v") || presses(keys, "shift") && presses(keys, "insert") {
 		return true
+	}
+	// Ctrl+Alt is AltGr, which types a character.
+	if presses(keys, "ctrl", "control") && presses(keys, "alt") {
+		return slices.ContainsFunc(input.KeyNames(keys), func(k string) bool { return len(k) == 1 })
 	}
 	if presses(keys, "ctrl", "control", "alt", "super", "meta", "cmd") {
 		return false
@@ -51,7 +63,7 @@ func entersText(keys string) bool {
 }
 
 // quietKeys are the keys that type nothing.
-var quietKeys = strings.Fields("shift enter return escape esc tab up down left right home end pageup pgup pagedown pgdn backspace delete f1 f2 f3 f4 f5 f6 f7 f8 f9 f10 f11 f12")
+var quietKeys = strings.Fields("shift enter return escape esc tab up down left right home end pageup pgup pagedown pgdn backspace delete f1 f2 f3 f4 f5 f6 f7 f8 f9 f10 f11 f12 volumeup volumedown mute playpause nexttrack previoustrack print printscreen sysrq insert capslock menu pause")
 
 // yesWords are the words that say yes, and fillerWords what may stand beside them in an answer.
 var yesWords, fillerWords = strings.Fields("yes yeah yea yep yup y k sure ok okay fine alright good go do confirm confirmed"), strings.Fields("ahead for it that this the now please thanks use sounds")

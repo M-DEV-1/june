@@ -49,3 +49,18 @@ func TestClick_RefusesWhatItCannotPlace(t *testing.T) {
 		}
 	}
 }
+
+func TestSecretKey(t *testing.T) {
+	entry, password := act.Item{Role: "entry", Label: "Name"}, act.Item{Role: "password text"}
+	for _, k := range []string{"VolumeUp", "Mute", "PlayPause", "Print", "Insert", "CapsLock", "Menu", "Ctrl+Alt+Delete"} {
+		if secretKey(k, password, "Sign in") {
+			t.Errorf("%s refused", k)
+		}
+	}
+	if !secretKey("Ctrl+Alt+E", password, "") || !secretKey("space", password, "") {
+		t.Error("a password box took a character")
+	}
+	if secretKey("space", entry, "Gift card") || !secretKey("4", entry, "Gift card") {
+		t.Error("a window's title must stop characters and not Space")
+	}
+}

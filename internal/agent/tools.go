@@ -610,7 +610,7 @@ func (a *Agent) runTool(ctx context.Context, name string, args map[string]any) s
 		if errText != "" {
 			return errText
 		}
-		if secretField(target.field, target.window) && entersText(keys) {
+		if secretKey(keys, target.field, target.window) {
 			return fmt.Sprintf("Stopped before pressing %s on %s %q in %q, I never type passwords, card numbers or other secrets, so say it yourself.", keys, target.field.Role, target.field.Label, target.window)
 		}
 		// Every key passes the gate against the control the keys will reach (see keysGoTo).
