@@ -438,6 +438,7 @@ type claudeRunner func(ctx context.Context, args []string, stdin string) ([]byte
 func runClaudeCLI(binary string) claudeRunner {
 	return func(ctx context.Context, args []string, stdin string) ([]byte, error) {
 		cmd := exec.CommandContext(ctx, binary, args...)
+		cmd.Env = util.ToolEnviron(binary)
 		// The arguments are June's own, but through a claude.cmd shim a temp path under a user name holding % or & would reach node as something else.
 		if err := util.CheckCommandLine(cmd); err != nil {
 			return nil, fmt.Errorf("claude: %w", err)

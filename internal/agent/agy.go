@@ -145,10 +145,11 @@ func symlinkEntries(src, dst string, except ...string) error {
 	return nil
 }
 
-// agyEnv is the environment one agy run gets: the daemon's own environment with HOME replaced by the throwaway mirror, so agy reads its login and June's grants from tempHome while everything else about the process (PATH included) stays normal. USERPROFILE is replaced too, because agy is a Go program and Go's home directory on Windows is USERPROFILE, not HOME — with HOME alone the run read the user's real ~/.gemini and never saw June's tool server. Windows matches variable names without regard to case, so the old values are dropped the same way.
+// agyEnv is the environment one agy run gets: util.ToolEnviron with HOME replaced by the throwaway mirror, so agy reads its login and June's grants from tempHome while everything else about the process (PATH included) stays normal. USERPROFILE is replaced too, because agy is a Go program and Go's home directory on Windows is USERPROFILE, not HOME — with HOME alone the run read the user's real ~/.gemini and never saw June's tool server. Windows matches variable names without regard to case, so the old values are dropped the same way.
 func agyEnv(tempHome string) []string {
-	env := make([]string, 0, len(os.Environ())+2)
-	for _, e := range os.Environ() {
+	own := util.ToolEnviron("agy")
+	env := make([]string, 0, len(own)+3)
+	for _, e := range own {
 		name, _, _ := strings.Cut(e, "=")
 		if strings.EqualFold(name, "HOME") || strings.EqualFold(name, "USERPROFILE") {
 			continue

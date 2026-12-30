@@ -120,7 +120,7 @@ func command(dir string, j *CodeJob) (*exec.Cmd, error) {
 	cmd := exec.Command(j.CLI, args...)
 	cmd.Dir = j.Copy
 	// The owner's global git config is out of the job's reach, so git is told not to look for it.
-	cmd.Env = append(os.Environ(), jobEnv+"="+dir, "GIT_CONFIG_GLOBAL="+os.DevNull, "GOCACHE="+r.cache)
+	cmd.Env = append(util.ToolEnviron(j.CLI), jobEnv+"="+dir, "GIT_CONFIG_GLOBAL="+os.DevNull, "GOCACHE="+r.cache)
 	util.OwnProcessGroup(cmd)
 	return cmd, util.CheckCommandLine(cmd)
 }
