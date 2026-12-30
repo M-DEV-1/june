@@ -74,3 +74,12 @@ func TestClickSequence_SaysHowToGoOn(t *testing.T) {
 		t.Errorf("result = %q", got)
 	}
 }
+
+func TestWaitThatCannotReadTheWindowSaysNothingOfClicks(t *testing.T) {
+	a, _ := actingAgent(t)
+	a.executeTool(context.Background(), "observe_screen", map[string]any{})
+	a.observe = func(context.Context) (string, string, []act.Node, error) { return "", "", nil, errors.New("gone") }
+	if got := a.frontAppChanged(context.Background()); got == "" || strings.Contains(got, "click") {
+		t.Errorf("result = %q", got)
+	}
+}

@@ -215,7 +215,11 @@ func (a *Agent) waitForScreenChange(ctx context.Context, timeout time.Duration) 
 // frontAppChanged is frontWindowChanged for a list check: only a different application in front counts, since the same application renaming its window (Spotify's title becomes the song the moment Play is pressed) is often the very change a check waits for. Input: the call's context. Output: "" when the same application is in front, else frontWindowChanged's own line.
 func (a *Agent) frontAppChanged(ctx context.Context) string {
 	last := a.lastScreen(ctx)
-	if app, _, _, err := a.observe(ctx); err == nil && app == last.app {
+	app, _, _, err := a.observe(ctx)
+	if err != nil {
+		return toolError("I cannot read which window is in front, so I could not check what you were waiting for; call observe_screen")
+	}
+	if app == last.app {
 		return ""
 	}
 	return a.frontWindowChanged(ctx)
