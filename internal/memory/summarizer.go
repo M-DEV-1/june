@@ -214,7 +214,7 @@ Be deterministic. Do not invent facts. Merge wording when updating.`,
 
 // attributionRules is the rule block of the attribution prompt. "summary" is the line that ends up in memory as the record of a slice of the day, so it is told to name the activity rather than the application it happened in; "state" is held to the same voice for the same reason.
 const attributionRules = `Rules:
-- Reuse a thread id when the activity continues that throughline; use 0 only for a new one.
+- Say what the activity was first, in "summary" and "subject", and only then choose "id". Reuse an id only when that thread's own subject, before the "::", names this activity. What stands after the "::" is only where it was last seen and can be misfiled, so it is no reason to reuse it. Otherwise use 0 and a subject of its own.
 - Emit MULTIPLE threads for concurrent activities. NEVER collapse entertainment into work or vice-versa.
 - "state" is the SPECIFIC position within the thread, from the screen: the scene of a show, the section of an article, the feature being worked on. Name the thing, not the app; no counts or times.
 - "summary" is what the user did here, in plain words: the activity itself, never the app or site it happened in.
@@ -231,10 +231,10 @@ var (
 	}))
 	mergedNotesShape = listOf(object(map[string]*genai.Schema{"text": word, "from": listOf(number)}))
 	attributionShape = object(map[string]*genai.Schema{
-		"threads": listOf(object(map[string]*genai.Schema{
+		"threads": listOf(inOrder(object(map[string]*genai.Schema{
 			"id": number, "subject": word, "state": word, "summary": word, "novel": {Type: genai.TypeBoolean},
 			"kind": {Type: genai.TypeString, Enum: []string{"work", "project", "entertainment", "learning", "routine", "person"}},
-		})),
+		}), "summary", "subject", "id", "kind", "state", "novel")),
 		"identity": listOf(word),
 	})
 )
@@ -246,6 +246,12 @@ func listOf(item *genai.Schema) *genai.Schema {
 // object is a JSON object that must hold every one of its fields.
 func object(fields map[string]*genai.Schema) *genai.Schema {
 	return &genai.Schema{Type: genai.TypeObject, Properties: fields, Required: slices.Sorted(maps.Keys(fields))}
+}
+
+// inOrder makes a model write an object's fields in this order, so that what it wrote first can guide the rest.
+func inOrder(shape *genai.Schema, fields ...string) *genai.Schema {
+	shape.PropertyOrdering = fields
+	return shape
 }
 
 // AttributeThreads maps recent screen activity onto ongoing threads, one update per concurrent throughline (so watching + coding never collapse into one thread) with the SPECIFIC state within each, plus any durable PERSON facts as identity.
@@ -313,7 +319,7 @@ RECENT ACTIVITIES:
 %s
 
 Respond strictly as JSON:
-{"threads":[{"id":0,"subject":"","kind":"work|project|entertainment|learning|routine|person","state":"","summary":"","novel":false}],"identity":[]}`,
+{"threads":[{"summary":"","subject":"","id":0,"kind":"work|project|entertainment|learning|routine|person","state":"","novel":false}],"identity":[]}`,
 		who,
 		attributionRules,
 		util.Quote(strings.Join(existingLines, "\n")),
