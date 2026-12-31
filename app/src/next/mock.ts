@@ -318,6 +318,7 @@ export function daemonFetch(canned: Canned = {}, calls: Call[] = [], emit?: (ev:
   let automatic = canned.automatic ?? false;
 
   let work = [...(canned.work ?? [])];
+  let meetings = canned.meetings ?? [];
   const marks = new Map<string, string>();
   const changed = () => emit?.({ id: "work", type: "work", text: "" });
   /** The items the owner has changed, which the page June wrote is no longer true about. */
@@ -387,12 +388,14 @@ export function daemonFetch(canned: Canned = {}, calls: Call[] = [], emit?: (ev:
       return { status: 200, body: {} };
     }
     if (method === "GET" && path === "/work") {
-      const items = work.map((i) => (marks.get(i.id) === "hidden" ? { ...i, state: "set_aside" } : marks.get(i.id) === "done" ? { ...i, state: "done", running: false, asks: false, question: undefined } : i));
+      const items = work.map((i) => (marks.get(i.id) === "hidden" ? { ...i, state: "set_aside" } : marks.get(i.id) === "done" ? { ...i, state: "done", running: false, asks: false, question: undefined } : marks.get(i.id) === "" && i.state === "set_aside" ? { ...i, state: "needs_you" } : i));
       return { status: 200, body: { items, page: pageOf(items as WorkItem[]), writing: false, day: canned.day } };
     }
     if (method === "POST" && mark) {
-      touched.add(decodeURIComponent(mark[1]));
       const [id, to] = [decodeURIComponent(mark[1]), (body as { mark: string } | undefined)?.mark ?? "hidden"];
+      // With its mark taken back an item is as it was when June wrote about it, so her words stand again.
+      if (to) touched.add(id);
+      else touched.delete(id);
       marks.set(id, to);
       // A task or a promise is finished or reopened in the list of tasks itself, as in work.Service.SetMark.
       if (to !== "hidden") tasks = tasks.map((t) => (workId(t) === id ? { ...t, done: to === "done" } : t));
@@ -428,7 +431,10 @@ export function daemonFetch(canned: Canned = {}, calls: Call[] = [], emit?: (ev:
       conversations = conversations.filter((c) => c.id !== decodeURIComponent(conversation[1]));
       return { status: 204, body: null };
     }
-    if (method === "POST" && title) return { status: 204, body: null };
+    if (method === "POST" && title) {
+      conversations = conversations.map((c) => (c.id === decodeURIComponent(title[1]) ? { ...c, title: (body as { title: string }).title } : c));
+      return { status: 204, body: null };
+    }
     // A pressed step runs for a moment, then stands ready with what it made, or failed under ?step=fail.
     // An approval finishes its review, and an answer sent into a session takes its question off the list.
     const approved = /^\/reviews\/(\d+)\/approve$/.exec(path);
@@ -502,7 +508,11 @@ export function daemonFetch(canned: Canned = {}, calls: Call[] = [], emit?: (ev:
       });
       return { status: 200, body: { ...page, tasks: raised } };
     }
-    if (method === "GET" && path === "/meetings") return { status: 200, body: { meetings: canned.meetings ?? [] } };
+    if (method === "GET" && path === "/meetings") return { status: 200, body: { meetings } };
+    if (method === "DELETE" && path.startsWith("/meetings/")) {
+      meetings = meetings.filter((m) => m.id !== decodeURIComponent(path.split("/")[2]));
+      return { status: 204, body: null };
+    }
     const words = /^\/recordings\/([^/]+)\/transcript$/.exec(path);
     if (words) return { status: 200, body: { lines: canned.transcripts?.[words[1]] ?? [] } };
     if (method === "POST" && /^\/recordings\/[^/]+\/retry$/.test(path)) return { status: 202, body: null };
@@ -634,7 +644,7 @@ export function daemonFetch(canned: Canned = {}, calls: Call[] = [], emit?: (ev:
     if (method === "GET" && path === "/usage") return { status: 200, body: canned.usage ?? { today: { providers: [], models: [] }, week: { providers: [], models: [] }, days: [], recent: [] } };
     if (method === "GET" && path === "/routines") return { status: 200, body: { routines } };
     if (method === "POST" && path === "/routines") {
-      const made: Routine = { id: `r-${nextRoutineID++}`, text: "", schedule: "", enabled: true, last_run: "", last_answer: "" };
+      const made: Routine = { id: `r-${nextRoutineID++}`, ...(body as { text: string; schedule: string }), enabled: true, last_run: "", last_answer: "" };
       routines = [made, ...routines];
       return { status: 201, body: { id: made.id } };
     }
