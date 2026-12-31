@@ -657,7 +657,7 @@ export const juneApi = createApi({
     setTaskStatus: build.mutation<void, { id: string; status: TaskStatus }>({
       query: ({ id, status }) => ({ url: `/tasks/${encodeURIComponent(id)}/done`, method: "POST", body: { status } }),
       invalidatesTags: ["Task"],
-      async onQueryStarted({ id, status }, { dispatch, queryFulfilled }) {
+      async onQueryStarted({ id, status }, { dispatch, getState, queryFulfilled }) {
         const move = (draft: Task[]) => {
           const at = draft.findIndex((t) => t.id === id);
           if (at < 0) return;
@@ -666,6 +666,9 @@ export const juneApi = createApi({
         };
         // Both tasks and allTasks hold the same rows the daemon does; patching whichever of the two are actually cached (updateQueryData is a no-op on one that is not) keeps Mine and Theirs on the Tasks screen, and the Days page once it refetches, from showing three different answers to "is this done" between the click and the daemon's own reply.
         const patches = [dispatch(juneApi.util.updateQueryData("tasks", undefined, move)), dispatch(juneApi.util.updateQueryData("allTasks", undefined, move))];
+        // The days that raised it say so at once too.
+        for (const date of juneApi.util.selectCachedArgsForQuery(getState() as Parameters<typeof juneApi.util.selectCachedArgsForQuery>[0], "day"))
+          patches.push(dispatch(juneApi.util.updateQueryData("day", date, (d) => void d.tasks?.forEach((t) => t.id === id && (t.done = status === "done")))));
         try {
           await queryFulfilled;
         } catch {
