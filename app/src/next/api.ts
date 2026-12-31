@@ -751,7 +751,8 @@ export const juneApi = createApi({
     saveSettings: build.mutation<SettingsView, SettingsChange>({
       query: (body) => ({ url: "/settings", method: "POST", body }),
       invalidatesTags: ["Settings", "Setup"],
-      onQueryStarted(change, { dispatch, queryFulfilled }) {
+      // Start at sign-in is not among the settings read back: Setup holds it.
+      onQueryStarted({ autostart: _, ...change }, { dispatch, queryFulfilled }) {
         undoIfRefused(queryFulfilled, dispatch(juneApi.util.updateQueryData("settings", undefined, (d) => void Object.assign(d, change))));
       },
     }),
