@@ -938,6 +938,39 @@ pub(crate) fn window_command(app: &AppHandle, payload: &str) -> bool {
     }
 }
 
+/// How long after a page has crashed it is loaded again. The wait doubles, up to the second value, each time a page dies within that long of the last one.
+#[cfg(target_os = "linux")]
+const REVIVED_AFTER: [std::time::Duration; 2] = [std::time::Duration::from_secs(1), std::time::Duration::from_secs(60)];
+
+/// Loads a window's page again when the process that draws it has died, since the window otherwise keeps its last picture and takes no press. Input: the window's page, as it is made. Only on Linux.
+fn revive(webview: tauri::Webview) {
+    #[cfg(target_os = "linux")]
+    let app = webview.app_handle().clone();
+    #[cfg(target_os = "linux")]
+    let _ = webview.with_webview(move |page| {
+        use gtk::glib::object::ObjectExt;
+        use webkit2gtk::WebViewExt;
+        let [first, longest] = REVIVED_AFTER;
+        let last = std::cell::Cell::new(None::<(std::time::Instant, std::time::Duration)>);
+        page.inner().connect_web_process_terminated(move |page, why| {
+            eprintln!("june: a page has died and is loaded again: {why:?}");
+            let wait = last.get().filter(|(died, waited)| died.elapsed() < longest + *waited).map_or(first, |(_, waited)| (waited * 2).min(longest));
+            last.set(Some((std::time::Instant::now(), wait)));
+            // The bar can have died with the keyboard, which nothing on the new page would give back.
+            release(app.clone());
+            // The window can be closed for good before then.
+            let page = page.downgrade();
+            gtk::glib::timeout_add_local_once(wait, move || {
+                if let Some(page) = page.upgrade() {
+                    page.reload();
+                }
+            });
+        });
+    });
+    #[cfg(not(target_os = "linux"))]
+    let _ = webview;
+}
+
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
     // Wayland lets a client neither place its own window nor grab a global key, so the process asks for the X11 backend in main() before GTK has chosen one; see prefer_x11_backend there. Setting it at this point would be too late.
@@ -950,6 +983,7 @@ pub fn run() {
         }
     }
     tauri::Builder::default()
+        .plugin(tauri::plugin::Builder::<tauri::Wry>::new("revive").on_webview_ready(revive).build())
         .plugin(
             tauri::plugin::Builder::<tauri::Wry>::new("daemon-port")
                 .js_init_script(format!("window.JUNE_PORT = {port}"))

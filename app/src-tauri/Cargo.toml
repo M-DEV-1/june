@@ -35,5 +35,7 @@ tauri-plugin-global-shortcut = "~2.3"
 [target.'cfg(target_os = "linux")'.dependencies]
 gtk = "0.18"
 gdkx11 = "0.18"
+# The WebKit bindings Tauri draws its windows with, asked for by name to hear when a page has crashed; see revive in src/lib.rs.
+webkit2gtk = { version = "2.0", features = ["v2_20"] }
 # The same X11 bindings gdkx11 already pulls in, asked for by name so that libX11 is linked: June sends the window manager two EWMH messages of its own, and gdk offers no way to send them. See send_wm_message in src/lib.rs. "xinput" is for the presses beside the bar, see watch_presses there.
 x11 = { version = "2", features = ["xlib", "xinput"] }

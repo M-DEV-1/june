@@ -1795,6 +1795,7 @@ dependencies = [
  "tauri",
  "tauri-build",
  "tauri-plugin-global-shortcut",
+ "webkit2gtk",
  "x11",
 ]
 
