@@ -1,14 +1,11 @@
-/** The window itself: the rail on the left, whichever screen is showing beside it, and the three things that sit above every screen — the jump-to-a-chat palette, the rename box and the confirmation in front of a delete. The keys the whole window answers to are bound here as well: Ctrl+K opens the palette, Escape gives up whatever is half-done, and the arrows walk the list the screen showing has on its left. Until GET /setup says first-run setup is done, setup takes the whole window instead (onboarding.tsx), as does the screen shown while the daemon restarts; the strip offering a newer June sits above every screen (update.tsx), and so does the one saying June is paused (pause.tsx). */
+/** The window itself: the row at the top, the page under it, and the three things that sit above every page: the jump-to palette, the rename box and the question before a delete. Ctrl+K opens the palette and Escape gives up whatever is half-done; each page binds the keys of its own. Until GET /setup says first-run setup is done, setup takes the whole window instead (onboarding.tsx), as does the screen shown while the daemon restarts; the strip offering a newer June (update.tsx) and the one saying June is paused (pause.tsx) sit under the top row on every page. */
 
 import { useCallback, useEffect, useState } from "react";
 import { useStore } from "react-redux";
-import { Calendar, ListTodo, Inbox, MessageSquare, Repeat, Settings as SettingsIcon, Video } from "lucide-react";
 
 import { Button } from "@/components/ui/button";
-import { Command, CommandDialog, CommandEmpty, CommandGroup, CommandInput, CommandItem, CommandList } from "@/components/ui/command";
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from "@/components/ui/dialog";
 import { Input } from "@/components/ui/input";
-import { SidebarInset, SidebarProvider } from "@/components/ui/sidebar";
 import { TooltipProvider } from "@/components/ui/tooltip";
 import {
   AlertDialog,
@@ -30,77 +27,42 @@ import {
   useMeetingsQuery,
   useRenameConversationMutation,
   useSetupQuery,
-  useTasksQuery,
 } from "./api";
-import { activeDays, chatsShown, daysShown, meetingsShown, shortWhen, step, tasksShown } from "./format";
 import { useOpenAtOnShow } from "./openAt";
+import { Palette } from "./palette";
 import { OPENED_MS } from "./parts";
 import { onNoticeClosed } from "../shared/notice";
-import { ChatsScreen } from "./chats";
+import { HistoryScreen } from "./history";
 import { WorkScreen } from "./work";
-import { TasksScreen } from "./tasks";
-import { DaysScreen } from "./days";
-import { MeetingsScreen } from "./meetings";
 import { Onboarding, RestartScreen, useFirstQuestionAfterRestart } from "./onboarding";
-import { RoutinesScreen } from "./routines";
 import { SettingsScreen } from "./settings";
-import { AppSidebar } from "./sidebar";
+import { TopBar } from "./top-bar";
 import { UpdateBanner } from "./update";
 import { PausedBanner } from "./pause";
 import { applyTheme } from "../shared/theme";
-import { conversationsUi, escaped, settings, ui, useAppDispatch, useAppSelector, type Place, type RootState } from "./store";
+import { conversationsUi, escaped, settings, ui, useAppDispatch, useAppSelector, type RootState } from "./store";
 
 /** How often GET /setup is asked again while it has not answered at all — the daemon still starting, on a fresh install's first open — so the window moves onto setup the moment it can say whether setup is needed. */
 const SETUP_RETRY_MS = 2000;
 
-/** What the other places read, fetched once the window is up, so none of them opens on a wait. The slowest, brains and usage, take seconds the first time. */
-const AHEAD = ["settings", "allTasks", "routines", "rules", "voices", "brains", "usage"] as const;
+/** What the other pages open on, fetched once the window is up, so none of them opens on a wait. What only a page inside Settings reads is fetched when the owner points at Settings (top-bar.tsx). */
+const AHEAD = ["settings", "allTasks", "routines", "brains"] as const;
 
 /** How long after the window was shown another showing reads nothing again. */
 const SHOWN_AGAIN_MS = 2000;
 
-// What the palette offers besides the chats: the five screens, so Ctrl+K reaches a page and not only a conversation. Module scope so it is not rebuilt on every render — it closes over nothing.
-const PAGES: { place: Place; label: string; icon: typeof ListTodo }[] = [
-  { place: "work", label: "Work", icon: Inbox },
-  { place: "chats", label: "Chats", icon: MessageSquare },
-  { place: "tasks", label: "Tasks", icon: ListTodo },
-  { place: "meetings", label: "Meetings", icon: Video },
-  { place: "days", label: "Days", icon: Calendar },
-  { place: "routines", label: "Routines", icon: Repeat },
-  { place: "settings", label: "Settings", icon: SettingsIcon },
-];
-
-/** The screen the place showing asks for. Input: none. Output: that screen. */
+/** The page showing. */
 function Screen() {
   const place = useAppSelector((s) => s.ui.place);
-  switch (place) {
-    case "work":
-      return <WorkScreen />;
-    case "tasks":
-      return <TasksScreen />;
-    case "days":
-      return <DaysScreen />;
-    case "meetings":
-      return <MeetingsScreen />;
-    case "routines":
-      return <RoutinesScreen />;
-    case "settings":
-      return <SettingsScreen />;
-    default:
-      return <ChatsScreen />;
-  }
+  if (place === "history") return <HistoryScreen />;
+  return place === "settings" ? <SettingsScreen /> : <WorkScreen />;
 }
 
-/** The whole window. Input: none. Output: the rail, the screen showing, and the three overlays. */
+/** The whole window. Input: none. Output: the top row, the page showing, and the three overlays. */
 export default function App() {
   const dispatch = useAppDispatch();
   // One field at a time rather than the whole ui slice, and never the search text: the whole window re-rendered on every letter typed into a search field, which made typing the slowest thing in it.
-  const place = useAppSelector((s) => s.ui.place);
   const conversationId = useAppSelector((s) => s.ui.conversationId);
-  const taskId = useAppSelector((s) => s.ui.taskId);
-  const date = useAppSelector((s) => s.ui.date);
-  const meetingId = useAppSelector((s) => s.ui.meetingId);
-  const paletteOpen = useAppSelector((s) => s.ui.paletteOpen);
   const store = useStore<RootState>();
   const { renamingId, draftTitle, confirmingDeleteId } = useAppSelector((s) => s.conversations);
   const theme = useAppSelector((s) => s.settings.theme);
@@ -126,16 +88,11 @@ export default function App() {
   useFirstQuestionAfterRestart(setup?.done === true, Boolean(restart));
 
   const { data: convs = [] } = useConversationsQuery();
-  const { data: tasks = [] } = useTasksQuery();
-  const { data: days = [] } = useDaysQuery();
-  const { data: meetings = [] } = useMeetingsQuery();
+  // Kept for as long as the window is open, so History opens on them and a notice about a call has them read again.
+  useDaysQuery();
+  useMeetingsQuery();
   const [rename] = useRenameConversationMutation();
   const [remove] = useDeleteConversationMutation();
-
-  // The first conversation is what the window opens on, until the user picks another. Only while Chats is the screen showing: opening a conversation is also a way back to Chats, so doing it from Tasks or Settings would throw the user off the screen they asked for.
-  useEffect(() => {
-    if (place === "chats" && !conversationId && convs.length) dispatch(ui.conversationOpened(convs[0].id));
-  }, [place, conversationId, convs, dispatch]);
 
   const readAhead = useCallback(() => AHEAD.forEach((q) => dispatch(juneApi.util.prefetch(q, undefined, {}))), [dispatch]);
   const settled = setup?.done === true;
@@ -169,22 +126,6 @@ export default function App() {
     });
   }, [theme, dispatch]);
 
-  // What the arrows walk on the screen showing, in the order the rows appear, so the keys move through exactly what a search has left and skip what it hid. On Tasks that is the list on the page; on Meetings and Days it is what the header's picker offers, so the arrows step from one day or one recording to the next without opening the picker at all. Input: the search text, read off the store at the keypress. Output: the ids, the selected one, and the action that opens one.
-  const walkOf = useCallback((query: RootState["ui"]["query"]) => {
-    switch (place) {
-      case "chats":
-        return { ids: chatsShown(convs, query.chats).map((c) => c.id), selected: conversationId, open: (id: string) => ui.conversationOpened(id) };
-      case "tasks":
-        return { ids: tasksShown(tasks, query.tasks).map((t) => t.id), selected: taskId, open: (id: string) => ui.taskOpened(id) };
-      case "days":
-        return { ids: daysShown(activeDays(days), query.days).map((d) => d.date), selected: date, open: (id: string) => ui.dayOpened(id) };
-      case "meetings":
-        return { ids: meetingsShown(meetings, query.meetings).map((m) => m.id), selected: meetingId, open: (id: string) => ui.meetingOpened(id) };
-      default:
-        return { ids: [] as string[], selected: undefined, open: (id: string) => ui.conversationOpened(id) };
-    }
-  }, [place, convs, tasks, days, meetings, conversationId, taskId, date, meetingId]);
-
   useEffect(() => {
     if (covered) return;
     const onKey = (e: KeyboardEvent) => {
@@ -193,31 +134,15 @@ export default function App() {
         dispatch(ui.paletteToggled(undefined));
         return;
       }
-      if (e.key === "Escape") {
-        dispatch(escaped());
-        return;
-      }
-      if (e.key !== "ArrowDown" && e.key !== "ArrowUp") return;
-      // An arrow in a text field belongs to the caret, except in a search field, where the point of typing was to pick something out of the list below it. A textarea (the composer) and anything editable in place own their arrows just the same as an <input> does — only there was never a search-field exception carved out for them, because there is no such thing as a search textarea.
-      const active = document.activeElement as HTMLElement | null;
-      if (active?.tagName === "TEXTAREA" || active?.isContentEditable) return;
-      if (active?.tagName === "INPUT" && (active as HTMLInputElement).type !== "search") return;
-      const walk = walkOf(store.getState().ui.query);
-      const at = step(walk.ids.indexOf(walk.selected ?? ""), walk.ids.length, e.key);
-      if (at < 0) return;
-      e.preventDefault();
-      dispatch(walk.open(walk.ids[at]));
+      // A menu or dialog that closes on Escape has claimed the press already.
+      if (e.key === "Escape" && !e.defaultPrevented) dispatch(escaped());
     };
     document.addEventListener("keydown", onKey);
     return () => document.removeEventListener("keydown", onKey);
-  }, [dispatch, walkOf, store, covered]);
+  }, [dispatch, covered]);
 
   const renaming = convs.find((c) => c.id === renamingId);
   const deleting = convs.find((c) => c.id === confirmingDeleteId);
-  // The confirmation keeps naming the chat while it fades out: deleting goes undefined the instant it is answered, and the closing dialog read “”? for the length of its animation.
-  const [deletingTitle, setDeletingTitle] = useState("");
-  if (deleting && deleting.title !== deletingTitle) setDeletingTitle(deleting.title);
-  const now = new Date();
 
   /** Writes a new title, and says on one line when the daemon would not take it. */
   const saveTitle = async () => {
@@ -231,7 +156,7 @@ export default function App() {
     }
   };
 
-  /** Removes a conversation and, when it was the one open, moves to the next one the daemon still lists rather than leaving the pane pointed at turns that no longer have a conversation. Deleting the last one leaves no next, and an empty draft is what the window opens then: merely clearing conversationId would have the "keep some chat picked" effect above put the deleted id straight back, off the list RTK Query is still holding while its refetch is in flight, and the composer would go on posting to a conversation the daemon no longer has. A delete that does not go through leaves the row where it was, because the store still holds it, and says so on one line. */
+  /** Removes a conversation and, when it was the one open, moves to the next one the daemon still lists rather than leaving the pane pointed at turns that no longer have a conversation. Deleting the last one leaves no next, and an empty draft is what the window opens then: merely clearing conversationId would have History's own "open the newest chat" effect put the deleted id straight back, off the list RTK Query is still holding while its refetch is in flight, and the composer would go on posting to a conversation the daemon no longer has. A delete that does not go through leaves the row where it was, because the store still holds it, and says so on one line. */
   const confirmDelete = async () => {
     const id = confirmingDeleteId;
     if (!id) return;
@@ -263,50 +188,16 @@ export default function App() {
 
   return (
     <TooltipProvider delayDuration={300}>
-      {/* The window is exactly as tall as the desktop gives it and never grows past that: every screen inside scrolls its own reading region, and a long page must not push the composer or the header off the bottom. */}
-      {/* 248px: wide enough for a chat title and the line under it, narrow enough that the reading column keeps the middle of the window. */}
-      <SidebarProvider defaultOpen={place !== "work"} className="h-svh overflow-hidden" style={{ "--sidebar-width": "15.5rem" } as React.CSSProperties}>
-        <AppSidebar />
-        <SidebarInset className="flex min-h-0 min-w-0 flex-col">
-          <UpdateBanner />
-          <PausedBanner />
+      {/* The window is exactly as tall as the desktop gives it and never grows past that: every page inside scrolls its own reading region. */}
+      <div className="flex h-svh flex-col overflow-hidden bg-background">
+        <TopBar />
+        <UpdateBanner />
+        <PausedBanner />
+        <main className="flex min-h-0 flex-1 flex-col">
           <Screen />
-        </SidebarInset>
+        </main>
 
-        <CommandDialog open={paletteOpen} onOpenChange={(open) => dispatch(ui.paletteToggled(open))} title="Jump to a chat or a page" description="Search every chat by title, and every screen by name">
-          <Command>
-            <CommandInput placeholder="Search chats" />
-            <CommandList>
-              <CommandEmpty>Nothing by that name.</CommandEmpty>
-              <CommandGroup heading="Go to">
-                {PAGES.map((p) => (
-                  <CommandItem
-                    key={p.place}
-                    value={`page ${p.label}`}
-                    onSelect={() => {
-                      dispatch(ui.placeShown(p.place));
-                      dispatch(ui.paletteToggled(false));
-                    }}
-                  >
-                    <p.icon className="size-4" />
-                    <span>{p.label}</span>
-                  </CommandItem>
-                ))}
-              </CommandGroup>
-              <CommandGroup heading="Chats">
-                {convs.map((c) => (
-                  <CommandItem key={c.id} value={`${c.title} ${c.id}`} onSelect={() => dispatch(ui.conversationOpened(c.id))}>
-                    <MessageSquare className="size-4" />
-                    <span className="truncate" title={c.title}>
-                      {c.title}
-                    </span>
-                    <span className="ml-auto shrink-0 text-meta text-muted-foreground">{shortWhen(c.updated, now)}</span>
-                  </CommandItem>
-                ))}
-              </CommandGroup>
-            </CommandList>
-          </Command>
-        </CommandDialog>
+        <Palette />
 
         <Dialog open={Boolean(renaming)} onOpenChange={(open) => !open && dispatch(conversationsUi.renameEnded())}>
           <DialogContent>
@@ -339,7 +230,7 @@ export default function App() {
         <AlertDialog open={Boolean(deleting)} onOpenChange={(open) => !open && dispatch(conversationsUi.deleteConfirmed(undefined))}>
           <AlertDialogContent>
             <AlertDialogHeader>
-              <AlertDialogTitle>Delete “{deleting?.title ?? deletingTitle}”?</AlertDialogTitle>
+              <AlertDialogTitle>Delete “{deleting?.title}”?</AlertDialogTitle>
               <AlertDialogDescription>This removes the chat and every turn said in it. There is no undo.</AlertDialogDescription>
             </AlertDialogHeader>
             <AlertDialogFooter>
@@ -348,7 +239,7 @@ export default function App() {
             </AlertDialogFooter>
           </AlertDialogContent>
         </AlertDialog>
-      </SidebarProvider>
+      </div>
     </TooltipProvider>
   );
 }

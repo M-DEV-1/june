@@ -152,7 +152,7 @@ type VoiceSession struct {
 }
 
 // noVoiceKeySentence is what POST /voice/start answers with when there is no Gemini key, which the hover shows as it is.
-const noVoiceKeySentence = "Talking to June needs a free Gemini key. Add one in Settings → Brain."
+const noVoiceKeySentence = "Talking to June needs a free Gemini key. Add one in Settings → Models and accounts."
 
 // markNoKey tags an answer as "there is no Gemini key" with X-June-Error: no_key, so a window that knows the word can offer to open Settings. The header is also named in Access-Control-Expose-Headers on this response: the window's fetch is cross-origin, and a browser hides every response header outside the CORS safelist from script unless the response names it.
 func markNoKey(w http.ResponseWriter) {

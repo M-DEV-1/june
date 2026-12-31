@@ -1,7 +1,7 @@
 /** The optional local features as cards — voice typing, who said what, smarter memory search, on-device summaries — each saying what it costs to download on this machine, what it will run on, and how far its download has got. The same list is a step of first-run setup and a section of Settings; only Settings offers Remove and Restart, since setup restarts June itself once it is finished. */
 
 import { useState } from "react";
-import { Check, Loader2 } from "lucide-react";
+import { Loader2 } from "lucide-react";
 
 import { Button } from "@/components/ui/button";
 import {
@@ -143,7 +143,6 @@ function FeatureRow({
         <div className="min-w-0">
           <div className="flex items-center gap-1.5 text-ui font-medium">
             {f.title}
-            {ready ? <Check aria-hidden className="size-3.5 text-primary" /> : null}
           </div>
           {WHAT_FOR[f.id] ? <p className="mt-0.5 text-meta text-muted-foreground">{WHAT_FOR[f.id]}</p> : null}
           <p className="mt-1 text-meta text-muted-foreground">{line}</p>

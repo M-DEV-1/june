@@ -7,7 +7,7 @@ import { vi } from "vitest";
 import App from "./App";
 import type { events } from "./api";
 import { daemonFetch, type Call, type Canned } from "./mock";
-import { makeStore, type AppStore, type Place } from "./store";
+import { makeStore, ui, type AppStore, type OldPlace, type Place } from "./store";
 
 export type { Call, Canned } from "./mock";
 
@@ -63,10 +63,11 @@ export function stubBrowser(wide = true): void {
 /** Renders the whole window against a fake daemon. Input: what the daemon holds, the place to open on, whether the window is wide, and what opens the event stream, for a test that plays the stream itself. Output: the render, the store, and the calls the window made. */
 export function renderApp(
   canned: Canned = {},
-  opened: { place?: Place; conversationId?: string; open?: typeof events; wide?: boolean } = {},
+  opened: { place?: Place | OldPlace; conversationId?: string; open?: typeof events; wide?: boolean } = {},
 ): RenderResult & { store: AppStore; calls: Call[] } {
   stubBrowser(opened.wide);
   const calls = mockDaemon(canned);
-  const store = makeStore({ ui: { place: opened.place ?? "chats", conversationId: opened.conversationId } }, opened.open);
+  const store = makeStore({ ui: { conversationId: opened.conversationId } }, opened.open);
+  store.dispatch(ui.placeShown(opened.place ?? "chats"));
   return { ...render(<Provider store={store}>{<App />}</Provider>), store, calls };
 }

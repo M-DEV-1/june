@@ -19,6 +19,7 @@ import (
 	"june/internal/agent"
 	"june/internal/codejob"
 	"june/internal/db"
+	"june/internal/hide"
 	"june/internal/obs"
 	"june/internal/recorder"
 	"june/internal/tracker"
@@ -43,7 +44,7 @@ type ActionItem struct {
 	Key   string `json:"key"`
 }
 
-// Event is one line of the /events SSE stream. Type is one of "status", "tool", "answer", "done", "error". Text carries that type's payload: "Checking." for status, a tool name for tool, the final answer for answer, an error message for error, and is empty for done. Detail is only populated on tool events: a short summary of what that tool call is doing (its args before it runs) or found (its result after), so the window can show live progress while a multi-step turn is still going. Detail also says why on the "idle" state event that ends a voice session the daemon gave up on. Failed is only meaningful on the after-call tool event: true when that tool's result was an error, so the window can show a failed step instead of a done one. Evidence and Actions are only populated on answer events, and so is ConversationID: it names the conversation the answer was stored in, so the window knows which thread to append it to.
+// Event is one line of the /events SSE stream. Type is one of "status", "tool", "propose", "answer", "done", "error". Text carries that type's payload: "Checking." for status, a tool name for tool, the final answer for answer, an error message for error, and is empty for done. Detail is only populated on tool events: a short summary of what that tool call is doing (its args before it runs) or found (its result after), so the window can show live progress while a multi-step turn is still going. On a "propose" event, which the card tool of an ask typed under a card sends, Text is the words for an answer or a reworded reply and Detail is the JSON of agent.Proposal: {"do": "answer", "reword" or "later", "item", "question"}, the item and question as the box showed them; the window shows it on that card and sends nothing until the owner presses. Detail also says why on the "idle" state event that ends a voice session the daemon gave up on. Failed is only meaningful on the after-call tool event: true when that tool's result was an error, so the window can show a failed step instead of a done one. Evidence and Actions are only populated on answer events, and so is ConversationID: it names the conversation the answer was stored in, so the window knows which thread to append it to.
 type Event struct {
 	ID             string         `json:"id"`
 	Type           string         `json:"type"`
@@ -259,6 +260,8 @@ func (h *hub) clientCounts(role string) (all, named int) {
 type Server struct {
 	// Waiting returns the quoted block of what waits for the owner's answer, "" for nothing; nil when no work list is wired.
 	Waiting func(ctx context.Context) string
+	// ItemEnd reads the last turns of the session behind a work item, "" when it has none to read. They go with an ask typed under that item, so a question about it is answered without a tool call first. Nil when no work list is wired.
+	ItemEnd func(item string) string
 	// CodeJobs is handed to each voice session's agent; the daemon sets it before serving.
 	CodeJobs *codejob.Runner
 	// Review is handed to each voice session's agent as CodeJobs is.
@@ -397,7 +400,7 @@ func plainQuote(text, title string) string {
 // shownBytes caps what the box said, which is a lead, one question and its choices.
 const shownBytes = 1200
 
-// Ask handles POST /ask. Input: JSON body {"question": string, "context": string, "conversation_id": string, "brain": string, "go": bool, "shown": string, "item": string, "item_question": string}, everything but the question optional. shown is what the box said when the owner wrote, in plain text, and item and item_question are the work item the owner is talking about and its question as shown, which is the only question an answer of theirs may be passed on to. go carries the user's explicit go-ahead for the one guarded step (a send, a delete, a purchase — see agent.WithGo) this exact question is asking for; it applies to this turn only. Output: 202 with JSON {"id": string, "conversation_id": string} written immediately; the question then runs in the background and its progress and answer arrive on /events tagged with that id. A conversation_id appends this question and its answer to that conversation; without one a conversation is opened, titled from the question's first eight words, and its id comes back in the body. A body that fails to decode as JSON gets 400, and so does a blank question, and so does one naming a brain this daemon has no asker for — the message names the brains it does have — because a question meant for one model answered by another, under the other's name, is not something the window or an eval can see. An empty brain field is not a name and always means the default asker.
+// Ask handles POST /ask. Input: JSON body {"question": string, "context": string, "conversation_id": string, "brain": string, "go": bool, "shown": string, "item": string, "item_question": string, "proposes": bool}, everything but the question optional. shown is what the box said when the owner wrote, in plain text, and item and item_question are the work item the owner is talking about and its question as shown, which is the only question an answer of theirs may be passed on to. go carries the user's explicit go-ahead for the one guarded step (a send, a delete, a purchase — see agent.WithGo) this exact question is asking for; it applies to this turn only. Output: 202 with JSON {"id": string, "conversation_id": string} written immediately; the question then runs in the background and its progress and answer arrive on /events tagged with that id. A conversation_id appends this question and its answer to that conversation; without one a conversation is opened, titled from the question's first eight words, and its id comes back in the body. A body that fails to decode as JSON gets 400, and so does a blank question, and so does one naming a brain this daemon has no asker for — the message names the brains it does have — because a question meant for one model answered by another, under the other's name, is not something the window or an eval can see. An empty brain field is not a name and always means the default asker.
 func (s *Server) Ask(w http.ResponseWriter, r *http.Request) {
 	var req struct {
 		Question       string `json:"question"`
@@ -408,6 +411,8 @@ func (s *Server) Ask(w http.ResponseWriter, r *http.Request) {
 		Shown          string `json:"shown"`
 		Item           string `json:"item"`
 		ItemQuestion   string `json:"item_question"`
+		// Proposes says the asking window shows what the card tool proposes; without it the tool is not offered.
+		Proposes bool `json:"proposes"`
 	}
 	if !DecodeJSON(w, r, &req) {
 		return
@@ -442,7 +447,7 @@ func (s *Server) Ask(w http.ResponseWriter, r *http.Request) {
 			slog.Error("ask: could not store what the box showed", "conversation_id", convID, "error", err)
 		}
 	}
-	box := boxAsk{material: shown, item: req.Item, question: req.ItemQuestion}
+	box := boxAsk{material: shown, item: req.Item, question: req.ItemQuestion, proposes: req.Proposes}
 	// The thread so far is read before this question is stored, so the model is given what was said before rather than a copy of what is being asked right now.
 	history := s.historyFor(r.Context(), convID)
 	if convID != 0 {
@@ -510,7 +515,11 @@ func (s *Server) historyFor(ctx context.Context, convID int64) agent.History {
 }
 
 // boxAsk is what the box held when the owner wrote: its text as material for the model, and the work item and question an answer may be passed on to.
-type boxAsk struct{ material, item, question string }
+type boxAsk struct {
+	material, item, question string
+	// proposes is true when the asking window shows what the card tool proposes.
+	proposes bool
+}
 
 // lastShown returns the newest stored text of what the box showed in a conversation, "" for none.
 func (s *Server) lastShown(ctx context.Context, convID int64) string {
@@ -534,7 +543,13 @@ func (s *Server) run(asker Asker, id string, convID int64, question, screenConte
 
 	q := question
 	if box.material != "" {
-		q = agent.Shown(box.material) + q
+		material := box.material
+		if s.ItemEnd != nil && box.item != "" {
+			if end := strings.TrimSpace(hide.Secrets(s.ItemEnd(box.item))); end != "" {
+				material += "\n" + agent.ShownEnd + "\n" + end
+			}
+		}
+		q = agent.Shown(material) + q
 	}
 	// What waits for the owner goes ahead of every typed question, so words that answer a waiting job are not taken for new work.
 	if s.Waiting != nil {
@@ -558,10 +573,15 @@ func (s *Server) run(asker Asker, id string, convID int64, question, screenConte
 	if allowGo {
 		ctx = agent.WithGo(ctx)
 	}
-	ctx = agent.WithShownItem(ctx, box.item, box.question)
-	if box.material != "" {
+	ctx = agent.WithTyped(agent.WithShownItem(ctx, box.item, box.question))
+	if box.material != "" && box.proposes {
 		ctx = agent.WithUnderItem(ctx)
 	}
+	// What the card tool proposes is shown on the card by the window, which sends it only when the owner presses.
+	ctx = agent.WithProposer(ctx, func(p agent.Proposal) {
+		detail, _ := json.Marshal(p)
+		s.hub.broadcast(Event{ID: id, Type: "propose", Text: p.Text, Detail: string(detail), Evidence: []EvidenceItem{}, Actions: []ActionItem{}})
+	})
 	ctx = agent.WithOwnWords(ctx, question)
 	// An asker that can read the thread is given it, so a follow-up like "do it again" knows what it refers to.
 	var trace agent.TurnTrace

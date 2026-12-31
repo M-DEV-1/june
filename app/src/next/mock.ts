@@ -2,7 +2,6 @@
  */
 
 import type {
-  ActJob,
   Brain,
   Components,
   ConversationSummary,
@@ -32,7 +31,7 @@ import type {
 } from "./api";
 import type { DaemonEvent } from "../shared/wire";
 import pages from "./mock-pages.json";
-import { isoDay } from "./format";
+import { isoDay, workId } from "./format";
 
 /** What the fake daemon holds. Anything left out answers as an empty list or an empty object, which is what a daemon with nothing recorded would say. */
 export type Canned = {
@@ -68,11 +67,9 @@ export type Canned = {
   rules?: Rule[];
   /** What GET /habits starts out saying; left out, the route answers 404, as an older daemon does. */
   habits?: Habit[];
-  /** One entry per job id, the answer to GET /act/{id}. */
-  jobs?: Record<string, ActJob>;
   /** A job already under way when the page opens, for ?mock=1 to show a running job without a click: the conversation it is shown beside, its goal, and the steps it has taken so far. Read by installMock alone — daemonFetch answers GET /act/{id} from `jobs` regardless of this, and a test that wants a live job in the store dispatches progress.jobSent/jobAccepted/eventArrived itself, the same way it does for a live ask. */
   runningJob?: { id: string; conversationId: string; goal: string; steps: { text: string; expect?: string; outcome?: "pass" | "fail"; why?: string }[] };
-  /** A notice already dealt with from its own desktop notification when the page opens, for ?mock=1 to show the rail line it turns into (see noticeActionMessage in format.ts and reactToNotice in store.ts) without a click. title and place are the hover window's own concern and left out here since this window never reads them. */
+  /** A notice already dealt with from its own desktop notification when the page opens, for ?mock=1 to show the line it turns into (see noticeActionMessage in format.ts and reactToNotice in store.ts) without a click. title and place are the hover window's own concern and left out here since this window never reads them. */
   notice?: Pick<Notice, "body" | "id" | "kind" | "action" | "until">;
   /** What POST /dictate/stop answers with once a recording is stopped. Defaults to a fixed sentence, same as a daemon that transcribed something. */
   dictateText?: string;
@@ -101,6 +98,8 @@ export type Canned = {
   recording?: boolean;
   /** The routes that should fail, each written "METHOD /path", so a test can see what the window says when a write does not go through. */
   fails?: string[];
+  /** Whether every change is refused, so that what a press showed can be seen to go back. */
+  refuses?: boolean;
   /** Whether a pressed step fails. */
   stepFails?: boolean;
 };
@@ -160,6 +159,23 @@ const MOCK_TICKS = 28;
  * Nothing here imports vitest, so the same fake serves the test suite and the ?mock=1 page a plain browser tab opens. Anything that restarts the real daemon — a Gemini key, finishing setup with a restart pending, POST /restart, an update — has this one announce it on the stream, keep answering for stopMs as the real one does through its shutdown, and then go unreachable for restartMs, so the window's own wait for a restart runs against it exactly as it would against the real one.
  */
 export function daemonFetch(canned: Canned = {}, calls: Call[] = [], emit?: (ev: DaemonEvent) => void): typeof fetch {
+  // Plays an ask out on the event stream as the daemon does: a status, then for words under an item what the card tool proposes, June's answer, and the end. The words choose which: "fail…" ends in an error, a question is answered in words, "later" or "not now" puts the item off, words under a reply reword it, and anything else under an item is proposed as its answer.
+  const playAsk = (conversation_id: string, { question = "", item = "", item_question = "" }: { question?: string; item?: string; item_question?: string }) => {
+    if (!emit) return;
+    const say = (type: DaemonEvent["type"], text = "", detail = "") => emit({ id: "ask-1", type, text, detail, conversation_id: type === "answer" ? conversation_id : undefined });
+    const propose = (what: string, text = "") => say("propose", text, JSON.stringify({ do: what, item, question: item_question }));
+    const steps = [() => say("status", "Checking.")];
+    if (/^fail/i.test(question)) steps.push(() => say("error", "The model did not answer."));
+    else {
+      if (/^list/i.test(question)) steps.push(() => say("answer", "Five of them are older than 30 days:\n\n- orders-2026-10-02, 9 GB\n- orders-2026-10-09, 9 GB\n- orders-2026-10-16, 8 GB\n- orders-2026-10-23, 8 GB"));
+      else if (!item || question.endsWith("?")) steps.push(() => say("answer", "Nightly copies of the orders database, 38 of them, the oldest from October. The last good one is from Saturday."));
+      else if (/\b(later|not now)\b/i.test(question)) steps.push(() => propose("later"), () => say("answer", "Put off. It comes back when it moves again."));
+      else if (item.startsWith("draft:")) steps.push(() => propose("reword", "Friday at ten works better for me."), () => say("answer", "The reply now says Friday at ten."));
+      else steps.push(() => propose("answer", question), () => say("answer", "Ready on the card. Press Send, or Enter again."));
+      steps.push(() => say("done"));
+    }
+    steps.forEach((step, at) => setTimeout(step, 500 * (at + 1)));
+  };
   const fails = new Set(canned.fails ?? []);
   let setupState: SetupView = { ...finishedSetup, ...(canned.setup ?? {}) };
   let brains = [...(canned.brains ?? [])];
@@ -314,13 +330,15 @@ export function daemonFetch(canned: Canned = {}, calls: Call[] = [], emit?: (ev:
   const statusById = new Map<string, { done: boolean; status: string }>();
   // Settings the mock daemon holds in place: a POST /settings changes this, and the next GET /settings sees it, the same way the task lists above hold what a write left behind.
   let settingsState: Partial<SettingsView> = { ...(canned.settings ?? {}) };
-  // Pausing and resuming change what GET /status says, the way they do on the daemon, so the rail's pause control and the strip across the top can be seen to work.
+  // Pausing and resuming change what GET /status says, the way they do on the daemon, so the pause control and the strip across the top can be seen to work.
   let paused = canned.paused ?? false;
   let pausedUntil = "";
   // Whether no brain is pinned, which POST /brains changes and GET /brains reads back.
   let automatic = canned.automatic ?? false;
 
   let work = [...(canned.work ?? [])];
+  let meetings = canned.meetings ?? [];
+  let typedTasks = 8;
   const marks = new Map<string, string>();
   const changed = () => emit?.({ id: "work", type: "work", text: "" });
   /** The items the owner has changed, which the page June wrote is no longer true about. */
@@ -373,7 +391,6 @@ export function daemonFetch(canned: Canned = {}, calls: Call[] = [], emit?: (ev:
     const routineID = /^\/routines\/([^/]+)$/.exec(path);
     const ruleChange = /^\/rules\/(\d+)\/(on|off|forget)$/.exec(path);
     const habitChange = /^\/habits\/(\d+)\/(yes|no|off|forget)$/.exec(path);
-    const jobID = /^\/act\/([^/]+)$/.exec(path);
     const jobPause = /^\/act\/([^/]+)\/pause$/.exec(path);
     const jobResume = /^\/act\/([^/]+)\/resume$/.exec(path);
     const mark = /^\/work\/([^/]+)\/(?:mark|open)$/.exec(path);
@@ -391,12 +408,17 @@ export function daemonFetch(canned: Canned = {}, calls: Call[] = [], emit?: (ev:
       return { status: 200, body: {} };
     }
     if (method === "GET" && path === "/work") {
-      const items = work.map((i) => (marks.get(i.id) === "hidden" ? { ...i, state: "set_aside" } : marks.get(i.id) === "done" ? { ...i, state: "done", running: false, asks: false, question: undefined } : i));
+      const items = work.map((i) => (marks.get(i.id) === "hidden" ? { ...i, state: "set_aside" } : marks.get(i.id) === "done" ? { ...i, state: "done", running: false, asks: false, question: undefined } : marks.get(i.id) === "" && i.state === "set_aside" ? { ...i, state: "needs_you" } : i));
       return { status: 200, body: { items, page: pageOf(items as WorkItem[]), writing: false, day: canned.day } };
     }
     if (method === "POST" && mark) {
-      touched.add(decodeURIComponent(mark[1]));
-      marks.set(decodeURIComponent(mark[1]), (body as { mark: string } | undefined)?.mark ?? "hidden");
+      const [id, to] = [decodeURIComponent(mark[1]), (body as { mark: string } | undefined)?.mark ?? "hidden"];
+      // With its mark taken back an item is as it was when June wrote about it, so her words stand again.
+      if (to) touched.add(id);
+      else touched.delete(id);
+      marks.set(id, to);
+      // A task or a promise is finished or reopened in the list of tasks itself, as in work.Service.SetMark.
+      if (to !== "hidden") tasks = tasks.map((t) => (workId(t) === id ? { ...t, done: to === "done" } : t));
       return { status: 204, body: null };
     }
     if (method === "POST" && path === "/code") {
@@ -429,7 +451,10 @@ export function daemonFetch(canned: Canned = {}, calls: Call[] = [], emit?: (ev:
       conversations = conversations.filter((c) => c.id !== decodeURIComponent(conversation[1]));
       return { status: 204, body: null };
     }
-    if (method === "POST" && title) return { status: 204, body: null };
+    if (method === "POST" && title) {
+      conversations = conversations.map((c) => (c.id === decodeURIComponent(title[1]) ? { ...c, title: (body as { title: string }).title } : c));
+      return { status: 204, body: null };
+    }
     // A pressed step runs for a moment, then stands ready with what it made, or failed under ?step=fail.
     // An approval finishes its review, and an answer sent into a session takes its question off the list.
     const approved = /^\/reviews\/(\d+)\/approve$/.exec(path);
@@ -440,6 +465,7 @@ export function daemonFetch(canned: Canned = {}, calls: Call[] = [], emit?: (ev:
       marks.set(id, approved ? "done" : "hidden");
       return { status: 204, body: null };
     }
+    if (method === "GET" && /^\/work\/[^/]+\/recent$/.test(path)) return { status: 200, body: { says: "It is open in another window.", turns: "you: Go on with it, please.\n\nsession: The first part is done. The second waits for your word." } };
     const stepped = /^\/work\/([^/]+)\/step$/.exec(path);
     if (method === "POST" && stepped) {
       const id = decodeURIComponent(stepped[1]);
@@ -452,16 +478,12 @@ export function daemonFetch(canned: Canned = {}, calls: Call[] = [], emit?: (ev:
     if (method === "POST" && path === "/ask") {
       // A question naming no conversation is what a fresh draft's first message sends; the daemon opens one of its own, exactly as POST /conversations does, and every later question in it names the id back.
       const cid = typeof body === "object" && body !== null && "conversation_id" in body ? String((body as { conversation_id: unknown }).conversation_id ?? "") : "";
-      if (cid) return { status: 202, body: { id: "ask-1", conversation_id: cid } };
       const made: ConversationSummary = { id: "new-ask", title: "New conversation", brain: "", last: "", updated: new Date().toISOString() };
-      conversations = [made, ...conversations];
-      return { status: 202, body: { id: "ask-1", conversation_id: made.id } };
+      if (!cid) conversations = [made, ...conversations];
+      playAsk(cid || made.id, body as { question?: string; item?: string; item_question?: string });
+      return { status: 202, body: { id: "ask-1", conversation_id: cid || made.id } };
     }
     if (method === "POST" && path === "/act") return { status: 202, body: { id: "act-1" } };
-    if (method === "GET" && jobID) {
-      const fallback: ActJob = { id: jobID[1], goal: "", state: "done", plan: "", steps: [], question: "", say: "", err: "", spend: { rounds: 0, input: 0, cached: 0, output: 0 }, elapsed_ms: 0 };
-      return { status: 200, body: canned.jobs?.[decodeURIComponent(jobID[1])] ?? fallback };
-    }
     if (method === "POST" && (jobPause || jobResume)) return { status: 204, body: null };
     if (method === "GET" && path === "/tasks") {
       // Mirrors internal/ipc/tasks.go's listTasks: ?owner defaults to "me", "all" filters nothing out, anything else matches the row's own owner exactly.
@@ -469,7 +491,11 @@ export function daemonFetch(canned: Canned = {}, calls: Call[] = [], emit?: (ev:
       const filtered = owner === "all" ? tasks : tasks.filter((t) => t.owner === owner);
       return { status: 200, body: { tasks: filtered } };
     }
-    if (method === "POST" && path === "/tasks") return { status: 201, body: { id: "task-9", conversation_id: "c9" } };
+    if (method === "POST" && path === "/tasks") {
+      const id = `task-${++typedTasks}`;
+      tasks = [{ id, title: (body as { title: string }).title, source: "you", owner: "me", when: new Date().toISOString(), done: false, conversation_id: "c9", detail: "you said" }, ...tasks];
+      return { status: 201, body: { id, conversation_id: "c9" } };
+    }
     if (method === "POST" && done) {
       const status = typeof body === "object" && body !== null && "status" in body ? String((body as { status: unknown }).status) : "";
       const id = decodeURIComponent(done[1]);
@@ -503,7 +529,11 @@ export function daemonFetch(canned: Canned = {}, calls: Call[] = [], emit?: (ev:
       });
       return { status: 200, body: { ...page, tasks: raised } };
     }
-    if (method === "GET" && path === "/meetings") return { status: 200, body: { meetings: canned.meetings ?? [] } };
+    if (method === "GET" && path === "/meetings") return { status: 200, body: { meetings } };
+    if (method === "DELETE" && path.startsWith("/meetings/")) {
+      meetings = meetings.filter((m) => m.id !== decodeURIComponent(path.split("/")[2]));
+      return { status: 204, body: null };
+    }
     const words = /^\/recordings\/([^/]+)\/transcript$/.exec(path);
     if (words) return { status: 200, body: { lines: canned.transcripts?.[words[1]] ?? [] } };
     if (method === "POST" && /^\/recordings\/[^/]+\/retry$/.test(path)) return { status: 202, body: null };
@@ -635,7 +665,7 @@ export function daemonFetch(canned: Canned = {}, calls: Call[] = [], emit?: (ev:
     if (method === "GET" && path === "/usage") return { status: 200, body: canned.usage ?? { today: { providers: [], models: [] }, week: { providers: [], models: [] }, days: [], recent: [] } };
     if (method === "GET" && path === "/routines") return { status: 200, body: { routines } };
     if (method === "POST" && path === "/routines") {
-      const made: Routine = { id: `r-${nextRoutineID++}`, text: "", schedule: "", enabled: true, last_run: "", last_answer: "" };
+      const made: Routine = { id: `r-${nextRoutineID++}`, ...(body as { text: string; schedule: string }), enabled: true, last_run: "", last_answer: "" };
       routines = [made, ...routines];
       return { status: 201, body: { id: made.id } };
     }
@@ -647,7 +677,7 @@ export function daemonFetch(canned: Canned = {}, calls: Call[] = [], emit?: (ev:
       // The daemon answers 202 the moment the run has started and knows neither when it will end nor what it will say; both come back minutes later as a "notice" event (see internal/ipc/routines.go), so nothing about the routine changes here.
       return { status: 202, body: { id: decodeURIComponent(routineRun[1]) } };
     }
-    // The rail line's own Done/1h/Evening/Tomorrow buttons; nothing here fires the "notice" event the real Act does, since a fixture that wants to show one arriving already dispatches progress.eventArrived directly (see store.test.ts).
+    // An answer to a notice; nothing here fires the "notice" event the real Act does, since a fixture that wants to show one arriving already dispatches progress.eventArrived directly (see store.test.ts).
     if (method === "POST" && noticeAction) return { status: 200, body: null };
     if (method === "GET" && path === "/habits" && habits) return { status: 200, body: habits };
     if (method === "POST" && habitChange && habits) {
@@ -692,7 +722,7 @@ export function daemonFetch(canned: Canned = {}, calls: Call[] = [], emit?: (ev:
     // A restarting daemon is not there at all once its shutdown is over, which fetch says by throwing rather than by any status.
     if (Date.now() >= stoppingUntil && Date.now() < downUntil) throw new TypeError("Failed to fetch");
     calls.push({ method, path: url.pathname, body });
-    if (fails.has(`${method} ${url.pathname}`)) return new Response("no", { status: 500 });
+    if (fails.has(`${method} ${url.pathname}`) || (canned.refuses && method !== "GET")) return new Response("no", { status: 500 });
     // The one route that takes its time: the real one listens for three seconds before it answers.
     if (method === "POST" && url.pathname === "/setup/mic-test") {
       const mic = canned.mic ?? { device: "Microphone Array (Realtek Audio)", heard: true, peak: 0.42, consent: "allowed" };
@@ -834,23 +864,6 @@ export const demo: Canned = {
     { id: "c5", title: "Why the nightly loop stopped", brain: "claude", last: "It ran out of disk at 02:14.", updated: ago(9, 22, 30) },
     { id: "c6", title: "Reordering the slide deck", brain: "claude", last: "", updated: ago(0, 15, 30) },
   ],
-  jobs: {
-    "act-1": {
-      id: "act-1",
-      goal: "Move the Risk slide before Mitigation in the review deck",
-      state: "stepping",
-      plan: "Open the deck, drag the Risk slide above Mitigation, then check the new order stuck.",
-      steps: [
-        { n: 1, tool: "click", expect: { kind: "item_present", value: "Risk" }, result: "clicked Slide 4", outcome: "pass", why: "the change came: found \"Risk\"" },
-        { n: 2, tool: "click", expect: { kind: "title_contains", value: "Risk, Mitigation" }, result: "dragging", outcome: "", why: "" },
-      ],
-      question: "",
-      say: "",
-      err: "",
-      spend: { rounds: 3, input: 15400, cached: 8200, output: 640, by_model: { opus: { model: "opus", input: 15400, cached: 8200, output: 640 } } },
-      elapsed_ms: 42000,
-    },
-  },
   runningJob: {
     id: "act-1",
     conversationId: "c6",
@@ -933,10 +946,10 @@ export const demo: Canned = {
   },
   tasks: [
     { id: "11", title: "Send the Meridian file to legal", source: "noticed", when: ago(0, 11, 40), done: false, conversation_id: "", detail: `Meridian statement pattern analysis, ${day(0)}`, owner: "me" },
-    { id: "12", title: "Book the Zurich flight before the 12th", source: "you", when: ago(0, 9, 0), done: false, conversation_id: "c1", detail: "you said", owner: "me" },
+    { id: "task-12", title: "Book the Zurich flight before the 12th", source: "you", when: ago(0, 9, 0), done: false, conversation_id: "c1", detail: "you said", owner: "me" },
     { id: "13", title: "Ask Vexil for the numbers behind table 4", source: "noticed", when: ago(1, 17, 5), done: false, conversation_id: "", detail: `Meridian statement pattern analysis, ${day(1)}`, owner: "me" },
-    { id: "14", title: "Rewrite the onboarding note without the second heading", source: "you", when: ago(3, 10, 20), done: false, conversation_id: "c4", detail: "you said", owner: "me" },
-    { id: "15", title: "Clear the disk the nightly loop filled", source: "you", when: ago(9, 22, 30), done: true, conversation_id: "c5", detail: "you said", owner: "me" },
+    { id: "task-14", title: "Rewrite the onboarding note without the second heading", source: "you", when: ago(3, 10, 20), done: false, conversation_id: "c4", detail: "you said", owner: "me" },
+    { id: "task-15", title: "Clear the disk the nightly loop filled", source: "you", when: ago(9, 22, 30), done: true, conversation_id: "c5", detail: "you said", owner: "me" },
     // Raised by a meeting but not the user's own — this is the "Watching" section: one clearly someone else's, one nobody named.
     { id: "16", title: "Re-run the source data once the directory is updated", source: "noticed", when: ago(0, 11, 40), done: false, conversation_id: "", detail: `Meridian statement pattern analysis, ${day(0)}`, owner: "them" },
     { id: "17", title: "Write up what the cap was costing", source: "noticed", when: ago(1, 9, 45), done: false, conversation_id: "", detail: `Daily standup, ${day(1)}`, owner: "unclear" },
@@ -1023,7 +1036,7 @@ export const demo: Canned = {
       tasks: [
         { id: "11", title: "Send the Meridian file to legal", done: false, status: "open", owner: "me" },
         { id: "13", title: "Ask Vexil for the numbers behind table 4", done: false, status: "open", owner: "me" },
-        { id: "15", title: "Clear the disk the nightly loop filled", done: true, status: "done", owner: "me" },
+        { id: "task-15", title: "Clear the disk the nightly loop filled", done: true, status: "done", owner: "me" },
       ],
     },
   },
@@ -1215,7 +1228,8 @@ const newerRelease: UpdateView = {
 
 /** What the page's query string asks the fake daemon to be, on top of the demo. Input: the query string. Output: the fixture.
  *
- * ?moment=1, 2, 3, 4 or 5 is a busy morning, a quiet evening, a failed job, messages to answer, or two finished reviews and a session that takes an answer on the Work page, ?moment=0 is the busy morning with nothing to write the page, and ?empty=1 has no work at all.
+ * ?moment=1, 2, 3, 4 or 5 is a busy morning, a quiet evening, a failed job, messages to answer, or two finished reviews and a session that takes an answer on the Work page, ?moment=0 is the busy morning with nothing to write the page, ?empty=1 has no work at all, and ?many=1 has 52 items with long titles.
+ * ?refuse=1 refuses every change.
  * ?firstrun=1 answers /settings and /brains as a daemon that cannot answer yet, so the panels Settings and the chat page only draw in that state can be screenshotted.
  * ?onboarding=1 is a fresh install on Windows: setup not done, Claude signed in, an expired ChatGPT login, no Gemini key, an NVIDIA laptop with no local features yet. On top of it, nobrain=1 signs everything out, chatgpt=1 keeps ChatGPT signed in (and so answering, ahead of Claude), grok=1 adds a signed-in Grok, mic=blocked or mic=silent fails the microphone test the two ways it can (mic=denied is blocked with the microphone also refusing to open), gpu=none is a machine without an NVIDIA card, and done=fail has finishing setup fail to save.
  * ?update=1 offers a newer June (update=fail has its download fail the checksum, update=linux is a machine June cannot replace itself on, update=later has the daily check find it a few seconds after the page opens).
@@ -1226,7 +1240,14 @@ function fixtureFor(search: string): Canned {
   const q = new URLSearchParams(search);
   let canned: Canned = demo;
   canned = { ...canned, page: undefined, ...moment(Number(q.get("moment") ?? 1)) };
+  if (q.get("refuse") === "1") canned = { ...canned, refuses: true };
   if (q.get("step") === "fail") canned = { ...canned, stepFails: true };
+  // 52 items, 29 of them set aside and the rest of the added ones done, with titles of up to 400 characters.
+  if (q.get("many") === "1") {
+    const listed = canned.work ?? [];
+    const more = Array.from({ length: Math.max(0, 52 - listed.length) }, (_, n): WorkItem => ({ id: `session:m${n}`, state: n < 29 - listed.filter((i) => i.state === "set_aside").length ? "set_aside" : "done", source: "session", title: "Look into why the export stops halfway and write down what was tried. ".repeat(1 + (n % 6)).slice(0, 400).trim(), question: n % 3 ? "Shall I go on?" : undefined, dir: "/home/you/code/tidepool", last_at: ago(n % 6, 10, n) }));
+    canned = { ...canned, work: [...listed.map((i, n) => (n ? i : { ...i, title: `${i.title}. `.repeat(20).slice(0, 400) })), ...more] };
+  }
   if (q.get("empty") === "1") canned = { ...canned, work: [], page: undefined, day: dayOf([], true) };
   if (q.get("firstrun") === "1") canned = { ...demo, brains: demo.brains?.map((b) => ({ ...b, signed_in: false })), settings: { ...demo.settings, first_run: firstRunSteps } };
   if (q.get("onboarding") === "1") {
@@ -1281,7 +1302,7 @@ export function installMock(loc: { search: string } = location): boolean {
   if (canned.runningJob) {
     const job = canned.runningJob;
     void import("./store").then(({ progress, store }) => {
-      // Waits for the window's own start-up fetch of GET /conversations to land, so the sidebar row the job patches (see the listener in store.ts) already exists to be patched — this file loads before main.tsx even renders the window.
+      // Waits for the window's own start-up fetch of GET /conversations to land, so the History row the job patches (see the listener in store.ts) already exists to be patched — this file loads before main.tsx even renders the window.
       setTimeout(() => {
         store.dispatch(progress.jobSent({ conversationId: job.conversationId, goal: job.goal }));
         store.dispatch(progress.jobAccepted({ id: job.id, conversationId: job.conversationId }));
@@ -1294,7 +1315,7 @@ export function installMock(loc: { search: string } = location): boolean {
       }, 300);
     });
   }
-  // A notice's action is likewise store state rather than a fetch answer, and is fed in as the same "notice" event the real stream would carry, so a capture shows the exact rail line reactToNotice in store.ts produces.
+  // A notice's action is likewise store state rather than a fetch answer, and is fed in as the same "notice" event the real stream would carry, so a capture shows the exact line reactToNotice in store.ts produces.
   if (canned.notice) {
     const n = canned.notice;
     void import("./store").then(({ progress, store }) => {

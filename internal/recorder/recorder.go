@@ -577,12 +577,12 @@ var (
 	errSummarise = errors.New("summarise meeting")
 )
 
-// The notice that sends the user to set meeting transcripts up opens Settings at the Local features card, where the transcribe feature is installed.
+// The notice that sends the user to set meeting transcripts up opens the page "local" inside Settings, where the transcribe feature is installed.
 const (
 	setupTitle = "Set up meeting transcripts"
-	setupHint  = "Open Settings → Local features to add meeting transcripts."
+	setupHint  = "Open Settings → What runs on this computer to add meeting transcripts."
 	setupPlace = "settings"
-	setupID    = "features"
+	setupID    = "local"
 )
 
 // TranscriptionReady reports whether a recording made now could be transcribed: the whisper.cpp build and its model are where WhisperCPPBinary looks. The tray and the meeting watcher offer to record only when it is true.

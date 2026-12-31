@@ -26,8 +26,8 @@ let drawn: string[] = [];
 /** Something that waits for the owner: its item, when it began to wait, and its subject in a few words. */
 export type Wait = { id: string; at: string; subject: string };
 
-/** Draws the day as a still picture: it is drawn when what it shows changes and once a minute, and nothing on it moves by itself. Input: today's stretches and an earlier day's, the goals, what waits for the owner and which of those is in front, how many more wait than have a lamp, the goal that is open, whether the page's words need room so the hills stand lower, and what to do when a goal's hill, a waiting thing's lamp or the lamp for the rest is pressed. Output: a canvas that fills its parent, a small one for the sun, a lamp to press for each waiting thing, and a small line of words over the hill or lamp that is pointed at. */
-export function DayField({ day, goals, waits, more = 0, front, open, low = false, onPick, onFront, onMore, className = "" }: { day: Day[]; goals: { id: string; name: string }[]; waits: Wait[]; more?: number; front?: string; open?: string; low?: boolean; onPick: (goal: string) => void; onFront: (item: string) => void; onMore: () => void; className?: string }) {
+/** Draws the day as a still picture: it is drawn when what it shows changes and once a minute, and nothing on it moves by itself. With `top`, the picture starts that many pixels down, below words it must keep clear of. Input: today's stretches and an earlier day's, the goals, what waits for the owner and which of those is in front, how many more wait than have a lamp, the goal that is open, whether the page's words need room so the hills stand lower, and what to do when a goal's hill, a waiting thing's lamp or the lamp for the rest is pressed. Output: a canvas that fills its parent, a small one for the sun, a lamp to press for each waiting thing, and a small line of words over the hill or lamp that is pointed at. */
+export function DayField({ day, goals, waits, more = 0, front, open, low = false, top, onPick, onFront, onMore, className = "" }: { top?: number; day: Day[]; goals: { id: string; name: string }[]; waits: Wait[]; more?: number; front?: string; open?: string; low?: boolean; onPick: (goal: string) => void; onFront: (item: string) => void; onMore: () => void; className?: string }) {
   const place = useRef<HTMLDivElement>(null);
   const sunCanvas = useRef<HTMLCanvasElement>(null);
   const words = useRef<HTMLParagraphElement>(null);
@@ -306,7 +306,7 @@ export function DayField({ day, goals, waits, more = 0, front, open, low = false
     };
   }, [key]);
   return (
-    <div ref={place} className={`absolute inset-0 overflow-hidden ${className}`}>
+    <div ref={place} className={`absolute inset-0 overflow-hidden ${className}`} style={top === undefined ? undefined : { top }}>
       <canvas ref={sunCanvas} aria-hidden="true" className="pointer-events-none absolute top-0 left-0" />
       {waits.map((w, n) => (
         <button key={w.id} ref={(el) => void (lamps.current[n] = el)} type="button" data-lamp aria-label={`Waits for you: ${w.subject}`} aria-current={w.id === front} className="absolute top-0 left-0 z-10 size-8 rounded-full outline-none focus-visible:ring-2 focus-visible:ring-ring" onClick={() => onFront(w.id)} onKeyDown={(e) => step(e, n)} onPointerEnter={() => peek(n, true)} onPointerLeave={() => peek(n, false)} onFocus={() => peek(n, true)} onBlur={() => peek(n, false)} />

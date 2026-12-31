@@ -3,7 +3,7 @@
 import { describe, expect, it } from "vitest";
 
 import type { Feature } from "./api";
-import { backgroundFeatures, keyOnClipboard, minutesLines } from "./format";
+import { backgroundFeatures, historyRows, keyOnClipboard, minutesLines, repeats } from "./format";
 
 describe("reading the daemon's minutes", () => {
   it("reads the minutes into headings, bullets and paragraphs and drops the heading that repeats the title", () => {
@@ -71,5 +71,35 @@ describe("picking a Gemini key off the clipboard", () => {
   it("takes nothing without a rule", () => {
     expect(keyOnClipboard(key, undefined)).toBe("");
     expect(keyOnClipboard(key, "[")).toBe("");
+  });
+});
+
+describe("History's list", () => {
+  const now = new Date("2026-03-10T18:00:00");
+  const kept = {
+    chats: [{ id: "c", title: "Fares", brain: "", last: "Both refundable", updated: "2026-03-10T09:00:00" }],
+    meetings: [{ id: "m", title: "Standup", when: "2026-03-09T10:00:00", duration_s: 900, attendees: [] }],
+    days: [
+      { date: "2026-03-10", has_page: false, seen: 4 },
+      { date: "2026-03-09", has_page: true, meetings: 1 },
+    ],
+  } as unknown as Parameters<typeof historyRows>[0];
+
+  it("is by date, with a day above the rest of its date only once it is written", () => {
+    expect(historyRows(kept, undefined, "", now).map((r) => r.id)).toEqual(["c", "2026-03-10", "2026-03-09", "m"]);
+  });
+
+  it("keeps one kind, and what a search finds in any of them", () => {
+    expect(historyRows(kept, "meetings", "", now).map((r) => r.id)).toEqual(["m"]);
+    expect(historyRows(kept, undefined, "refundable", now).map((r) => r.id)).toEqual(["c"]);
+    expect(historyRows(kept, undefined, "march", now).map((r) => r.kind)).toEqual(["days", "days"]);
+  });
+});
+
+describe("a question under its subject", () => {
+  it("is a repeat only when more than half of its telling words are in the subject already", () => {
+    expect(repeats("Old backups take 41 GB. May I delete them now?", "Decide whether to delete old backups; the old backups take 41 GB.")).toBe(true);
+    expect(repeats("Shall I raise the timeout or mock the clock?", "Flaky login test")).toBe(false);
+    expect(repeats("May I?", "Merge the parser")).toBe(false);
   });
 });

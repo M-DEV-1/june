@@ -212,15 +212,12 @@ export function GeminiKey({ saved, manage = false }: { saved: boolean; manage?: 
       {saved || manage ? (
         <div className="flex items-center justify-between gap-4">
           <div className="min-w-0">
-            <div className="flex items-center gap-1.5 text-ui">
-              {saved ? <Check aria-hidden className="size-3.5 text-primary" /> : null}
-              {saved ? "Gemini key saved" : "No Gemini key"}
-            </div>
-            <div className="mt-0.5 text-meta text-muted-foreground">{saved ? "June can answer, and you can talk to it out loud." : "Free from Google. Also lets you talk to June out loud."}</div>
+            <div className="text-read">{saved ? "Gemini key saved" : "No Gemini key"}</div>
+            <div className="text-ui text-muted-foreground">{saved ? "June can answer, and you can talk to it out loud." : "Free from Google. Also lets you talk to June out loud."}</div>
           </div>
           <div className="flex shrink-0 gap-1">
             {!open ? (
-              <Button variant="ghost" size="sm" onClick={() => setOpen(true)}>
+              <Button variant={saved ? "ghost" : "secondary"} size="sm" onClick={() => setOpen(true)}>
                 {saved ? "Use a different key" : "Add a key"}
               </Button>
             ) : null}
@@ -813,7 +810,7 @@ function DoneStep({ setup, onBack }: { setup: SetupView; onBack: () => void }) {
     try {
       await saveSettings({ allow_fallback: on }).unwrap();
     } catch {
-      setFallbackProblem("That didn't change. You can change it later in Settings → Brain.");
+      setFallbackProblem("That didn't change. You can change it later in Settings → Models and accounts.");
     }
   };
 
@@ -916,7 +913,7 @@ function DoneStep({ setup, onBack }: { setup: SetupView; onBack: () => void }) {
           </button>
         </div>
       ) : (
-        <p className="mt-8 text-ui text-muted-foreground">June starts keeping notes now, but can't answer questions until it has a brain. Add a Gemini key or sign in to one of your AI apps any time in Settings → Brain.</p>
+        <p className="mt-8 text-ui text-muted-foreground">June starts keeping notes now, but can't answer questions until it has a brain. Add a Gemini key or sign in to one of your AI apps any time in Settings → Models and accounts.</p>
       )}
       {failed ? (
         <div role="alert" className="mt-4">

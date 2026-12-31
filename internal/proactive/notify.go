@@ -632,7 +632,7 @@ func (s *Scheduler) maybeTaskNotices(ctx context.Context) {
 		}
 	}
 	if held > 0 && len(out) > 0 {
-		out[len(out)-1].Body += fmt.Sprintf("\n\nand %d more in Tasks", held)
+		out[len(out)-1].Body += fmt.Sprintf("\n\nand %d more in Work", held)
 	}
 	for _, n := range out {
 		s.say(n)

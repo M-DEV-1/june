@@ -6,20 +6,15 @@ import { Fragment, lazy, Suspense, useDeferredValue } from "react";
 import { Button } from "@/components/ui/button";
 import { Skeleton } from "@/components/ui/skeleton";
 import type { ConversationView, Turn } from "./api";
-import { dayHeading, sourcedTurns, stepDetail, turnText } from "./format";
+import { dayHeading, stepDetail, turnText } from "./format";
 import {
   Blank,
-  HEAD,
-  MEASURE,
-  Reading,
   Scroller,
-  TAIL,
   useOpenSettingsAt,
-  useReading,
 } from "./parts";
-import type { JobRun, Run } from "./store";
+import { useAppSelector, type JobRun, type Run } from "./store";
+import { useAskNow } from "./chat-composer";
 import { ReplyMeta } from "./chat-reply";
-import { ThreadRail } from "./chat-rail";
 import { JobTurn } from "./chat-job";
 import { WorkingDots } from "./working-dots";
 import { Face } from "./face";
@@ -81,8 +76,8 @@ function Working({ run }: { run: Run }) {
 /** What the thread shows while the daemon's answer is still on its way: three bars the shape of a short exchange, so the pane has the weight of a conversation rather than blinking from nothing to everything. Input: none. Output: the bars. */
 function ThreadSkeleton() {
   return (
-    <Scroller bodyClassName={`${HEAD} ${TAIL}`}>
-      <div className={`flex flex-col gap-6 ${MEASURE}`} aria-hidden>
+    <Scroller>
+      <div className="flex flex-col gap-6" aria-hidden>
         <Skeleton className="ml-auto h-8 w-56 rounded-xl" />
         <div className="flex flex-col gap-2">
           <Skeleton className="h-4 w-full" />
@@ -103,7 +98,7 @@ function lastReplyAnnouncement(turns: Turn[]): string {
 
 /** What the user said, as it sits in the thread. Input: the words. Output: the bubble. Your own message is the only surface in the thread; June's reply is prose on the page. The surface is a neutral one, because the accent is kept for the focus ring and the one action. */
 function Said({ text }: { text: string }) {
-  return <div className="max-w-[85%] self-end rounded-xl bg-secondary px-3.5 py-2.5 whitespace-pre-wrap">{text}</div>;
+  return <div className="max-w-[480px] self-end rounded-2xl bg-muted px-4.5 py-3 whitespace-pre-wrap">{text}</div>;
 }
 
 /** The rule between one day's turns and the next, with the day's name in the middle of it. Input: the heading. Output: the line. */
@@ -117,35 +112,46 @@ function DayLine({ heading }: { heading: string }) {
   );
 }
 
-/** Whether a failed answer is one Settings → Brain fixes: no key, a refused key, an expired login, no brain at all, or a spent allowance another brain could cover. Input: the sentence the turn shows. Output: the answer. */
+/** Whether a failed answer is one the Models and accounts page in Settings fixes: no key, a refused key, an expired login, no brain at all, or a spent allowance another brain could cover. Input: the sentence the turn shows. Output: the answer. */
 function brainTrouble(text: string): boolean {
-  return /\b(key|brain|sign in|login|allowance)\b/i.test(text);
+  return /\b(key|brain|models and accounts|sign in|login|allowance)\b/i.test(text);
 }
 
-/** One turn as it reads in the thread: the user's own words in a bubble, or June's reply as prose with the grey line under it. Input: the turn, and whether what the reply read is folded under it rather than shown in the rail beside the thread. Output: the turn. */
-function ThreadTurn({ turn, folded }: { turn: Turn; folded: boolean }) {
+/** Asks a question again that June could not answer. Input: the chat and the question. Output: the button, which waits while another question runs. */
+function TryAgain({ chat, question }: { chat: ConversationView; question: string }) {
+  const ask = useAskNow();
+  const running = useAppSelector((s) => Boolean(s.progress.run));
+  return (
+    <Button variant="secondary" className="mt-2 rounded-full px-5" disabled={running} onClick={() => void ask(chat.id, { question, conversation_id: chat.id, brain: chat.brain })}>
+      Try again
+    </Button>
+  );
+}
+
+/** One turn as it reads in the thread: the user's own words in a bubble, or June's reply as prose with the grey line under it. Input: the turn, the chat it is in, and the question it answers. Output: the turn. */
+function ThreadTurn({ turn, chat, question }: { turn: Turn; chat: ConversationView; question?: string }) {
   const openSettingsAt = useOpenSettingsAt();
   if (turn.role === "you") return <Said text={turn.text} />;
   // What the bar showed when the words were typed is for June to read. It is often about something else, so the thread does not show it.
   if (turn.kind === "shown") return null;
+  const failed = turn.kind === "error";
   return (
-    <div id={`turn-${turn.id}`} className={turn.kind === "error" ? "border-l-2 border-destructive/40 pl-4" : ""}>
-      {/* Only a reply that went wrong opens with a face. An ordinary answer does not need one announcing it — the words are the reply, and a face on every turn is decoration. */}
-      {turn.kind === "error" ? (
-        <div className="mb-1">
-          <Face state="refused" />
-        </div>
-      ) : null}
+    <div id={`turn-${turn.id}`}>
       <Suspense fallback={<p className="whitespace-pre-wrap">{turnText(turn)}</p>}>
         <ReplyMarkdown text={turnText(turn)} />
       </Suspense>
-      {/* A failure the person can fix carries the way to fix it, so the sentence never has to send anyone to a terminal or a file. */}
-      {turn.kind === "error" && brainTrouble(turnText(turn)) ? (
-        <Button variant="outline" size="sm" className="mt-2" onClick={() => openSettingsAt("brain")}>
-          Open Brain settings
-        </Button>
+      {failed ? (
+        <div className="flex gap-2">
+          {question ? <TryAgain chat={chat} question={question} /> : null}
+          {/* A failure the person can fix carries the way to fix it, so the sentence never has to send anyone to a terminal or a file. */}
+          {brainTrouble(turnText(turn)) ? (
+            <Button variant="ghost" className="mt-2 rounded-full" onClick={() => openSettingsAt("models")}>
+              Open models and accounts
+            </Button>
+          ) : null}
+        </div>
       ) : null}
-      <ReplyMeta turn={turn} folded={folded} />
+      <ReplyMeta turn={turn} />
     </div>
   );
 }
@@ -181,26 +187,21 @@ function Announce({ turns }: { turns: Turn[] }) {
   );
 }
 
-/** Which reply the rail is about. In a wide pane what a reply read sits beside the thread rather than folded under it, for whichever reply is being read now. Only replies that read something or called something are worth following, so only those are watched — and the page asks sourcedTurns the same question to tell the composer how wide to be. Input: the turns, and whether this thread puts sources in a rail at all. Output: the reply being read, or the last one that has sources when the scroll has not reached any of them. */
-function useShowing(turns: Turn[], railed: boolean): Turn | undefined {
-  const answered = sourcedTurns(turns);
-  const { active } = useReading(railed ? answered.map((t) => `turn-${t.id}`) : []);
-  return answered.find((t) => `turn-${t.id}` === active) ?? answered[answered.length - 1];
-}
-
-/** The turns themselves, oldest first, with a rule between one day and the next. Input: the turns, the moment the day headings are read against, and whether what a reply read is folded under it. Output: the turns. */
-function Turns({ turns, now, folded }: { turns: Turn[]; now: Date; folded: boolean }) {
+/** The turns themselves, oldest first, with a rule between one day and the next. Input: the chat, the turns of it to draw, and the moment the day headings are read against. Output: the turns. */
+function Turns({ chat, turns, now }: { chat: ConversationView; turns: Turn[]; now: Date }) {
   let lastDay = "";
+  let question: string | undefined;
   return (
     <>
       {turns.map((t) => {
         const heading = dayHeading(t.when, now);
         const first = heading && heading !== lastDay;
         if (first) lastDay = heading;
+        if (t.role === "you") question = t.text;
         return (
           <Fragment key={t.id}>
             {first ? <DayLine heading={heading} /> : null}
-            <ThreadTurn turn={t} folded={folded} />
+            <ThreadTurn turn={t} chat={chat} question={question} />
           </Fragment>
         );
       })}
@@ -208,7 +209,7 @@ function Turns({ turns, now, folded }: { turns: Turn[]; now: Date; folded: boole
   );
 }
 
-/** Everything said in one conversation, oldest first, with a heading between one day and the next and the question in flight at the end. Input: the conversation, whether the daemon answered, whether it has not answered yet, the line to show when it holds nothing, the sentence under that line, the action to offer beside it, and the run in flight when it belongs to this conversation. Output: the scrolling thread, set at the window's one reading measure. */
+/** Everything said in one conversation, oldest first, with a heading between one day and the next and the question in flight at the end. Input: the conversation, whether the daemon answered, whether it has not answered yet, the line to show when it holds nothing, the sentence under that line, the action to offer beside it, and the run in flight when it belongs to this conversation. Output: the scrolling thread, as wide as what it is put in. */
 export function Thread({
   view,
   up,
@@ -218,8 +219,6 @@ export function Thread({
   action,
   run,
   job,
-  wide = false,
-  sources = true,
   newest,
 }: {
   view?: ConversationView;
@@ -231,9 +230,6 @@ export function Thread({
   run?: Run;
   /** A "do:" job asked from this conversation, shown as the turn after it. */
   job?: JobRun;
-  wide?: boolean;
-  /** Whether a wide pane puts what a reply read in a rail beside the thread. True on Chats, where the thread is the page; false on Tasks, where the thread is the lower half of a split and the page is meant to stay one column. */
-  sources?: boolean;
   /** Which conversation this is. Opening a different one shows its newest turn rather than the top of it. */
   newest?: string;
 }) {
@@ -241,7 +237,6 @@ export function Thread({
   // A chat opens at its end, so its last turns are drawn at once and the ones above them right after.
   const all = view?.turns ?? [];
   const turns = useDeferredValue(view?.id, "") === view?.id ? all : all.slice(-LAST_TURNS);
-  const showing = useShowing(turns, wide && sources);
   // Nothing to draw at all: no turns, no question in flight and no job. The line and the skeleton both hang off this one question.
   const nothing = !turns.length && !run && !job;
 
@@ -260,34 +255,22 @@ export function Thread({
       <>
         {announce}
         <Scroller bodyClassName="flex">
-          <Reading wide={wide} rail={wide ? <div aria-hidden /> : undefined}>
-            <div className="flex h-full">
-              <Blank up={up} empty={empty} hint={hint} action={action} />
-            </div>
-          </Reading>
+          <Blank up={up} empty={empty} hint={hint} action={action} />
         </Scroller>
       </>
     );
   }
 
-  // In a narrow pane there is no track to reserve at all; in a wide one ThreadRail decides what fills it.
-  const rail = wide ? <ThreadRail sources={sources} job={job} showing={showing} /> : undefined;
-
   return (
     // A thread starts at the top of the pane under the header and grows downwards, the way every other chat window works. A short one leaves the empty space below it rather than floating in the middle of a tall pane, and a long one simply scrolls, with the newest turn last.
     <>
       {announce}
-      <Scroller
-        newest={newest}
-        bodyClassName={`flex flex-col justify-start gap-6 ${HEAD} ${TAIL}`}
-      >
-        <Reading wide={wide} rail={rail}>
-          <div className="flex flex-col gap-6">
-            <Turns turns={turns} now={now} folded={!wide || !sources} />
-            {run ? <RunTurn run={run} turns={turns} /> : null}
-            {job ? <JobBlock job={job} /> : null}
-          </div>
-        </Reading>
+      <Scroller newest={newest} bodyClassName="pb-10">
+        <div className="flex flex-col gap-6">
+          {view ? <Turns chat={view} turns={turns} now={now} /> : null}
+          {run ? <RunTurn run={run} turns={turns} /> : null}
+          {job ? <JobBlock job={job} /> : null}
+        </div>
       </Scroller>
     </>
   );

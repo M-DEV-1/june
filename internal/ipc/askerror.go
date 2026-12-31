@@ -17,13 +17,13 @@ import (
 	"google.golang.org/genai"
 )
 
-// The sentences a failed ask can read as. Each says what happened and, where there is something to do about it, what to do; none carries a URL, a status code or any of the provider's own JSON. Nor does any send the person to a terminal, a file or a variable name: the window has a key box in Settings → Brain and in setup, and a lapsed login is signed back into in the provider's own app, which is where these point.
+// The sentences a failed ask can read as. Each says what happened and, where there is something to do about it, what to do; none carries a URL, a status code or any of the provider's own JSON. Nor does any send the person to a terminal, a file or a variable name: the window has a key box in Settings → Models and accounts and in setup, and a lapsed login is signed back into in the provider's own app, which is where these point.
 const (
 	askQuotaSpent           = "Today's free Gemini requests are used up. It works again tomorrow, or now on another brain."
 	askTooFast              = "That is too many requests in a row. Give it a moment, then ask again."
 	askOverloaded           = "Every model is busy right now. Ask again in a moment."
-	askKeyRefused           = "The key for this brain was refused. Check it in Settings → Brain, then ask again."
-	askNoKey                = "Gemini has no key on this computer. Add a free one in Settings → Brain, or pick another brain."
+	askKeyRefused           = "The key for this brain was refused. Check it in Settings → Models and accounts, then ask again."
+	askNoKey                = "Gemini has no key on this computer. Add a free one in Settings → Models and accounts, or pick another brain."
 	askMalformed            = "The model turned the question down as malformed. Try asking it another way."
 	askTooLong              = "That took too long and was given up on. Ask again, or ask for less at once."
 	askStopped              = "That question was stopped before it was answered."
@@ -38,7 +38,7 @@ const (
 	askLoggedOutClaude      = "Your Claude login has expired. Open Claude Code and sign in again, or pick another brain."
 	askLoggedOutAntigravity = "Your Antigravity login has expired. Open Antigravity and sign in again, or pick another brain."
 	askNoAnswer             = "The model ended its turn without an answer. Ask again, or pick another brain."
-	askNoBrain              = "No brain can answer right now. Add a Gemini key or sign in to one in Settings → Brain."
+	askNoBrain              = "No brain can answer right now. Add a Gemini key or sign in to one in Settings → Models and accounts."
 	askNotInstalled         = "June cannot find this brain's program. If you just installed it, quit June and open it again."
 	askUnexplained          = "That ask failed for a reason June did not recognise. Ask again, or pick another brain."
 )

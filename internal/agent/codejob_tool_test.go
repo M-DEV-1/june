@@ -7,7 +7,7 @@ import (
 	"testing"
 )
 
-// An answer June passes on reaches only the job the box showed, with the question it showed, whatever the model sends; anything else is refused before a job hears of it.
+// An answer June passes on reaches a job with the question the owner was shown, and never in a turn typed under a card, where only their press sends.
 func TestCodeJobAnswersOnlyTheQuestionShown(t *testing.T) {
 	var got [][3]string
 	refuse := errors.New("the job now asks something else")
@@ -25,10 +25,17 @@ func TestCodeJobAnswersOnlyTheQuestionShown(t *testing.T) {
 	if out := a.codeJob(WithShownItem(t.Context(), "job:code-1", "Push it?"), args); !strings.Contains(out, refuse.Error()) {
 		t.Fatalf("a changed question was not refused: %q", out)
 	}
-	for _, ctx := range []struct{ item, question string }{{"job:code-1", ""}, {"job:code-2", "Ship it?"}, {"session:code-1", "Ship it?"}} {
+	for _, ctx := range []struct{ item, question string }{{"job:code-1", "Ship it?"}, {"job:code-2", "Ship it?"}, {"session:code-1", "Ship it?"}} {
 		before := len(got)
 		if out := a.codeJob(WithUnderItem(WithShownItem(t.Context(), ctx.item, ctx.question)), args); !strings.HasPrefix(out, "error") || len(got) != before {
 			t.Fatalf("%+v was answered: %q", ctx, out)
+		}
+	}
+	// A typed ask answers no job, with a card in front or none, and names the job's card.
+	for _, item := range []string{"", "job:code-1", "session:s1"} {
+		before := len(got)
+		if out := a.codeJob(WithTyped(WithShownItem(t.Context(), item, "Ship it?")), args); !strings.HasPrefix(out, "error") || !strings.Contains(out, "code-1") || len(got) != before {
+			t.Fatalf("a typed ask under %q answered a job: %q", item, out)
 		}
 	}
 	// With no box, as in voice, the job's question has to be named, in a turn the owner started.
@@ -77,21 +84,6 @@ func TestCodeJobAboutReadsTheEndOfASession(t *testing.T) {
 	about["item"] = "session:y"
 	if out := a.codeJob(WithShownItem(t.Context(), "session:x", "Go on?"), about); !strings.HasPrefix(out, "error") {
 		t.Fatalf("out = %q", out)
-	}
-}
-
-// "Not now" typed to June puts off the item the box showed, and nothing in a turn the owner did not start or with no item shown.
-func TestCodeJobPutsOffOnlyTheItemShown(t *testing.T) {
-	var off []string
-	a := &Agent{PutOff: func(_ context.Context, item string) error { off = append(off, item); return nil }}
-	args := map[string]any{"action": "later", "item": "session:other"}
-	for _, ctx := range []context.Context{t.Context(), WithShownItem(t.Context(), "", "")} {
-		if out := a.codeJob(ctx, args); !strings.HasPrefix(out, "error") || len(off) != 0 {
-			t.Fatalf("put off %v without a shown item in an owner's turn: %s", off, out)
-		}
-	}
-	if out := a.codeJob(WithShownItem(t.Context(), "session:a", "Go on?"), args); strings.HasPrefix(out, "error") || len(off) != 1 || off[0] != "session:a" {
-		t.Fatalf("put off %v: %s", off, out)
 	}
 }
 

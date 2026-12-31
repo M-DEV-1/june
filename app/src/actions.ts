@@ -21,6 +21,8 @@ export const notWaiting = (name: string): string => `${name} is not waiting for 
 
 /** The button that gives the field to the thing in front, and what the empty field says then. */
 export const IN_WORDS = "Answer in words";
+/** What the box on the Work page says under an item that takes words. */
+export const ANSWER_OR_ASK = "Answer in words, or ask June anything";
 export const YOUR_REPLY = "Your reply, or Esc for June";
 
 /** What comes before a suggested answer's words in its button's key. */

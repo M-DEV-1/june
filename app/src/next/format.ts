@@ -1,4 +1,4 @@
-/** Every pure function the React window's screens need to turn what the daemon sent into what a person reads: the date labels, the sidebar's groups, the searches over each list, the minutes reader, and the number formats. Nothing here touches React, Redux or the network — data in, a string or a list out — which is what makes it testable on its own and shared by every screen. The behaviour is the current window's, taken from src/app/render.ts rather than invented again. */
+/** Every pure function the React window's screens need to turn what the daemon sent into what a person reads: the date labels, History's list, the searches over each list, the minutes reader, and the number formats. Nothing here touches React, Redux or the network — data in, a string or a list out — which is what makes it testable on its own and shared by every screen. The behaviour is the current window's, taken from src/app/render.ts rather than invented again. */
 
 import { clockTime } from "../shared/clock";
 import { truncateAtWord } from "../shared/errorline";
@@ -6,7 +6,6 @@ import { noticeActionSuffix } from "../shared/notice";
 import type {
   ConversationSummary,
   DaySummary,
-  DayView,
   Feature,
   Meeting,
   Notice,
@@ -14,7 +13,7 @@ import type {
   Task,
   Turn,
 } from "./api";
-import type { JobRun } from "./store";
+import type { HistoryKind, JobRun } from "./store";
 
 /** Formats a timestamp as a 24-hour clock time. Input: an RFC3339 string. Output: "HH:MM", or the input unchanged when it does not parse. */
 export function hhmm(iso: string): string {
@@ -23,7 +22,7 @@ export function hhmm(iso: string): string {
   return clockTime(d);
 }
 
-/** The rail-line message a notice becomes once the user has pressed Done or a snooze button on the desktop notification it was also posted as (see internal/proactive/notify.go's chose/snooze/markDone, which send the same notice back with action and until filled in). body is the routine's or task's own text for those two kinds, so the line reads "Send the invoice: Done" or "Vexil replied about the venue.: Snoozed until 18:00". Input: the notice, and the moment to compare its until against. Output: the message, or undefined for a notice with no action, which this window does not show at all. The suffix after the colon is the same one the hover's own noticeActionLine computes (see shared/notice.ts); this window only adds the body prefix. */
+/** The top-row message a notice becomes once the user has pressed Done or a snooze button on the desktop notification it was also posted as (see internal/proactive/notify.go's chose/snooze/markDone, which send the same notice back with action and until filled in). body is the routine's or task's own text for those two kinds, so the line reads "Send the invoice: Done" or "Vexil replied about the venue.: Snoozed until 18:00". Input: the notice, and the moment to compare its until against. Output: the message, or undefined for a notice with no action, which this window does not show at all. The suffix after the colon is the same one the hover's own noticeActionLine computes (see shared/notice.ts); this window only adds the body prefix. */
 export function noticeActionMessage(
   n: Pick<Notice, "body" | "action" | "until">,
   now: Date = new Date(),
@@ -32,26 +31,19 @@ export function noticeActionMessage(
   return suffix === undefined ? undefined : `${n.body}: ${suffix}`;
 }
 
+// Made once each: a list of thousands writes a date on every row, and making the formatter is nearly all of what that costs.
+const WEEKDAY = new Intl.DateTimeFormat(undefined, { weekday: "long" });
+const DAY_MONTH = new Intl.DateTimeFormat(undefined, { day: "numeric", month: "short" });
+const MONTH_YEAR = new Intl.DateTimeFormat(undefined, { month: "long", year: "numeric" });
+const WHOLE_DAY = new Intl.DateTimeFormat(undefined, { weekday: "long", day: "numeric", month: "long" });
+
 /** The short label a list row shows beside its title. Input: a timestamp and the moment to compare it against. Output: "15:12" for today, the weekday name within the last week, and "2 Sep" for anything older. */
 export function shortWhen(iso: string, now: Date = new Date()): string {
   const d = new Date(iso);
   if (Number.isNaN(d.getTime())) return iso || "";
   if (d.toDateString() === now.toDateString()) return hhmm(iso);
   const days = (now.getTime() - d.getTime()) / 86400000;
-  if (days >= 0 && days < 7)
-    return d.toLocaleDateString(undefined, { weekday: "long" });
-  return d.toLocaleDateString(undefined, { day: "numeric", month: "short" });
-}
-
-/** How long ago a notice landed, for the line the notice card puts beside "June". Input: the moment it arrived, in milliseconds, and the clock to read it against. Output: "now" under a minute, then "5m ago", then "1h ago".
- * Minutes and hours only: a notice that has been up for a day is not a live notice any more, and a stamp ahead of the clock — a machine resyncing its time — reads as "now" rather than as a negative count.
- */
-export function noticeAge(at: number, now: Date = new Date()): string {
-  const seconds = Math.floor((now.getTime() - at) / 1000);
-  if (seconds < 60) return "now";
-  const minutes = Math.floor(seconds / 60);
-  if (minutes < 60) return `${minutes}m ago`;
-  return `${Math.floor(minutes / 60)}h ago`;
+  return (days >= 0 && days < 7 ? WEEKDAY : DAY_MONTH).format(d);
 }
 
 /** The greeting the front door opens with, by the hour it actually is rather than by anything stored. Input: the moment. Output: "Good morning.", "Good afternoon." or "Good evening.".
@@ -68,11 +60,7 @@ export function greeting(now: Date = new Date()): string {
 export function dayHeading(iso: string, now: Date = new Date()): string {
   const d = new Date(iso);
   if (Number.isNaN(d.getTime())) return iso || "";
-  const label = d.toLocaleDateString(undefined, {
-    weekday: "long",
-    day: "numeric",
-    month: "long",
-  });
+  const label = WHOLE_DAY.format(d);
   return d.toDateString() === now.toDateString() ? `${label} · today` : label;
 }
 
@@ -80,18 +68,7 @@ export function dayHeading(iso: string, now: Date = new Date()): string {
 export function pageHeading(date: string): string {
   const d = new Date(`${date}T00:00:00`);
   if (Number.isNaN(d.getTime())) return date || "";
-  return d.toLocaleDateString(undefined, {
-    weekday: "long",
-    day: "numeric",
-    month: "long",
-  });
-}
-
-/** Formats a day's date the compact way the rail on the left shows it. Input: a YYYY-MM-DD date. Output: "Friday 4", or the input unchanged when it does not parse. */
-export function dayShort(date: string): string {
-  const d = new Date(`${date}T00:00:00`);
-  if (Number.isNaN(d.getTime())) return date || "";
-  return `${d.toLocaleDateString(undefined, { weekday: "long" })} ${d.getDate()}`;
+  return WHOLE_DAY.format(d);
 }
 
 /** How many whole calendar days back a timestamp is. Input: the date and the moment to count from. Output: 0 for today, 1 for yesterday, and so on; a date in the future counts as 0. */
@@ -105,7 +82,7 @@ function daysBack(d: Date, now: Date): number {
   return Math.max(0, Math.round((midnight - its) / 86400000));
 }
 
-/** Which heading a conversation sits under in the sidebar. Input: when it was last touched and the moment to compare against. Output: "Today", "Yesterday", "Previous 7 days", or the month it fell in as "August 2026". */
+/** Which heading a row sits under in History. Input: when it was and the moment to compare against. Output: "Today", "Yesterday", "Previous 7 days", or the month it fell in as "August 2026". */
 export function groupLabel(iso: string, now: Date = new Date()): string {
   const d = new Date(iso);
   if (Number.isNaN(d.getTime())) return "Earlier";
@@ -113,38 +90,43 @@ export function groupLabel(iso: string, now: Date = new Date()): string {
   if (back === 0) return "Today";
   if (back === 1) return "Yesterday";
   if (back < 7) return "Previous 7 days";
-  return d.toLocaleDateString(undefined, { month: "long", year: "numeric" });
+  return MONTH_YEAR.format(d);
 }
 
 /** One headed block of a list. */
 export type Group<T> = { label: string; items: T[] };
 
 /** Buckets rows under headings, keeping the order the rows came in and the order the headings first appear. Input: the rows and the heading each one belongs under. Output: one entry per heading. */
-function groupBy<T>(rows: T[], label: (row: T) => string): Group<T>[] {
-  const out: Group<T>[] = [];
+export function groupBy<T>(rows: T[], label: (row: T) => string): Group<T>[] {
+  const out = new Map<string, Group<T>>();
   for (const row of rows) {
     const key = label(row);
-    const group = out.find((g) => g.label === key);
+    const group = out.get(key);
     if (group) group.items.push(row);
-    else out.push({ label: key, items: [row] });
+    else out.set(key, { label: key, items: [row] });
   }
-  return out;
+  return [...out.values()];
 }
 
-/** Buckets the conversation list into the sidebar's headed groups. Input: the conversations as the daemon sent them, newest first, and the moment to compare against. Output: one entry per heading in the order the headings first appear. */
-export function groupConversations(
-  convs: ConversationSummary[],
-  now: Date = new Date(),
-): Group<ConversationSummary>[] {
-  return groupBy(convs, (c) => groupLabel(c.updated, now));
-}
+/** One line of History's list: a chat, a call or a day, with the moment it is filed under. */
+export type HistoryRow = { kind: HistoryKind; id: string; title: string; line: string; at: string };
 
-/** Buckets meetings into one group per stretch of time, the same headings a conversation gets. Input: the meetings, newest first, and the moment to compare against. Output: one entry per heading. */
-export function groupMeetings(
-  list: Meeting[],
-  now: Date = new Date(),
-): Group<Meeting>[] {
-  return groupBy(list, (m) => groupLabel(m.when, now));
+/** Everything History lists, newest first. Input: the three lists, the one kind to keep if any, the search, and the moment dates are read against. Output: the rows. A day stands above everything else of its date once its page is written, and below it until then. */
+export function historyRows(kept: { chats: ConversationSummary[]; meetings: Meeting[]; days: DaySummary[] }, only: HistoryKind | undefined, query: string, now: Date = new Date()): HistoryRow[] {
+  const words = (...parts: (string | false | undefined)[]) => parts.filter(Boolean).join(", ");
+  // Under "Yesterday" the weekday says nothing new, so the time stands there.
+  const when = (at: string) => (groupLabel(at, now) === "Yesterday" ? hhmm(at) : shortWhen(at, now));
+  const rows: HistoryRow[] = [];
+  if (!only || only === "days")
+    for (const d of daysShown(activeDays(kept.days), query))
+      rows.push({ kind: "days", id: d.date, title: pageHeading(d.date), line: words("The day", d.meetings ? `${d.meetings} call${d.meetings === 1 ? "" : "s"}` : "", !d.has_page && "not written yet"), at: `${d.date}T${d.has_page ? "23:59:59" : "00:00:00"}` });
+  if (!only || only === "chats")
+    for (const c of chatsShown(kept.chats, query)) rows.push({ kind: "chats", id: c.id, title: c.title, line: words(when(c.updated), c.last), at: c.updated });
+  if (!only || only === "meetings")
+    for (const m of meetingsShown(kept.meetings, query))
+      rows.push({ kind: "meetings", id: m.id, title: m.title || "Recording", line: words("Call", when(m.when), meetingLength(m.duration_s), m.state === "writing" ? "being written" : m.state && "no minutes"), at: m.when });
+  const times = new Map(rows.map((r) => [r, Date.parse(r.at) || 0]));
+  return rows.sort((a, b) => times.get(b)! - times.get(a)!);
 }
 
 /** The days worth listing. Input: the rows GET /days sent. Output: the ones that hold something — a page June wrote, screen time recorded, or a meeting kept. A row that reports none of the three counts at all is kept, since a daemon that does not send them has not said the day is empty. */
@@ -160,27 +142,6 @@ export function activeDays(days: DaySummary[]): DaySummary[] {
       (d.seen ?? 0) > 0 || (d.meetings ?? 0) > 0 || (d.meeting_minutes ?? 0) > 0
     );
   });
-}
-
-/** Buckets days into one group per calendar month. Input: the days, newest first. Output: one entry per month in that order, headed "August 2026". */
-export function groupDays(days: DaySummary[]): Group<DaySummary>[] {
-  return groupBy(days, (d) => {
-    const date = new Date(`${d.date}T00:00:00`);
-    return Number.isNaN(date.getTime())
-      ? "Earlier"
-      : date.toLocaleDateString(undefined, { month: "long", year: "numeric" });
-  });
-}
-
-/** What a day with no page of its own says under its date. Input: the day's counts. Output: "60 seen · 1 call, 28 min", the parts the daemon actually reported, or "" when it reported none. */
-export function dayCounts(d: DaySummary): string {
-  const parts: string[] = [];
-  if (d.seen) parts.push(`${d.seen} seen`);
-  if (d.meetings) {
-    const minutes = d.meeting_minutes ? `, ${d.meeting_minutes} min` : "";
-    parts.push(`${d.meetings} call${d.meetings === 1 ? "" : "s"}${minutes}`);
-  }
-  return parts.join(" · ");
 }
 
 /** Reads a hotkey as the keys to draw. Input: a GNOME accelerator such as "<Control><Alt>space", the "Ctrl+Alt+Space" GET /setup spells, or "". Output: ["Ctrl", "Alt", "Space"], or an empty list when nothing is bound. */
@@ -285,14 +246,18 @@ export function took(ms: number): string {
   return `${minutes}m ${String(seconds).padStart(2, "0")}s`;
 }
 
-/** The second line under a task, when there is one worth showing. Input: the task. Output: its detail, or "" when the detail only repeats the title — GET /tasks sends the whole stored note a noticed task's title was parsed out of, which is not worth a second line. A task June noticed says where it came from, since its detail is the meeting or note that raised it. */
-export function taskDetail(task: Task): string {
-  const detail = (task.detail ?? "").trim();
-  if (!detail || !task.title) return "";
-  if (detail === task.title || detail.includes(task.title)) return "";
-  // A task the user typed carries "you said" as its source; the row already reads as theirs, so the words add nothing.
-  if (detail === "you said") return "";
-  return task.source === "noticed" ? `from ${detail}` : detail;
+/** Where a task came from, for the line under its title. Input: the task and the moment its date is read against. Output: "From the call Budget review, Friday" for one June noticed, and "" for one the user typed in. */
+export function taskFrom(task: Task, now: Date = new Date()): string {
+  if (task.source !== "noticed") return "";
+  const [name] = raisedIn(task);
+  const when = shortWhen(task.when, now);
+  return [name ? `From the call ${name}` : "From a call", when === hhmm(task.when) ? `today at ${when}` : when].filter(Boolean).join(", ");
+}
+
+/** A noticed task's detail line in its two parts, the meeting's name and its day as YYYY-MM-DD, either of them "" when the line has none. */
+function raisedIn(task: Task): [name: string, day: string] {
+  const [, name = "", day = ""] = /^(.*?)(?:(?:^|, )(\d{4}-\d{2}-\d{2}))?$/.exec((task.detail ?? "").trim()) ?? [];
+  return [name, day];
 }
 
 /** A moment in a recording. Input: seconds from its start. Output: "1:05", or "1:02:05" past an hour. */
@@ -371,20 +336,7 @@ export function minutesLines(minutes: string, title = ""): MinutesLine[] {
   return out;
 }
 
-/** The replies a rail can be built beside. Input: every turn of a conversation. Output: the ones June sent that read something or called something, in the order they came; a plain reply is not one, and neither is anything the user said. An empty string in the tools list is not a step, which is what the daemon sends for a turn that called nothing.
- *
- * The Chats page and its composer each have to decide whether there is a rail before either of them is drawn, and they have to reach the same answer or the box you type in does not line up with the words above it. This is that one answer.
- */
-export function sourcedTurns(turns: Turn[]): Turn[] {
-  return (turns ?? []).filter(
-    (t) =>
-      t.role !== "you" &&
-      ((t.evidence ?? []).length > 0 ||
-        (t.tools ?? []).filter(Boolean).length > 0),
-  );
-}
-
-/** The plain word a job's state reads as: the line above its live step list, and the sidebar row's subtitle while it runs. Input: the state. Output: the word. */
+/** The plain word a job's state reads as: the line above its live step list, and the line under its chat in History while it runs. Input: the state. Output: the word. */
 export function jobStateWord(state: string): string {
   switch (state) {
     case "planning":
@@ -426,20 +378,6 @@ export function costLine(spend: Spend): string {
   return parts.join(" · ");
 }
 
-/** Whether a day has anything to put in the rail beside its page. Input: the day the daemon sent. Output: true when it wrote a line about the day, a morning brief, an evening close that is not just the page over again, or raised any work — the four things the rail carries. A day with none of them gets no rail, and its page is one centred column.
- *
- * The Days header and the day's own page both have to know this before either is drawn, or the picker in the header does not start where the day's first word does.
- */
-export function dayRailed(page: DayView): boolean {
-  const close = (page.close ?? "").trim();
-  return Boolean(
-    (page.heading ?? "").trim() ||
-    (page.brief ?? "").trim() ||
-    (close && close !== page.page) ||
-    page.tasks?.length,
-  );
-}
-
 /** How near the end of a thread a reader has to be for it to keep following the newest turn. 120px — about one turn — so somebody reading the last answer while the next one lands stays with it, and somebody who has scrolled up to read something is left where they are. */
 export const STICK = 120;
 
@@ -470,14 +408,9 @@ export function chatsShown(
   return convs.filter((c) => hits(query, c.title, c.last));
 }
 
-/** The tasks a search leaves showing, matched on title and on where the task came from. Input: the whole list and the query. Output: the ones that match, in the order they came. */
-export function tasksShown(list: Task[], query: string): Task[] {
-  return list.filter((t) => hits(query, t.title, t.detail));
-}
-
-/** The days a search leaves showing, matched on the date both as it is stored and as the rail writes it, and on the day's title. Input: the days worth listing and the query. Output: the ones that match, in the order they came. */
+/** The days a search leaves showing, matched on the date both as it is stored and as History writes it, and on the day's title. Input: the days worth listing and the query. Output: the ones that match, in the order they came. */
 export function daysShown(list: DaySummary[], query: string): DaySummary[] {
-  return list.filter((d) => hits(query, d.date, d.title, dayShort(d.date)));
+  return list.filter((d) => hits(query, d.date, d.title, pageHeading(d.date)));
 }
 
 /** The meetings a search leaves showing, matched on the title and on who was there. Input: the whole list and the query. Output: the ones that match, in the order they came. */
@@ -501,12 +434,10 @@ export function meetingTasks(tasks: Task[], meeting: Meeting): Task[] {
     : isoDay(d);
   return tasks.filter((t) => {
     if (t.source !== "noticed") return false;
-    const detail = (t.detail ?? "").trim();
-    const dated = detail.match(/^(.*), (\d{4}-\d{2}-\d{2})$/);
-    const name = dated ? dated[1] : detail;
+    const [name, raised] = raisedIn(t);
     if (name !== title) return false;
     // Every instance of a recurring meeting carries the same name, so the day is what tells Monday's standup from Tuesday's. A task filed before the daemon carried the date, or a meeting whose own date will not parse, falls back to the name alone.
-    return !dated || !day || dated[2] === day;
+    return !raised || !day || raised === day;
   });
 }
 
@@ -531,7 +462,7 @@ export function minutesSection(minutes: string, heading: string): MinutesLine[] 
   return out;
 }
 
-/** What the composer on the Tasks page sends alongside a question, so the answer is about the task rather than about nothing. Input: the task. Output: one short passage naming the task and where it came from, or "" when there is no task. The conversation the question goes into carries the rest of the context by itself, which is why none of it is repeated here.
+/** What goes to June with a question about a task, so the answer is about the task rather than about nothing. Input: the task. Output: one short passage naming the task and where it came from, or "" when there is no task. The conversation the question goes into carries the rest of the context by itself, which is why none of it is repeated here.
  */
 export function taskContext(task?: Task): string {
   if (!task?.title) return "";
@@ -602,15 +533,6 @@ export function step(current: number, length: number, key: string): number {
   return Math.min(length - 1, Math.max(0, current + delta));
 }
 
-/** How far through a job is, in the two numbers the model itself supplied. Input: the job. Output: "step 3 of about 6", or "step 3" before a plan arrived with an estimate on it, or "" before the first step.
- * Read against the estimate rather than against the step budget, because the budget is twice the estimate and nobody chose either as a limit: the job asks whether to carry on when it runs out (see actjob's outOfRoomQuestion), so a number the user reads as a countdown to failure would be a lie.
- */
-export function stepLine(job: JobRun): string {
-  if (job.steps.length === 0) return "";
-  const step = `step ${job.steps.length}`;
-  return job.estimate ? `${step} of about ${job.estimate}` : step;
-}
-
 /** An RFC3339 moment inside a tool step's line, which is how recall's window comes through ("since 2026-10-03T05:00:00+05:30 until …"). */
 const STEP_MOMENT = /\b\d{4}-\d{2}-\d{2}T\d{2}:\d{2}(?::\d{2}(?:\.\d+)?)?(?:Z|[+-]\d{2}:?\d{2})?/;
 
@@ -670,4 +592,22 @@ export function waited(iso: string, now: Date = new Date()): string {
   if (Number.isNaN(min)) return "";
   if (min < 60) return `${min}m`;
   return min < 1440 ? `${Math.floor(min / 60)}h` : `${Math.floor(min / 1440)}d`;
+}
+
+/** The id a task has on the work list. Input: a task as GET /tasks gives it, "task-7" for one the user typed in and a plain number for one June noticed. Output: "task:7" or "owed:7". */
+export const workId = (task: Pick<Task, "id">): string => (task.id.startsWith("task-") ? task.id.replace("-", ":") : `owed:${task.id}`);
+
+/** Whether a text mostly says again what stands above it. Input: the text and what is above. Output: true when more than half of its longer words and its numbers are there already. */
+export function repeats(text: string, above: string): boolean {
+  const telling = (s: string) => new Set(s.toLowerCase().match(/[\p{L}\p{N}]+/gu)?.filter((w) => w.length > 3 || /\p{N}/u.test(w)));
+  const known = telling(above);
+  const words = [...telling(text)];
+  return words.filter((w) => known.has(w)).length > words.length / 2;
+}
+
+/** Where a running job on the desktop has got to. Output: "Step 2 of about 6", without the guess when the model made none, or "" before its first step. */
+export function stepLine(job: JobRun): string {
+  if (job.steps.length === 0) return "";
+  const step = `Step ${job.steps.length}`;
+  return job.estimate ? `${step} of about ${job.estimate}` : step;
 }

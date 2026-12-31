@@ -23,12 +23,12 @@ var codeJobTool = &genai.FunctionDeclaration{
 	Behavior: genai.BehaviorNonBlocking,
 	Name:     "code_job",
 	Description: "Run coding work in the background with a coding tool in a private clone of a git repository; several can run at once and this returns immediately. " +
-		"action start needs goal and dir, status needs id, about needs item (a work item's id, or none for the one the box showed) and returns that session's last turns with its question, branch and pull request, pr needs number (and item) and returns that pull request as GitHub has it, both read only, review needs link, the address of a GitHub pull request from their words or read off their screen, and is for when they ask for a review, answer needs id, text (the user's answer) and question (as the box or the waiting list gave it) and is only for words that clearly answer that question, otherwise ask them, later needs nothing and puts off the item the box showed, as its Not now button does, stop needs id. " +
+		"action start needs goal and dir, status needs id, about needs item (a work item's id, or none for the one the box showed) and returns that session's last turns with its question, branch and pull request, pr needs number (and item) and returns that pull request as GitHub has it, both read only, review needs link, the address of a GitHub pull request from their words or read off their screen, and is for when they ask for a review, answer needs id, text (the user's answer) and question (as the box or the waiting list gave it) and is only for words that clearly answer that question, otherwise ask them, stop needs id. " +
 		"A job cannot see this conversation, so the goal must say everything. It cannot read other projects, push, send, delete outside its clone or pay. A finished job leaves branch june/<id> in the repository. Do not wait for it or poll it.",
 	Parameters: &genai.Schema{
 		Type: genai.TypeObject,
 		Properties: map[string]*genai.Schema{
-			"action":   {Type: genai.TypeString, Enum: []string{"start", "status", "about", "pr", "review", "answer", "later", "stop"}},
+			"action":   {Type: genai.TypeString, Enum: []string{"start", "status", "about", "pr", "review", "answer", "stop"}},
 			"goal":     {Type: genai.TypeString, Description: "What to do and how to know it is done."},
 			"dir":      {Type: genai.TypeString, Description: "The git repository: an absolute path, one from their home folder, or a project's plain name. When the error names several, ask which."},
 			"cli":      {Type: genai.TypeString, Enum: codejob.Names(), Description: "The coding tool, only when the user names one."},
@@ -133,27 +133,20 @@ func (a *Agent) codeJob(ctx context.Context, args map[string]any) string {
 		}
 		return "The review has started. A card shows the verdict when it is done, or why there is none. Nothing is posted or approved without their press. Do not wait for it."
 	}
-	// An item is put off only in a turn the owner started, and only the one the box showed them.
-	if arg("action") == "later" {
-		shown, owner := ctx.Value(shownItemKey{}).([2]string)
-		if !owner || shown[0] == "" || a.PutOff == nil {
-			return toolError("an item is put off only when they have just asked for it about the one the box shows")
-		}
-		if err := a.PutOff(ctx, shown[0]); err != nil {
-			return toolError(err.Error())
-		}
-		return "Put off " + shown[0] + ". It comes back when it moves again."
-	}
-	// An answer goes out only in a turn the owner started, to the question they were shown: the box's own item and question when there is one, and otherwise the question the model names. A changed question is refused by the job.
+	// An answer goes out only in a spoken turn the owner started, to the question the model names. A changed question is refused by the job.
 	if arg("action") == "answer" {
 		shown, owner := ctx.Value(shownItemKey{}).([2]string)
 		if !owner {
 			return toolError("a job is answered only when they have just asked for it")
 		}
-		// With nothing in the box, or later in a conversation, the question may be one the model names from the waiting list. Words typed straight under another item are never sent to this job unasked.
-		if other := strings.TrimPrefix(shown[0], "job:") != id; other && shown[0] != "" && ctx.Value(underItemKey{}) != nil {
-			return toolError("nothing was sent, because the box showed them another question. Name this job's question and what you would send, and ask whether to send it; when they say yes, call answer again")
-		} else if other {
+		// Typed words reach nobody without their press on a card: under a card the card tool readies it, and anywhere else they are told which card to open, so a misread of their words sends nothing.
+		if _, under := carded(ctx); under {
+			return toolError("nothing was sent, because they wrote under a card: words for that card go through the card tool, and any other job is answered on its own card")
+		}
+		if ctx.Value(typedKey{}) != nil {
+			return toolError(fmt.Sprintf("nothing was sent: what they type answers a job only by their press on its card. Tell them to open job %s on the Work page and answer it there", id))
+		}
+		if strings.TrimPrefix(shown[0], "job:") != id {
 			shown = [2]string{id, arg("question")}
 		}
 		if shown[1] == "" {
@@ -171,7 +164,7 @@ func (a *Agent) codeJob(ctx context.Context, args map[string]any) string {
 		}
 		return fmt.Sprintf("Sent %q as the answer to %q (job %s).", arg("text"), shown[1], id)
 	}
-	// A job of the same project that waits for an answer is named first, so a new one is started on purpose and not in place of an answer.
+	// A job or session of the same project that waits for an answer is named first, so a new one is started on purpose and not in place of an answer.
 	if fresh, _ := args["new"].(bool); arg("action") == "start" && !fresh && a.Waits != nil {
 		dir := arg("dir")
 		if a.CodeJobs != nil {
@@ -181,8 +174,8 @@ func (a *Agent) codeJob(ctx context.Context, args map[string]any) string {
 			}
 		}
 		for _, w := range a.Waits(ctx) {
-			if in, err := filepath.Rel(w.Dir, dir); err == nil && strings.HasPrefix(w.ID, "job:") && w.Dir != "" && filepath.IsLocal(in) {
-				return fmt.Sprintf("Nothing was started. Job %s in this project waits for an answer to %q. If their words answer that, use action answer with that id and question; to start another job all the same, call start again with new set to true.", strings.TrimPrefix(w.ID, "job:"), w.Question)
+			if in, err := filepath.Rel(w.Dir, dir); err == nil && w.Dir != "" && filepath.IsLocal(in) {
+				return fmt.Sprintf("Nothing was started. %s in this project waits for an answer to %q. If their words answer that, it is answered on its card, by the card tool when they wrote under it; to start another job all the same, call start again with new set to true.", w.ID, w.Question)
 			}
 		}
 	}

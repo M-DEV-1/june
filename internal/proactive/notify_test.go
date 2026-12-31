@@ -277,7 +277,7 @@ func TestMaybeTaskNotices_CapsPerMeetingAndSkipsOthers(t *testing.T) {
 			t.Errorf("notice %d body = %q, should never carry someone else's item", i, p.body)
 		}
 	}
-	if !strings.Contains(f.sent[2].body, "and 1 more in Tasks") {
+	if !strings.Contains(f.sent[2].body, "and 1 more in Work") {
 		t.Errorf("last notice body = %q, want it to mention the 1 item left over", f.sent[2].body)
 	}
 

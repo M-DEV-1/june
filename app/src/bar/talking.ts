@@ -56,8 +56,8 @@ export const stopVoice = (): Run<Promise<void>> => async (dispatch, get) => {
 /** The open dictation's start, which a stop waits for, and which tells one dictation from the next. */
 let starting: Promise<string> | undefined;
 const VOICE_TYPING: Record<string, string> = {
-  not_installed: "Voice typing isn't set up. Add it in June's Settings, under Local features.",
-  failed: "Voice typing's set-up didn't finish. Try it again in June's Settings, under Local features.",
+  not_installed: "Voice typing isn't set up. Add it in June's Settings.",
+  failed: "Voice typing's set-up didn't finish. Try it again in June's Settings.",
   queued: "Voice typing is still downloading. Try again once it's done.",
   installing: "Voice typing is still downloading. Try again once it's done.",
 };

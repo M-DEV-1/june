@@ -1369,7 +1369,7 @@ describe("talking", () => {
     send({ type: "answer", text: "A letter." });
     send({ type: "done" });
     press("Set up talking");
-    expect(JSON.parse(localStorage.getItem("june-open-at")!).place).toBe("settings");
+    expect(JSON.parse(localStorage.getItem("june-open-at")!)).toEqual({ place: "settings", id: "voice" });
   });
 
   it("leaves a bar that was open folded, also when stopped before the session began", async () => {

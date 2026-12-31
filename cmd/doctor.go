@@ -286,7 +286,7 @@ func monitorCount(ctx context.Context, conn *dbus.Conn) int {
 }
 
 // localFeatureFix is how a missing local piece is put right: the window's Local features section downloads, checks and configures each one, so nobody has to place files or edit the config by hand.
-const localFeatureFix = "Open June → Settings → Local features → Set up"
+const localFeatureFix = "Open June → Settings → What runs on this computer → Set up"
 
 // localPieceChecks reports every piece June runs locally and a clean machine may not have: whisper-cli and its model, the Silero voice-activity model, the sherpa-onnx diarizer and its models, the embedding llama-server and its GGUF, and what recording and call detection need from the desktop (see platformChecks). Each line names the exact path it was looked for at, whether June installed what is there or it was put there by hand, and the feature that is off without it.
 // Input: the data directory, $XDG_RUNTIME_DIR, and the embed block of the config. Output: one check per piece, in that order.

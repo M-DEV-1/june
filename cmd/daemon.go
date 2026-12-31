@@ -596,7 +596,7 @@ func startDaemonServices(ctx context.Context, listener net.Listener) (stop func(
 	})
 	scheduler.Paused, scheduler.InCall = daemon.IsPaused, meetingRecorder.Active
 	learned := rules.New(store, func(says string) {
-		scheduler.Say(proactive.Notice{Title: "June learned something (see Settings)", Body: says, Place: "settings", Kind: "note", Actions: proactive.OpenOnly})
+		scheduler.Say(proactive.Notice{Title: "June learned something (see Settings)", Body: says, Place: "settings", ID: "own", Kind: "note", Actions: proactive.OpenOnly})
 	})
 	scheduler.Press, scheduler.Less = learned.Press, learned.Less
 
@@ -847,8 +847,8 @@ func startDaemonServices(ctx context.Context, listener net.Listener) (stop func(
 		return waits
 	}
 	ipcServer.Waiting = askAgent.WaitingBlock
+	ipcServer.ItemEnd = workList.Said
 	// Not counted as a press, since the model does it and what it reads could ask for it.
-	askAgent.PutOff = func(ctx context.Context, item string) error { return workList.SetMark(ctx, item, work.MarkHidden) }
 	workList.ReadCodex(util.CodexHome())
 	workList.Raise = windowRaiser.ByPid
 	drafts := &inbox.Service{Store: store, Paused: daemon.IsPaused, Brain: dutyBrain(spend.Requests), Changed: func() { go workList.Refresh(ctx) }}
