@@ -590,3 +590,21 @@ test("a run of June that fails says so under the card with Try again and keeps t
   expect(screen.queryByRole("button", { name: "Send to tide" })).toBeNull();
   expect(sent(calls)).toEqual([]);
 });
+
+test("a reply June rewords keeps the one that stood there, the owner's own edit included, and Put the old one back restores exactly that", async () => {
+  const draft = item("draft:4", { state: "needs_you", source: "draft", title: "Tomas", draft: "Thursday works." });
+  const { calls, store } = renderApp({ work: [draft], page: page("", part(draft)) }, { place: "work" });
+  const reply = (await screen.findByLabelText("Reply for Tomas")) as HTMLTextAreaElement;
+  await userEvent.type(reply, " At nine.");
+  await userEvent.type(screen.getByPlaceholderText("Answer in words, or ask June anything"), "say Friday{Enter}");
+  await waitFor(() => expect(store.getState().progress.run?.askId).toBe("ask-1"));
+  await stream(store)({ type: "propose", text: "Friday works.", detail: JSON.stringify({ do: "reword", item: "draft:4", question: "" }) });
+  await waitFor(() => expect(reply.value).toBe("Friday works."));
+  await new Promise((r) => setTimeout(r, DEAF_MS));
+  await press("Put the old one back");
+  expect(reply.value).toBe("Thursday works. At nine.");
+  await press("Put the old one back");
+  expect(reply.value).toBe("Thursday works.");
+  expect(screen.queryByRole("button", { name: "Put the old one back" })).toBeNull();
+  expect(sent(calls)).toEqual([]);
+});

@@ -1,7 +1,7 @@
 /** The Work page, what the window opens on: the one thing that needs the owner, as the daemon names it (see WorkPage in api.ts), with its answer under it, and everything else behind one press. */
 
 import { actionsFor, ANSWER_OR_ASK } from "../actions";
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useLayoutEffect, useRef, useState } from "react";
 
 import { Button } from "@/components/ui/button";
 import { useAllTasksQuery, useChangeHabitMutation, useHabitsQuery, useMarkWorkMutation, useNameGoalMutation, useStopJobMutation, useWorkQuery, isOwn, type PageGoal, type PagePart, type Returned, type Task, type Work, type WorkItem } from "./api";
@@ -29,6 +29,9 @@ export const WEEK = 7;
 const MONTH = 30;
 
 /** How long a line that says what just happened stays on the page, in milliseconds. */
+/** The room in pixels the box under the page takes from the landscape, and the least the landscape needs to show its sun whole. */
+const [BOX_ROOM, LAND_ROOM] = [80, 120];
+
 export const STATUS_MS = 6000;
 /** How long it stays when it can be undone, in milliseconds. */
 const UNDO_MS = 20000;
@@ -246,6 +249,10 @@ export function WorkScreen() {
   const [stopJob] = useStopJobMutation();
   const [marked, setMarked] = useState<Marked[]>([]);
   const [drafts, setDrafts] = useState<Hands["drafts"]>({});
+  const [stood, setStood] = useState<Hands["stood"]>({});
+  // Where the words under the card end, so the landscape starts below them.
+  const underCard = useRef<HTMLDivElement>(null);
+  const [textEnd, setTextEnd] = useState<number | "full">();
   // The page in front of the owner has been seen, which puts out the pill's lit dot for what was new on it: when it is drawn in a window in use, and when its window is come back to.
   useEffect(() => {
     const seen = () => shown && !document.hidden && document.hasFocus() && markPageSeen();
@@ -350,6 +357,11 @@ export function WorkScreen() {
     },
     drafts,
     draft: (id, text) => setDrafts((d) => ({ ...d, [id]: text })),
+    stood,
+    restore: (id) => {
+      setDrafts((d) => ({ ...d, [id]: stood[id] }));
+      setStood((k) => ({ ...k, [id]: undefined }));
+    },
   };
 
   const items = new Map([...(shown?.items ?? []), ...deskJobs].filter((i) => !out.some((o) => o.item.id === i.id)).map((i) => [i.id, i]));
@@ -398,7 +410,10 @@ export function WorkScreen() {
   useEffect(() => {
     if (!proposal || !live || proposal.item !== live.id || proposal.question !== talk?.said?.question) return;
     if (proposal.do === "later") hands.mark(live, "hidden");
-    if (proposal.do === "reword" && live.source === "draft") hands.draft(live.id, proposal.text);
+    if (proposal.do === "reword" && live.source === "draft") {
+      setStood((k) => ({ ...k, [live.id]: drafts[live.id] ?? live.draft ?? "" }));
+      hands.draft(live.id, proposal.text);
+    }
     if (proposal.do === "answer" && answers(live)) {
       proposedAt.current = Date.now();
       dispatch(ui.workTalkGot({ text: proposal.text }));
@@ -412,6 +427,22 @@ export function WorkScreen() {
     if (chatId) dispatch(ui.workTalkGot({ chat: chatId }));
     if (failed) dispatch(ui.workTalkGot({ failed }));
   }, [chatId, failed, dispatch]);
+  // The landscape keeps clear of June's reply and the status line: while there are words under the card it starts where they end.
+  useLayoutEffect(() => {
+    const el = underCard.current;
+    if (!el || typeof ResizeObserver !== "function") return setTextEnd(undefined);
+    const measure = () => {
+      const pane = el.closest("[data-pane]")!.getBoundingClientRect();
+      const end = Math.ceil(el.getBoundingClientRect().bottom - pane.top) + 8;
+      // With less room than the sun and the hills need whole, there is no landscape.
+      setTextEnd(!el.textContent?.trim() ? undefined : pane.height - BOX_ROOM - end < LAND_ROOM ? "full" : end);
+    };
+    measure();
+    const sized = new ResizeObserver(measure);
+    sized.observe(el);
+    sized.observe(el.parentElement!);
+    return () => sized.disconnect();
+  });
   const chat = useTaskChat(task);
   const onTask = task && !to;
   // Words under the card the last ones were typed under go on in their conversation; another card, or none, begins a new one.
@@ -546,7 +577,7 @@ export function WorkScreen() {
 
   return (
     <div data-pane className="group relative flex h-full min-h-0 flex-col" {...hand}>
-      {shown && !down && !all ? (
+      {shown && !down && !all && textEnd !== "full" ? (
         <DayField
           day={shown.day ?? []}
           goals={shown.page.goals ?? []}
@@ -558,6 +589,7 @@ export function WorkScreen() {
           low={!!front || goal !== undefined || !!shown?.page.parts.some((p) => p.ready)}
           onPick={setGoal}
           onFront={(id) => dispatch(ui.workPicked(id))}
+          top={textEnd}
           className="bottom-20"
         />
       ) : null}
@@ -618,8 +650,10 @@ export function WorkScreen() {
                     {everything("Everything")}
                   </>
                 )}
-                {talked}
-                {status}
+                <div ref={underCard} className="flex w-full flex-col items-start gap-2">
+                  {talked}
+                  {status}
+                </div>
               </div>
             )}
           </>

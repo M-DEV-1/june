@@ -29,6 +29,10 @@ export type Hands = {
   untype: (back?: boolean) => void;
   told: (words: string) => void;
   drafts: Record<string, string | undefined>;
+  /** The reply that stood in an item's field when June reworded it, the owner's own edit included, by item id. */
+  stood: Record<string, string | undefined>;
+  /** Puts that reply back in the field, or the stored one when June changed nothing. */
+  restore: (id: string) => void;
   draft: (id: string, text?: string) => void;
 };
 
@@ -194,9 +198,9 @@ function Draft({ item, hands }: { item: WorkItem; hands: Hands }) {
         <Button className={PILL} disabled={isLoading || (!chat && !text.trim())} onClick={() => void (chat ? press("yes", `Yes: ${item.title}`) : press("send", `Sent: ${text}`))}>
           {chat ? "Yes" : "Send"}
         </Button>
-        {/* A reply June or the owner changed can be the stored one again. */}
-        {!chat && text !== (item.draft ?? "") ? (
-          <Button variant="secondary" className={PILL} disabled={isLoading} onClick={() => hands.draft(item.id)}>
+        {/* A reply June changed can be the one that stood there again, and one the owner changed the stored one. */}
+        {!chat && text !== (hands.stood[item.id] ?? item.draft ?? "") ? (
+          <Button variant="secondary" className={PILL} disabled={isLoading} onClick={() => hands.restore(item.id)}>
             Put the old one back
           </Button>
         ) : null}

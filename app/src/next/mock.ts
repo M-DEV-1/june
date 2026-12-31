@@ -167,7 +167,8 @@ export function daemonFetch(canned: Canned = {}, calls: Call[] = [], emit?: (ev:
     const steps = [() => say("status", "Checking.")];
     if (/^fail/i.test(question)) steps.push(() => say("error", "The model did not answer."));
     else {
-      if (!item || question.endsWith("?")) steps.push(() => say("answer", "Nightly copies of the orders database, 38 of them, the oldest from October. The last good one is from Saturday."));
+      if (/^list/i.test(question)) steps.push(() => say("answer", "Five of them are older than 30 days:\n\n- orders-2026-10-02, 9 GB\n- orders-2026-10-09, 9 GB\n- orders-2026-10-16, 8 GB\n- orders-2026-10-23, 8 GB"));
+      else if (!item || question.endsWith("?")) steps.push(() => say("answer", "Nightly copies of the orders database, 38 of them, the oldest from October. The last good one is from Saturday."));
       else if (/\b(later|not now)\b/i.test(question)) steps.push(() => propose("later"), () => say("answer", "Put off. It comes back when it moves again."));
       else if (item.startsWith("draft:")) steps.push(() => propose("reword", "Friday at ten works better for me."), () => say("answer", "The reply now says Friday at ten."));
       else steps.push(() => propose("answer", question), () => say("answer", "Ready on the card. Press Send, or Enter again."));
