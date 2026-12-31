@@ -847,6 +847,7 @@ func startDaemonServices(ctx context.Context, listener net.Listener) (stop func(
 		return waits
 	}
 	ipcServer.Waiting = askAgent.WaitingBlock
+	ipcServer.ItemEnd = workList.Said
 	// Not counted as a press, since the model does it and what it reads could ask for it.
 	workList.ReadCodex(util.CodexHome())
 	workList.Raise = windowRaiser.ByPid

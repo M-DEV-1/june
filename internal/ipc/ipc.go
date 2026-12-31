@@ -19,6 +19,7 @@ import (
 	"june/internal/agent"
 	"june/internal/codejob"
 	"june/internal/db"
+	"june/internal/hide"
 	"june/internal/obs"
 	"june/internal/recorder"
 	"june/internal/tracker"
@@ -259,6 +260,8 @@ func (h *hub) clientCounts(role string) (all, named int) {
 type Server struct {
 	// Waiting returns the quoted block of what waits for the owner's answer, "" for nothing; nil when no work list is wired.
 	Waiting func(ctx context.Context) string
+	// ItemEnd reads the last turns of the session behind a work item, "" when it has none to read. They go with an ask typed under that item, so a question about it is answered without a tool call first. Nil when no work list is wired.
+	ItemEnd func(item string) string
 	// CodeJobs is handed to each voice session's agent; the daemon sets it before serving.
 	CodeJobs *codejob.Runner
 	// Review is handed to each voice session's agent as CodeJobs is.
@@ -534,7 +537,13 @@ func (s *Server) run(asker Asker, id string, convID int64, question, screenConte
 
 	q := question
 	if box.material != "" {
-		q = agent.Shown(box.material) + q
+		material := box.material
+		if s.ItemEnd != nil && box.item != "" {
+			if end := strings.TrimSpace(hide.Secrets(s.ItemEnd(box.item))); end != "" {
+				material += "\n" + agent.ShownEnd + "\n" + end
+			}
+		}
+		q = agent.Shown(material) + q
 	}
 	// What waits for the owner goes ahead of every typed question, so words that answer a waiting job are not taken for new work.
 	if s.Waiting != nil {

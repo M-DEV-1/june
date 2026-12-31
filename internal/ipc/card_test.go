@@ -16,9 +16,11 @@ import (
 type toolAsker struct {
 	agent *agent.Agent
 	calls []map[string]any
+	asked string
 }
 
-func (a *toolAsker) AskText(ctx context.Context, _ string) (agent.TurnTrace, error) {
+func (a *toolAsker) AskText(ctx context.Context, question string) (agent.TurnTrace, error) {
+	a.asked = question
 	for _, args := range a.calls {
 		a.agent.ExecuteAskTool(ctx, args["tool"].(string), args)
 	}
@@ -62,12 +64,17 @@ func TestAsk_UnderACardProposesAndNeverSends(t *testing.T) {
 			}
 		}
 	}
+	// The item's last turns go to the brain with the box, with secrets taken out.
+	s.ItemEnd = func(item string) string { return "said by " + item }
 	under := `{"question":"yes","shown":"Question: Ship it?","item":"job:code-1","item_question":"Ship it?"}`
 	card := map[string]any{"tool": "card", "do": "answer", "text": "yes", "item": "session:other", "question": "made up"}
 	job := map[string]any{"tool": "code_job", "action": "answer", "id": "code-1", "text": "yes", "question": "Ship it?"}
 	got := proposed(under, card, job)
 	if len(got) != 1 || got[0].Text != "yes" || got[0].Detail != `{"do":"answer","item":"job:code-1","question":"Ship it?"}` {
 		t.Errorf("proposed %+v", got)
+	}
+	if !strings.Contains(brain.asked, agent.ShownEnd+"\nsaid by job:code-1") {
+		t.Errorf("the item's last turns did not go with the ask: %q", brain.asked)
 	}
 	if got := proposed(under); len(got) != 0 {
 		t.Errorf("an answer in words proposed %+v", got)
