@@ -114,7 +114,7 @@ function HabitOffer() {
   if (!offer) return null;
   const answer = (to: "yes" | "no") => void change({ id: offer.id, change: to }).unwrap().catch(() => dispatch(ui.noticed({ text: "Could not send that answer", kind: "error" })));
   return (
-    <section aria-label="June's offer" className="mt-6 max-w-[640px] rounded-2xl border border-hairline-strong bg-card px-5 py-4">
+    <section aria-label="June's offer" className="mt-6 rounded-2xl border border-hairline-strong bg-card px-5 py-4">
       <p className="text-ui text-muted-foreground wrap-anywhere">You use {offer.where} often. I could do this for you:</p>
       <p className="mt-1 text-base text-pretty wrap-anywhere">{offer.says}</p>
       <p className="mt-1 text-base">Shall I do it {offer.when}?</p>

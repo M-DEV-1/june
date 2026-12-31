@@ -121,7 +121,7 @@ export function historyRows(kept: { chats: ConversationSummary[]; meetings: Meet
     for (const d of daysShown(activeDays(kept.days), query))
       rows.push({ kind: "days", id: d.date, title: pageHeading(d.date), line: words("The day", d.meetings ? `${d.meetings} call${d.meetings === 1 ? "" : "s"}` : "", !d.has_page && "not written yet"), at: `${d.date}T${d.has_page ? "23:59:59" : "00:00:00"}` });
   if (!only || only === "chats")
-    for (const c of chatsShown(kept.chats, query)) rows.push({ kind: "chats", id: c.id, title: c.title, line: words(when(c.updated), c.last), at: c.updated });
+    for (const c of chatsShown(kept.chats, query)) rows.push({ kind: "chats", id: c.id, title: c.title, line: words(when(c.updated), c.last.replace(/\*\*/g, "")), at: c.updated });
   if (!only || only === "meetings")
     for (const m of meetingsShown(kept.meetings, query))
       rows.push({ kind: "meetings", id: m.id, title: m.title || "Recording", line: words("Call", when(m.when), meetingLength(m.duration_s), m.state === "writing" ? "being written" : m.state && "no minutes"), at: m.when });
