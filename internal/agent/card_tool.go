@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"slices"
 	"strings"
+	"sync/atomic"
 	"unicode/utf8"
 
 	"google.golang.org/genai"
@@ -38,9 +39,15 @@ type Proposal struct {
 
 type proposerKey struct{}
 
+// proposer shows the window what an ask proposes, and remembers that it did, since only the first proposal of an ask counts.
+type proposer struct {
+	show func(Proposal)
+	done atomic.Bool
+}
+
 // WithProposer gives an ask the way to show the window a proposal. The ask route sets it; an ask without one has no window and proposes nothing.
 func WithProposer(ctx context.Context, propose func(Proposal)) context.Context {
-	return context.WithValue(ctx, proposerKey{}, propose)
+	return context.WithValue(ctx, proposerKey{}, &proposer{show: propose})
 }
 
 // cardTextMax is the longest answer or reply the card tool proposes, in characters, so the card's Send stays in sight.
@@ -68,7 +75,7 @@ func withCard(ctx context.Context, decls []*genai.FunctionDeclaration) []*genai.
 // card runs the card tool: it proposes a press on the card the ask was typed under and sends nothing. The item and question are the ask's own, whatever the model passes.
 func (a *Agent) card(ctx context.Context, args map[string]any) string {
 	shown, under := carded(ctx)
-	propose, _ := ctx.Value(proposerKey{}).(func(Proposal))
+	propose, _ := ctx.Value(proposerKey{}).(*proposer)
 	if !under || propose == nil {
 		return toolError("there is no card in front of them")
 	}
@@ -95,6 +102,10 @@ func (a *Agent) card(ctx context.Context, args map[string]any) string {
 	default:
 		return toolError("this card takes no " + do + ": its own buttons are the way, so say which one does it")
 	}
-	propose(Proposal{Do: do, Item: shown[0], Question: shown[1], Text: text})
+	// A second proposal in one ask would change the card after they had read it, so it is refused.
+	if !propose.done.CompareAndSwap(false, true) {
+		return toolError("the card already shows what this turn proposed, and only the first proposal of a turn counts: tell them what stands there, and they can write again to change it")
+	}
+	propose.show(Proposal{Do: do, Item: shown[0], Question: shown[1], Text: text})
 	return said
 }

@@ -58,6 +58,24 @@ func TestCardProposesAndSendsNothing(t *testing.T) {
 	}
 }
 
+// Only the first proposal of an ask reaches the window, whatever the later ones ask for.
+func TestCardProposesOncePerAsk(t *testing.T) {
+	var got []Proposal
+	ctx := WithProposer(WithUnderItem(WithShownItem(t.Context(), "job:7", "Ship it?")), func(p Proposal) { got = append(got, p) })
+	a := &Agent{}
+	if out := a.card(ctx, map[string]any{"do": "answer", "text": "yes"}); strings.HasPrefix(out, "error") {
+		t.Fatalf("the first proposal was refused: %s", out)
+	}
+	for _, do := range []string{"later", "answer"} {
+		if out := a.card(ctx, map[string]any{"do": do, "text": "no"}); !strings.HasPrefix(out, "error") {
+			t.Errorf("a second proposal (%s) was taken: %s", do, out)
+		}
+	}
+	if len(got) != 1 || got[0].Text != "yes" {
+		t.Errorf("proposed %+v", got)
+	}
+}
+
 // The card tool is offered only to an ask typed under a card, through the one list every typed brain reads, and never to a voice session.
 func TestCardIsOfferedOnlyUnderACard(t *testing.T) {
 	a := &Agent{}
