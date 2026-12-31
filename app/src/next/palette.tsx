@@ -1,4 +1,4 @@
-/** What Ctrl+K opens over any page: one search that goes to a page, a page inside Settings, or anything History keeps. */
+/** What Ctrl+K opens over any page: one search that goes to a page, a page inside Settings, or a recent chat, a call or a day. */
 
 import { useState } from "react";
 
@@ -43,9 +43,9 @@ function Search() {
   return (
     // The rows are already the ones the search left, by the same rule as History's own.
     <Command shouldFilter={false}>
-      <CommandInput value={query} onValueChange={setQuery} placeholder="Search" />
+      <CommandInput value={query} onValueChange={setQuery} placeholder="Pages, recent chats, calls and days" />
       <CommandList>
-        <CommandEmpty>Nothing by that name.</CommandEmpty>
+        <CommandEmpty>No page, recent chat, call or day has that name.</CommandEmpty>
         {pages.length ? (
           <CommandGroup heading="Go to">
             {pages.map((p) => (
@@ -77,7 +77,7 @@ export function Palette() {
   const dispatch = useAppDispatch();
   const open = useAppSelector((s) => s.ui.paletteOpen);
   return (
-    <CommandDialog open={open} onOpenChange={(on) => dispatch(ui.paletteToggled(on))} title="Go to anything" description="Search every page, chat, call and day by name">
+    <CommandDialog open={open} onOpenChange={(on) => dispatch(ui.paletteToggled(on))} title="Go to anything" description="Go to a page, a recent chat, a call or a day by name">
       <Search />
     </CommandDialog>
   );
