@@ -100,11 +100,11 @@ func firstRunSteps(v FirstRunView) []string {
 		return []string{}
 	}
 	return []string{
-		"Add a free Gemini key in Settings → Brain.",
-		"Or set your own model server in Settings → Brain.",
+		"Add a free Gemini key in Settings → Models and accounts.",
+		"Or set your own model server in Settings → Models and accounts.",
 		"Or sign in to Claude Code on this computer.",
 		"Or sign in to the Codex app with your ChatGPT account.",
-		"Or set up On-device summaries in Settings → Local features.",
+		"Or set up On-device summaries in Settings → What runs on this computer.",
 	}
 }
 

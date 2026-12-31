@@ -3,7 +3,7 @@
 import { describe, expect, it } from "vitest";
 
 import { openTarget, parseOpenAt, parseTarget } from "./openAt";
-import { makeStore, ui } from "./store";
+import { SETTINGS_PAGES, makeStore, ui } from "./store";
 
 describe("parseOpenAt", () => {
   it("rejects nothing stored, malformed JSON, and a place this window has no screen for", () => {
@@ -31,5 +31,13 @@ describe("every place a notice can name", () => {
     openTarget(store.dispatch, parseTarget({ place, id: "7" })!);
     expect(store.getState().ui).toMatchObject(there);
     if (there.place === "history") expect(store.getState().ui.historyOnly).toBeUndefined();
+  });
+});
+
+describe("a notice about Settings", () => {
+  it.each([...SETTINGS_PAGES.map((p) => ({ id: p as string | undefined, page: p as string })), { id: undefined, page: "" }, { id: "features", page: "" }])("with the id $id opens the page $page", ({ id, page }) => {
+    const store = makeStore();
+    openTarget(store.dispatch, parseTarget({ place: "settings", id })!);
+    expect(store.getState().ui).toMatchObject({ place: "settings", settingsPage: page });
   });
 });

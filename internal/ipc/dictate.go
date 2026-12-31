@@ -386,12 +386,12 @@ func whisperText(ctx context.Context, wavPath, prompt string) (string, error) {
 	} else if _, err := recorder.WhisperCPPBinary(config.DataDir()); err != nil {
 		// Without the override the program and its model both have to be there, the same test the meeting recorder makes: a program with no model beside it is a Set up cancelled before the model arrived, and run without -m whisper-cli fails on a default model path of its own. Settings is where it gets set up; nobody is expected to place files by hand.
 		slog.Info("dictation refused: voice typing is not set up", "error", err)
-		return "", errors.New("voice typing is not set up yet: open June → Settings → Local features and set up Voice typing & meeting transcripts")
+		return "", errors.New("voice typing is not set up yet: open June → Settings → What runs on this computer and set up Voice typing & meeting transcripts")
 	}
 	if info, err := os.Stat(bin); err != nil || info.IsDir() {
 		// Only JUNE_WHISPER_CPP gets here, so the path is a developer's; the log keeps it and the window gets the sentence a missing setup gets.
 		slog.Warn("dictation refused: JUNE_WHISPER_CPP names no program", "path", bin)
-		return "", errors.New("voice typing is not set up yet: open June → Settings → Local features and set up Voice typing & meeting transcripts")
+		return "", errors.New("voice typing is not set up yet: open June → Settings → What runs on this computer and set up Voice typing & meeting transcripts")
 	}
 
 	// -nt drops the timestamps, which a dictation has no use for, so stdout is the words and nothing else.

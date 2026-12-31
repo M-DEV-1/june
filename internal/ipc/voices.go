@@ -87,7 +87,7 @@ func VoiceLibrary(apiKey string) http.HandlerFunc {
 		switch {
 		case errors.Is(err, agent.ErrNoGeminiKey):
 			markNoKey(w)
-			http.Error(w, "The voice library needs a free Gemini key. Add one in Settings → Brain.", http.StatusServiceUnavailable)
+			http.Error(w, "The voice library needs a free Gemini key. Add one in Settings → Models and accounts.", http.StatusServiceUnavailable)
 		case err != nil:
 			http.Error(w, "Could not get Google's voice library", http.StatusBadGateway)
 		default:
@@ -132,7 +132,7 @@ func VoicePreview(cfg *LiveConfig, preview VoicePreviewer, talking func() bool) 
 			// No key is this machine being unable to synthesise at all, the same kind of answer as having no speaker, not a preview that broke.
 			if errors.Is(err, agent.ErrNoGeminiKey) {
 				markNoKey(w)
-				http.Error(w, "Hearing a voice for the first time needs a free Gemini key. Add one in Settings → Brain.", http.StatusServiceUnavailable)
+				http.Error(w, "Hearing a voice for the first time needs a free Gemini key. Add one in Settings → Models and accounts.", http.StatusServiceUnavailable)
 				return
 			}
 			http.Error(w, err.Error(), http.StatusInternalServerError)

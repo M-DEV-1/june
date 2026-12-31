@@ -1,4 +1,4 @@
-/** What Ctrl+K opens over any page: one search that goes to a page, a page inside Settings, or anything History keeps. */
+/** What Ctrl+K opens over any page: one search that goes to a page, a page inside Settings, or a recent chat, a call or a day. */
 
 import { useState } from "react";
 
@@ -6,21 +6,22 @@ import { Command, CommandDialog, CommandEmpty, CommandGroup, CommandInput, Comma
 import { useConversationsQuery, useDaysQuery, useMeetingsQuery } from "./api";
 import { historyRows, hits } from "./format";
 import { OPEN_KEPT } from "./history";
-import { ui, useAppDispatch, useAppSelector } from "./store";
+import { ui, useAppDispatch, useAppSelector, type SettingsPage } from "./store";
 
+const IN_SETTINGS: [string, SettingsPage][] = [
+  ["Voice", "voice"],
+  ["What June does on its own", "own"],
+  ["Models and accounts", "models"],
+  ["What runs on this computer", "local"],
+  ["Use, storage and version", "use"],
+];
 const PAGES = [
   { label: "Work", go: [ui.placeShown("work")] },
   { label: "Everything", go: [ui.placeShown("tasks")] },
   { label: "History", go: [ui.placeShown("history")] },
   { label: "New chat", go: [ui.chatDraftOpened()] },
   { label: "Settings", go: [ui.placeShown("settings")] },
-  ...[
-    ["Voice", "voice"],
-    ["What June does on its own", "own"],
-    ["Models and accounts", "models"],
-    ["What runs on this computer", "local"],
-    ["Use, storage and version", "use"],
-  ].map(([label, page]) => ({ label, go: [ui.placeShown("settings"), ui.settingsPageShown(page)] })),
+  ...IN_SETTINGS.map(([label, page]) => ({ label, go: [ui.placeShown("settings"), ui.settingsPageShown(page)] })),
 ];
 
 /** How many chats, calls and days are offered at once; typing finds the others. */
@@ -42,9 +43,9 @@ function Search() {
   return (
     // The rows are already the ones the search left, by the same rule as History's own.
     <Command shouldFilter={false}>
-      <CommandInput value={query} onValueChange={setQuery} placeholder="Search" />
+      <CommandInput value={query} onValueChange={setQuery} placeholder="Pages, recent chats, calls and days" />
       <CommandList>
-        <CommandEmpty>Nothing by that name.</CommandEmpty>
+        <CommandEmpty>No page, recent chat, call or day has that name.</CommandEmpty>
         {pages.length ? (
           <CommandGroup heading="Go to">
             {pages.map((p) => (
@@ -76,7 +77,7 @@ export function Palette() {
   const dispatch = useAppDispatch();
   const open = useAppSelector((s) => s.ui.paletteOpen);
   return (
-    <CommandDialog open={open} onOpenChange={(on) => dispatch(ui.paletteToggled(on))} title="Go to anything" description="Search every page, chat, call and day by name">
+    <CommandDialog open={open} onOpenChange={(on) => dispatch(ui.paletteToggled(on))} title="Go to anything" description="Go to a page, a recent chat, a call or a day by name">
       <Search />
     </CommandDialog>
   );

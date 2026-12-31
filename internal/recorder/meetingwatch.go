@@ -452,7 +452,7 @@ func WatchForMeetings(ctx context.Context, rec *Recorder, autoRecord bool, pause
 			if !rec.TranscriptionReady() {
 				if time.Since(nudged) >= setupNudgeEvery {
 					nudged = time.Now()
-					rec.notifyAt(setupTitle, askBody(names)+" To have June record and summarise calls, set up meeting transcripts in Settings → Local features.", setupPlace, setupID)
+					rec.notifyAt(setupTitle, askBody(names)+" To have June record and summarise calls, set up meeting transcripts in Settings → What runs on this computer.", setupPlace, setupID)
 				}
 				continue
 			}

@@ -11,6 +11,7 @@ import { type Recent, recentSaid } from "../daemon";
 import { TOKEN_HEADER, devToken } from "../shared/token";
 import { openStream, type DaemonEvent, type Evidence } from "../shared/wire";
 import { DAEMON_HOST_PORT } from "./daemon-url";
+import { workId } from "./format";
 
 export { devToken };
 export type { DaemonEvent, Evidence, Notice, Spend } from "../shared/wire";
@@ -548,8 +549,11 @@ const returnWork = ({ item, part }: Returned, api: Under): void =>
 /** An item whose mark is taken back, as it is to stand again, and June's words about it. */
 export type Returned = { item: WorkItem; part?: PagePart };
 
-/** The id a task just typed has until the daemon has given it one. */
-export const NEW_TASK = "task-new";
+/** What the id of a task just typed begins with until the daemon has given it one. */
+const NEW_TASK = "task-new-";
+
+/** Whether a task was just typed, so the daemon knows no such id yet. */
+export const isNew = (id: string) => id.startsWith(NEW_TASK);
 
 /** Changes the tasks at the press wherever they are held: "tasks" has only the user's own, "allTasks" every one, and a day those it raised. Input: what becomes of one task, undefined for a task that leaves; and a task that is new. */
 function changeTasks(change: <T extends DayTask>(task: T) => T | undefined, { dispatch, getState, queryFulfilled }: Under, added?: Task): void {
@@ -670,7 +674,7 @@ export const juneApi = createApi({
     createTask: build.mutation<{ id: string; conversation_id: string }, string>({
       query: (title) => ({ url: "/tasks", method: "POST", body: { title } }),
       invalidatesTags: ["Task", "Conversation", "Work"],
-      onQueryStarted: (title, api) => changeTasks((t) => t, api, { id: NEW_TASK, title, source: "you", owner: "me", when: new Date().toISOString(), done: false, conversation_id: "", detail: "" }),
+      onQueryStarted: (title, api) => changeTasks((t) => t, api, { id: NEW_TASK + api.requestId, title, source: "you", owner: "me", when: new Date().toISOString(), done: false, conversation_id: "", detail: "" }),
     }),
     /** Sets a task open, done or dropped. The daemon answers 200 with no body, and 400 for a dropped task of the user's own. A dropped task leaves the list, as it does on the next read. */
     setTaskStatus: build.mutation<void, { id: string; status: TaskStatus }>({
@@ -751,7 +755,8 @@ export const juneApi = createApi({
     saveSettings: build.mutation<SettingsView, SettingsChange>({
       query: (body) => ({ url: "/settings", method: "POST", body }),
       invalidatesTags: ["Settings", "Setup"],
-      onQueryStarted(change, { dispatch, queryFulfilled }) {
+      // Start at sign-in is not among the settings read back: Setup holds it.
+      onQueryStarted({ autostart: _, ...change }, { dispatch, queryFulfilled }) {
         undoIfRefused(queryFulfilled, dispatch(juneApi.util.updateQueryData("settings", undefined, (d) => void Object.assign(d, change))));
       },
     }),
@@ -913,11 +918,15 @@ export const juneApi = createApi({
       query: ({ id, name }) => ({ url: `/work/goals/${encodeURIComponent(id)}/name`, method: "POST", body: { name }, responseHandler: "content-type" }),
       invalidatesTags: ["Work"],
     }),
-    /** Marks a row done or hidden; an empty mark takes the mark back, and `back` is then the row as it is to stand until the daemon has said where it does. */
+    /** Marks a row done or hidden; a task of the tasks list, which the work list may not hold, changes there too. An empty mark takes the mark back, and `back` is then the row as it is to stand until the daemon has said where it does. */
     markWork: build.mutation<unknown, { id: string; mark: "done" | "hidden" | ""; back?: Returned }>({
       query: ({ id, mark }) => ({ url: `/work/${encodeURIComponent(id)}/mark`, method: "POST", body: { mark }, responseHandler: "content-type" }),
       invalidatesTags: (_r, _e, { id }) => (isOwn(id) ? ["Work", "Task"] : ["Work"]),
-      onQueryStarted: ({ id, mark, back }, api) => (mark ? moveWork(id, mark === "done" ? "done" : "set_aside", api) : back ? returnWork(back, api) : undefined),
+      onQueryStarted({ id, mark, back }, api) {
+        if (mark) moveWork(id, mark === "done" ? "done" : "set_aside", api);
+        else if (back) returnWork(back, api);
+        if (isOwn(id) && mark !== "hidden") changeTasks((t) => (workId(t) === id ? { ...t, done: mark === "done" } : t), api);
+      },
     }),
     /** What to show of a session that could not be opened: where it is, and its last turns as plain text. */
     recentWork: build.query<Recent, string>({

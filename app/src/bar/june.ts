@@ -77,7 +77,7 @@ const showIn = (place: string, id = ""): Run => (dispatch) => {
   }
   void daemon.post("/window?action=open");
 };
-export const setUpTalking = (): Run => showIn("settings");
+export const setUpTalking = (): Run => showIn("settings", "voice");
 export const continueInJune = (): Run => (dispatch, get) => {
   const id = get().view.conversationId;
   dispatch(h.talked());

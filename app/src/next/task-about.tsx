@@ -5,7 +5,7 @@ import { useState } from "react";
 import { Button } from "@/components/ui/button";
 import type { StepPart } from "../step";
 import { stepStage } from "../step";
-import { useAllTasksQuery, useConversationQuery, useCreateConversationMutation, useDeleteTaskMutation, useMeetingsQuery, useSetTaskOwnerMutation, useSetTaskStatusMutation, NEW_TASK, type Task, type WorkItem } from "./api";
+import { useAllTasksQuery, useConversationQuery, useCreateConversationMutation, useDeleteTaskMutation, useMeetingsQuery, useSetTaskOwnerMutation, useSetTaskStatusMutation, isNew, type Task, type WorkItem } from "./api";
 import { useAskNow } from "./chat-composer";
 import { minutesSection, taskContext, taskMeeting, workId } from "./format";
 import { ui, useAppDispatch, useAppSelector } from "./store";
@@ -71,7 +71,7 @@ export function TaskAbout({ task, item, part, hands }: { task: Task; item: WorkI
     </Button>
   );
   // A task just typed has no id the daemon knows yet.
-  if (task.id === NEW_TASK) return null;
+  if (isNew(task.id)) return null;
   return (
     <div className="flex flex-col items-start gap-3">
       {covered.length ? (

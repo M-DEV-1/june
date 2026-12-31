@@ -61,7 +61,7 @@ export function PauseControl({ june, up, paused, until }: { june: JuneState; up:
   return (
     <DropdownMenu>
       <DropdownMenuTrigger asChild>
-        <button type="button" aria-label={paused ? `June is ${pausedWords(until)}. Resume watching` : "June is watching. Pause watching"} className={`${look} outline-none hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring`}>
+        <button type="button" aria-label={`June: ${words}. ${paused ? "Resume" : "Pause"} watching`} className={`${look} outline-none hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring`}>
           {shown}
         </button>
       </DropdownMenuTrigger>

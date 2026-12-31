@@ -143,9 +143,6 @@ export default function App() {
 
   const renaming = convs.find((c) => c.id === renamingId);
   const deleting = convs.find((c) => c.id === confirmingDeleteId);
-  // The confirmation keeps naming the chat while it fades out: deleting goes undefined the instant it is answered, and the closing dialog read “”? for the length of its animation.
-  const [deletingTitle, setDeletingTitle] = useState("");
-  if (deleting && deleting.title !== deletingTitle) setDeletingTitle(deleting.title);
 
   /** Writes a new title, and says on one line when the daemon would not take it. */
   const saveTitle = async () => {
@@ -233,7 +230,7 @@ export default function App() {
         <AlertDialog open={Boolean(deleting)} onOpenChange={(open) => !open && dispatch(conversationsUi.deleteConfirmed(undefined))}>
           <AlertDialogContent>
             <AlertDialogHeader>
-              <AlertDialogTitle>Delete “{deleting?.title ?? deletingTitle}”?</AlertDialogTitle>
+              <AlertDialogTitle>Delete “{deleting?.title}”?</AlertDialogTitle>
               <AlertDialogDescription>This removes the chat and every turn said in it. There is no undo.</AlertDialogDescription>
             </AlertDialogHeader>
             <AlertDialogFooter>

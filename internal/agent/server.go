@@ -107,7 +107,7 @@ func (s ModelServer) call(ctx context.Context, path string, body map[string]any,
 		if ctx.Err() != nil {
 			return fmt.Errorf("model server: %w", err)
 		}
-		return &OwnerError{"Your model server is not answering. Start it, or check its address in Settings → Brain.", err}
+		return &OwnerError{"Your model server is not answering. Start it, or check its address in Settings → Models and accounts.", err}
 	}
 	defer resp.Body.Close()
 	if resp.StatusCode/100 == 2 {
@@ -123,7 +123,7 @@ func (s ModelServer) call(ctx context.Context, path string, body map[string]any,
 	wait, _ := util.ParseRetryAfter(resp.Header, time.Now())
 	refused := codexHTTPError{From: "model server", Code: resp.StatusCode, Body: said, RetryAfter: wait}
 	if resp.StatusCode == http.StatusUnauthorized || resp.StatusCode == http.StatusForbidden {
-		return &OwnerError{"Your model server refused the key. Check it in Settings → Brain.", refused}
+		return &OwnerError{"Your model server refused the key. Check it in Settings → Models and accounts.", refused}
 	}
 	return &OwnerError{"Your model server said: " + util.RunesEllipsis(cmp.Or(said, resp.Status), 160), refused}
 }

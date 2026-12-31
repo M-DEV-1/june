@@ -810,7 +810,7 @@ function DoneStep({ setup, onBack }: { setup: SetupView; onBack: () => void }) {
     try {
       await saveSettings({ allow_fallback: on }).unwrap();
     } catch {
-      setFallbackProblem("That didn't change. You can change it later in Settings → Brain.");
+      setFallbackProblem("That didn't change. You can change it later in Settings → Models and accounts.");
     }
   };
 
@@ -913,7 +913,7 @@ function DoneStep({ setup, onBack }: { setup: SetupView; onBack: () => void }) {
           </button>
         </div>
       ) : (
-        <p className="mt-8 text-ui text-muted-foreground">June starts keeping notes now, but can't answer questions until it has a brain. Add a Gemini key or sign in to one of your AI apps any time in Settings → Brain.</p>
+        <p className="mt-8 text-ui text-muted-foreground">June starts keeping notes now, but can't answer questions until it has a brain. Add a Gemini key or sign in to one of your AI apps any time in Settings → Models and accounts.</p>
       )}
       {failed ? (
         <div role="alert" className="mt-4">
