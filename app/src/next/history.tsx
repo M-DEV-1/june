@@ -80,9 +80,9 @@ function List({ rows, picked, up, loading }: { rows: HistoryRow[]; picked: strin
   }, [picked]);
 
   return (
-    <section aria-label="Everything kept" data-history className="flex min-h-0 flex-col">
+    <section aria-label="Everything kept" data-history className="flex min-h-0 flex-col max-lg:row-span-2">
       <Input type="search" value={query} onChange={(e) => dispatch(ui.searched(e.target.value))} placeholder="Search" aria-label="Search" className="h-11 shrink-0 rounded-lg border-transparent bg-muted px-3.5 text-read" />
-      <div className="flex shrink-0 flex-wrap items-center gap-x-4 px-3 pt-1 text-ui">
+      <div className="flex shrink-0 items-center gap-x-4 px-3 pt-1 text-ui whitespace-nowrap max-lg:gap-x-3">
         {FILTERS.map((f) => (
           <button
             key={f.label}
@@ -122,7 +122,7 @@ function List({ rows, picked, up, loading }: { rows: HistoryRow[]; picked: strin
   );
 }
 
-/** The page. The list, the picked one beside it, and that one's own box across the foot. */
+/** The page. The list, the picked one beside it, and that one's own box: across the foot of a wide window, and under the picked one alone in a narrow one, where the list runs to the foot. */
 export function HistoryScreen() {
   const dispatch = useAppDispatch();
   const kind = useAppSelector((s) => s.ui.history);
@@ -146,7 +146,7 @@ export function HistoryScreen() {
     if (kind === "chats" && !conversationId && !chatDraft && newest) dispatch(ui.conversationOpened(newest));
   }, [kind, conversationId, chatDraft, newest, dispatch]);
 
-  // Up and Down walk the rows from anywhere on the page except a field with its own use for them; the search is not one, since the point of typing there is to pick something from the list.
+  // Up and Down walk the rows from anywhere on the page except a field with words in it; the search is not one, since the point of typing there is to pick something from the list.
   const walk = useRef((_key: string): boolean => false);
   useEffect(() => {
     walk.current = (key) => {
@@ -159,7 +159,7 @@ export function HistoryScreen() {
     const onKey = (e: KeyboardEvent) => {
       if ((e.key !== "ArrowDown" && e.key !== "ArrowUp") || e.defaultPrevented) return;
       const on = document.activeElement as HTMLElement | null;
-      if (on?.matches("textarea, input:not([type=search]), [contenteditable=true]") || on?.closest("[role=menu], [role=dialog]")) return;
+      if ((on?.matches("textarea, input:not([type=search])") && (on as HTMLTextAreaElement).value) || on?.closest("[role=menu], [role=dialog], [role=alertdialog]")) return;
       if (walk.current(e.key)) e.preventDefault();
     };
     document.addEventListener("keydown", onKey);
@@ -167,7 +167,7 @@ export function HistoryScreen() {
   }, []);
 
   return (
-    <div data-pane className="mx-auto grid min-h-0 w-full max-w-[1140px] flex-1 grid-cols-[clamp(180px,30vw,320px)_minmax(0,1fr)] grid-rows-[minmax(0,1fr)_auto] gap-x-14 px-8 pt-3">
+    <div data-pane className="mx-auto grid min-h-0 w-full max-w-[1140px] flex-1 grid-cols-[clamp(248px,30vw,320px)_minmax(0,1fr)] grid-rows-[minmax(0,1fr)_auto] gap-x-14 px-8 pt-3 max-lg:gap-x-8 max-lg:*:last:col-start-2 max-lg:*:last:px-0">
       <List rows={rows} picked={picked} up={!chats.isError} loading={chats.isLoading} />
       {kind === "chats" ? <ChatPane /> : kind === "meetings" ? <MeetingPane /> : <DayPane />}
     </div>
