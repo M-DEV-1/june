@@ -114,7 +114,7 @@ function DayLine({ heading }: { heading: string }) {
 
 /** Whether a failed answer is one the Models and accounts page in Settings fixes: no key, a refused key, an expired login, no brain at all, or a spent allowance another brain could cover. Input: the sentence the turn shows. Output: the answer. */
 function brainTrouble(text: string): boolean {
-  return /\b(key|brain|sign in|login|allowance)\b/i.test(text);
+  return /\b(key|brain|models and accounts|sign in|login|allowance)\b/i.test(text);
 }
 
 /** Asks a question again that June could not answer. Input: the chat and the question. Output: the button, which waits while another question runs. */

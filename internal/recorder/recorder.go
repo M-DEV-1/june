@@ -580,7 +580,7 @@ var (
 // The notice that sends the user to set meeting transcripts up opens the page "local" inside Settings, where the transcribe feature is installed.
 const (
 	setupTitle = "Set up meeting transcripts"
-	setupHint  = "Open Settings → Local features to add meeting transcripts."
+	setupHint  = "Open Settings → What runs on this computer to add meeting transcripts."
 	setupPlace = "settings"
 	setupID    = "local"
 )
