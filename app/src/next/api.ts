@@ -570,6 +570,11 @@ async function showAtOnce({ dispatch, queryFulfilled }: { dispatch: ThunkDispatc
   dispatch(juneApi.util.invalidateTags([{ type: "Voice" as const, id: "LIST" }]));
 }
 
+/** Undoes a change made to a cached list at the press when the daemon refuses it. */
+function undoIfRefused(queryFulfilled: Promise<unknown>, patch: { undo: () => void }): void {
+  queryFulfilled.catch(patch.undo);
+}
+
 /** Every daemon route the window reads or writes, as one RTK Query API. The daemon wraps its lists in an object named after the list ("conversations", "tasks", "days", "meetings", "brains"), so each list endpoint unwraps that here and components get a plain array. */
 export const juneApi = createApi({
   reducerPath: "june",
@@ -753,6 +758,9 @@ export const juneApi = createApi({
     saveSettings: build.mutation<SettingsView, SettingsChange>({
       query: (body) => ({ url: "/settings", method: "POST", body }),
       invalidatesTags: ["Settings", "Setup"],
+      onQueryStarted(change, { dispatch, queryFulfilled }) {
+        undoIfRefused(queryFulfilled, dispatch(juneApi.util.updateQueryData("settings", undefined, (d) => void Object.assign(d, change))));
+      },
     }),
     /** The brains June can call on this machine, which one is the default, and whether none is and the daemon picks per question. */
     brains: build.query<Brains, void>({
@@ -765,6 +773,20 @@ export const juneApi = createApi({
       query: (body) => ({ url: "/brains", method: "POST", body }),
       transformResponse: brainsBody,
       invalidatesTags: ["Brain", "Settings"],
+      onQueryStarted({ brain, model, default: isDefault }, { dispatch, queryFulfilled }) {
+        undoIfRefused(
+          queryFulfilled,
+          dispatch(
+            juneApi.util.updateQueryData("brains", undefined, (d) => {
+              if (isDefault !== false) d.automatic = brain === AUTOMATIC_BRAIN;
+              for (const b of d.brains) {
+                if (isDefault !== false) b.default = b.id === brain;
+                if (b.id === brain && model !== undefined) b.model = model;
+              }
+            }),
+          ),
+        );
+      },
     }),
     /** The whole voice roster and the Live models beside it: the studio voices, one carrying current true, and the models June can speak through, one of which also carries current true. */
     voices: build.query<Voices, void>({
@@ -824,6 +846,9 @@ export const juneApi = createApi({
     changeRule: build.mutation<void, { id: number; change: "on" | "off" | "forget" }>({
       query: ({ id, change }) => ({ url: `/rules/${id}/${change}`, method: "POST" }),
       invalidatesTags: ["Rules"],
+      onQueryStarted({ id, change }, { dispatch, queryFulfilled }) {
+        undoIfRefused(queryFulfilled, dispatch(juneApi.util.updateQueryData("rules", undefined, (d) => (change === "forget" ? d.filter((r) => r.id !== id) : d.map((r) => (r.id === id ? { ...r, on: change === "on" } : r))))));
+      },
     }),
     /** What June offers to prepare and what the owner said yes to, newest first. A daemon without the route answers 404 and nothing is drawn. */
     habits: build.query<Habit[], void>({
@@ -834,6 +859,9 @@ export const juneApi = createApi({
     changeHabit: build.mutation<void, { id: number; change: "yes" | "no" | "off" | "forget" }>({
       query: ({ id, change }) => ({ url: `/habits/${id}/${change}`, method: "POST" }),
       invalidatesTags: ["Routine"],
+      onQueryStarted({ id, change }, { dispatch, queryFulfilled }) {
+        undoIfRefused(queryFulfilled, dispatch(juneApi.util.updateQueryData("habits", undefined, (d) => (change === "forget" ? d.filter((h) => h.id !== id) : d.map((h) => (h.id === id ? { ...h, state: change === "yes" ? ("on" as const) : ("off" as const) } : h))))));
+      },
     }),
     /** Every routine the user has written. */
     routines: build.query<Routine[], void>({
@@ -850,6 +878,9 @@ export const juneApi = createApi({
     deleteRoutine: build.mutation<void, string>({
       query: (id) => ({ url: `/routines/${encodeURIComponent(id)}`, method: "DELETE" }),
       invalidatesTags: ["Routine"],
+      onQueryStarted(id, { dispatch, queryFulfilled }) {
+        undoIfRefused(queryFulfilled, dispatch(juneApi.util.updateQueryData("routines", undefined, (d) => d.filter((r) => r.id !== id))));
+      },
     }),
     /** Starts a routine right now instead of waiting for its schedule. The daemon answers 202 with the routine's id as soon as the run is under way and the ask itself can take minutes, so the answer is not in this response: it arrives as a notice, exactly as it does when the routine fires on its own schedule. */
     runRoutine: build.mutation<{ id: string }, string>({
