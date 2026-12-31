@@ -9,6 +9,7 @@ import { isJobLive, parseActDetail } from "../shared/job";
 import { jobStateWord, noticeActionMessage } from "./format";
 import type { Theme } from "../shared/theme";
 import type { Ready } from "../step";
+import type { Said } from "../box";
 import { HOLD_MS } from "../actions";
 
 export type { Theme };
@@ -32,8 +33,8 @@ export type OldPlace = HistoryKind | "tasks" | "routines" | "routine";
 /** Whom words on the Work page were for: an item, or June's own step on it, with `lacks` what that step made. `name` is who gets them. */
 export type WorkTo = { name: string; item: WorkItem; lacks?: Ready };
 
-/** The last words typed in the box on the Work page and what came of them: the item they were typed under with its question as shown, the answer June's card tool proposed for it, and her reply. Nothing here is sent without a press on the item. */
-export type WorkTalk = { words: string; item?: string; question?: string; text?: string; reply?: string };
+/** The last words typed in the box on the Work page and what came of them: when they were typed, what the box said then, with the item they were typed under and its question, the conversation they went to, the answer June's card tool proposed for the item, her reply, and whether her run failed. Nothing here is sent without a press on the item. */
+export type WorkTalk = { words: string; at: number; said?: Said; chat?: string; text?: string; reply?: string; failed?: boolean };
 
 /** The key in `ask` under which the words are kept: the box's own, or one for June's step on an item, so they never show in a field that does not say who gets them. */
 const wordsFor = (to: WorkTo): string => (to.lacks ? `step:${to.item.id}` : DRAFT_CHAT);
@@ -223,8 +224,8 @@ const uiSlice = createSlice({
     workTalked(s, a: PayloadAction<WorkTalk | undefined>) {
       s.workTalk = a.payload;
     },
-    /** June's reply to those words, or the answer her card tool proposed, has come. */
-    workTalkGot(s, a: PayloadAction<Pick<WorkTalk, "text" | "reply">>) {
+    /** Something came of those words: June's reply, the answer her card tool proposed, the conversation they are in, or the failure of her run. */
+    workTalkGot(s, a: PayloadAction<Pick<WorkTalk, "text" | "reply" | "chat" | "failed">>) {
       if (s.workTalk) Object.assign(s.workTalk, a.payload);
     },
     /** Says what has just happened on the Work page, in place of an older notice, which would read as being about it. */

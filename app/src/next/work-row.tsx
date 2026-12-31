@@ -23,8 +23,8 @@ export type Hands = {
   send: (item: WorkItem, words: string, go: () => Promise<Went>, typed?: string) => void;
   /** Gives the field on the page to June's own step on an item, which lacks something. */
   aim: (item: WorkItem, lacks: Ready) => void;
-  /** The words typed in the box under an item that wait for a press on its Send: as typed, or as June's card tool read them, which `proposed` says. */
-  typed?: { item: string; words: string; proposed: boolean };
+  /** The words typed in the box under an item that wait for a press on its Send: as typed, or as June's card tool read them, which `proposed` says. `own` is what the owner typed. */
+  typed?: { item: string; words: string; own: string; proposed: boolean };
   /** Puts those words away, or back in the box to be changed. */
   untype: (back?: boolean) => void;
   told: (words: string) => void;
@@ -76,7 +76,7 @@ export function Recent({ id, turns = true, tried = true }: { id: string; turns?:
 }
 
 /** Words typed in the box under an item that takes an answer, in place of its buttons. They go only by a press on Send here, after the usual wait with Undo, and never by the Enter that brought them: a press in the first moments, or from a key still held, does nothing. */
-function Typed({ item, words, proposed, hands }: { item: WorkItem; words: string; proposed: boolean; hands: Hands }) {
+function Typed({ item, words, own, proposed, hands }: { item: WorkItem; words: string; own: string; proposed: boolean; hands: Hands }) {
   const reply = useReply(hands);
   const since = useRef(Date.now());
   const send = () => {
@@ -86,7 +86,12 @@ function Typed({ item, words, proposed, hands }: { item: WorkItem; words: string
   };
   return (
     <div className="flex flex-col gap-3 py-1">
-      <p dir="auto" className="rounded-xl bg-muted px-4 py-3 text-base wrap-anywhere whitespace-pre-wrap">
+      {words === own ? null : (
+        <p dir="auto" className="text-muted-foreground wrap-anywhere">
+          You wrote “{own}”. June reads this as:
+        </p>
+      )}
+      <p dir="auto" className="max-h-40 overflow-auto rounded-xl bg-muted px-4 py-3 text-base wrap-anywhere whitespace-pre-wrap">
         {words}
       </p>
       <div className={BUTTONS}>
@@ -132,7 +137,7 @@ function Pressed({ item, replies, hands, more }: { item: WorkItem; replies: stri
   const shown = actions.filter((a) => a.key !== "" || item.state === "needs_you");
   // A session that takes no answer from here shows its last words, so there is more to it than a way to open it.
   const unreached = item.source === "session" && !answers;
-  if (answers && hands.typed?.item === item.id) return <Typed item={item} words={hands.typed.words} proposed={hands.typed.proposed} hands={hands} />;
+  if (answers && hands.typed?.item === item.id) return <Typed item={item} words={hands.typed.words} own={hands.typed.own} proposed={hands.typed.proposed} hands={hands} />;
   const button = (a: Action) => (
     <Button key={a.key} variant={a.look === "later" ? "ghost" : a.look === "yes" ? "default" : "secondary"} className={a.look === "later" ? QUIET : PILL} onClick={() => void press(a.key)}>
       {a.key === "copy" && copied ? "Copied" : a.label}

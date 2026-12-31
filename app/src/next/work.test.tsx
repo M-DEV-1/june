@@ -514,3 +514,79 @@ test("words keep what they were begun under, whose name stands beside the box, w
   // With no words there is nothing to name.
   expect(screen.queryByText("About tide")).toBeNull();
 });
+
+test("Enter again in the empty box presses the Send June's proposal stands on, and nothing before it, in its first moments, on a held key or after the question changed", { timeout: 30000 }, async () => {
+  const { calls, store } = renderApp({ work: [session], page: page("", part(session)) }, { place: "work" });
+  const emit = stream(store);
+  const propose = () => emit({ type: "propose", text: "Yes, merge", detail: JSON.stringify({ do: "answer", item: "session:s1", question: "Merge it?" }) });
+  const field = await screen.findByPlaceholderText("Answer in words, or ask June anything");
+  const sending = () => screen.queryByText(/^Sending to/);
+  await userEvent.type(field, "Yes, merge it{Enter}");
+  await waitFor(() => expect(store.getState().progress.run?.askId).toBe("ask-1"));
+  await new Promise((r) => setTimeout(r, DEAF_MS));
+  await userEvent.type(field, "{Enter}");
+  expect(sending()).toBeNull();
+  propose();
+  await screen.findByText("Yes, merge");
+  await userEvent.type(field, "{Enter}");
+  expect(sending()).toBeNull();
+  await new Promise((r) => setTimeout(r, DEAF_MS));
+  fireEvent.keyDown(field, { key: "Enter", repeat: true });
+  expect(sending()).toBeNull();
+  // The item asks something else: the proposal is for nobody, and Enter sends nothing.
+  act(() => void store.dispatch(juneApi.util.updateQueryData("work", 7, (w) => void (w.items[0].question = "Delete it?"))));
+  await waitFor(() => expect(screen.queryByRole("button", { name: "Send to tide" })).toBeNull());
+  await userEvent.type(field, "{Enter}");
+  expect(sending()).toBeNull();
+  act(() => void store.dispatch(juneApi.util.updateQueryData("work", 7, (w) => void (w.items[0].question = "Merge it?"))));
+  await screen.findByRole("button", { name: "Send to tide" });
+  await userEvent.type(field, "{Enter}");
+  expect(await screen.findByText("Sending to Tide fix: Yes, merge")).toBeTruthy();
+  expect(screen.getByRole("button", { name: "Undo" })).toBeTruthy();
+  await gone(() => expect(sent(calls)).toEqual([{ method: "POST", path: "/work/session%3As1/say", body: { text: "Yes, merge", question: "Merge it?" } }]));
+});
+
+test("a second ask under the same card goes on in the first one's conversation, and one under another card begins anew", async () => {
+  const { calls, store } = renderApp({ work: [session, ask], page: page("", part(session), part(ask)) }, { place: "work" });
+  const emit = stream(store);
+  const type = async (words: string) => {
+    await userEvent.type(await screen.findByPlaceholderText("Answer in words, or ask June anything"), `${words}{Enter}`);
+    await waitFor(() => expect(store.getState().progress.run?.askId).toBe("ask-1"));
+    await emit({ type: "answer", text: `Answer to ${words}`, conversation_id: "new-ask" });
+    await emit();
+  };
+  await type("What does it change?");
+  await type("And the oldest one?");
+  await press("Not now");
+  await screen.findByText("About Export");
+  await type("Why tabs?");
+  expect(calls.filter((c) => c.path === "/ask").map((c) => c.body as { item: string; conversation_id: string }).map((b) => [b.item, b.conversation_id])).toEqual([
+    ["session:s1", ""],
+    ["session:s1", "new-ask"],
+    ["job:j1", ""],
+  ]);
+});
+
+test("a run of June that fails says so under the card with Try again and keeps the words and Send, and an ask that does not go puts the words back in the box only", async () => {
+  const { calls, store } = renderApp({ work: [session], page: page("", part(session)) }, { place: "work" });
+  const emit = stream(store);
+  const field = (await screen.findByPlaceholderText("Answer in words, or ask June anything")) as HTMLTextAreaElement;
+  await userEvent.type(field, "Yes, merge it{Enter}");
+  await waitFor(() => expect(store.getState().progress.run?.askId).toBe("ask-1"));
+  await emit({ type: "error", text: "The model did not answer." });
+  await emit();
+  expect(await screen.findByText("June could not answer that.")).toBeTruthy();
+  expect(screen.getByText("Yes, merge it")).toBeTruthy();
+  expect(screen.getByRole("button", { name: "Send to tide" })).toBeTruthy();
+  await press("Try again");
+  await waitFor(() => expect(calls.filter((c) => c.path === "/ask").map((c) => (c.body as { question: string }).question)).toEqual(["Yes, merge it", "Yes, merge it"]));
+  expect(screen.queryByText("June could not answer that.")).toBeNull();
+  await emit();
+  // The daemon refuses the ask itself: the words are in the box again and nowhere else.
+  await press("Change it");
+  daemonBut((url, request) => (request.method === "POST" && url.endsWith("/ask") ? new Response("no", { status: 500 }) : undefined));
+  await userEvent.type(field, "{Enter}");
+  await waitFor(() => expect(field.value).toBe("Yes, merge it"));
+  expect(screen.queryByRole("button", { name: "Send to tide" })).toBeNull();
+  expect(sent(calls)).toEqual([]);
+});

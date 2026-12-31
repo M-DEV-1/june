@@ -129,7 +129,10 @@ function useSend({
     onAsked?.(question);
     // The run is tracked under the draft's own key until the daemon says which conversation it actually opened.
     const opened = await ask(id || key, { question, conversation_id: id, brain, context, said });
-    if (opened === undefined) dispatch(ui.asked({ conversationId: key, text: question }));
+    if (opened === undefined) {
+      dispatch(ui.asked({ conversationId: key, text: question }));
+      onAsked?.("");
+    }
     else if (fresh && !conversationId && opened && !onAsked) dispatch(ui.conversationOpened(opened));
   };
   return send;
@@ -306,6 +309,7 @@ export function Composer({
   start,
   instead,
   onAsked,
+  onEmptyEnter,
   to,
   about,
   onLeave,
@@ -321,8 +325,10 @@ export function Composer({
   start?: () => Promise<string | undefined>;
   /** What the words do in place of an ask, for a field that answers something directly. */
   instead?: (words: string) => Promise<void>;
-  /** Told the words of an ask as it goes to June, by a page that shows the talk itself: the ask then opens nothing in History, where its conversation is still kept. */
+  /** Told the words of an ask as it goes to June, by a page that shows the talk itself: the ask then opens nothing in History, where its conversation is still kept. Told "" when the ask did not go, and the words are back in the box. */
   onAsked?: (words: string) => void;
+  /** A fresh Enter in the empty box, never one from a key still held. */
+  onEmptyEnter?: () => void;
   /** Who gets the words when it is not June, said in front of them. A new one takes the keyboard. */
   to?: { name: string };
   /** What the words were begun about when that is not plain June, said in front of them while there are any, since the placeholder is hidden then. */
@@ -440,7 +446,9 @@ export function Composer({
               if (e.key === "Enter" && !e.shiftKey) {
                 e.preventDefault();
                 // Nothing is sent while a dictation is open: the words still to come are part of the question. Nothing is sent under a question already running either — the same condition the Send button is disabled on, since a second run replaces the first and the first's own finish would then take the second off the screen.
-                if (!dictating && !running) void send();
+                if (!draft.trim()) {
+                  if (!e.repeat) onEmptyEnter?.();
+                } else if (!dictating && !running) void send();
                 return;
               }
               // Space on an empty box is the same as clicking the mic, the same key the hover window has always used to start one; a modifier or a held-down key means something else, same as there.

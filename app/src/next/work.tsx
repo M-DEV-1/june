@@ -5,7 +5,7 @@ import { useEffect, useRef, useState } from "react";
 
 import { Button } from "@/components/ui/button";
 import { useAllTasksQuery, useChangeHabitMutation, useHabitsQuery, useMarkWorkMutation, useNameGoalMutation, useStopJobMutation, useWorkQuery, isOwn, type PageGoal, type PagePart, type Returned, type Task, type Work, type WorkItem } from "./api";
-import { Composer } from "./chat-composer";
+import { Composer, useAskNow } from "./chat-composer";
 import { ReplyMarkdown } from "./chat-markdown";
 import { Blank, Scroller, MEASURE, useOpenLink } from "./parts";
 import { needs as needing } from "../barwork";
@@ -383,10 +383,10 @@ export function WorkScreen() {
     if (to && shown && !typed && !stillLacks) dispatch(ui.workAimed(undefined));
   }, [to, shown, typed, stillLacks, dispatch]);
   // The words are for the question the owner saw: once their item asks something else, or is gone, they are for nobody.
-  const asked = talk?.item ? items.get(talk.item) : undefined;
-  const live = asked && (waiting.find((n) => n.id === asked.id)?.question ?? "") === talk!.question ? asked : undefined;
+  const asked = talk?.said?.item ? items.get(talk.said.item) : undefined;
+  const live = asked && (waiting.find((n) => n.id === asked.id)?.question ?? "") === talk!.said!.question ? asked : undefined;
   // Until June has answered in words, and after she proposed them as the answer, they stand on the item with its Send.
-  if (talk && answers(live) && (talk.text !== undefined || !talk.reply)) hands.typed = { item: live!.id, words: talk.text ?? talk.words, proposed: talk.text !== undefined };
+  if (talk && answers(live) && (talk.text !== undefined || !talk.reply)) hands.typed = { item: live!.id, words: talk.text ?? talk.words, own: talk.words, proposed: talk.text !== undefined };
   // June's reply is kept with the words, since her run ends before it is read.
   const answer = run?.answer;
   useEffect(() => {
@@ -394,16 +394,43 @@ export function WorkScreen() {
   }, [answer, dispatch]);
   // What her card tool proposed is done as the item's own buttons do it: an answer waits for Send, a reworded reply stands in the reply's field unsent, and later puts the item off with Undo.
   const proposal = run?.proposal;
+  const proposedAt = useRef(0);
   useEffect(() => {
-    if (!proposal || !live || proposal.item !== live.id || proposal.question !== talk?.question) return;
+    if (!proposal || !live || proposal.item !== live.id || proposal.question !== talk?.said?.question) return;
     if (proposal.do === "later") hands.mark(live, "hidden");
     if (proposal.do === "reword" && live.source === "draft") hands.draft(live.id, proposal.text);
-    if (proposal.do === "answer" && answers(live)) dispatch(ui.workTalkGot({ text: proposal.text }));
+    if (proposal.do === "answer" && answers(live)) {
+      proposedAt.current = Date.now();
+      dispatch(ui.workTalkGot({ text: proposal.text }));
+    }
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [proposal]);
+  // The conversation her run is in is kept with the words, so the next ones under the same card go on in it. A run that ends badly is kept too, since it is gone a moment later.
+  const chatId = run?.askId && run.conversationId !== DRAFT_CHAT ? run.conversationId : undefined;
+  const failed = useAppSelector((s) => !!run && !!s.progress.ended && !s.progress.ended.ok && s.progress.ended.at >= (s.ui.workTalk?.at ?? 0));
+  useEffect(() => {
+    if (chatId) dispatch(ui.workTalkGot({ chat: chatId }));
+    if (failed) dispatch(ui.workTalkGot({ failed }));
+  }, [chatId, failed, dispatch]);
   const chat = useTaskChat(task);
   const onTask = task && !to;
+  // Words under the card the last ones were typed under go on in their conversation; another card, or none, begins a new one.
+  const cardChat = talk?.said?.item && talk.said.item === begun.current.said?.item ? talk.chat : undefined;
   const reply = useReply(hands);
+  // Enter again in the empty box presses the Send that June's proposal stands on, with the same wait and Undo: only for the card still shown with the question the owner saw, and not in the first moments of the proposal.
+  const enterAgain = () => {
+    const ready = hands.typed;
+    if (!ready?.proposed || !live || card?.id !== live.id || Date.now() - proposedAt.current < DEAF_MS) return;
+    hands.untype();
+    reply(live, ready.words, true);
+  };
+  const askNow = useAskNow();
+  // The same words go to June once more, as they went.
+  const tryAgain = () => {
+    if (!talk) return;
+    dispatch(ui.workTalked({ words: talk.words, at: Date.now(), said: talk.said, chat: talk.chat }));
+    void askNow(talk.chat ?? DRAFT_CHAT, { question: talk.words, conversation_id: talk.chat ?? "", said: talk.said }).then((opened) => opened === undefined && dispatch(ui.workTalkGot({ failed: true })));
+  };
   const posted = usePosted(202);
   const given = async (words: string) => {
     if (!to) return;
@@ -426,14 +453,21 @@ export function WorkScreen() {
       ) : null}
       {talk.reply ? (
         <div className="flex gap-3">
-          <Face state={june} className="shrink-0 text-base" still />
+          <Face state={june} className="shrink-0 self-start text-base" still />
           <div className="min-w-0 flex-1">
             <ReplyMarkdown text={talk.reply} />
           </div>
         </div>
+      ) : talk.failed ? (
+        <p role="status" className="flex min-h-11 items-center gap-1 text-muted-foreground">
+          June could not answer that.
+          <Button variant="ghost" className="h-11 px-2 text-base" onClick={tryAgain}>
+            Try again
+          </Button>
+        </p>
       ) : run ? (
-        <p role="status" className="flex items-center gap-2 text-muted-foreground">
-          <WorkingDots /> <span className="truncate">{run.status}</span>
+        <p className="flex min-h-8 items-center">
+          <WorkingDots label="June is reading" />
         </p>
       ) : null}
     </div>
@@ -602,14 +636,15 @@ export function WorkScreen() {
       {/* An opened task has the box to itself: the question goes to its own chat, with which task it is, and the answer shows in its row. */}
       <Composer
         draftKey={useAppSelector(workField)}
-        conversationId={onTask ? chat.id : undefined}
+        conversationId={onTask ? chat.id : cardChat}
         start={onTask ? chat.open : undefined}
         context={onTask ? taskContext(task) : undefined}
         fresh={!onTask}
         placeholder={to ? TELL : onTask ? "Ask June about this task" : answers(card) || card?.source === "draft" ? ANSWER_OR_ASK : undefined}
         said={begun.current.said}
         instead={to ? given : undefined}
-        onAsked={onTask ? undefined : (words) => dispatch(ui.workTalked({ words, item: begun.current.said?.item || undefined, question: begun.current.said?.question }))}
+        onAsked={onTask ? undefined : (words) => dispatch(ui.workTalked(words ? { words, at: Date.now(), said: begun.current.said, chat: cardChat } : undefined))}
+        onEmptyEnter={enterAgain}
         to={to}
         about={to ? undefined : begun.current.name}
         onLeave={() => dispatch(ui.workAimed(undefined))}

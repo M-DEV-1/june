@@ -159,6 +159,22 @@ const MOCK_TICKS = 28;
  * Nothing here imports vitest, so the same fake serves the test suite and the ?mock=1 page a plain browser tab opens. Anything that restarts the real daemon — a Gemini key, finishing setup with a restart pending, POST /restart, an update — has this one announce it on the stream, keep answering for stopMs as the real one does through its shutdown, and then go unreachable for restartMs, so the window's own wait for a restart runs against it exactly as it would against the real one.
  */
 export function daemonFetch(canned: Canned = {}, calls: Call[] = [], emit?: (ev: DaemonEvent) => void): typeof fetch {
+  // Plays an ask out on the event stream as the daemon does: a status, then for words under an item what the card tool proposes, June's answer, and the end. The words choose which: "fail…" ends in an error, a question is answered in words, "later" or "not now" puts the item off, words under a reply reword it, and anything else under an item is proposed as its answer.
+  const playAsk = (conversation_id: string, { question = "", item = "", item_question = "" }: { question?: string; item?: string; item_question?: string }) => {
+    if (!emit) return;
+    const say = (type: DaemonEvent["type"], text = "", detail = "") => emit({ id: "ask-1", type, text, detail, conversation_id: type === "answer" ? conversation_id : undefined });
+    const propose = (what: string, text = "") => say("propose", text, JSON.stringify({ do: what, item, question: item_question }));
+    const steps = [() => say("status", "Checking.")];
+    if (/^fail/i.test(question)) steps.push(() => say("error", "The model did not answer."));
+    else {
+      if (!item || question.endsWith("?")) steps.push(() => say("answer", "Nightly copies of the orders database, 38 of them, the oldest from October. The last good one is from Saturday."));
+      else if (/\b(later|not now)\b/i.test(question)) steps.push(() => propose("later"), () => say("answer", "Put off. It comes back when it moves again."));
+      else if (item.startsWith("draft:")) steps.push(() => propose("reword", "Friday at ten works better for me."), () => say("answer", "The reply now says Friday at ten."));
+      else steps.push(() => propose("answer", question), () => say("answer", "Ready on the card. Press Send, or Enter again."));
+      steps.push(() => say("done"));
+    }
+    steps.forEach((step, at) => setTimeout(step, 500 * (at + 1)));
+  };
   const fails = new Set(canned.fails ?? []);
   let setupState: SetupView = { ...finishedSetup, ...(canned.setup ?? {}) };
   let brains = [...(canned.brains ?? [])];
@@ -461,10 +477,10 @@ export function daemonFetch(canned: Canned = {}, calls: Call[] = [], emit?: (ev:
     if (method === "POST" && path === "/ask") {
       // A question naming no conversation is what a fresh draft's first message sends; the daemon opens one of its own, exactly as POST /conversations does, and every later question in it names the id back.
       const cid = typeof body === "object" && body !== null && "conversation_id" in body ? String((body as { conversation_id: unknown }).conversation_id ?? "") : "";
-      if (cid) return { status: 202, body: { id: "ask-1", conversation_id: cid } };
       const made: ConversationSummary = { id: "new-ask", title: "New conversation", brain: "", last: "", updated: new Date().toISOString() };
-      conversations = [made, ...conversations];
-      return { status: 202, body: { id: "ask-1", conversation_id: made.id } };
+      if (!cid) conversations = [made, ...conversations];
+      playAsk(cid || made.id, body as { question?: string; item?: string; item_question?: string });
+      return { status: 202, body: { id: "ask-1", conversation_id: cid || made.id } };
     }
     if (method === "POST" && path === "/act") return { status: 202, body: { id: "act-1" } };
     if (method === "POST" && (jobPause || jobResume)) return { status: 204, body: null };

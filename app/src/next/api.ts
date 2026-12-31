@@ -642,7 +642,7 @@ export const juneApi = createApi({
       query: ({ question, conversation_id, brain, context, said }) => ({
         url: "/ask",
         method: "POST",
-        body: { question, conversation_id: conversation_id ?? "", brain: brain ?? "", context: context ?? "", ...(said && { shown: said.text, item: said.item, item_question: said.question }) },
+        body: { question, conversation_id: conversation_id ?? "", brain: brain ?? "", context: context ?? "", ...(said && { shown: said.text, item: said.item, item_question: said.question, proposes: true }) },
       }),
       invalidatesTags: ["Conversation"],
     }),
