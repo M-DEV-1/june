@@ -1112,6 +1112,9 @@ func (a *Agent) runTool(ctx context.Context, name string, args map[string]any) s
 	case "code_job":
 		return a.codeJob(ctx, args)
 
+	case "card":
+		return a.card(ctx, args)
+
 	case endConversationTool:
 		if !a.ending.Load() {
 			return toolError("the conversation stays open: only something the user has just said can end it")
