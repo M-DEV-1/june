@@ -1159,6 +1159,11 @@ describe("a call", () => {
     notice("Call Tomas");
     await go();
     expect(hidden()).toBe(false);
+    await go(60_000);
+    expect(hidden()).toBe(true);
+    // A send that failed is told, whatever was chosen.
+    flushSync(() => store.dispatch(h.troubled({ says: "June could not send that." } as never)));
+    expect(hidden()).toBe(false);
   });
 
   it("is announced, then June is off the screen until the hotkey brings her back for one use", async () => {

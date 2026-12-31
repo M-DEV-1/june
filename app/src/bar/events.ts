@@ -163,8 +163,8 @@ export function createHover() {
   after((s) => s.copied, (s) => (s.copied ? TOLD_MS : undefined), () => h.copied(undefined));
   after((s) => s.call?.startedAt, (s) => (s.call ? ANNOUNCE_MS : undefined), h.announced);
   after((s) => s.view.voiceLine, (s) => (s.view.voiceLine === "reconnecting" ? LINE_KEEPS_MS : undefined), () => send({ kind: "voiceLineLate" }));
-  // A question's card lives as long as its answer window, whatever the pointer does. Any other goes by itself, but not under the pointer, not while the pill asks about it and not during a call.
-  after((s) => [s.view.notice && nameOf(s.view.notice), s.view.notice?.action, s.over, !!s.call, !!s.grown].join(), ({ view: { notice }, over, call, grown }) => (!notice || call || (grown && !notice.expires) ? undefined : notice.expires ? msLeft(notice) : over ? undefined : NOTICE_MS), () => send({ kind: "noticeGone" }));
+  // A question's card lives as long as its answer window, whatever the pointer does. Any other goes by itself, but not under the pointer, not while the pill asks about it and not while the bar is off the screen.
+  after((s) => [s.view.notice && nameOf(s.view.notice), s.view.notice?.action, s.over, selectAway(s), !!s.grown].join(), (s) => (!s.view.notice || selectAway(s) || (s.grown && !s.view.notice.expires) ? undefined : s.view.notice.expires ? msLeft(s.view.notice) : s.over ? undefined : NOTICE_MS), () => send({ kind: "noticeGone" }));
 
   auto.startListening({
     matcher: isAnyOf(h.entered, h.left, h.closed),

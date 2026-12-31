@@ -495,11 +495,11 @@ function FirstPage({ open }: { open: (page: SettingsPage) => void }) {
             </TabsList>
           </Tabs>
         </Line>
-        <Line label="Hide the bar" hint={hide === "always" ? `${keys.join(" ")} brings it back` : undefined}>
+        <Line label="Hide the bar" hint={hide !== "always" ? undefined : hotkeyGone ? NO_SHORTCUT : `${keys.join(" ")} brings it back`}>
           <Tabs value={hide} activationMode="manual" onValueChange={(v) => (storeHide(v as Hide), setHide(v as Hide))}>
             <TabsList aria-label="Hide the bar" variant="line" className="gap-3">
               {([["never", "Never"], ["calls", "While recording a call"], ["always", "Always"]] as const).map(([when, says]) => (
-                <TabsTrigger key={when} value={when} className="text-read font-normal after:hidden data-active:font-semibold">
+                <TabsTrigger key={when} value={when} disabled={when === "always" && hotkeyGone} className="text-read font-normal after:hidden data-active:font-semibold">
                   {says}
                 </TabsTrigger>
               ))}

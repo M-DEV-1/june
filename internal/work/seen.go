@@ -78,15 +78,12 @@ func (s *Service) glance(ctx context.Context) {
 	if len(said) == 0 {
 		return
 	}
-	found := map[string]glanced{}
-	for id, f := range said {
-		found[id] = glanced{at: f.Last}
-	}
 	// It ends at the first that is found, since a window rarely shows two.
-	s.Shown(ctx, func(text string) bool {
+	var there string
+	seen := s.Shown(ctx, func(text string) bool {
 		for id, f := range said {
 			if shows(text, f.Reply) {
-				found[id] = glanced{f.Last, true}
+				there = id
 				return true
 			}
 		}
@@ -97,7 +94,9 @@ func (s *Service) glance(ctx context.Context) {
 	if s.glanced == nil {
 		s.glanced = map[string]glanced{}
 	}
-	maps.Copy(s.glanced, found)
+	for id, f := range said {
+		s.glanced[id] = glanced{f.Last, seen && id == there}
+	}
 }
 
 // Hush reports whether June should not raise an item by herself: she is paused, so cannot see whether the owner is already there, or they have what it says in front of them now, or had when it came. Input: the item's id.

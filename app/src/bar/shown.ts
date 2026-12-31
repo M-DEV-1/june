@@ -16,8 +16,10 @@ export const mine = (s: Hover) => s.talking || onAir(s);
 export const stays = (s: Hover) => !s.view.voice && mine(s);
 /** A talk or a dictation has the bar, as its fixed frame. */
 export const onAir = (s: Hover) => s.calling > 0 || !!s.view.voice || !!s.view.dictating;
+/** The lines a bar that always hides keeps to itself. The rest tell what became of something the owner did, or are a notice. */
+const RESTING: Line["id"][] = ["rest", "waits", "jobs", "acting", "ended", "asks"];
 /** The bar is off the screen: the owner chose when, and nothing they started or asked for needs it. */
-export const selectAway = (s: Hover) => (s.hides === "calls" ? !!s.call && s.announced : s.hides === "always" && !s.open && !s.view.notice) && !s.summoned && !s.sending && !s.going.length && !onAir(s);
+export const selectAway = (s: Hover): boolean => ((s.hides !== "never" && !!s.call && s.announced) || (s.hides === "always" && !s.open && RESTING.includes(selectLine(s).id))) && !s.summoned && !s.sending && !s.going.length && !onAir(s);
 
 /** What needs the owner, in the daemon's order, without what they have just dealt with. */
 export const selectNeeds = createSelector([(s: Hover) => s.items, (s: Hover) => s.page, (s: Hover) => s.out, (s: Hover) => s.refusals, (s: Hover) => s.kept], (items, page, out, refusals, kept) => {
