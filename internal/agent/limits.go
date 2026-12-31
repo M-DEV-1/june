@@ -118,7 +118,7 @@ func preparing(ctx context.Context) bool { return ctx.Value(limitsKey{}) != nil 
 // offered is the tools an ask is told about. A preparing ask hears only of those it may use.
 func (a *Agent) offered(ctx context.Context) []*genai.FunctionDeclaration {
 	if !preparing(ctx) {
-		return a.askToolDeclarations()
+		return withCard(ctx, a.askToolDeclarations())
 	}
 	tools := prepareTools
 	// An ask held to fewer tools than a preparing one hears only of those.

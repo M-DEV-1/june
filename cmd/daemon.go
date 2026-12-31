@@ -848,7 +848,6 @@ func startDaemonServices(ctx context.Context, listener net.Listener) (stop func(
 	}
 	ipcServer.Waiting = askAgent.WaitingBlock
 	// Not counted as a press, since the model does it and what it reads could ask for it.
-	askAgent.PutOff = func(ctx context.Context, item string) error { return workList.SetMark(ctx, item, work.MarkHidden) }
 	workList.ReadCodex(util.CodexHome())
 	workList.Raise = windowRaiser.ByPid
 	drafts := &inbox.Service{Store: store, Paused: daemon.IsPaused, Brain: dutyBrain(spend.Requests), Changed: func() { go workList.Refresh(ctx) }}
