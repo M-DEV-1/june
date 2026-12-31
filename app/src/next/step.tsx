@@ -6,7 +6,7 @@ import { Button } from "@/components/ui/button";
 import { IN_WORDS } from "../actions";
 import { AT_WORK, stageLacks, stepPress, stepStage, type Ready } from "../step";
 import type { PagePart } from "./api";
-import { MAIN, QUIET, Recent, usePosted } from "./work-row";
+import { QUIET, Recent, usePosted } from "./work-row";
 import { WorkingDots } from "./working-dots";
 
 const PILL = "h-auto min-h-10 rounded-full px-4 py-2 text-base whitespace-normal";
@@ -39,7 +39,7 @@ export function Step({ part, shown, second = false, onDone, onLater, onTell }: {
         {stage.ready.text ? <p className="max-h-44 w-full overflow-auto rounded-lg border border-hairline-strong bg-card px-3 py-2 text-base text-pretty whitespace-pre-wrap">{stage.ready.text}</p> : null}
         <div className="flex items-center gap-2">
           {stage.ready.text ? (
-            <Button className={`${PILL} ${MAIN}`} onClick={() => void navigator.clipboard.writeText(stage.ready.text).then(() => setCopied(true))}>
+            <Button className={PILL} onClick={() => void navigator.clipboard.writeText(stage.ready.text).then(() => setCopied(true))}>
               {copied ? "Copied" : "Copy"}
             </Button>
           ) : null}
@@ -73,7 +73,7 @@ export function Step({ part, shown, second = false, onDone, onLater, onTell }: {
       ) : null}
       {refused && part.offer?.kind === "open" ? <Recent id={part.item} turns={!shown} /> : null}
       <div className="flex flex-wrap items-center gap-2">
-        <Button variant={failed || second ? "secondary" : "default"} className={`${PILL} ${failed || second ? "" : MAIN}`} onClick={go}>
+        <Button variant={failed || second ? "secondary" : "default"} className={PILL} onClick={go}>
           {failed ? "Try again" : stage.label}
         </Button>
         {later}

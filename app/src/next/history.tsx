@@ -19,7 +19,8 @@ const FILTERS: { only?: HistoryKind; label: string }[] = [{ label: "All" }, { on
 /** How many rows are drawn at first, and how many more each time the list is scrolled near its end, so a list of thousands opens as fast as a short one. */
 const ROWS = 60;
 
-const OPEN = { chats: ui.conversationOpened, meetings: ui.meetingOpened, days: ui.dayOpened };
+/** What opens each kind of row, here and in the palette. */
+export const OPEN_KEPT = { chats: ui.conversationOpened, meetings: ui.meetingOpened, days: ui.dayOpened };
 
 /** One row: a title, the line under it, and for a chat the menu that renames or deletes it. */
 const Row = memo(function Row({ row, open }: { row: HistoryRow; open: boolean }) {
@@ -34,7 +35,7 @@ const Row = memo(function Row({ row, open }: { row: HistoryRow; open: boolean })
         data-row-id={`${row.kind}:${row.id}`}
         aria-current={open ? "true" : undefined}
         onPointerEnter={ahead}
-        onClick={() => dispatch(OPEN[row.kind](row.id))}
+        onClick={() => dispatch(OPEN_KEPT[row.kind](row.id))}
         className={`flex min-h-[54px] w-full flex-col justify-center gap-0.5 rounded-lg px-3 py-1.5 text-left outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-inset ${open ? "bg-selected" : "hover:bg-hover"}`}
       >
         <span className={`w-full truncate text-read ${open ? "font-semibold" : ""}`} title={row.title}>
@@ -66,7 +67,7 @@ const Row = memo(function Row({ row, open }: { row: HistoryRow; open: boolean })
 /** The left side: the search, the filters, New chat and the rows. Input: the rows a search and filter have left, the open one's key, and how the three lists stand. */
 function List({ rows, picked, up, loading }: { rows: HistoryRow[]; picked: string; up: boolean; loading: boolean }) {
   const dispatch = useAppDispatch();
-  const query = useAppSelector((s) => s.ui.query.history);
+  const query = useAppSelector((s) => s.ui.search);
   const only = useAppSelector((s) => s.ui.historyOnly);
   const list = useRef<HTMLDivElement>(null);
   const [drawn, setDrawn] = useState(ROWS);
@@ -80,7 +81,7 @@ function List({ rows, picked, up, loading }: { rows: HistoryRow[]; picked: strin
 
   return (
     <section aria-label="Everything kept" data-history className="flex min-h-0 flex-col">
-      <Input type="search" value={query} onChange={(e) => dispatch(ui.searched({ list: "history", text: e.target.value }))} placeholder="Search" aria-label="Search" className="h-11 shrink-0 rounded-lg border-transparent bg-muted px-3.5 text-read" />
+      <Input type="search" value={query} onChange={(e) => dispatch(ui.searched(e.target.value))} placeholder="Search" aria-label="Search" className="h-11 shrink-0 rounded-lg border-transparent bg-muted px-3.5 text-read" />
       <div className="flex shrink-0 flex-wrap items-center gap-x-4 px-3 pt-1 text-ui">
         {FILTERS.map((f) => (
           <button
@@ -126,7 +127,7 @@ export function HistoryScreen() {
   const dispatch = useAppDispatch();
   const kind = useAppSelector((s) => s.ui.history);
   const only = useAppSelector((s) => s.ui.historyOnly);
-  const query = useDeferredValue(useAppSelector((s) => s.ui.query.history));
+  const query = useDeferredValue(useAppSelector((s) => s.ui.search));
   const conversationId = useAppSelector((s) => s.ui.conversationId);
   const chatDraft = useAppSelector((s) => s.ui.chatDraft);
   const meetingId = useAppSelector((s) => s.ui.meetingId);
@@ -150,7 +151,7 @@ export function HistoryScreen() {
   useEffect(() => {
     walk.current = (key) => {
       const row = rows[step(rows.findIndex((r) => `${r.kind}:${r.id}` === picked), rows.length, key)];
-      if (row) dispatch(OPEN[row.kind](row.id));
+      if (row) dispatch(OPEN_KEPT[row.kind](row.id));
       return Boolean(row);
     };
   });

@@ -63,9 +63,9 @@ export function JobTurn({ job }: { job: JobRun }) {
   return (
     <div>
       <div className="flex items-center gap-2 text-meta text-work">
-        <span className="font-medium">{jobStateWord(job.state)}</span>
+        <span className="font-medium">{live && job.stopping ? "Stopping…" : jobStateWord(job.state)}</span>
         <Elapsed startedAt={job.startedAt} live={live} />
-        {live && job.id ? <JobControls id={job.id} paused={paused} /> : null}
+        {live && job.id && !job.stopping ? <JobControls id={job.id} paused={paused} /> : null}
       </div>
       {job.plan ? (
         <div className="mt-2 text-meta text-muted-foreground">

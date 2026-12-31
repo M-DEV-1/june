@@ -1,6 +1,6 @@
 /** The Settings screen: a first page of ten rows, and the pages they open for the voice, the models and accounts, what runs on this computer, and use, storage and version. Every value is read from the daemon and every control writes through the route that owns the setting, except the theme, which both windows share through localStorage. */
 
-import { Fragment, useCallback, useDeferredValue, useState } from "react";
+import { Fragment, useDeferredValue, useState } from "react";
 import { ChevronDown } from "lucide-react";
 
 import { Button } from "@/components/ui/button";
@@ -424,9 +424,9 @@ export function UsageLedger({ usage, up }: { usage?: Usage; up: boolean }) {
 }
 
 /** A press that opens a page: the true state in a few words, then a chevron. */
-function Opens({ label, state, onOpen, id }: { label: string; state: string; onOpen: () => void; id?: string }) {
+function Opens({ label, state, onOpen }: { label: string; state: string; onOpen: () => void }) {
   return (
-    <button type="button" id={id} aria-label={label} onClick={onOpen} className="flex min-h-14 w-full items-center justify-between gap-6 border-t text-left text-read outline-none first:border-t-0 focus-visible:ring-2 focus-visible:ring-ring">
+    <button type="button" aria-label={label} onClick={onOpen} className="flex min-h-14 w-full items-center justify-between gap-6 border-t text-left text-read outline-none first:border-t-0 focus-visible:ring-2 focus-visible:ring-ring">
       <span>{label}</span>
       <span className="text-muted-foreground">{state} ›</span>
     </button>
@@ -524,9 +524,8 @@ function FirstPage({ open }: { open: (page: string) => void }) {
 
       <Heading>Rarely needed</Heading>
       <div>
-        {/* The ids are where "Set it up" and a failed answer's link scroll to. */}
-        <Opens id="brain" label="Models and accounts" state={brainList ? `${signedIn} signed in${noKey ? ", no Gemini key" : ""}` : ""} onOpen={() => open("models")} />
-        <Opens id="local-features" label="What runs on this computer" state={local} onOpen={() => open("local")} />
+        <Opens label="Models and accounts" state={brainList ? `${signedIn} signed in${noKey ? ", no Gemini key" : ""}` : ""} onOpen={() => open("models")} />
+        <Opens label="What runs on this computer" state={local} onOpen={() => open("local")} />
         <Opens label="Use, storage and version" state={version} onOpen={() => open("use")} />
       </div>
     </Page>
@@ -689,15 +688,12 @@ function UsePage({ onBack }: { onBack: () => void }) {
   );
 }
 
-/** Which page of Settings is showing, "" for the first. The shell's ui.settingsPage takes this over when the parts are joined. */
-function useSettingsPage() {
-  return useState("");
-}
-
 /** The Settings screen: the first page, or the page one of its rows opened. */
 export function SettingsScreen() {
-  const [page, show] = useSettingsPage();
-  const back = useCallback(() => show(""), [show]);
+  const dispatch = useAppDispatch();
+  const page = useAppSelector((s) => s.ui.settingsPage);
+  const show = (to: string) => void dispatch(ui.settingsPageShown(to));
+  const back = () => show("");
   if (page === "voice") return <VoicePage onBack={back} />;
   if (page === "models") return <ModelsPage onBack={back} />;
   if (page === "local")

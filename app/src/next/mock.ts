@@ -31,7 +31,7 @@ import type {
 } from "./api";
 import type { DaemonEvent } from "../shared/wire";
 import pages from "./mock-pages.json";
-import { isoDay } from "./format";
+import { isoDay, workId } from "./format";
 
 /** What the fake daemon holds. Anything left out answers as an empty list or an empty object, which is what a daemon with nothing recorded would say. */
 export type Canned = {
@@ -392,7 +392,10 @@ export function daemonFetch(canned: Canned = {}, calls: Call[] = [], emit?: (ev:
     }
     if (method === "POST" && mark) {
       touched.add(decodeURIComponent(mark[1]));
-      marks.set(decodeURIComponent(mark[1]), (body as { mark: string } | undefined)?.mark ?? "hidden");
+      const [id, to] = [decodeURIComponent(mark[1]), (body as { mark: string } | undefined)?.mark ?? "hidden"];
+      marks.set(id, to);
+      // A task or a promise is finished or reopened in the list of tasks itself, as in work.Service.SetMark.
+      if (to !== "hidden") tasks = tasks.map((t) => (workId(t) === id ? { ...t, done: to === "done" } : t));
       return { status: 204, body: null };
     }
     if (method === "POST" && path === "/code") {
@@ -436,6 +439,7 @@ export function daemonFetch(canned: Canned = {}, calls: Call[] = [], emit?: (ev:
       marks.set(id, approved ? "done" : "hidden");
       return { status: 204, body: null };
     }
+    if (method === "GET" && /^\/work\/[^/]+\/recent$/.test(path)) return { status: 200, body: { says: "It is open in another window.", turns: "you: Go on with it, please.\n\nsession: The first part is done. The second waits for your word." } };
     const stepped = /^\/work\/([^/]+)\/step$/.exec(path);
     if (method === "POST" && stepped) {
       const id = decodeURIComponent(stepped[1]);
@@ -461,7 +465,10 @@ export function daemonFetch(canned: Canned = {}, calls: Call[] = [], emit?: (ev:
       const filtered = owner === "all" ? tasks : tasks.filter((t) => t.owner === owner);
       return { status: 200, body: { tasks: filtered } };
     }
-    if (method === "POST" && path === "/tasks") return { status: 201, body: { id: "task-9", conversation_id: "c9" } };
+    if (method === "POST" && path === "/tasks") {
+      tasks = [{ id: "task-9", title: (body as { title: string }).title, source: "you", owner: "me", when: new Date().toISOString(), done: false, conversation_id: "c9", detail: "you said" }, ...tasks];
+      return { status: 201, body: { id: "task-9", conversation_id: "c9" } };
+    }
     if (method === "POST" && done) {
       const status = typeof body === "object" && body !== null && "status" in body ? String((body as { status: unknown }).status) : "";
       const id = decodeURIComponent(done[1]);
@@ -908,10 +915,10 @@ export const demo: Canned = {
   },
   tasks: [
     { id: "11", title: "Send the Meridian file to legal", source: "noticed", when: ago(0, 11, 40), done: false, conversation_id: "", detail: `Meridian statement pattern analysis, ${day(0)}`, owner: "me" },
-    { id: "12", title: "Book the Zurich flight before the 12th", source: "you", when: ago(0, 9, 0), done: false, conversation_id: "c1", detail: "you said", owner: "me" },
+    { id: "task-12", title: "Book the Zurich flight before the 12th", source: "you", when: ago(0, 9, 0), done: false, conversation_id: "c1", detail: "you said", owner: "me" },
     { id: "13", title: "Ask Vexil for the numbers behind table 4", source: "noticed", when: ago(1, 17, 5), done: false, conversation_id: "", detail: `Meridian statement pattern analysis, ${day(1)}`, owner: "me" },
-    { id: "14", title: "Rewrite the onboarding note without the second heading", source: "you", when: ago(3, 10, 20), done: false, conversation_id: "c4", detail: "you said", owner: "me" },
-    { id: "15", title: "Clear the disk the nightly loop filled", source: "you", when: ago(9, 22, 30), done: true, conversation_id: "c5", detail: "you said", owner: "me" },
+    { id: "task-14", title: "Rewrite the onboarding note without the second heading", source: "you", when: ago(3, 10, 20), done: false, conversation_id: "c4", detail: "you said", owner: "me" },
+    { id: "task-15", title: "Clear the disk the nightly loop filled", source: "you", when: ago(9, 22, 30), done: true, conversation_id: "c5", detail: "you said", owner: "me" },
     // Raised by a meeting but not the user's own — this is the "Watching" section: one clearly someone else's, one nobody named.
     { id: "16", title: "Re-run the source data once the directory is updated", source: "noticed", when: ago(0, 11, 40), done: false, conversation_id: "", detail: `Meridian statement pattern analysis, ${day(0)}`, owner: "them" },
     { id: "17", title: "Write up what the cap was costing", source: "noticed", when: ago(1, 9, 45), done: false, conversation_id: "", detail: `Daily standup, ${day(1)}`, owner: "unclear" },
@@ -998,7 +1005,7 @@ export const demo: Canned = {
       tasks: [
         { id: "11", title: "Send the Meridian file to legal", done: false, status: "open", owner: "me" },
         { id: "13", title: "Ask Vexil for the numbers behind table 4", done: false, status: "open", owner: "me" },
-        { id: "15", title: "Clear the disk the nightly loop filled", done: true, status: "done", owner: "me" },
+        { id: "task-15", title: "Clear the disk the nightly loop filled", done: true, status: "done", owner: "me" },
       ],
     },
   },
@@ -1190,7 +1197,7 @@ const newerRelease: UpdateView = {
 
 /** What the page's query string asks the fake daemon to be, on top of the demo. Input: the query string. Output: the fixture.
  *
- * ?moment=1, 2, 3, 4 or 5 is a busy morning, a quiet evening, a failed job, messages to answer, or two finished reviews and a session that takes an answer on the Work page, ?moment=0 is the busy morning with nothing to write the page, and ?empty=1 has no work at all.
+ * ?moment=1, 2, 3, 4 or 5 is a busy morning, a quiet evening, a failed job, messages to answer, or two finished reviews and a session that takes an answer on the Work page, ?moment=0 is the busy morning with nothing to write the page, ?empty=1 has no work at all, and ?many=1 has 52 items with long titles.
  * ?firstrun=1 answers /settings and /brains as a daemon that cannot answer yet, so the panels Settings and the chat page only draw in that state can be screenshotted.
  * ?onboarding=1 is a fresh install on Windows: setup not done, Claude signed in, an expired ChatGPT login, no Gemini key, an NVIDIA laptop with no local features yet. On top of it, nobrain=1 signs everything out, chatgpt=1 keeps ChatGPT signed in (and so answering, ahead of Claude), grok=1 adds a signed-in Grok, mic=blocked or mic=silent fails the microphone test the two ways it can (mic=denied is blocked with the microphone also refusing to open), gpu=none is a machine without an NVIDIA card, and done=fail has finishing setup fail to save.
  * ?update=1 offers a newer June (update=fail has its download fail the checksum, update=linux is a machine June cannot replace itself on, update=later has the daily check find it a few seconds after the page opens).
@@ -1202,6 +1209,12 @@ function fixtureFor(search: string): Canned {
   let canned: Canned = demo;
   canned = { ...canned, page: undefined, ...moment(Number(q.get("moment") ?? 1)) };
   if (q.get("step") === "fail") canned = { ...canned, stepFails: true };
+  // 52 items, 29 of them set aside and the rest of the added ones done, with titles of up to 400 characters.
+  if (q.get("many") === "1") {
+    const listed = canned.work ?? [];
+    const more = Array.from({ length: Math.max(0, 52 - listed.length) }, (_, n): WorkItem => ({ id: `session:m${n}`, state: n < 29 - listed.filter((i) => i.state === "set_aside").length ? "set_aside" : "done", source: "session", title: "Look into why the export stops halfway and write down what was tried. ".repeat(1 + (n % 6)).slice(0, 400).trim(), question: n % 3 ? "Shall I go on?" : undefined, dir: "/home/you/code/tidepool", last_at: ago(n % 6, 10, n) }));
+    canned = { ...canned, work: [...listed.map((i, n) => (n ? i : { ...i, title: `${i.title}. `.repeat(20).slice(0, 400) })), ...more] };
+  }
   if (q.get("empty") === "1") canned = { ...canned, work: [], page: undefined, day: dayOf([], true) };
   if (q.get("firstrun") === "1") canned = { ...demo, brains: demo.brains?.map((b) => ({ ...b, signed_in: false })), settings: { ...demo.settings, first_run: firstRunSteps } };
   if (q.get("onboarding") === "1") {

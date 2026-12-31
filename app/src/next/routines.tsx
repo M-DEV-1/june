@@ -20,7 +20,7 @@ import {
 import { shortWhen } from "./format";
 import { Nothing } from "./parts";
 import { Heading, Page } from "./settings-parts";
-import { ui, useAppDispatch } from "./store";
+import { ui, useAppDispatch, useAppSelector } from "./store";
 
 /** The form at the foot of the page: what to do and when, both needed. */
 function NewRoutine() {
@@ -46,29 +46,29 @@ function NewRoutine() {
 
   return (
     <form
-      className="flex gap-2 rounded-2xl border bg-card p-2 shadow-sm"
+      className="mt-10 flex flex-wrap items-center gap-2"
       onSubmit={(e) => {
         e.preventDefault();
         void add();
       }}
     >
-      <Input aria-label="Instruction" value={text} placeholder="Tell June what to do" onChange={(e) => setText(e.target.value)} className="flex-1 border-0" />
-      <Input aria-label="When" value={schedule} placeholder="and when: weekdays at 8" onChange={(e) => setSchedule(e.target.value)} className="w-52 border-0" />
-      <Button type="submit" disabled={!text.trim() || !schedule.trim() || isLoading}>
+      <Input aria-label="Instruction" value={text} placeholder="Tell June what to do" onChange={(e) => setText(e.target.value)} className="h-9 min-w-48 flex-1" />
+      <Input aria-label="When" value={schedule} placeholder="and when: weekdays at 8" onChange={(e) => setSchedule(e.target.value)} className="h-9 w-52" />
+      <Button type="submit" variant="ghost" className="text-muted-foreground" disabled={!text.trim() || !schedule.trim() || isLoading}>
         Add
       </Button>
     </form>
   );
 }
 
-/** One row that opens to its buttons; only one is open at a time. Input: its sentence, the line under it, the buttons, and a control that stays outside the opening press. */
-function Opening({ says, hint, actions, control }: { says: string; hint: string; actions: ReactNode; control?: ReactNode }) {
+/** One row that opens to its buttons; only one is open at a time. Input: its sentence, the line under it if it needs one, the buttons, whether it starts open, and a control that stays outside the opening press. */
+function Opening({ open, says, hint, actions, control }: { open?: boolean; says: string; hint?: string; actions: ReactNode; control?: ReactNode }) {
   return (
     <li className="flex items-start gap-6 border-t">
-      <details name="own" className="min-w-0 flex-1">
+      <details name="own" open={open} className="min-w-0 flex-1">
         <summary className="flex min-h-14 cursor-pointer list-none flex-col justify-center rounded-sm py-1.5 outline-none focus-visible:ring-2 focus-visible:ring-ring [&::-webkit-details-marker]:hidden">
           <span className="text-read">{says}</span>
-          <span className="text-ui text-muted-foreground">{hint}</span>
+          {hint ? <span className="text-ui text-muted-foreground">{hint}</span> : null}
         </summary>
         <div className="flex gap-2 pt-1 pb-4">{actions}</div>
       </details>
@@ -82,6 +82,8 @@ function RoutineRow({ routine }: { routine: Routine }) {
   const dispatch = useAppDispatch();
   const [runRoutine, { isLoading: running }] = useRunRoutineMutation();
   const [deleteRoutine] = useDeleteRoutineMutation();
+  // The one a notice was about stands open.
+  const named = useAppSelector((s) => s.ui.routineId === routine.id);
 
   const run = async () => {
     try {
@@ -106,6 +108,7 @@ function RoutineRow({ routine }: { routine: Routine }) {
 
   return (
     <Opening
+      open={named}
       says={routine.text}
       hint={`${routine.schedule} · ${last}`}
       actions={
@@ -150,7 +153,6 @@ function Learned() {
             <Opening
               key={r.id}
               says={r.says}
-              hint={r.on ? "On" : "Off"}
               control={<Switch checked={r.on} aria-label={r.says} onCheckedChange={(v) => void changeRule({ id: r.id, change: v ? "on" : "off" }).unwrap().catch(failed)} />}
               actions={forget(() => void changeRule({ id: r.id, change: "forget" }).unwrap().catch(failed))}
             />
@@ -170,11 +172,11 @@ function Learned() {
   );
 }
 
-/** The page. Input: the way back to the first Settings page, when it was opened from there. */
-export function OwnPage({ onBack }: { onBack?: () => void }) {
+/** The page. Input: the way back to the first Settings page. */
+export function OwnPage({ onBack }: { onBack: () => void }) {
   const { data: routines = [], isError, isLoading } = useRoutinesQuery();
   return (
-    <Page title="What June does on its own" onBack={onBack} foot={<NewRoutine />}>
+    <Page title="What June does on its own" onBack={onBack}>
       <Heading count={routines.length}>At a time</Heading>
       {routines.length === 0 ? (
         <Nothing up={!isError} loading={isLoading} empty="No routines yet. Tell June below." />
@@ -186,11 +188,7 @@ export function OwnPage({ onBack }: { onBack?: () => void }) {
         </ul>
       )}
       <Learned />
+      <NewRoutine />
     </Page>
   );
-}
-
-/** The same page for the sidebar's Routines place, until the shell drops that place. */
-export function RoutinesScreen() {
-  return <OwnPage />;
 }

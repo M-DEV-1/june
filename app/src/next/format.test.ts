@@ -3,7 +3,7 @@
 import { describe, expect, it } from "vitest";
 
 import type { Feature } from "./api";
-import { backgroundFeatures, historyRows, keyOnClipboard, minutesLines } from "./format";
+import { backgroundFeatures, historyRows, keyOnClipboard, minutesLines, repeats } from "./format";
 
 describe("reading the daemon's minutes", () => {
   it("reads the minutes into headings, bullets and paragraphs and drops the heading that repeats the title", () => {
@@ -93,5 +93,13 @@ describe("History's list", () => {
     expect(historyRows(kept, "meetings", "", now).map((r) => r.id)).toEqual(["m"]);
     expect(historyRows(kept, undefined, "refundable", now).map((r) => r.id)).toEqual(["c"]);
     expect(historyRows(kept, undefined, "march", now).map((r) => r.kind)).toEqual(["days", "days"]);
+  });
+});
+
+describe("a question under its subject", () => {
+  it("is a repeat only when more than half of its telling words are in the subject already", () => {
+    expect(repeats("Old backups take 41 GB. May I delete them now?", "Decide whether to delete old backups; the old backups take 41 GB.")).toBe(true);
+    expect(repeats("Shall I raise the timeout or mock the clock?", "Flaky login test")).toBe(false);
+    expect(repeats("May I?", "Merge the parser")).toBe(false);
   });
 });

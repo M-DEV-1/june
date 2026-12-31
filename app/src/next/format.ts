@@ -246,14 +246,18 @@ export function took(ms: number): string {
   return `${minutes}m ${String(seconds).padStart(2, "0")}s`;
 }
 
-/** The second line under a task, when there is one worth showing. Input: the task. Output: its detail, or "" when the detail only repeats the title — GET /tasks sends the whole stored note a noticed task's title was parsed out of, which is not worth a second line. A task June noticed says where it came from, since its detail is the meeting or note that raised it. */
-export function taskDetail(task: Task): string {
-  const detail = (task.detail ?? "").trim();
-  if (!detail || !task.title) return "";
-  if (detail === task.title || detail.includes(task.title)) return "";
-  // A task the user typed carries "you said" as its source; the row already reads as theirs, so the words add nothing.
-  if (detail === "you said") return "";
-  return task.source === "noticed" ? `from ${detail}` : detail;
+/** Where a task came from, for the line under its title. Input: the task and the moment its date is read against. Output: "From the call Budget review, Friday" for one June noticed, and "" for one the user typed in. */
+export function taskFrom(task: Task, now: Date = new Date()): string {
+  if (task.source !== "noticed") return "";
+  const [name] = raisedIn(task);
+  const when = shortWhen(task.when, now);
+  return [name ? `From the call ${name}` : "From a call", when === hhmm(task.when) ? `today at ${when}` : when].filter(Boolean).join(", ");
+}
+
+/** A noticed task's detail line in its two parts, the meeting's name and its day as YYYY-MM-DD, either of them "" when the line has none. */
+function raisedIn(task: Task): [name: string, day: string] {
+  const [, name = "", day = ""] = /^(.*?)(?:(?:^|, )(\d{4}-\d{2}-\d{2}))?$/.exec((task.detail ?? "").trim()) ?? [];
+  return [name, day];
 }
 
 /** A moment in a recording. Input: seconds from its start. Output: "1:05", or "1:02:05" past an hour. */
@@ -404,11 +408,6 @@ export function chatsShown(
   return convs.filter((c) => hits(query, c.title, c.last));
 }
 
-/** The tasks a search leaves showing, matched on title and on where the task came from. Input: the whole list and the query. Output: the ones that match, in the order they came. */
-export function tasksShown(list: Task[], query: string): Task[] {
-  return list.filter((t) => hits(query, t.title, t.detail));
-}
-
 /** The days a search leaves showing, matched on the date both as it is stored and as History writes it, and on the day's title. Input: the days worth listing and the query. Output: the ones that match, in the order they came. */
 export function daysShown(list: DaySummary[], query: string): DaySummary[] {
   return list.filter((d) => hits(query, d.date, d.title, pageHeading(d.date)));
@@ -435,12 +434,10 @@ export function meetingTasks(tasks: Task[], meeting: Meeting): Task[] {
     : isoDay(d);
   return tasks.filter((t) => {
     if (t.source !== "noticed") return false;
-    const detail = (t.detail ?? "").trim();
-    const dated = detail.match(/^(.*), (\d{4}-\d{2}-\d{2})$/);
-    const name = dated ? dated[1] : detail;
+    const [name, raised] = raisedIn(t);
     if (name !== title) return false;
     // Every instance of a recurring meeting carries the same name, so the day is what tells Monday's standup from Tuesday's. A task filed before the daemon carried the date, or a meeting whose own date will not parse, falls back to the name alone.
-    return !dated || !day || dated[2] === day;
+    return !raised || !day || raised === day;
   });
 }
 
@@ -465,7 +462,7 @@ export function minutesSection(minutes: string, heading: string): MinutesLine[] 
   return out;
 }
 
-/** What the composer on the Tasks page sends alongside a question, so the answer is about the task rather than about nothing. Input: the task. Output: one short passage naming the task and where it came from, or "" when there is no task. The conversation the question goes into carries the rest of the context by itself, which is why none of it is repeated here.
+/** What goes to June with a question about a task, so the answer is about the task rather than about nothing. Input: the task. Output: one short passage naming the task and where it came from, or "" when there is no task. The conversation the question goes into carries the rest of the context by itself, which is why none of it is repeated here.
  */
 export function taskContext(task?: Task): string {
   if (!task?.title) return "";
@@ -536,15 +533,6 @@ export function step(current: number, length: number, key: string): number {
   return Math.min(length - 1, Math.max(0, current + delta));
 }
 
-/** How far through a job is, in the two numbers the model itself supplied. Input: the job. Output: "step 3 of about 6", or "step 3" before a plan arrived with an estimate on it, or "" before the first step.
- * Read against the estimate rather than against the step budget, because the budget is twice the estimate and nobody chose either as a limit: the job asks whether to carry on when it runs out (see actjob's outOfRoomQuestion), so a number the user reads as a countdown to failure would be a lie.
- */
-export function stepLine(job: JobRun): string {
-  if (job.steps.length === 0) return "";
-  const step = `step ${job.steps.length}`;
-  return job.estimate ? `${step} of about ${job.estimate}` : step;
-}
-
 /** An RFC3339 moment inside a tool step's line, which is how recall's window comes through ("since 2026-10-03T05:00:00+05:30 until …"). */
 const STEP_MOMENT = /\b\d{4}-\d{2}-\d{2}T\d{2}:\d{2}(?::\d{2}(?:\.\d+)?)?(?:Z|[+-]\d{2}:?\d{2})?/;
 
@@ -604,4 +592,22 @@ export function waited(iso: string, now: Date = new Date()): string {
   if (Number.isNaN(min)) return "";
   if (min < 60) return `${min}m`;
   return min < 1440 ? `${Math.floor(min / 60)}h` : `${Math.floor(min / 1440)}d`;
+}
+
+/** The id a task has on the work list. Input: a task as GET /tasks gives it, "task-7" for one the user typed in and a plain number for one June noticed. Output: "task:7" or "owed:7". */
+export const workId = (task: Pick<Task, "id">): string => (task.id.startsWith("task-") ? task.id.replace("-", ":") : `owed:${task.id}`);
+
+/** Whether a text mostly says again what stands above it. Input: the text and what is above. Output: true when more than half of its longer words and its numbers are there already. */
+export function repeats(text: string, above: string): boolean {
+  const telling = (s: string) => new Set(s.toLowerCase().match(/[\p{L}\p{N}]+/gu)?.filter((w) => w.length > 3 || /\p{N}/u.test(w)));
+  const known = telling(above);
+  const words = [...telling(text)];
+  return words.filter((w) => known.has(w)).length > words.length / 2;
+}
+
+/** Where a running job on the desktop has got to. Output: "Step 2 of about 6", without the guess when the model made none, or "" before its first step. */
+export function stepLine(job: JobRun): string {
+  if (job.steps.length === 0) return "";
+  const step = `Step ${job.steps.length}`;
+  return job.estimate ? `${step} of about ${job.estimate}` : step;
 }

@@ -1,25 +1,11 @@
 /** The page, heading and row every Settings page is built from. */
 
-import { useEffect, type ReactNode } from "react";
+import type { ReactNode } from "react";
 
 import { Scroller } from "./parts";
 
-/** One Settings page. Input: the title, the way back to the first page when it is not the first, and what sits at its foot. Escape goes back too, unless a menu or dialog took the press. */
-export function Page({ title, onBack, foot, children }: { title: string; onBack?: () => void; foot?: ReactNode; children: ReactNode }) {
-  useEffect(() => {
-    if (!onBack) return;
-    // On the body, so a menu closing on Escape has already claimed the press and the window's own Escape never hears it.
-    const escape = (e: KeyboardEvent) => {
-      if (e.key !== "Escape") return;
-      e.stopPropagation();
-      if (e.defaultPrevented) return;
-      e.preventDefault();
-      onBack();
-    };
-    document.body.addEventListener("keydown", escape);
-    return () => document.body.removeEventListener("keydown", escape);
-  }, [onBack]);
-
+/** One Settings page. Input: the title, the way back to the first page when it is not the first. Escape goes back too (see escaped in store.ts). */
+export function Page({ title, onBack, children }: { title: string; onBack?: () => void; children: ReactNode }) {
   return (
     <div data-pane className="flex h-full min-h-0 flex-col">
       <Scroller bodyClassName="pt-8 pb-14">
@@ -33,7 +19,6 @@ export function Page({ title, onBack, foot, children }: { title: string; onBack?
           {children}
         </div>
       </Scroller>
-      {foot ? <div className="mx-auto w-full max-w-[680px] shrink-0 px-8 pb-5">{foot}</div> : null}
     </div>
   );
 }

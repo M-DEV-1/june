@@ -18,39 +18,8 @@ export const DAEMON_ADDRESS = DAEMON_HOST_PORT;
 /** The one reading column the whole window sets its text in: 68 characters at 15px, centred, with the same margins at every window width. A wider window gets wider margins rather than bigger text, which is why nothing here changes with a breakpoint. Defined in index.css so the rule lives with the other tokens. */
 export const MEASURE = "measure";
 
-/** The room under the last block of a scrolling page, so the final line is never hard against the bottom edge. 96px, the same on every screen. */
-export const TAIL = "pb-24";
-
-/** The room above the first block of a scrolling page. 32px, the same on every screen. */
-export const HEAD = "pt-8";
-
-/** The pane width past which a page takes the wider measure, 72 characters at 16px. 1500px, measured on the pane rather than on the window. */
-export const WIDE = 1500;
-
 /** How long a newly opened window has for the page it opens on before anything else is made ready, in milliseconds. */
 export const OPENED_MS = 1000;
-
-/** Whether the pane this screen is drawn in is wide enough for the wider measure. Input: none. Output: the answer, and the ref to put on the screen's own root element so there is something to measure. Measured on every resize of that element, so dragging the window changes the layout without a reload. */
-export function useWide(): [boolean, RefObject<HTMLDivElement | null>] {
-  const pane = useRef<HTMLDivElement>(null);
-  const [wide, setWide] = useState(false);
-
-  useLayoutEffect(() => {
-    const el = pane.current;
-    if (!el) return;
-    const check = () => setWide(el.getBoundingClientRect().width >= WIDE);
-    check();
-    const watch = new ResizeObserver(check);
-    watch.observe(el);
-    window.addEventListener("resize", check);
-    return () => {
-      watch.disconnect();
-      window.removeEventListener("resize", check);
-    };
-  }, []);
-
-  return [wide, pane];
-}
 
 /** Keeps the keyboard's own focus on whichever row is selected, in a list where the arrow keys walk the selection through the store rather than through the row itself (App.tsx's `step`). Without this, pressing an arrow moves which row is highlighted but leaves the visible ring behind on the row that happened to be focused before — a mismatch a sighted keyboard user notices at once and a screen reader user is told nothing about, since nothing actually moved. Input: the list's own root element and the id selected now. Output: nothing; as a side effect, once a keypress changes which id is selected, the row carrying that id is focused in turn — but only when the keyboard was already inside this list, so a selection that changed for some other reason (a click elsewhere, a row being deleted) does not reach out and steal the focus of whatever the user is doing next. Each row must carry `data-row-id` set to its own id for this to find it. */
 export function useFollowSelection(container: RefObject<HTMLElement | null>, id?: string) {
@@ -137,30 +106,9 @@ export function Blank({ up, empty, hint, action, loading }: { up: boolean; empty
   );
 }
 
-/** The heading that opens a section of a page. It is the same colour as the text under it and is told apart by weight and by the space above it — never small grey capitals, which read as a form's field label rather than as part of the page. Input: the words, and any control that belongs on the same line. Output: the heading. */
-export function SectionHeading({ children, aside }: { children: ReactNode; aside?: ReactNode }) {
-  return (
-    <div className="mb-3 flex items-baseline justify-between gap-4">
-      <h2 className="text-doc text-foreground">{children}</h2>
-      {aside ? <div className="shrink-0 text-meta text-muted-foreground">{aside}</div> : null}
-    </div>
-  );
-}
-
 /** The card a group of related rows sits in, the way a desktop settings pane groups them: one surface, one hairline round it, and the rows inside told apart by an inset rule rather than by a gap. Input: the rows. Output: the card. */
 export function Group({ children, className }: { children: ReactNode; className?: string }) {
   return <div className={`overflow-hidden rounded-lg border bg-card ${className ?? ""}`}>{children}</div>;
-}
-
-/** The body of a page that is one column at the window's measure. Input: whether the pane is wide, which takes the wider measure, and the document. Output: the column. */
-export function Reading({ wide, children }: { wide: boolean; children: ReactNode }) {
-  return <div className={wide ? "measure-wide px-10" : MEASURE}>{children}</div>;
-}
-
-/** The line at the top of a page that has a name or a control of its own. Input: what it holds, whether the pane is wide, and whether it spans the pane in place of lining up with the column below. Output: the line. */
-export function PageHeader({ children, wide = false, full = false }: { children: ReactNode; wide?: boolean; full?: boolean }) {
-  const row = <div className="flex min-w-0 items-center gap-1">{children}</div>;
-  return <header className="flex h-12 shrink-0 items-center">{full ? <div className="w-full px-8">{row}</div> : <Reading wide={wide}>{row}</Reading>}</header>;
 }
 
 /** A scrolling region whose scrollbar is out of the page until something is scrolled, with a fade along the bottom edge for as long as there is more below. The fade is what a hidden scrollbar would otherwise cost: with nothing drawn down the side, a page that continues past the fold looks finished, and the fade says it is not. Input: what to scroll, any classes for the region, and any for the block inside it that the page's own layout needs. Output: the region. */

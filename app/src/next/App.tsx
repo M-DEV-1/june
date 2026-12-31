@@ -4,7 +4,6 @@ import { useCallback, useEffect, useState } from "react";
 import { useStore } from "react-redux";
 
 import { Button } from "@/components/ui/button";
-import { Command, CommandDialog, CommandEmpty, CommandGroup, CommandInput, CommandItem, CommandList } from "@/components/ui/command";
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from "@/components/ui/dialog";
 import { Input } from "@/components/ui/input";
 import { TooltipProvider } from "@/components/ui/tooltip";
@@ -29,21 +28,19 @@ import {
   useRenameConversationMutation,
   useSetupQuery,
 } from "./api";
-import { shortWhen } from "./format";
 import { useOpenAtOnShow } from "./openAt";
+import { Palette } from "./palette";
 import { OPENED_MS } from "./parts";
 import { onNoticeClosed } from "../shared/notice";
 import { HistoryScreen } from "./history";
 import { WorkScreen } from "./work";
-import { TasksScreen } from "./tasks";
 import { Onboarding, RestartScreen, useFirstQuestionAfterRestart } from "./onboarding";
-import { RoutinesScreen } from "./routines";
 import { SettingsScreen } from "./settings";
 import { TopBar } from "./top-bar";
 import { UpdateBanner } from "./update";
 import { PausedBanner } from "./pause";
 import { applyTheme } from "../shared/theme";
-import { conversationsUi, escaped, settings, ui, useAppDispatch, useAppSelector, type OldPlace, type Place, type RootState } from "./store";
+import { conversationsUi, escaped, settings, ui, useAppDispatch, useAppSelector, type RootState } from "./store";
 
 /** How often GET /setup is asked again while it has not answered at all — the daemon still starting, on a fresh install's first open — so the window moves onto setup the moment it can say whether setup is needed. */
 const SETUP_RETRY_MS = 2000;
@@ -54,25 +51,11 @@ const AHEAD = ["settings", "allTasks", "routines", "brains"] as const;
 /** How long after the window was shown another showing reads nothing again. */
 const SHOWN_AGAIN_MS = 2000;
 
-/** What the palette offers besides the chats: the pages, and the parts of them that were pages of their own. */
-const PAGES: { place: Place | OldPlace; label: string }[] = [
-  { place: "work", label: "Work" },
-  { place: "tasks", label: "Everything" },
-  { place: "history", label: "History" },
-  { place: "meetings", label: "Calls" },
-  { place: "days", label: "Days" },
-  { place: "settings", label: "Settings" },
-  { place: "routines", label: "What June does on its own" },
-];
-
-/** The page showing. Tasks and Routines stand in for Work's Everything list and for Settings' own page about them until those are built. */
+/** The page showing. */
 function Screen() {
   const place = useAppSelector((s) => s.ui.place);
-  const workAll = useAppSelector((s) => s.ui.workAll);
-  const own = useAppSelector((s) => s.ui.settingsPage === "own");
   if (place === "history") return <HistoryScreen />;
-  if (place === "settings") return own ? <RoutinesScreen /> : <SettingsScreen />;
-  return workAll ? <TasksScreen /> : <WorkScreen />;
+  return place === "settings" ? <SettingsScreen /> : <WorkScreen />;
 }
 
 /** The whole window. Input: none. Output: the top row, the page showing, and the three overlays. */
@@ -80,7 +63,6 @@ export default function App() {
   const dispatch = useAppDispatch();
   // One field at a time rather than the whole ui slice, and never the search text: the whole window re-rendered on every letter typed into a search field, which made typing the slowest thing in it.
   const conversationId = useAppSelector((s) => s.ui.conversationId);
-  const paletteOpen = useAppSelector((s) => s.ui.paletteOpen);
   const store = useStore<RootState>();
   const { renamingId, draftTitle, confirmingDeleteId } = useAppSelector((s) => s.conversations);
   const theme = useAppSelector((s) => s.settings.theme);
@@ -152,7 +134,8 @@ export default function App() {
         dispatch(ui.paletteToggled(undefined));
         return;
       }
-      if (e.key === "Escape") dispatch(escaped());
+      // A menu or dialog that closes on Escape has claimed the press already.
+      if (e.key === "Escape" && !e.defaultPrevented) dispatch(escaped());
     };
     document.addEventListener("keydown", onKey);
     return () => document.removeEventListener("keydown", onKey);
@@ -163,7 +146,6 @@ export default function App() {
   // The confirmation keeps naming the chat while it fades out: deleting goes undefined the instant it is answered, and the closing dialog read “”? for the length of its animation.
   const [deletingTitle, setDeletingTitle] = useState("");
   if (deleting && deleting.title !== deletingTitle) setDeletingTitle(deleting.title);
-  const now = new Date();
 
   /** Writes a new title, and says on one line when the daemon would not take it. */
   const saveTitle = async () => {
@@ -218,38 +200,7 @@ export default function App() {
           <Screen />
         </main>
 
-        <CommandDialog open={paletteOpen} onOpenChange={(open) => dispatch(ui.paletteToggled(open))} title="Jump to a chat or a page" description="Search every chat by title, and every screen by name">
-          <Command>
-            <CommandInput placeholder="Search chats" />
-            <CommandList>
-              <CommandEmpty>Nothing by that name.</CommandEmpty>
-              <CommandGroup heading="Go to">
-                {PAGES.map((p) => (
-                  <CommandItem
-                    key={p.place}
-                    value={`page ${p.label}`}
-                    onSelect={() => {
-                      dispatch(ui.placeShown(p.place));
-                      dispatch(ui.paletteToggled(false));
-                    }}
-                  >
-                    {p.label}
-                  </CommandItem>
-                ))}
-              </CommandGroup>
-              <CommandGroup heading="Chats">
-                {convs.map((c) => (
-                  <CommandItem key={c.id} value={`${c.title} ${c.id}`} onSelect={() => dispatch(ui.conversationOpened(c.id))}>
-                    <span className="truncate" title={c.title}>
-                      {c.title}
-                    </span>
-                    <span className="ml-auto shrink-0 text-meta text-muted-foreground">{shortWhen(c.updated, now)}</span>
-                  </CommandItem>
-                ))}
-              </CommandGroup>
-            </CommandList>
-          </Command>
-        </CommandDialog>
+        <Palette />
 
         <Dialog open={Boolean(renaming)} onOpenChange={(open) => !open && dispatch(conversationsUi.renameEnded())}>
           <DialogContent>

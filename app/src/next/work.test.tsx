@@ -45,6 +45,9 @@ const daemonBut = (own: (url: string, request: Request) => Response | undefined 
 /** A page whose parts for now are what needs the owner, as the daemon names them. */
 const page = (lead: string, ...parts: PagePart[]): WorkPage => ({ at, lead, parts, needs: parts.filter((p) => p.tier === "now").map((p) => p.item) });
 
+/** What opens the list, which says how many more wait when any do. */
+const ALL = /^(Everything|\d+ more waits?) ›$/;
+
 test("the count is how many can be gone through, one at a time, and it goes down with each one dealt with or put off", async () => {
   const other = item("job:j2", { state: "needs_you", source: "job", title: "Parser", question: "Merge?", asks: true });
   const quiet = item("session:o", { state: "needs_you", question: "Go on?" });
@@ -65,7 +68,7 @@ test("the count is how many can be gone through, one at a time, and it goes down
   expect(await screen.findByText("Nothing needs you")).toBeTruthy();
   expect(screen.queryByRole("article")).toBeNull();
   expect(calls).toContainEqual({ method: "POST", path: "/work/job%3Aj2/mark", body: { mark: "hidden" } });
-  await userEvent.click(screen.getByRole("button", { name: "Everything" }));
+  await userEvent.click(screen.getByRole("button", { name: ALL }));
   expect(screen.getByText("Go on?")).toBeTruthy();
 });
 
@@ -132,7 +135,7 @@ test("typed words go to June, whatever is shown, and to an item only after Answe
   const front = await asked(async () => {});
   expect([front.path, front.body.item]).toEqual(["/ask", "session:s1"]);
   // With everything open no card is on the screen, so none goes along.
-  const all = await asked(() => press("Everything"));
+  const all = await asked(async () => userEvent.click(await screen.findByRole("button", { name: ALL })));
   expect([all.path, all.body.item]).toEqual(["/ask", undefined]);
   const left = await asked(async () => {
     await press("Answer in words");
@@ -167,12 +170,12 @@ test("a step that lacks something takes the words typed on the page as what was 
   expect(front.calls.some((c) => c.path === "/ask")).toBe(false);
 });
 
-test("the page at rest names June's own running jobs, two by name and the rest as a count, and a press opens everything", async () => {
-  const job = (n: number, title: string) => item(`job:r${n}`, { source: "job", running: true, title });
-  const jobs = [job(1, "Restore the backup"), job(2, "Write the picker tests"), job(3, "Tidy the exports")];
+test("the page at rest names June's own running jobs, the newest by name and the rest as a count, and a press opens everything", async () => {
+  const job = (n: number, title: string, last_at: string) => item(`job:r${n}`, { source: "job", running: true, title, last_at });
+  const jobs = [job(1, "Restore the backup", "2026-01-02T09:00:00Z"), job(2, "Write the picker tests", "2026-01-02T11:00:00Z"), job(3, "Tidy the exports", "2026-01-02T10:00:00Z")];
   const session = item("session:mine", { running: true, title: "My own session" });
   renderApp({ work: [...jobs, session], page: page("A quiet day") }, { place: "work" });
-  await userEvent.click(await screen.findByRole("button", { name: /Restore the backup · Write the picker tests · 1 more/ }));
+  await userEvent.click(await screen.findByRole("button", { name: /Write the picker tests and 2 more/ }));
   expect(await screen.findByRole("region", { name: "Everything" })).toBeTruthy();
   cleanup();
   renderApp({ work: [session], page: page("A quiet day") }, { place: "work" });
@@ -180,12 +183,15 @@ test("the page at rest names June's own running jobs, two by name and the rest a
   expect(screen.queryByText(/My own session/)).toBeNull();
 });
 
-test("more that waits is reached by one button under the card and by Left and Right, but not while words are in the field", async () => {
+test("more that waits is listed by one button under the card and stepped through by Left and Right, but not while words are in the field", async () => {
   const more = [2, 3].map((n) => item(`job:j${n}`, { state: "needs_you", source: "job", title: `Job ${n}`, question: "Go on?", asks: true }));
   renderApp({ work: [ask, ...more], page: page("", part(ask), ...more.map((m) => part(m))) }, { place: "work" });
   const front = (name: string) => screen.findByRole("heading", { name });
   await front("About Export");
-  await userEvent.click(screen.getByRole("button", { name: "2 more wait" }));
+  await userEvent.click(screen.getByRole("button", { name: "2 more wait ›" }));
+  expect(within(screen.getByRole("region", { name: "Waits for you" })).getAllByRole("button").length).toBe(3);
+  await press("One at a time");
+  await userEvent.keyboard("{ArrowRight}");
   await front("About Job 2");
   await userEvent.keyboard("{ArrowRight}");
   await front("About Job 3");
@@ -240,7 +246,8 @@ test("a finished review is approved or its note copied, and a session that takes
   const others = [ask, item("job:j2", { state: "needs_you", source: "job", title: "Parser", question: "Merge?", asks: true })];
   renderApp({ work: [...others, ready], page: page("", ...others.map((o) => part(o)), part(ready)) }, { place: "work" });
   daemonBut((url) => (url.endsWith("/approve") ? new Response("The pull request has new commits since the review.", { status: 409 }) : undefined));
-  await press("2 more wait");
+  await screen.findByRole("heading", { name: "About Export" });
+  await userEvent.keyboard("{ArrowRight}");
   await screen.findByRole("heading", { name: "About Retry change" });
   await new Promise((done) => setTimeout(done, DEAF_MS));
   await press("Approve #7");
@@ -290,8 +297,8 @@ test("words for an item go with the question they were begun under, and to nothi
   const { calls, store } = renderApp({ work: [session, ask], page: page("", part(session), part(ask)) }, { place: "work" });
   const change = (to: (items: WorkItem[]) => void) => act(() => void store.dispatch(juneApi.util.updateQueryData("work", 7, (w) => to(w.items))));
   // From a row of the list, with nothing of it in front.
-  await press("Everything");
-  await press("Merge it?");
+  await userEvent.click(await screen.findByRole("button", { name: ALL }));
+  await press(/^Tide fix Merge it\?/);
   await press("Answer in words");
   await userEvent.keyboard("Yes");
   const field = screen.getByRole("textbox", { name: "To Tide fix" }) as HTMLTextAreaElement;
@@ -354,7 +361,7 @@ test("each of several things that wait can be taken back, also beside a notice a
   await new Promise((done) => setTimeout(done, DEAF_MS));
   await press("Merge");
   act(() => void store.dispatch(ui.noticed({ text: "Opened in your terminal", kind: "info" })));
-  act(() => void store.dispatch(ui.placeShown("tasks")));
+  act(() => void store.dispatch(ui.placeShown("days")));
   await waitFor(() => expect(screen.queryByText("Sending to Export: Use tabs")).toBeNull());
   act(() => void store.dispatch(ui.placeShown("work")));
   act(() => void store.dispatch(ui.noticed({ text: "Opened in your terminal", kind: "info" })));

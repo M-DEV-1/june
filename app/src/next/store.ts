@@ -25,9 +25,6 @@ export type HistoryKind = "chats" | "meetings" | "days";
 /** Names of pages that are now part of another one. The bar, the daemon's notices and links still use them, and placeShown takes each to where its content is. */
 export type OldPlace = HistoryKind | "tasks" | "routines" | "routine";
 
-/** What each searchable list is being filtered by. Empty strings mean the whole list shows. */
-export type Queries = { history: string; tasks: string };
-
 /** An item the owner answers in words. `name` is who gets them, and `lacks` what June's own step on it made when the words are for that. */
 export type WorkTo = { name: string; item: WorkItem; lacks?: Ready };
 
@@ -85,7 +82,8 @@ type UiState = {
   meetingId?: string;
   routineId?: string;
   date?: string;
-  query: Queries;
+  /** What History is searched for, "" for all of it. */
+  search: string;
   /** What the composer holds, kept per conversation so switching chats does not lose a half-typed question. */
   ask: Record<string, string>;
   /** What the box under the task list holds. */
@@ -123,7 +121,7 @@ const initialUi: UiState = {
   workAll: false,
   settingsPage: "",
   history: "chats",
-  query: { history: "", tasks: "" },
+  search: "",
   ask: {},
   newTask: "",
   taskChats: {},
@@ -263,8 +261,8 @@ const uiSlice = createSlice({
       const [unsent] = s.workUnsent.splice(a.payload.at, 1);
       if (unsent && a.payload.back) fill(s, unsent.to, unsent.words);
     },
-    /** Selects one task, which is the one the composer at the foot of the page talks to. */
-    taskOpened(s, a: PayloadAction<string>) {
+    /** Names a task for the Work page to open in its Everything list, which lets go of it once it has. */
+    taskOpened(s, a: PayloadAction<string | undefined>) {
       s.taskId = a.payload;
     },
 
@@ -288,9 +286,9 @@ const uiSlice = createSlice({
       s.settingsPage = "own";
       s.routineId = a.payload;
     },
-    /** Records what one list's search field holds. */
-    searched(s, a: PayloadAction<{ list: keyof Queries; text: string }>) {
-      s.query[a.payload.list] = a.payload.text;
+    /** Records what History's search field holds. */
+    searched(s, a: PayloadAction<string>) {
+      s.search = a.payload;
     },
     /** Records what the composer holds for one conversation. */
     asked(s, a: PayloadAction<{ conversationId: string; text: string }>) {
@@ -318,15 +316,11 @@ const uiSlice = createSlice({
     },
   },
   extraReducers: (build) => {
-    // Escape clears the notice first, then goes back from a page inside Settings to its first one, and from there to the page Settings was opened from.
+    // Escape goes back from a page inside Settings to its first one, and from there to the page Settings was opened from. Anywhere else it only clears the notice.
     build.addCase(escaped, (s) => {
-      if (s.notice) {
-        s.notice = undefined;
-        return;
-      }
-      if (s.place !== "settings") return;
-      if (s.settingsPage) s.settingsPage = "";
-      else s.place = s.back;
+      if (s.place === "settings" && s.settingsPage) s.settingsPage = "";
+      else if (s.place === "settings") s.place = s.back;
+      s.notice = undefined;
     });
   },
 });
@@ -432,6 +426,8 @@ export type JobRun = {
   /** How many steps the model guessed the whole job would take, sent alongside the plan. Not a limit: the budget is twice it, and running out asks rather than fails (see actjob.outOfRoomQuestion). */
   estimate?: number;
   steps: JobStepRow[];
+  /** Stop was pressed and has not been refused, so the job is shown as ending before the stream says it has. */
+  stopping?: boolean;
   question?: string;
   say?: string;
   spend?: Spend;
@@ -666,6 +662,9 @@ const progressSlice = createSlice({
     build.addCase(uiSlice.actions.chatDraftOpened, (s) => {
       delete s.jobs[DRAFT_CHAT];
     });
+    const stopping = (s: ProgressState, id: string, on: boolean) => Object.values(s.jobs).forEach((j) => j.id === id && (j.stopping = on));
+    build.addMatcher(juneApi.endpoints.stopJob.matchPending, (s, a) => stopping(s, a.meta.arg.originalArgs, true));
+    build.addMatcher(juneApi.endpoints.stopJob.matchRejected, (s, a) => stopping(s, a.meta.arg.originalArgs, false));
   },
 });
 

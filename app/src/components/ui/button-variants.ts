@@ -7,7 +7,7 @@ export const buttonVariants = cva(
   {
     variants: {
       variant: {
-        default: "bg-primary text-primary-foreground hover:brightness-95 dark:hover:brightness-110",
+        default: "bg-foreground text-background hover:bg-foreground/85",
         outline:
           "border-border bg-background hover:bg-muted hover:text-foreground aria-expanded:bg-muted aria-expanded:text-foreground dark:border-input dark:bg-input/30 dark:hover:bg-input/50",
         secondary:
@@ -32,6 +32,11 @@ export const buttonVariants = cva(
         "icon-lg": "size-9",
       },
     },
+    // The one filled button of a card or a form is the same ink pill everywhere.
+    compoundVariants: [
+      { variant: "default", className: "rounded-full" },
+      { variant: "default", size: ["default", "sm"], className: "px-4" },
+    ],
     defaultVariants: {
       variant: "default",
       size: "default",

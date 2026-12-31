@@ -72,10 +72,9 @@ function useSend({
   const ask = useAskNow();
   const [startJob] = useStartJobMutation();
   const [answerJob] = useAnswerJobMutation();
-  const ready = Boolean(conversationId || start || fresh);
   const send = async () => {
     const question = draft.trim();
-    if (!question || !key || !ready) return;
+    if (!question || !key) return;
 
     // Words that were not taken go back in the field, in front of anything typed since, so neither is lost.
     const giveBack = () => dispatch((put, get) => void put(ui.asked({ conversationId: key, text: [question, (get() as RootState).ui.ask[key]].filter(Boolean).join(" ") })));
@@ -130,7 +129,7 @@ function useSend({
     if (opened === undefined) dispatch(ui.asked({ conversationId: key, text: question }));
     else if (fresh && !conversationId && opened) dispatch(ui.conversationOpened(opened));
   };
-  return { send, ready };
+  return send;
 }
 
 /** What the box says beside the microphone, and whether it offers the way to set voice typing up. */
@@ -299,7 +298,6 @@ export function Composer({
   draftKey,
   brain,
   placeholder = "Ask June, or give it something to do",
-  idle = "Open a chat first, or start a new one",
   context,
   said,
   start,
@@ -312,8 +310,6 @@ export function Composer({
   draftKey?: string;
   brain?: string;
   placeholder?: string;
-  /** What the box says while there is nowhere to send to: on Tasks that is no task picked, which "Open a chat first" did not describe. */
-  idle?: string;
   context?: string;
   /** What stands above the box that the words may be an answer to. */
   said?: Said;
@@ -334,14 +330,14 @@ export function Composer({
   const mineJob = useAppSelector((s) => (key ? s.progress.jobs[key] : undefined));
   const running =
     useAppSelector((s) => Boolean(s.progress.run)) || Boolean(mineJob && isJobLive(mineJob.state) && !mineJob.question);
-  const { send, ready } = useSend({ key, conversationId, brain, context, said, start, instead, fresh, draft, job: mineJob });
+  const send = useSend({ key, conversationId, brain, context, said, start, instead, fresh, draft, job: mineJob });
   const box = useRef<HTMLTextAreaElement>(null);
   const { dictating, notice: dictateNotice, toggle: toggleDictate, stopWaiting } = useDictation(key);
 
   // A conversation that is opened, from the bar's box or the list, has its field ready for the next words.
   // Rows walked with the keyboard, and a search still being typed, keep the keyboard.
   useEffect(() => {
-    if (!document.activeElement?.matches("[data-history] :focus-visible")) box.current?.focus();
+    if (!document.activeElement?.matches("[data-history] :focus-visible, [data-row]")) box.current?.focus();
   }, [conversationId, to]);
 
   // The box is as tall as what is in it, up to a third of the window, after which it scrolls. WebKitGTK has no field-sizing, so the height is measured rather than declared: reset to nothing first, or a line that was deleted would leave the box tall.
@@ -392,7 +388,6 @@ export function Composer({
                     variant="ghost"
                     className="rounded-lg text-muted-foreground hover:text-foreground"
                     aria-label="Dictate"
-                    disabled={!ready}
                     onClick={() => void toggleDictate()}
                   >
                     <Mic />
@@ -421,11 +416,10 @@ export function Composer({
             ref={box}
             rows={1}
             value={draft}
-            disabled={!ready}
             // Read-only rather than disabled while the microphone is open: a disabled box drops the caret and leaves the accessibility tree altogether, so a screen reader loses the field the words are about to land in. Editable again once Stop is pressed: the words are added to whatever the box holds when they land, so typing on while whisper runs loses nothing.
             readOnly={dictating === "listening"}
             aria-busy={Boolean(dictating)}
-            placeholder={ready ? placeholder : idle}
+            placeholder={placeholder}
             aria-label={to ? `To ${to.name}` : "Ask June"}
             className="min-h-0 resize-none border-0 bg-transparent px-2 py-1.5 text-lead font-medium shadow-none focus-visible:border-0 focus-visible:ring-0 disabled:bg-transparent dark:bg-transparent dark:disabled:bg-transparent"
             onChange={(e) =>
@@ -441,7 +435,7 @@ export function Composer({
                 return;
               }
               // Space on an empty box is the same as clicking the mic, the same key the hover window has always used to start one; a modifier or a held-down key means something else, same as there.
-              if (e.key === " " && ready && !draft && !e.repeat && !e.shiftKey && !e.ctrlKey && !e.altKey && !e.metaKey) {
+              if (e.key === " " && !draft && !e.repeat && !e.shiftKey && !e.ctrlKey && !e.altKey && !e.metaKey) {
                 e.preventDefault();
                 void toggleDictate();
                 return;
@@ -468,7 +462,7 @@ export function Composer({
                 variant={draft.trim() ? "default" : "ghost"}
                 className={draft.trim() ? "rounded-lg" : "rounded-lg text-muted-foreground"}
                 aria-label="Send"
-                disabled={!ready || !draft.trim() || running}
+                disabled={!draft.trim() || running}
                 onClick={() => void send()}
               >
                 <CornerDownLeft />
