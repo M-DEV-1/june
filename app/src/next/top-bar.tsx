@@ -9,6 +9,7 @@ import { useJuneState } from "./face";
 import { openTarget, parseTarget } from "./openAt";
 import { PauseControl, usePaused } from "./pause";
 import { ui, useAppDispatch, useAppSelector, type LiveNotice, type Place } from "./store";
+import { STATUS_MS } from "./work";
 
 const PAGES: { place: Place; label: string }[] = [
   { place: "work", label: "Work" },
@@ -65,9 +66,15 @@ function NewNotice({ notice }: { notice: LiveNotice }) {
   );
 }
 
-/** The line in the middle of the row: what just went wrong or was done, or else the newest notice. */
+/** The line in the middle of the row: what just went wrong or was done, for a few seconds, and then the newest notice again. */
 function Said() {
+  const dispatch = useAppDispatch();
   const notice = useAppSelector((s) => s.ui.notice);
+  useEffect(() => {
+    if (!notice) return;
+    const gone = setTimeout(() => dispatch(ui.noticed(undefined)), STATUS_MS);
+    return () => clearTimeout(gone);
+  }, [notice, dispatch]);
   const live = useAppSelector((s) => s.ui.liveNotice);
   if (notice)
     return (

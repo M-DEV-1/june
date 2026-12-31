@@ -320,11 +320,11 @@ const uiSlice = createSlice({
     },
   },
   extraReducers: (build) => {
-    // Escape goes back from a page inside Settings to its first one, and from there to the page Settings was opened from. Anywhere else it only clears the notice.
+    // Escape first puts away what the top row says of a press. The next one goes back from a page inside Settings to its first one, and from there to the page Settings was opened from.
     build.addCase(escaped, (s) => {
-      if (s.place === "settings" && s.settingsPage) s.settingsPage = "";
+      if (s.notice) s.notice = undefined;
+      else if (s.place === "settings" && s.settingsPage) s.settingsPage = "";
       else if (s.place === "settings") s.place = s.back;
-      s.notice = undefined;
     });
   },
 });
