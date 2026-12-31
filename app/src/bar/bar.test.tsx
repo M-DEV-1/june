@@ -1131,8 +1131,38 @@ describe("June's jobs", () => {
 });
 
 describe("a call", () => {
+  it("leaves the bar where it is unless the owner chose to hide it", async () => {
+    const { daemon, send, notice, hotkey } = await bar();
+    daemon.meetingLive.mockResolvedValue({ window: "Platform sync", started_at: new Date().toISOString() });
+    send({ type: "recording", text: "on" });
+    await go(60_000);
+    const hidden = () => one("#surface")!.hidden;
+    expect([hidden(), line()]).toEqual([false, "record"]);
+    const { h } = await import("./store");
+    const { store } = await import("./main");
+    const choose = async (hides: "calls" | "always") => {
+      flushSync(() => store.dispatch(h.hideChosen(hides)));
+      await go();
+    };
+    await choose("calls");
+    expect(hidden()).toBe(true);
+    daemon.meetingLive.mockResolvedValue(null);
+    send({ type: "recording", text: "off" });
+    await go();
+    expect(hidden()).toBe(false);
+    await choose("always");
+    expect(hidden()).toBe(true);
+    await hotkey();
+    expect(hidden()).toBe(false);
+    await hotkey();
+    expect(hidden()).toBe(true);
+    notice("Call Tomas");
+    await go();
+    expect(hidden()).toBe(false);
+  });
+
   it("is announced, then June is off the screen until the hotkey brings her back for one use", async () => {
-    const { daemon, hotkey, send, work } = await bar();
+    const { daemon, hotkey, send, work } = await bar({ stored: { "june-bar-hides": "calls" } });
     daemon.meetingLive.mockResolvedValue({ window: "Platform sync", started_at: new Date(Date.now() - 760_000).toISOString() });
     send({ type: "recording", text: "on" });
     await go();
@@ -1779,7 +1809,7 @@ describe("the pill at rest", () => {
     HTMLCanvasElement.prototype.getContext = (() => ({ setTransform() {}, clearRect: () => void (frames.push(""), at.push(Date.now())), beginPath() {}, arc() {}, fill: () => void (frames[frames.length - 1] += ink), set fillStyle(v: string) { ink = v; } })) as never;
     const dark = () => (document.documentElement.dataset.theme = "dark");
     dark();
-    const { daemon, send, leave } = await bar();
+    const { daemon, send, leave } = await bar({ stored: { "june-bar-hides": "calls" } });
     for (const minutes of [0, 10]) {
       await go(minutes * 60_000);
       // Only the shell tells that this pointer has left.
@@ -1928,7 +1958,7 @@ describe("the pill asking by itself", () => {
 
   it("does not come in a call, while June talks or while the owner is busy, and comes after", async () => {
     let at = { x: 960, y: 60 };
-    const { daemon, store, send, work } = await bar({ shell: { pointer: async () => at } });
+    const { daemon, store, send, work } = await bar({ stored: { "june-bar-hides": "calls" }, shell: { pointer: async () => at } });
     await work([]);
     daemon.meetingLive.mockResolvedValue({ window: "Platform sync", started_at: new Date().toISOString() });
     send({ type: "recording", text: "on" });

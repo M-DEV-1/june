@@ -427,9 +427,10 @@ func registerSNI(ctx context.Context, quitCh chan<- struct{}, tracking *tracker.
 
 	propsSpec := prop.Map{
 		"org.kde.StatusNotifierItem": {
-			"Category":   {Value: "ApplicationStatus", Writable: false, Emit: prop.EmitConst},
-			"Id":         {Value: "june", Writable: false, Emit: prop.EmitConst},
-			"Title":      {Value: "June", Writable: false, Emit: prop.EmitFalse},
+			"Category": {Value: "ApplicationStatus", Writable: false, Emit: prop.EmitConst},
+			"Id":       {Value: "june", Writable: false, Emit: prop.EmitConst},
+			"Title":    {Value: "June", Writable: false, Emit: prop.EmitFalse},
+			// Always active, since a desktop takes the icon away otherwise.
 			"Status":     {Value: "Active", Writable: false, Emit: prop.EmitFalse},
 			"IconName":   {Value: iconName, Writable: false, Emit: prop.EmitFalse},
 			"IconPixmap": {Value: pixmaps, Writable: false, Emit: prop.EmitFalse},
@@ -438,8 +439,7 @@ func registerSNI(ctx context.Context, quitCh chan<- struct{}, tracking *tracker.
 			"Menu":       {Value: menuPath, Writable: false, Emit: prop.EmitConst},
 		},
 	}
-	props, err := prop.Export(conn, sniPath, propsSpec)
-	if err != nil {
+	if _, err := prop.Export(conn, sniPath, propsSpec); err != nil {
 		conn.Close()
 		return fmt.Errorf("export sni properties: %w", err)
 	}
@@ -449,15 +449,6 @@ func registerSNI(ctx context.Context, quitCh chan<- struct{}, tracking *tracker.
 	// The menu's own clicks redraw it themselves; this covers a recording started or stopped by anything else, which since the microphone watcher landed is how most of them begin.
 	if meetingRecorder != nil {
 		meetingRecorder.AddStateObserver(menu.refresh)
-		// The icon leaves the screen for the length of a call, which may be shared.
-		meetingRecorder.AddStateObserver(func() {
-			status := "Active"
-			if meetingRecorder.Active() {
-				status = "Passive"
-			}
-			props.SetMust("org.kde.StatusNotifierItem", "Status", status)
-			_ = conn.Emit(sniPath, "org.kde.StatusNotifierItem.NewStatus", status)
-		})
 	}
 	if err := conn.Export(menu, menuPath, "com.canonical.dbusmenu"); err != nil {
 		conn.Close()

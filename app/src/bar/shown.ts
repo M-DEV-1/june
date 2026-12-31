@@ -16,7 +16,8 @@ export const mine = (s: Hover) => s.talking || onAir(s);
 export const stays = (s: Hover) => !s.view.voice && mine(s);
 /** A talk or a dictation has the bar, as its fixed frame. */
 export const onAir = (s: Hover) => s.calling > 0 || !!s.view.voice || !!s.view.dictating;
-export const selectAway = (s: Hover) => !!s.call && s.announced && !s.summoned && !s.sending && !s.going.length && !onAir(s);
+/** The bar is off the screen: the owner chose when, and nothing they started or asked for needs it. */
+export const selectAway = (s: Hover) => (s.hides === "calls" ? !!s.call && s.announced : s.hides === "always" && !s.open && !s.view.notice) && !s.summoned && !s.sending && !s.going.length && !onAir(s);
 
 /** What needs the owner, in the daemon's order, without what they have just dealt with. */
 export const selectNeeds = createSelector([(s: Hover) => s.items, (s: Hover) => s.page, (s: Hover) => s.out, (s: Hover) => s.refusals, (s: Hover) => s.kept], (items, page, out, refusals, kept) => {
@@ -59,7 +60,7 @@ export const selectNews = createSelector([selectNeeds, (s: Hover) => s.view.noti
     .map((id) => ({ id, card: cardOf(id, needs, notice, page), notice: id === NOTICE ? notice : undefined }))
     .filter(({ card }) => boxSettles(card)));
 /** Whether nothing else has the pill, so it could ask something by itself. */
-export const quiet = (s: Hover) => s.up === true && !s.open && !onAir(s) && !s.call && !s.sending && !s.going.length && !s.trouble && !s.pressing && s.view.state !== "asking";
+export const quiet = (s: Hover) => s.up === true && !s.open && !selectAway(s) && !onAir(s) && !s.call && !s.sending && !s.going.length && !s.trouble && !s.pressing && s.view.state !== "asking";
 /** Whether what the pill has grown to ask still waits. */
 export const stillAsks = (s: Hover, { id, notice }: Asked) => (quiet(s) || (s.pressing && !s.open)) && selectQueue(s).includes(id) && (!notice || (!!s.view.notice && !s.view.notice.action && nameOf(s.view.notice) === nameOf(notice)));
 

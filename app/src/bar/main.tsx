@@ -7,6 +7,7 @@ import { createRoot } from "react-dom/client";
 import { Provider } from "react-redux";
 
 import { setPort } from "../daemon";
+import { HIDE_KEY, readHide } from "../shared/hide";
 import { onNoticeClosed } from "../shared/notice";
 import { pageSeen, SEEN_KEY } from "../shared/seen";
 import { applyTheme, readTheme, themeChoice } from "../shared/theme";
@@ -44,9 +45,10 @@ desk.token = () => invoke<string>("ipc_token").catch(() => dev.get("token") ?? u
 desk.chime = () => void invoke("chime").catch(() => {});
 
 void applyTheme(dev.get("theme") ? themeChoice(dev.get("theme")) : readTheme());
-// The main window shares this page's storage: a theme picked there, its page being read and a notice closed there all count here too.
+// The main window shares this page's storage: a theme or a time to hide picked there, its page being read and a notice closed there all count here too.
 window.addEventListener("storage", (e) => {
   if (e.key === SEEN_KEY) store.dispatch(h.pageShown(pageSeen()));
+  if (e.key === HIDE_KEY) store.dispatch(h.hideChosen(readHide()));
   const theme = dev.get("theme") ? undefined : themeFromStorage(e);
   if (theme) void applyTheme(theme);
 });

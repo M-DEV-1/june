@@ -3,6 +3,7 @@
 import { Fragment, useDeferredValue, useState } from "react";
 import { ChevronDown } from "lucide-react";
 
+import { readHide, storeHide, type Hide } from "../shared/hide";
 import { Button } from "@/components/ui/button";
 import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigger } from "@/components/ui/dropdown-menu";
 import { Tabs, TabsList, TabsTrigger } from "@/components/ui/tabs";
@@ -449,6 +450,7 @@ function FirstPage({ open }: { open: (page: SettingsPage) => void }) {
   const voice = useVoiceName();
   const [saveSettings] = useSaveSettingsMutation();
   const hotkeyGone = useHotkeyUnavailable();
+  const [hide, setHide] = useState(readHide);
   // The daemon reads the accelerator live off gsettings; the keys the installer registers are the fallback for a daemon that reports none.
   const live = hotkeyKeys(daemon?.hotkey ?? "");
   const keys = live.length ? live : INSTALLED_HOTKEY;
@@ -488,6 +490,17 @@ function FirstPage({ open }: { open: (page: SettingsPage) => void }) {
               {(["light", "dark", "system"] as const).map((t) => (
                 <TabsTrigger key={t} value={t} className="text-read font-normal capitalize after:hidden data-active:font-semibold">
                   {t}
+                </TabsTrigger>
+              ))}
+            </TabsList>
+          </Tabs>
+        </Line>
+        <Line label="Hide the bar" hint={hide === "always" ? `${keys.join(" ")} brings it back` : undefined}>
+          <Tabs value={hide} activationMode="manual" onValueChange={(v) => (storeHide(v as Hide), setHide(v as Hide))}>
+            <TabsList aria-label="Hide the bar" variant="line" className="gap-3">
+              {([["never", "Never"], ["calls", "While recording a call"], ["always", "Always"]] as const).map(([when, says]) => (
+                <TabsTrigger key={when} value={when} className="text-read font-normal after:hidden data-active:font-semibold">
+                  {says}
                 </TabsTrigger>
               ))}
             </TabsList>

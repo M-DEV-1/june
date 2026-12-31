@@ -7,6 +7,7 @@ import type { Need } from "../barwork";
 import type { Box, Page, Said } from "../box";
 import { isJobLive } from "../shared/job";
 import { nameOf } from "../shared/notice";
+import { readHide, type Hide } from "../shared/hide";
 import { pageSeen } from "../shared/seen";
 import type { DaemonEvent, Notice } from "../shared/wire";
 import { placeholderMatter, type View } from "../state";
@@ -64,7 +65,9 @@ export interface Hover {
   /** The job that ended a moment ago. */
   ended?: { title: string; failed: boolean };
   call?: { name: string; startedAt: number };
-  /** The recording has been announced, so June is off the screen unless the hotkey brought her back. */
+  /** When the owner wants the bar off the screen. */
+  hides: Hide;
+  /** The recording has been announced, so a bar that hides in calls is off the screen unless the hotkey brought her back. */
   announced: boolean;
   summoned: boolean;
   open: boolean;
@@ -153,7 +156,7 @@ function keptUnsent(): Unsent[] {
 
 const initialState = (): Hover => ({
   view: { matters: [placeholderMatter()], current: 0, input: "", state: "empty", dictating: false, hint: "", voice: "", voiceState: "idle" },
-  misses: 0, items: [], page: null, jobs: [], announced: false, summoned: false, open: false, keys: false, held: false, over: false, alone: false, since: 0, pressing: false, leftPressing: false,
+  hides: readHide(), misses: 0, items: [], page: null, jobs: [], announced: false, summoned: false, open: false, keys: false, held: false, over: false, alone: false, since: 0, pressing: false, leftPressing: false,
   drafts: {}, talking: false, next: [], shown: 1, said: { text: "", item: "", question: "" }, out: [], told: "", going: [], unsent: keptUnsent(), refusals: {}, waiting: [], back: false,
   ask: { n: 0, pending: false, early: [] }, dictateStopping: false, calling: 0, resume: false, seenAt: pageSeen(),
 });
@@ -197,6 +200,7 @@ const slice = createSlice({
       s.call = a.payload;
     },
     announced: (s) => void (s.announced = true),
+    hideChosen: (s, a: PayloadAction<Hide>) => void (s.hides = a.payload),
     /** Input: whether the hotkey brought June back during a call. */
     opened(s, { payload: summoned }: PayloadAction<boolean>) {
       s.open = true;
