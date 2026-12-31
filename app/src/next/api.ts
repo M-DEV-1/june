@@ -547,6 +547,18 @@ async function moveWork(id: string, state: WorkState, { dispatch, getState, quer
   await queryFulfilled.catch(() => patches.forEach((p) => p.undo()));
 }
 
+/** The id a task just typed has until the daemon has given it one. */
+export const NEW_TASK = "task-new";
+
+/** Changes both cached lists of tasks at the press, and puts them back when the daemon refuses. "tasks" holds only the user's own, so a task given to somebody else leaves it. */
+async function moveTasks(change: (list: Task[]) => Task[], { dispatch, queryFulfilled }: { dispatch: ThunkDispatch<any, unknown, UnknownAction>; queryFulfilled: Promise<unknown> }): Promise<void> {
+  const patches = [dispatch(juneApi.util.updateQueryData("tasks", undefined, (list) => change(list).filter((t) => t.owner === "me"))), dispatch(juneApi.util.updateQueryData("allTasks", undefined, change))];
+  await queryFulfilled.catch(() => patches.forEach((p) => p.undo()));
+}
+
+/** Whether a row of the work list is the owner's own task or promise, which GET /tasks holds too. */
+export const isOwn = (id: string) => /^(task|owed):/.test(id);
+
 /** The last change to the voice settings, which the next one waits for, so the daemon ends on the last press. */
 let lastChange: Promise<unknown> = Promise.resolve();
 let changes = 0;
@@ -642,58 +654,35 @@ export const juneApi = createApi({
       transformResponse: (r: { tasks: Task[] }) => r.tasks ?? [],
       providesTags: ["Task"],
     }),
-    /** Every task regardless of owner. The Tasks screen is the only reader: Mine and "Watching" are both read off this one list, split by owner client-side, rather than fetched as three separate calls for "me", "them" and "unclear" — one round trip covers every bucket the owner field can hold. Tagged the same as tasks, so ticking a row from either list refetches both. */
+    /** Every task regardless of owner. The list on the Work page splits it by owner. Tagged the same as tasks, so ticking a row from either list refetches both. */
     allTasks: build.query<Task[], void>({
       query: () => "/tasks?owner=all",
       transformResponse: (r: { tasks: Task[] }) => r.tasks ?? [],
       providesTags: ["Task"],
     }),
-    /** Adds a task of the user's own and opens a conversation named after it; answers 201 with both ids. */
+    /** Adds a task of the user's own and opens a conversation named after it; answers 201 with both ids. The row is there at once, under an id of its own until the list is read again. */
     createTask: build.mutation<{ id: string; conversation_id: string }, string>({
       query: (title) => ({ url: "/tasks", method: "POST", body: { title } }),
-      invalidatesTags: ["Task", "Conversation"],
+      invalidatesTags: ["Task", "Conversation", "Work"],
+      onQueryStarted: (title, api) => moveTasks((list) => [{ id: NEW_TASK, title, source: "you", owner: "me", when: new Date().toISOString(), done: false, conversation_id: "", detail: "" }, ...list], api),
     }),
-    /** Sets a task open, done or dropped. The daemon answers 200 with no body, and 400 for a dropped task of the user's own. The row moves the moment it is clicked and moves back if the daemon refuses, so it is never left claiming a status the store does not hold; a dropped task leaves the list altogether, which is what GET /tasks would say on the next read anyway. */
+    /** Sets a task open, done or dropped. The daemon answers 200 with no body, and 400 for a dropped task of the user's own. A dropped task leaves the list, as it does on the next read. */
     setTaskStatus: build.mutation<void, { id: string; status: TaskStatus }>({
       query: ({ id, status }) => ({ url: `/tasks/${encodeURIComponent(id)}/done`, method: "POST", body: { status } }),
-      invalidatesTags: ["Task"],
-      async onQueryStarted({ id, status }, { dispatch, queryFulfilled }) {
-        const move = (draft: Task[]) => {
-          const at = draft.findIndex((t) => t.id === id);
-          if (at < 0) return;
-          if (status === "dropped") draft.splice(at, 1);
-          else draft[at].done = status === "done";
-        };
-        // Both tasks and allTasks hold the same rows the daemon does; patching whichever of the two are actually cached (updateQueryData is a no-op on one that is not) keeps Mine and Theirs on the Tasks screen, and the Days page once it refetches, from showing three different answers to "is this done" between the click and the daemon's own reply.
-        const patches = [dispatch(juneApi.util.updateQueryData("tasks", undefined, move)), dispatch(juneApi.util.updateQueryData("allTasks", undefined, move))];
-        try {
-          await queryFulfilled;
-        } catch {
-          patches.forEach((p) => p.undo());
-        }
-      },
+      invalidatesTags: ["Task", "Work"],
+      onQueryStarted: ({ id, status }, api) => moveTasks((list) => list.flatMap((t) => (t.id !== id ? [t] : status === "dropped" ? [] : [{ ...t, done: status === "done" }])), api),
     }),
-    /** Takes one of the user's own tasks off the list for good. The daemon answers 204, 400 for a noticed item (which is dropped instead, since deleting it would take a line out of a meeting's minutes) and 404 for an id that names no task. The row leaves both lists the moment it is clicked and comes back if the daemon refuses. */
+    /** Takes one of the user's own tasks off the list for good. The daemon answers 204, 400 for a noticed item, which is dropped instead, and 404 for an id that names no task. */
     deleteTask: build.mutation<void, string>({
       query: (id) => ({ url: `/tasks/${encodeURIComponent(id)}`, method: "DELETE" }),
-      invalidatesTags: ["Task"],
-      async onQueryStarted(id, { dispatch, queryFulfilled }) {
-        const drop = (draft: Task[]) => {
-          const at = draft.findIndex((t) => t.id === id);
-          if (at >= 0) draft.splice(at, 1);
-        };
-        const patches = [dispatch(juneApi.util.updateQueryData("tasks", undefined, drop)), dispatch(juneApi.util.updateQueryData("allTasks", undefined, drop))];
-        try {
-          await queryFulfilled;
-        } catch {
-          patches.forEach((p) => p.undo());
-        }
-      },
+      invalidatesTags: ["Task", "Work"],
+      onQueryStarted: (id, api) => moveTasks((list) => list.filter((t) => t.id !== id), api),
     }),
-    /** Corrects whose task a noticed item really is — hearing about a thing in a meeting does not make it the user's own. The daemon answers 400 for a task the user typed in, since those are always his. Invalidates Task so both the tasks and allTasks lists, and whichever day raised it, pick up the new owner on the next read. */
+    /** Corrects whose task a noticed item really is. The daemon answers 400 for a task the user typed in, since those are always theirs. */
     setTaskOwner: build.mutation<void, { id: string; owner: TaskOwner }>({
       query: ({ id, owner }) => ({ url: `/tasks/${encodeURIComponent(id)}`, method: "PATCH", body: { owner } }),
-      invalidatesTags: ["Task"],
+      invalidatesTags: ["Task", "Work"],
+      onQueryStarted: ({ id, owner }, api) => moveTasks((list) => list.map((t) => (t.id === id ? { ...t, owner } : t)), api),
     }),
     /** Applies one of the rail line's own Done/1h/Evening/Tomorrow buttons to a live notice, exactly as pressing it on the desktop notification would (see internal/proactive/notify.go's Act, which both call). id is "-" when the notice has none of its own (a morning brief, say) — an empty path segment is not a URL Go's own router will match, so the daemon resolves this placeholder back to "" before calling Act. title and body are the notice's own, since a snooze needs them to re-fire it later. The daemon answers 200 with no body and reports what happened back over the SSE stream as the same "notice" event a desktop press produces, which is what replaces these buttons with the line reactToNotice already draws (see store.ts) — this mutation does not touch the cache itself. 400 for an action that is none of the four; 404 when the notice names a task that no longer exists. */
     actOnNotice: build.mutation<void, { kind: string; id: string; title: string; body: string; action: string }>({
@@ -892,9 +881,9 @@ export const juneApi = createApi({
     /** Marks a row done or hidden; an empty mark takes the mark back. */
     markWork: build.mutation<unknown, { id: string; mark: "done" | "hidden" | "" }>({
       query: ({ id, mark }) => ({ url: `/work/${encodeURIComponent(id)}/mark`, method: "POST", body: { mark }, responseHandler: "content-type" }),
-      invalidatesTags: ["Work"],
-      // Taking a mark back leaves it to the daemon to say where the item stands.
-      onQueryStarted: ({ id, mark }, api) => (mark ? moveWork(id, mark === "done" ? "done" : "set_aside", api) : undefined),
+      invalidatesTags: (_r, _e, { id }) => (isOwn(id) ? ["Work", "Task"] : ["Work"]),
+      // A task taken back is one to do again. For anything else the daemon says where it stands.
+      onQueryStarted: ({ id, mark }, api) => (mark || isOwn(id) ? moveWork(id, mark === "done" ? "done" : mark ? "set_aside" : "not_started", api) : undefined),
     }),
     /** What to show of a session that could not be opened: where it is, and its last turns as plain text. */
     recentWork: build.query<Recent, string>({
