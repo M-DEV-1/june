@@ -212,9 +212,10 @@ func registerDaemonRoutes(mux *http.ServeMux, d routeDependencies) {
 	mux.HandleFunc("/voice/start", authAsking(voiceSession.Start))
 	mux.HandleFunc("/voice/stop", auth(voiceSession.Stop))
 	mux.HandleFunc("/voice/status", auth(voiceSession.Status))
-	// Which voice that session speaks in, and hearing one before adopting it. The preview is a one-shot TTS call played through a speaker opened for it alone, so it works whether or not a session is running. Route bodies are in internal/ipc/voices.go.
+	// Which voice that session speaks in, and hearing one before adopting it. The preview plays through a speaker opened for it alone, one at a time and never during a talk. Route bodies are in internal/ipc/voices.go.
 	mux.HandleFunc("/voices", auth(ipc.Voices(liveConfig, nil)))
-	mux.HandleFunc("/voices/preview", auth(ipc.VoicePreview(liveConfig, previewVoice(apiKey))))
+	mux.HandleFunc("GET /voices/library", auth(ipc.VoiceLibrary(apiKey)))
+	mux.HandleFunc("/voices/preview", auth(ipc.VoicePreview(liveConfig, previewVoice(apiKey), voiceSession.Talking)))
 
 	// The window's own record: the conversations it keeps and the turns inside them, the one list of work (action items plus the tasks the user typed in), the day pages, and which brains this machine is signed in to. Route bodies are in internal/ipc/conversations.go, tasks.go, days.go and brains.go.
 	mux.HandleFunc("/conversations", auth(ipcServer.Conversations))

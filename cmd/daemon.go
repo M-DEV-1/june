@@ -196,6 +196,10 @@ func startDaemonServices(ctx context.Context, listener net.Listener) (stop func(
 	}
 
 	apiKey := os.Getenv("GEMINI_API_KEY")
+	// The voice list is fetched now, so the first call already knows how its voice sounds.
+	if apiKey != "" {
+		go func() { _, _ = agent.VoiceLibrary(context.Background(), apiKey) }()
+	}
 	// The brain the owner chose is known before anything can call one.
 	agent.UseConfig(appConfig)
 

@@ -1,4 +1,4 @@
-// voices.go holds GET/POST /voices and POST /voices/preview: which voice June speaks in during a live session, and hearing one before adopting it. The roster is Gemini's own thirty prebuilt voices (config.AvailableVoices); the trait beside each name is what the picker shows, because thirty star names say nothing about how any of them sounds.
+// voices.go holds GET/POST /voices, GET /voices/library and POST /voices/preview: which voice June speaks in during a live session, and hearing one before adopting it. GET /voices lists the studio voices (config.AvailableVoices), which work with no library.
 package ipc
 
 import (
@@ -6,6 +6,7 @@ import (
 	"errors"
 	"net/http"
 	"slices"
+	"sync"
 
 	"june/internal/agent"
 	"june/internal/config"
@@ -18,6 +19,8 @@ type LiveModelView struct {
 	Label   string `json:"label"`
 	Trait   string `json:"trait"`
 	Current bool   `json:"current"`
+	// Library is whether the model can speak voices from Google's library.
+	Library bool `json:"library"`
 }
 
 // VoiceView is one voice on GET or POST /voices. Trait is Google's own one-word description of how it sounds ("Bright", "Gravelly"), and Current marks the one a live session will speak in.
@@ -25,6 +28,8 @@ type VoiceView struct {
 	Name    string `json:"name"`
 	Trait   string `json:"trait"`
 	Current bool   `json:"current"`
+	// Studio is whether it is one of config.AvailableVoices, which every Live model can speak.
+	Studio bool `json:"studio"`
 }
 
 // VoicePreviewer speaks one line in a named voice. Input: a context and the canonical voice name. Output: an error when the line could not be synthesised or played. The daemon passes agent.SpeakPreview wired to a speaker; the tests pass a function that only records the name.
@@ -75,8 +80,25 @@ func Voices(cfg *LiveConfig, _ VoicePreviewer) http.HandlerFunc {
 	}
 }
 
-// VoicePreview builds the /voices/preview handler. POST {"name": string} speaks one fixed line in that voice through this machine's speaker and answers 200 once it has played; it never changes which voice is configured, which is the whole point of hearing one first. An unknown name is 400, a daemon with no speaker is 503, so is one with no Gemini API key asked for a voice it has never kept, and a synthesis or playback failure is 500 — a preview that answers 200 and stays silent leaves the user waiting for a sound that is never coming. Input: the config accessor and the previewer, which may be nil. Output: the handler.
-func VoicePreview(cfg *LiveConfig, preview VoicePreviewer) http.HandlerFunc {
+// VoiceLibrary builds GET /voices/library: every voice in Google's list. Input: the Gemini API key. Output: the handler, which answers 503 with no key and no kept list, and 502 when Google could not be asked.
+func VoiceLibrary(apiKey string) http.HandlerFunc {
+	return func(w http.ResponseWriter, r *http.Request) {
+		voices, err := agent.VoiceLibrary(r.Context(), apiKey)
+		switch {
+		case errors.Is(err, agent.ErrNoGeminiKey):
+			markNoKey(w)
+			http.Error(w, "The voice library needs a free Gemini key. Add one in Settings → Brain.", http.StatusServiceUnavailable)
+		case err != nil:
+			http.Error(w, "Could not get Google's voice library", http.StatusBadGateway)
+		default:
+			util.WriteJSON(w, map[string]any{"voices": voices})
+		}
+	}
+}
+
+// VoicePreview builds the /voices/preview handler. POST {"name": string} speaks one fixed line in that voice through this machine's speaker and answers 200 once it has played; it never changes which voice is configured, which is the whole point of hearing one first. An unknown name is 400, a daemon with no speaker is 503, so is one with no Gemini API key asked for a voice it has never kept, and a synthesis or playback failure is 500 — a preview that answers 200 and stays silent leaves the user waiting for a sound that is never coming. Input: the config accessor the previewer, which may be nil, and whether a live talk is running, which may be nil. A preview asked for during a talk or another preview is 409. Output: the handler.
+func VoicePreview(cfg *LiveConfig, preview VoicePreviewer, talking func() bool) http.HandlerFunc {
+	var one sync.Mutex
 	return func(w http.ResponseWriter, r *http.Request) {
 		if r.Method != http.MethodPost {
 			http.Error(w, "method not allowed", http.StatusMethodNotAllowed)
@@ -97,6 +119,15 @@ func VoicePreview(cfg *LiveConfig, preview VoicePreviewer) http.HandlerFunc {
 			http.Error(w, "this daemon has no speaker to preview a voice through", http.StatusServiceUnavailable)
 			return
 		}
+		if talking != nil && talking() {
+			http.Error(w, "Voices can be heard once the call has ended", http.StatusConflict)
+			return
+		}
+		if !one.TryLock() {
+			http.Error(w, "Another voice is still playing", http.StatusConflict)
+			return
+		}
+		defer one.Unlock()
 		if err := preview(r.Context(), canonical); err != nil {
 			// No key is this machine being unable to synthesise at all, the same kind of answer as having no speaker, not a preview that broke.
 			if errors.Is(err, agent.ErrNoGeminiKey) {
@@ -119,9 +150,9 @@ func writeVoices(w http.ResponseWriter, cfg config.JuneConfig) {
 	}
 	list := make([]VoiceView, 0, len(config.AvailableVoices))
 	for _, name := range config.AvailableVoices {
-		list = append(list, VoiceView{Name: name, Trait: config.VoiceTrait(name), Current: name == current})
+		list = append(list, VoiceView{Name: name, Trait: config.VoiceTrait(name), Current: name == current, Studio: true})
 	}
-	// A voice from Google's library is shown while it is the one in use, since the list holds only the thirty.
+	// A voice from Google's library is shown while it is the one in use, since this list holds only the studio voices.
 	if !slices.Contains(config.AvailableVoices, current) {
 		list = append(list, VoiceView{Name: current, Trait: "Google's voice library", Current: true})
 	}
@@ -132,7 +163,7 @@ func writeVoices(w http.ResponseWriter, cfg config.JuneConfig) {
 	}
 	models := make([]LiveModelView, 0, len(config.LiveVoiceModels))
 	for _, m := range config.LiveVoiceModels {
-		models = append(models, LiveModelView{Name: m.Name, Label: m.Label, Trait: m.Trait, Current: m.Name == chosen})
+		models = append(models, LiveModelView{Name: m.Name, Label: m.Label, Trait: m.Trait, Current: m.Name == chosen, Library: config.SpeaksLibrary(m.Name)})
 	}
 	util.WriteJSON(w, map[string]any{"voices": list, "models": models})
 }

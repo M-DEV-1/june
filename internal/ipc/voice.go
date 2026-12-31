@@ -689,6 +689,13 @@ func (v *VoiceSession) Stop(w http.ResponseWriter, r *http.Request) {
 	util.WriteJSON(w, map[string]any{"active": false})
 }
 
+// Talking reports whether a talk is running or starting.
+func (v *VoiceSession) Talking() bool {
+	v.mu.Lock()
+	defer v.mu.Unlock()
+	return v.id != ""
+}
+
 // Status handles GET /voice/status. Output: JSON {"active": bool, "id": string, "state": string, "line": string, "mic": string}, where state is "idle" when nothing is running and otherwise "listening", "speaking" or "thinking", line is "connecting", "open" or "reconnecting", and mic is one of the audio.Mic constants or "" when it cannot be told. line and mic are "" when nothing is running.
 func (v *VoiceSession) Status(w http.ResponseWriter, r *http.Request) {
 	v.mu.Lock()

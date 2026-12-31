@@ -8,13 +8,15 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"time"
+	"unicode"
 
 	"june/internal/config"
 
 	"google.golang.org/genai"
 )
 
-// previewPhrase is spoken back for every /voice preview -- short and fixed, so the one-shot TTS call stays cheap and the user hears the same line regardless of which voice they're trying.
+// previewPhrase is spoken back for every /voice preview -- short and fixed, so each preview stays cheap and the user hears the same line regardless of which voice they're trying.
 // It deliberately claims no identity. Measured against the TTS model on 2026-09-07: "Hi, I'm June. This is how I sound." and "Hi, I am June. This is how I sound." both came back with no candidates and promptFeedback.blockReason PROHIBITED_CONTENT, while this line alone returned audio -- a synthetic voice introducing itself by name reads to the filter as impersonation. Keep any future wording free of "I am <name>".
 const previewPhrase = "This is how I sound."
 
@@ -28,13 +30,18 @@ func SpeakPreview(ctx context.Context, apiKey, voiceName string, play func([]byt
 		return fmt.Errorf("unknown voice: %q", voiceName)
 	}
 
-	// A voice sounds the same every time it says the same line, so it is synthesised once and kept. This is not an optimisation: the TTS model's free tier allows ten requests a day for the whole project (measured 2026-09-07 against gemini-3.1-flash-tts, quotaValue 10), and a picker with thirty voices in it would spend the day's allowance in a minute of listening. Cached, the whole roster costs thirty calls once and nothing afterwards.
+	// A voice sounds the same every time it says the same line, so it is synthesised once and kept. This is not an optimisation: the TTS model's free tier allows ten requests a day for the whole project (measured 2026-09-07 against gemini-3.1-flash-tts, quotaValue 10), and a picker full of voices would spend the day's allowance in a minute of listening. Cached, each voice costs one call once and nothing afterwards.
 	if pcm, err := os.ReadFile(previewPath(canonical)); err == nil && len(pcm) > 0 {
 		return play(pcm)
 	}
 	// Without a key the call went on to genai.NewClient, whose refusal prints its whole ClientConfig as a Go struct, and that dump was what the Settings toast showed.
 	if strings.TrimSpace(apiKey) == "" {
 		return ErrNoGeminiKey
+	}
+
+	// Google's documentation does not say the TTS model takes library voices, so those speak the line through a short Live session.
+	if _, language := config.SessionVoice(canonical, config.Live4Model); language != "" {
+		return speakLivePreview(ctx, apiKey, canonical, play)
 	}
 
 	client, err := genai.NewClient(ctx, &genai.ClientConfig{
@@ -89,6 +96,97 @@ func SpeakPreview(ctx context.Context, apiKey, voiceName string, play func([]byt
 	return nil
 }
 
+// speakLivePreview speaks the preview line in a library voice through one Live turn and keeps the audio. Input: a context, the API key, the voice id and what to play it with. Output: an error when no audio came back or it could not be played.
+func speakLivePreview(ctx context.Context, apiKey, voice string, play func([]byte) error) error {
+	ctx, cancel := context.WithTimeout(ctx, 20*time.Second)
+	defer cancel()
+	model := config.VoiceModel()
+	if !config.SpeaksLibrary(model) {
+		model = config.Live4Model
+	}
+	_, language := config.SessionVoice(voice, model)
+	failed := func(err error) error {
+		slog.Warn("voice preview through Live failed", "voice", voice, "model", model, "error", err)
+		return errors.New("Gemini could not speak that voice; the reason is in the log")
+	}
+	client, err := genai.NewClient(ctx, &genai.ClientConfig{APIKey: apiKey, Backend: genai.BackendGeminiAPI, HTTPOptions: genai.HTTPOptions{APIVersion: "v1alpha"}})
+	if err != nil {
+		return failed(err)
+	}
+	session, err := client.Live.Connect(ctx, model, &genai.LiveConnectConfig{
+		ResponseModalities:       []genai.Modality{genai.ModalityAudio},
+		OutputAudioTranscription: &genai.AudioTranscriptionConfig{},
+		SpeechConfig: &genai.SpeechConfig{
+			LanguageCode: language,
+			VoiceConfig:  &genai.VoiceConfig{PrebuiltVoiceConfig: &genai.PrebuiltVoiceConfig{VoiceName: voice}},
+		},
+	})
+	if err != nil {
+		return failed(err)
+	}
+	defer session.Close()
+	// Receive does not watch ctx, so hanging up is what ends a turn that never does.
+	defer context.AfterFunc(ctx, func() { session.Close() })()
+	turn := genai.NewContentFromText("Say exactly this and nothing else: "+previewPhrase, genai.RoleUser)
+	if err := session.SendClientContent(genai.LiveSendClientContentParameters{Turns: []*genai.Content{turn}}); err != nil {
+		return failed(err)
+	}
+	var pcm []byte
+	var said strings.Builder
+	complete := false
+	for {
+		msg, err := session.Receive()
+		if err != nil {
+			if len(pcm) == 0 {
+				return failed(err)
+			}
+			break
+		}
+		c := msg.ServerContent
+		if c == nil {
+			continue
+		}
+		if c.OutputTranscription != nil {
+			said.WriteString(c.OutputTranscription.Text)
+		}
+		if c.ModelTurn != nil {
+			for _, part := range c.ModelTurn.Parts {
+				if part.InlineData != nil {
+					pcm = append(pcm, part.InlineData.Data...)
+				}
+			}
+		}
+		if c.TurnComplete {
+			complete = !c.Interrupted
+			break
+		}
+	}
+	if len(pcm) == 0 {
+		return failed(errors.New("the model returned no audio"))
+	}
+	// Only a whole turn that said the line is kept, so a cut-off or chatty one is not heard for ever.
+	if complete && saidTheLine(said.String()) {
+		savePreview(voice, pcm)
+	}
+	if err := play(pcm); err != nil {
+		return fmt.Errorf("failed to play voice preview: %w", err)
+	}
+	return nil
+}
+
+// saidTheLine reports whether a transcription holds the preview line, comparing letters only.
+func saidTheLine(said string) bool {
+	letters := func(s string) string {
+		return strings.Map(func(r rune) rune {
+			if unicode.IsLetter(r) {
+				return unicode.ToLower(r)
+			}
+			return -1
+		}, s)
+	}
+	return strings.Contains(letters(said), letters(previewPhrase))
+}
+
 // previewRefusal is the part of a failed TTS call the window can show. Input: the error GenerateContent returned. Output: Gemini's own message for an API error, cut to its first line — its Error() adds the status code and a Go dump of the details maps, which is what the Settings toast showed for a refused key; any other error's text unchanged.
 func previewRefusal(err error) string {
 	var apiErr genai.APIError
@@ -128,7 +226,7 @@ func noAudioReason(resp *genai.GenerateContentResponse) string {
 // previewDir is where the synthesised previews are kept, one file per voice, under the data directory beside everything else June stores.
 func previewDir() string { return filepath.Join(config.DataDir(), "voice-previews") }
 
-// previewPath is the file one voice's preview audio is kept in. Input: the canonical voice name. Output: the path. The name is a bare word from config.AvailableVoices, so it is used as the filename directly.
+// previewPath is the file one voice's preview audio is kept in. Input: the canonical voice name. Output: the path. The name is a bare word or a library id of letters, digits and hyphens, so it is used as the filename directly.
 func previewPath(voice string) string {
 	return filepath.Join(previewDir(), strings.ToLower(voice)+".pcm")
 }

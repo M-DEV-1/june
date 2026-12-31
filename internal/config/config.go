@@ -438,6 +438,9 @@ func VoiceTrait(name string) string {
 // libraryVoice matches the id of a voice in Google's extended voice library, such as "en-gb-narrator-2": a language, a region and a name.
 var libraryVoice = regexp.MustCompile(`^([a-z]{2,3})-([a-z0-9]{2,3})-[a-z0-9]+(?:-[a-z0-9]+)*$`)
 
+// SpeaksLibrary reports whether a Live model can speak a voice from Google's library.
+func SpeaksLibrary(model string) bool { return model == Live1Model || model == Live4Model }
+
 // SessionVoice is the voice and the language code a talk on one Live model dials with. Input: the configured voice and the model. Output: DefaultVoice for a voice that is unknown or that the model cannot speak in, and a language only for a library voice, whose accent is lost without it.
 func SessionVoice(name, model string) (voice, language string) {
 	voice, ok := NormalizeVoice(name)
@@ -448,7 +451,7 @@ func SessionVoice(name, model string) (voice, language string) {
 	if m == nil {
 		return voice, ""
 	}
-	if model != Live1Model && model != Live4Model {
+	if !SpeaksLibrary(model) {
 		return DefaultVoice, ""
 	}
 	return voice, m[1] + "-" + strings.ToUpper(m[2])

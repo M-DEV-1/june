@@ -347,7 +347,7 @@ func (a *Agent) Connect(ctx context.Context, micChan <-chan []byte, opened func(
 
 	// Voice is configurable in the window's settings (see config.SessionVoice).
 	voiceName, language := config.SessionVoice(a.GetVoice(), config.VoiceModel())
-	gender := voiceGender(gatherCtx, a.apiKey, voiceName, language)
+	gender := voiceGender(gatherCtx, a.apiKey, voiceName)
 	windows := a.openAtStart(gatherCtx)
 	_, ctxSpan := tracer.Start(gatherCtx, "Agent.GetImplicitContext")
 	resp, err := a.brain.GetImplicitContext(gatherCtx)
