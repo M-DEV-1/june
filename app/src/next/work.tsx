@@ -4,7 +4,6 @@ import { actionsFor, notWaiting, verdictOf, YOUR_REPLY } from "../actions";
 import { useEffect, useRef, useState } from "react";
 
 import { Button } from "@/components/ui/button";
-import { useSidebar } from "@/components/ui/sidebar";
 import { useChangeHabitMutation, useHabitsQuery, useMarkWorkMutation, useNameGoalMutation, useWorkQuery, type PageGoal, type PagePart, type Work, type WorkItem } from "./api";
 import { Composer } from "./chat-composer";
 import { Blank, Scroller, MEASURE, useOpenLink } from "./parts";
@@ -16,7 +15,6 @@ import { Step } from "./step";
 import { stageLacks, stepStage, stepTell, TELL } from "../step";
 import { Face, useJuneState } from "./face";
 import { isJobLive } from "../shared/job";
-import { SidebarNotice } from "./sidebar";
 import { sendWork, ui, useAppDispatch, useAppSelector, workField } from "./store";
 import { Act, folder, MAIN, QUIET, Row, usePosted, useReply, type Hands } from "./work-row";
 import { WorkingDots } from "./working-dots";
@@ -254,7 +252,6 @@ function Everything({ items, days, onMonth, hands }: { items: WorkItem[]; days: 
 
 export function WorkScreen() {
   const dispatch = useAppDispatch();
-  const { open: railOpen, openMobile, isMobile, toggleSidebar } = useSidebar();
   const [days, setDays] = useState(WEEK);
   const { data, isError: down } = useWorkQuery(days);
   const { shown, hand, letGo } = useCalmWork(data);
@@ -272,14 +269,12 @@ export function WorkScreen() {
   const [all, setAll] = useState(false);
   const june = useJuneState(!down);
   const notice = useAppSelector((s) => s.ui.notice);
-  const liveNotice = useAppSelector((s) => s.ui.liveNotice);
   const picked = useAppSelector((s) => s.ui.workId);
   const jobs = useAppSelector((s) => s.progress.jobs);
   // A desktop job that asks something is in GET /work with its question.
   const deskJobs = Object.values(jobs)
     .filter((j) => j.id && isJobLive(j.state) && !j.question)
     .map((j): WorkItem => ({ id: `job:${j.id}`, state: "in_progress", running: true, source: "job", title: j.goal, last_at: new Date(j.startedAt).toISOString() }));
-  const menuOpen = isMobile ? openMobile : railOpen;
 
   const send = (id: string, mark: "done" | "hidden" | "") =>
     markWork({ id, mark })
@@ -445,9 +440,6 @@ export function WorkScreen() {
       ) : null}
       <header className="relative flex h-12 shrink-0 items-center justify-between px-2">
         <span className="flex">
-          <Button variant="ghost" className={QUIET} aria-expanded={menuOpen} onClick={toggleSidebar}>
-            Menu
-          </Button>
           <Button variant="ghost" className={QUIET} aria-expanded={all} onClick={() => setAll(!all)}>
             Everything
           </Button>
@@ -507,14 +499,8 @@ export function WorkScreen() {
       </Scroller>
       {/* A long list would hide the way back under it. */}
       {all ? <div className={`${COLUMN} shrink-0`}>{status}</div> : null}
-      {/* The rail says these itself while it is open. */}
-      {!menuOpen && (liveNotice || notice) ? (
-        <div className="mx-auto w-full max-w-sm shrink-0 p-2">
-          <SidebarNotice live={liveNotice} notice={notice} now={new Date()} />
-        </div>
-      ) : null}
       {/* The same box as a new chat, always there. Its words go to June with what is in front, unless it names somebody else. */}
-      <Composer draftKey={useAppSelector(workField)} fresh wide={false} railed={false} placeholder={to ? (to.lacks ? TELL : YOUR_REPLY) : undefined} said={begun.current.said} instead={to ? given : undefined} to={to} onLeave={() => dispatch(ui.workAimed(undefined))} />
+      <Composer draftKey={useAppSelector(workField)} fresh placeholder={to ? (to.lacks ? TELL : YOUR_REPLY) : undefined} said={begun.current.said} instead={to ? given : undefined} to={to} onLeave={() => dispatch(ui.workAimed(undefined))} />
     </div>
   );
 }

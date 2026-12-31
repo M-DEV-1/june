@@ -9,7 +9,7 @@ import { invoke } from "@tauri-apps/api/core";
 import type { Said } from "../box";
 import { type Recent, recentSaid } from "../daemon";
 import { TOKEN_HEADER, devToken } from "../shared/token";
-import { openStream, type DaemonEvent, type Evidence, type Spend } from "../shared/wire";
+import { openStream, type DaemonEvent, type Evidence } from "../shared/wire";
 import { DAEMON_HOST_PORT } from "./daemon-url";
 
 export { devToken };
@@ -88,7 +88,7 @@ const baseQueryWithFreshToken: BaseQueryFn<string | FetchArgs, unknown, FetchBas
   return result;
 };
 
-/** One row of GET /conversations: enough to draw the sidebar without loading any turns. Mirrors ipc.ConversationSummary. */
+/** One row of GET /conversations: enough to draw History's list without loading any turns. Mirrors ipc.ConversationSummary. */
 export type ConversationSummary = {
   id: string;
   title: string;
@@ -339,30 +339,6 @@ export type LiveModel = { name: string; label: string; trait: string; current: b
 /** GET /voices' whole body: the voice roster and the Live models beside it. */
 export type Voices = { voices: Voice[]; models: LiveModel[] };
 
-/** One tool call's step inside a computer-use job. Mirrors actjob.Step; outcome is "pass", "fail", or "" before wait_for has checked it, and expect is the change the step was written down to produce. */
-export type ActStep = {
-  n: number;
-  tool: string;
-  expect: { kind: string; value: string };
-  result: string;
-  outcome: string;
-  why: string;
-};
-
-/** A computer-use job's whole record, from GET /act/{id}. Mirrors actjob.Job (the fields the window reads out of it); state is one of "planning", "stepping", "verifying", "paused", "stuck", "done", "stopped" or "failed". plan is written once, early, and left alone after; question is set only while state is "stuck"; say is the closing sentence, set once state is "done", "stopped" or "failed". */
-export type ActJob = {
-  id: string;
-  goal: string;
-  state: string;
-  plan: string;
-  steps: ActStep[];
-  question: string;
-  say: string;
-  err: string;
-  spend: Spend;
-  elapsed_ms: number;
-};
-
 /** Where a piece of work stands on the Work page. Mirrors work.State. */
 export type WorkState = "needs_you" | "in_progress" | "done" | "not_started" | "set_aside";
 
@@ -577,7 +553,7 @@ export const juneApi = createApi({
   keepUnusedDataFor: 600,
   refetchOnMountOrArgChange: 60,
   baseQuery: baseQueryWithFreshToken,
-  tagTypes: ["Conversation", "Task", "Day", "Meeting", "Settings", "Brain", "Usage", "Tracker", "Routine", "Job", "Voice", "Setup", "Component", "Update", "Work", "Rules"],
+  tagTypes: ["Conversation", "Task", "Day", "Meeting", "Settings", "Brain", "Usage", "Tracker", "Routine", "Voice", "Setup", "Component", "Update", "Work", "Rules"],
   endpoints: (build) => ({
     /** The 50 most recently touched conversations, newest first. The list is tagged with an id of its own so it can be read again without every open conversation being read again with it: an invalidation naming the type alone still matches this, which is what every mutation below relies on. */
     conversations: build.query<ConversationSummary[], void>({
@@ -618,11 +594,6 @@ export const juneApi = createApi({
     /** Starts a computer-use job for a goal typed as "do: …". The daemon answers 202 with the id every "act" event on the stream carries, tagged to whichever job it belongs to; the job's own record — its plan, steps and spend — is read back with the `job` query below. Unlike ask, this opens no conversation of its own: a job is not a chat turn on the daemon's side, only something the window shows beside one. */
     startJob: build.mutation<{ id: string }, { goal: string; brain?: string }>({
       query: ({ goal, brain }) => ({ url: "/act", method: "POST", body: { goal, brain: brain ?? "" } }),
-    }),
-    /** One job's whole record: its plan, every step so far, what it has spent, and the question it is waiting on when stuck. Polled while the job is live, which is how the rail beside it shows the plan and the spend so far without either arriving on the event stream. */
-    job: build.query<ActJob, string>({
-      query: (id) => `/act/${encodeURIComponent(id)}`,
-      providesTags: (_result, _error, id) => [{ type: "Job" as const, id }],
     }),
     /** Ends a running job now; the daemon answers 204. */
     stopJob: build.mutation<void, string>({
@@ -698,7 +669,7 @@ export const juneApi = createApi({
       query: ({ id, owner }) => ({ url: `/tasks/${encodeURIComponent(id)}`, method: "PATCH", body: { owner } }),
       invalidatesTags: ["Task"],
     }),
-    /** Applies one of the rail line's own Done/1h/Evening/Tomorrow buttons to a live notice, exactly as pressing it on the desktop notification would (see internal/proactive/notify.go's Act, which both call). id is "-" when the notice has none of its own (a morning brief, say) — an empty path segment is not a URL Go's own router will match, so the daemon resolves this placeholder back to "" before calling Act. title and body are the notice's own, since a snooze needs them to re-fire it later. The daemon answers 200 with no body and reports what happened back over the SSE stream as the same "notice" event a desktop press produces, which is what replaces these buttons with the line reactToNotice already draws (see store.ts) — this mutation does not touch the cache itself. 400 for an action that is none of the four; 404 when the notice names a task that no longer exists. */
+    /** Applies an answer to a live notice, exactly as pressing it on the desktop notification would (see internal/proactive/notify.go's Act, which both call). id is "-" when the notice has none of its own (a morning brief, say) — an empty path segment is not a URL Go's own router will match, so the daemon resolves this placeholder back to "" before calling Act. title and body are the notice's own, since a snooze needs them to re-fire it later. The daemon answers 200 with no body and reports what happened back over the SSE stream as the same "notice" event a desktop press produces, which is what replaces these buttons with the line reactToNotice already draws (see store.ts) — this mutation does not touch the cache itself. 400 for an action that is none of the four; 404 when the notice names a task that no longer exists. */
     actOnNotice: build.mutation<void, { kind: string; id: string; title: string; body: string; action: string }>({
       query: ({ kind, id, title, body, action }) => ({
         url: `/notices/${encodeURIComponent(kind)}/${encodeURIComponent(id || "-")}/action`,
@@ -1056,7 +1027,6 @@ export const {
   useRenameConversationMutation,
   useAskMutation,
   useStartJobMutation,
-  useJobQuery,
   useStopJobMutation,
   useSetJobPauseMutation,
   useAnswerJobMutation,

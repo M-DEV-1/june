@@ -134,7 +134,7 @@ export function Unwritten({ meeting }: { meeting: Meeting }) {
       <p role="status">{[STANDS[meeting.state], meeting.why].filter(Boolean).join(" ")}</p>
       <div className="mt-3 flex gap-2 empty:hidden">
         {meeting.can_retry ? <Button variant="outline" size="sm" onClick={again}>{meeting.state === "soon" || meeting.state === "charger" ? "Write it up now" : "Try again"}</Button> : null}
-        {meeting.state === "setup" ? <Button variant="outline" size="sm" onClick={() => openSettingsAt("features")}>Set up transcripts</Button> : null}
+        {meeting.state === "setup" ? <Button variant="outline" size="sm" onClick={() => openSettingsAt("local")}>Set up transcripts</Button> : null}
         {meeting.has_sound && !meeting.has_transcript ? (
           <Button variant="ghost" size="sm" className="first:-ml-2.5" onClick={() => (at === undefined ? play(0) : stop())}>
             {at === undefined ? <Play /> : <Square />}

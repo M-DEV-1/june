@@ -110,11 +110,6 @@
 
 /* The raw colour and shadow tokens (the :root and [data-theme="dark"] custom properties) live in ../shared/tokens.css, shared with the hover window's src/styles.css. Nothing outside that file names a colour. */
 
-/* A selected sidebar row is told apart by weight as well as its wash; Geist is a variable face so 590 reads as a real step up from the row beside it rather than a fake bold. Light mode already separates a selected row well enough on its wash alone. */
-[data-theme="dark"] [data-active="true"] {
-    font-weight: 590;
-}
-
 @layer base {
   * {
     @apply border-border outline-ring/50;

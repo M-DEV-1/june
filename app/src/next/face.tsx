@@ -45,6 +45,6 @@ export function useJuneState(up: boolean, paused = false): JuneState {
   if (liveNotice) return "noticed";
   if (recording) return "recording";
   if (dreaming) return "dreaming";
-  // Said where "watching" would be, because the rail's "watching" stayed up through a pause and a person who paused on Tuesday wondered on Friday why June remembered nothing.
+  // Said where "watching" would be, so a pause is never mistaken for June remembering nothing.
   return paused ? "paused" : "watching";
 }

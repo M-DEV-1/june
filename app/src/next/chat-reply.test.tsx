@@ -24,6 +24,6 @@ test("a reply says what June did in plain words, nothing when she did nothing, a
   ];
   renderApp({ conversations: [{ id: "7", title: "when does it arrive?", brain: "", updated: "2026-01-02T09:05:00", last: "" }], turns: { "7": { id: "7", title: "when does it arrive?", brain: "", turns } } }, { conversationId: "7" });
   expect(await screen.findByText(/· Searched memory, looked at the screen$/)).toBeTruthy();
-  await waitFor(() => expect(document.getElementById("turn-3")?.textContent).toMatch(/^Answer 3\.\d\d:\d\d$/));
+  await waitFor(() => expect(document.getElementById("turn-3")?.textContent).toMatch(/^Answer 3\.\d\d:\d\dCopy$/));
   expect(screen.queryByText(/An unrelated job/)).toBeNull();
 });

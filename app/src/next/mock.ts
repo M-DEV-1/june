@@ -2,7 +2,6 @@
  */
 
 import type {
-  ActJob,
   Brain,
   Components,
   ConversationSummary,
@@ -68,11 +67,9 @@ export type Canned = {
   rules?: Rule[];
   /** What GET /habits starts out saying; left out, the route answers 404, as an older daemon does. */
   habits?: Habit[];
-  /** One entry per job id, the answer to GET /act/{id}. */
-  jobs?: Record<string, ActJob>;
   /** A job already under way when the page opens, for ?mock=1 to show a running job without a click: the conversation it is shown beside, its goal, and the steps it has taken so far. Read by installMock alone — daemonFetch answers GET /act/{id} from `jobs` regardless of this, and a test that wants a live job in the store dispatches progress.jobSent/jobAccepted/eventArrived itself, the same way it does for a live ask. */
   runningJob?: { id: string; conversationId: string; goal: string; steps: { text: string; expect?: string; outcome?: "pass" | "fail"; why?: string }[] };
-  /** A notice already dealt with from its own desktop notification when the page opens, for ?mock=1 to show the rail line it turns into (see noticeActionMessage in format.ts and reactToNotice in store.ts) without a click. title and place are the hover window's own concern and left out here since this window never reads them. */
+  /** A notice already dealt with from its own desktop notification when the page opens, for ?mock=1 to show the line it turns into (see noticeActionMessage in format.ts and reactToNotice in store.ts) without a click. title and place are the hover window's own concern and left out here since this window never reads them. */
   notice?: Pick<Notice, "body" | "id" | "kind" | "action" | "until">;
   /** What POST /dictate/stop answers with once a recording is stopped. Defaults to a fixed sentence, same as a daemon that transcribed something. */
   dictateText?: string;
@@ -314,7 +311,7 @@ export function daemonFetch(canned: Canned = {}, calls: Call[] = [], emit?: (ev:
   const statusById = new Map<string, { done: boolean; status: string }>();
   // Settings the mock daemon holds in place: a POST /settings changes this, and the next GET /settings sees it, the same way the task lists above hold what a write left behind.
   let settingsState: Partial<SettingsView> = { ...(canned.settings ?? {}) };
-  // Pausing and resuming change what GET /status says, the way they do on the daemon, so the rail's pause control and the strip across the top can be seen to work.
+  // Pausing and resuming change what GET /status says, the way they do on the daemon, so the pause control and the strip across the top can be seen to work.
   let paused = canned.paused ?? false;
   let pausedUntil = "";
   // Whether no brain is pinned, which POST /brains changes and GET /brains reads back.
@@ -373,7 +370,6 @@ export function daemonFetch(canned: Canned = {}, calls: Call[] = [], emit?: (ev:
     const routineID = /^\/routines\/([^/]+)$/.exec(path);
     const ruleChange = /^\/rules\/(\d+)\/(on|off|forget)$/.exec(path);
     const habitChange = /^\/habits\/(\d+)\/(yes|no|off|forget)$/.exec(path);
-    const jobID = /^\/act\/([^/]+)$/.exec(path);
     const jobPause = /^\/act\/([^/]+)\/pause$/.exec(path);
     const jobResume = /^\/act\/([^/]+)\/resume$/.exec(path);
     const mark = /^\/work\/([^/]+)\/(?:mark|open)$/.exec(path);
@@ -458,10 +454,6 @@ export function daemonFetch(canned: Canned = {}, calls: Call[] = [], emit?: (ev:
       return { status: 202, body: { id: "ask-1", conversation_id: made.id } };
     }
     if (method === "POST" && path === "/act") return { status: 202, body: { id: "act-1" } };
-    if (method === "GET" && jobID) {
-      const fallback: ActJob = { id: jobID[1], goal: "", state: "done", plan: "", steps: [], question: "", say: "", err: "", spend: { rounds: 0, input: 0, cached: 0, output: 0 }, elapsed_ms: 0 };
-      return { status: 200, body: canned.jobs?.[decodeURIComponent(jobID[1])] ?? fallback };
-    }
     if (method === "POST" && (jobPause || jobResume)) return { status: 204, body: null };
     if (method === "GET" && path === "/tasks") {
       // Mirrors internal/ipc/tasks.go's listTasks: ?owner defaults to "me", "all" filters nothing out, anything else matches the row's own owner exactly.
@@ -647,7 +639,7 @@ export function daemonFetch(canned: Canned = {}, calls: Call[] = [], emit?: (ev:
       // The daemon answers 202 the moment the run has started and knows neither when it will end nor what it will say; both come back minutes later as a "notice" event (see internal/ipc/routines.go), so nothing about the routine changes here.
       return { status: 202, body: { id: decodeURIComponent(routineRun[1]) } };
     }
-    // The rail line's own Done/1h/Evening/Tomorrow buttons; nothing here fires the "notice" event the real Act does, since a fixture that wants to show one arriving already dispatches progress.eventArrived directly (see store.test.ts).
+    // An answer to a notice; nothing here fires the "notice" event the real Act does, since a fixture that wants to show one arriving already dispatches progress.eventArrived directly (see store.test.ts).
     if (method === "POST" && noticeAction) return { status: 200, body: null };
     if (method === "GET" && path === "/habits" && habits) return { status: 200, body: habits };
     if (method === "POST" && habitChange && habits) {
@@ -834,23 +826,6 @@ export const demo: Canned = {
     { id: "c5", title: "Why the nightly loop stopped", brain: "claude", last: "It ran out of disk at 02:14.", updated: ago(9, 22, 30) },
     { id: "c6", title: "Reordering the slide deck", brain: "claude", last: "", updated: ago(0, 15, 30) },
   ],
-  jobs: {
-    "act-1": {
-      id: "act-1",
-      goal: "Move the Risk slide before Mitigation in the review deck",
-      state: "stepping",
-      plan: "Open the deck, drag the Risk slide above Mitigation, then check the new order stuck.",
-      steps: [
-        { n: 1, tool: "click", expect: { kind: "item_present", value: "Risk" }, result: "clicked Slide 4", outcome: "pass", why: "the change came: found \"Risk\"" },
-        { n: 2, tool: "click", expect: { kind: "title_contains", value: "Risk, Mitigation" }, result: "dragging", outcome: "", why: "" },
-      ],
-      question: "",
-      say: "",
-      err: "",
-      spend: { rounds: 3, input: 15400, cached: 8200, output: 640, by_model: { opus: { model: "opus", input: 15400, cached: 8200, output: 640 } } },
-      elapsed_ms: 42000,
-    },
-  },
   runningJob: {
     id: "act-1",
     conversationId: "c6",
@@ -1281,7 +1256,7 @@ export function installMock(loc: { search: string } = location): boolean {
   if (canned.runningJob) {
     const job = canned.runningJob;
     void import("./store").then(({ progress, store }) => {
-      // Waits for the window's own start-up fetch of GET /conversations to land, so the sidebar row the job patches (see the listener in store.ts) already exists to be patched — this file loads before main.tsx even renders the window.
+      // Waits for the window's own start-up fetch of GET /conversations to land, so the History row the job patches (see the listener in store.ts) already exists to be patched — this file loads before main.tsx even renders the window.
       setTimeout(() => {
         store.dispatch(progress.jobSent({ conversationId: job.conversationId, goal: job.goal }));
         store.dispatch(progress.jobAccepted({ id: job.id, conversationId: job.conversationId }));
@@ -1294,7 +1269,7 @@ export function installMock(loc: { search: string } = location): boolean {
       }, 300);
     });
   }
-  // A notice's action is likewise store state rather than a fetch answer, and is fed in as the same "notice" event the real stream would carry, so a capture shows the exact rail line reactToNotice in store.ts produces.
+  // A notice's action is likewise store state rather than a fetch answer, and is fed in as the same "notice" event the real stream would carry, so a capture shows the exact line reactToNotice in store.ts produces.
   if (canned.notice) {
     const n = canned.notice;
     void import("./store").then(({ progress, store }) => {
