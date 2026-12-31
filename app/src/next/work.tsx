@@ -1,11 +1,12 @@
 /** The Work page, what the window opens on: the one thing that needs the owner, as the daemon names it (see WorkPage in api.ts), with its answer under it, and everything else behind one press. */
 
-import { actionsFor, notWaiting, YOUR_REPLY } from "../actions";
+import { actionsFor, ANSWER_OR_ASK } from "../actions";
 import { useEffect, useRef, useState } from "react";
 
 import { Button } from "@/components/ui/button";
-import { useAllTasksQuery, useChangeHabitMutation, useHabitsQuery, useMarkWorkMutation, useNameGoalMutation, useStopJobMutation, useWorkQuery, isOwn, type PageGoal, type PagePart, type Returned, type Work, type WorkItem } from "./api";
+import { useAllTasksQuery, useChangeHabitMutation, useHabitsQuery, useMarkWorkMutation, useNameGoalMutation, useStopJobMutation, useWorkQuery, isOwn, type PageGoal, type PagePart, type Returned, type Task, type Work, type WorkItem } from "./api";
 import { Composer } from "./chat-composer";
+import { ReplyMarkdown } from "./chat-markdown";
 import { Blank, Scroller, MEASURE, useOpenLink } from "./parts";
 import { needs as needing } from "../barwork";
 import { boxModel, boxSaid, DEAF_MS, needsYou, pullNumber, type Said } from "../box";
@@ -16,11 +17,11 @@ import { stageLacks, stepStage, stepTell, TELL } from "../step";
 import { stepLine, taskContext, workId } from "./format";
 import { Face, useJuneState } from "./face";
 import { isJobLive } from "../shared/job";
-import { sendWork, ui, useAppDispatch, useAppSelector, workField } from "./store";
+import { DRAFT_CHAT, sendWork, ui, useAppDispatch, useAppSelector, workField } from "./store";
 import { useTaskChat } from "./task-about";
 import { About } from "./work-about";
 import { Everything, Row } from "./work-all";
-import { Act, folder, jobId, QUIET, repo, usePosted, useReply, type Hands } from "./work-row";
+import { Act, folder, jobId, pressable, QUIET, repo, sendName, usePosted, useReply, type Hands } from "./work-row";
 import { WorkingDots } from "./working-dots";
 
 /** How far back the page looks at first and when asked for more, in days. */
@@ -316,10 +317,17 @@ export function WorkScreen() {
   const out = useAppSelector((s) => s.ui.workOut);
   const unsent = useAppSelector((s) => s.ui.workUnsent);
   useEffect(() => void dispatch(ui.workSettled()), [shown, dispatch]);
+  // The last words typed in the box, with June's run on them while it lasts.
+  const talk = useAppSelector((s) => s.ui.workTalk);
+  const run = useAppSelector((s) => (s.progress.run && s.progress.run.question === s.ui.workTalk?.words ? s.progress.run : undefined));
   const hands: Hands = {
+    untype: (back) => {
+      if (back && talk) dispatch(ui.asked({ conversationId: DRAFT_CHAT, text: talk.text ?? talk.words }));
+      dispatch(ui.workTalked(undefined));
+    },
     // A job that was set aside goes on once it is answered, so its next question should show again.
     send: (item, words, go, typed) => dispatch(sendWork({ item, words, typed }, () => go().then((went) => (went.done && item.state === "set_aside" && void send(item.id, ""), went)))),
-    aim: (item, lacks) => dispatch(ui.workAimed({ name: lacks ? "June" : item.title, item, lacks })),
+    aim: (item, lacks) => dispatch(ui.workAimed({ name: "June", item, lacks })),
     told: (words) => dispatch(ui.workTold(words)),
     mark: (item, mark) => {
       const part = partOf(item);
@@ -347,26 +355,52 @@ export function WorkScreen() {
   const items = new Map([...(shown?.items ?? []), ...deskJobs].filter((i) => !out.some((o) => o.item.id === i.id)).map((i) => [i.id, i]));
   const waiting = needing([...items.values()], shown?.page);
   // What was picked in the bar is in front, and otherwise the first that needs the owner.
-  // Words being typed stay with the thing they were begun under, unless another is picked.
+  // Words being typed keep what they were begun under, a card, a task or plain June, whatever is opened or picked afterwards, and the box names it. The thing in front stays under them too, unless another is picked.
   const typed = useAppSelector((s) => Boolean(s.ui.ask[workField(s)]));
-  const begun = useRef<{ picked?: string; id?: string; said?: Said }>({});
-  const under = typed && begun.current.picked === picked ? begun.current : undefined;
-  const need = waiting.find((n) => n.id === (under?.id ?? picked)) ?? waiting[0];
+  const begun = useRef<{ picked?: string; id?: string; said?: Said; task?: Task; name?: string }>({});
+  // Words that come back by Undo begin under what is shown as they arrive.
+  const had = useRef(false);
+  const kept = typed && had.current ? begun.current : undefined;
+  had.current = typed;
+  const need = waiting.find((n) => n.id === (kept && kept.picked === picked ? kept.id : picked)) ?? waiting[0];
   const part = shown?.page.parts.find((p) => p.item === need?.id);
   const front = part && items.get(part.item);
-  // What is in front, as the box would say it, goes with what is typed to June, unless the list stands in its place.
-  const box = shown && !all && boxModel({ needs: front && need ? [need] : [], page: shown.page });
-  if (!under) begun.current = { picked, id: front?.id, said: box ? boxSaid(box) : undefined };
-  // Typed words go to June, whatever is shown, unless "Answer in words" was pressed on an item. Then they go to it, and only while it still asks what the owner saw.
+  // The card the box's words may be meant for: the thing in front, or in the list the open row when it waits. As the box would say it, it goes with what is typed to June.
+  const rowNeed = all ? waiting.find((n) => n.id === row) : front && need;
+  const card = rowNeed ? items.get(rowNeed.id) : undefined;
+  const box = shown && (all ? rowNeed && boxModel({ needs: [rowNeed], page: shown.page }) : boxModel({ needs: rowNeed ? [rowNeed] : [], page: shown.page }));
+  const { data: tasks } = useAllTasksQuery();
+  const rowTask = all && row ? tasks?.find((t) => workId(t) === row) : undefined;
+  if (!kept) begun.current = { picked, id: front?.id, said: !rowTask && box ? boxSaid(box) : undefined, task: rowTask, name: rowTask?.title ?? (card && sendName(card)) };
+  const { task } = begun.current;
+  /** Whether an item takes an answer in the owner's words. */
+  const answers = (item?: WorkItem) => !!item && pressable(item) && actionsFor(item).answers;
+  // Typed words go to June, whatever is shown, unless her own step on an item lacks something and the field was given to it.
   const to = useAppSelector((s) => s.ui.workTo);
-  const asks = to && items.get(to.item.id);
-  const stillAsks = to?.lacks ? stageLacks(stepStage(shown?.page.parts.find((p) => p.item === to.item.id) ?? { item: to.item.id })) : asks && asks.question === to?.item.question && actionsFor(asks).answers;
+  const stillLacks = to && stageLacks(stepStage(shown?.page.parts.find((p) => p.item === to.item.id) ?? { item: to.item.id }));
   // With no words begun there is nothing to keep for something that has gone.
   useEffect(() => {
-    if (to && shown && !typed && !stillAsks) dispatch(ui.workAimed(undefined));
-  }, [to, shown, typed, stillAsks, dispatch]);
-  const { data: tasks } = useAllTasksQuery();
-  const task = all && row ? tasks?.find((t) => workId(t) === row) : undefined;
+    if (to && shown && !typed && !stillLacks) dispatch(ui.workAimed(undefined));
+  }, [to, shown, typed, stillLacks, dispatch]);
+  // The words are for the question the owner saw: once their item asks something else, or is gone, they are for nobody.
+  const asked = talk?.item ? items.get(talk.item) : undefined;
+  const live = asked && (waiting.find((n) => n.id === asked.id)?.question ?? "") === talk!.question ? asked : undefined;
+  // Until June has answered in words, and after she proposed them as the answer, they stand on the item with its Send.
+  if (talk && answers(live) && (talk.text !== undefined || !talk.reply)) hands.typed = { item: live!.id, words: talk.text ?? talk.words, proposed: talk.text !== undefined };
+  // June's reply is kept with the words, since her run ends before it is read.
+  const answer = run?.answer;
+  useEffect(() => {
+    if (answer) dispatch(ui.workTalkGot({ reply: answer }));
+  }, [answer, dispatch]);
+  // What her card tool proposed is done as the item's own buttons do it: an answer waits for Send, a reworded reply stands in the reply's field unsent, and later puts the item off with Undo.
+  const proposal = run?.proposal;
+  useEffect(() => {
+    if (!proposal || !live || proposal.item !== live.id || proposal.question !== talk?.question) return;
+    if (proposal.do === "later") hands.mark(live, "hidden");
+    if (proposal.do === "reword" && live.source === "draft") hands.draft(live.id, proposal.text);
+    if (proposal.do === "answer" && answers(live)) dispatch(ui.workTalkGot({ text: proposal.text }));
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [proposal]);
   const chat = useTaskChat(task);
   const onTask = task && !to;
   const reply = useReply(hands);
@@ -374,9 +408,36 @@ export function WorkScreen() {
   const given = async (words: string) => {
     if (!to) return;
     dispatch(ui.workAimed(undefined));
-    const says = to.lacks ? await stepTell(to.item.id, to.lacks, words, posted) : stillAsks ? reply(to.item, words, true) : notWaiting(to.name);
+    const says = await stepTell(to.item.id, to.lacks, words, posted);
     if (says) dispatch(ui.workReturned({ to, says, words }));
   };
+  // The owner's words and June's reply, under the card or over the box. Words that stand on their item are not said twice, and an item that still asks takes them by one press also after June answered in words.
+  const talked = talk ? (
+    <div className="flex w-full flex-col gap-3 pt-2 text-base">
+      {hands.typed ? null : (
+        <p dir="auto" className="max-w-[80%] self-end rounded-2xl bg-muted px-4 py-2 wrap-anywhere whitespace-pre-wrap">
+          {talk.words}
+        </p>
+      )}
+      {!hands.typed && answers(live) ? (
+        <Button variant="ghost" className={`-mt-2 self-end ${QUIET}`} onClick={() => (hands.untype(), reply(live!, talk.words, true))}>
+          Send to {sendName(live!)}
+        </Button>
+      ) : null}
+      {talk.reply ? (
+        <div className="flex gap-3">
+          <Face state={june} className="shrink-0 text-base" still />
+          <div className="min-w-0 flex-1">
+            <ReplyMarkdown text={talk.reply} />
+          </div>
+        </div>
+      ) : run ? (
+        <p role="status" className="flex items-center gap-2 text-muted-foreground">
+          <WorkingDots /> <span className="truncate">{run.status}</span>
+        </p>
+      ) : null}
+    </div>
+  ) : null;
   // Another thing that takes the front's place is not pressed by a click meant for the one before.
   const place = useRef<{ id?: string; at: number }>({ at: 0 });
   if (front?.id !== place.current.id) place.current = { id: front?.id, at: place.current.id ? Date.now() : 0 };
@@ -523,6 +584,7 @@ export function WorkScreen() {
                     {everything("Everything")}
                   </>
                 )}
+                {talked}
                 {status}
               </div>
             )}
@@ -530,7 +592,12 @@ export function WorkScreen() {
         )}
       </Scroller>
       {/* A long list would hide the way back under it. */}
-      {all ? <div className="mx-auto w-full max-w-[824px] shrink-0 px-8">{status}</div> : null}
+      {all ? (
+        <div className="mx-auto max-h-[35vh] w-full max-w-[824px] shrink-0 overflow-auto px-8">
+          {talked}
+          {status}
+        </div>
+      ) : null}
       {/* The same box as a new chat, always there. Its words go to June with what is in front, unless it names somebody else. */}
       {/* An opened task has the box to itself: the question goes to its own chat, with which task it is, and the answer shows in its row. */}
       <Composer
@@ -539,10 +606,12 @@ export function WorkScreen() {
         start={onTask ? chat.open : undefined}
         context={onTask ? taskContext(task) : undefined}
         fresh={!onTask}
-        placeholder={to ? (to.lacks ? TELL : YOUR_REPLY) : onTask ? "Ask June about this task" : undefined}
+        placeholder={to ? TELL : onTask ? "Ask June about this task" : answers(card) || card?.source === "draft" ? ANSWER_OR_ASK : undefined}
         said={begun.current.said}
         instead={to ? given : undefined}
+        onAsked={onTask ? undefined : (words) => dispatch(ui.workTalked({ words, item: begun.current.said?.item || undefined, question: begun.current.said?.question }))}
         to={to}
+        about={to ? undefined : begun.current.name}
         onLeave={() => dispatch(ui.workAimed(undefined))}
       />
     </div>

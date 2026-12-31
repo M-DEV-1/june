@@ -1,7 +1,8 @@
 /** What can be done about an item on the Work page, in the card and in an opened row alike. */
 
-import { actionsFor, allow, allowing, approve, approving, cannotReach, IN_WORDS, replyOf, say, sentTo, type Action, type Posted } from "../actions";
-import { useState, type ReactNode } from "react";
+import { actionsFor, allow, allowing, approve, approving, cannotReach, replyOf, say, sentTo, type Action, type Posted } from "../actions";
+import { DEAF_MS } from "../box";
+import { useRef, useState, type ReactNode } from "react";
 
 import { Button } from "@/components/ui/button";
 import { Textarea } from "@/components/ui/textarea";
@@ -10,7 +11,7 @@ import { useOpenLink } from "./parts";
 import { ui, useAppDispatch, type Went } from "./store";
 import type { Ready } from "../step";
 
-/** What an item can do to the page: put a mark on itself, say that it was dealt with, send something to a person or a session, take the field for an answer in the owner's words, say something in the status line, and keep a reply that is being changed. */
+/** What an item can do to the page: put a mark on itself, say that it was dealt with, send something to a person or a session, take the field for what June's step on it lacks, say something in the status line, and keep a reply that is being changed. */
 export type Hands = {
   mark: (item: WorkItem, mark: "done" | "hidden") => void;
   /** Takes the mark on an item back. */
@@ -20,8 +21,12 @@ export type Hands = {
   answered: (item: WorkItem, words: string) => void;
   /** Waits HOLD_MS with Undo, with the item out of the way, and then sends. Input: the item, the words to say meanwhile, what sends it, and the words when they were typed, which can be put back in the field when they do not go. */
   send: (item: WorkItem, words: string, go: () => Promise<Went>, typed?: string) => void;
-  /** Gives the field on the page to an item, or to June's own step on it when that lacks something. */
-  aim: (item: WorkItem, lacks?: Ready) => void;
+  /** Gives the field on the page to June's own step on an item, which lacks something. */
+  aim: (item: WorkItem, lacks: Ready) => void;
+  /** The words typed in the box under an item that wait for a press on its Send: as typed, or as June's card tool read them, which `proposed` says. */
+  typed?: { item: string; words: string; proposed: boolean };
+  /** Puts those words away, or back in the box to be changed. */
+  untype: (back?: boolean) => void;
   told: (words: string) => void;
   drafts: Record<string, string | undefined>;
   draft: (id: string, text?: string) => void;
@@ -49,6 +54,8 @@ export function useReply(hands: Hands): (item: WorkItem, words: string, typed?: 
 
 export const jobId = (item: WorkItem) => item.id.replace(/^job:/, "");
 export const folder = (dir = "") => dir.split(/[\\/]/).filter(Boolean).pop() ?? "";
+/** Whom an answer to an item goes to, as its Send button says it: its project, or its own name. */
+export const sendName = (item: WorkItem) => folder(item.dir) || item.title;
 /** The name of the repository in a pull request's link, or "". */
 export const repo = (url = "") => /\/([^/]+)\/(?:pull|pulls|merge_requests)\/\d+/.exec(url)?.[1] ?? "";
 /** A row of buttons, whose first one stands in line with the words above it also when it is a quiet one. */
@@ -65,6 +72,35 @@ export function Recent({ id, turns = true, tried = true }: { id: string; turns?:
       {tried ? <p role="status" className="text-base text-muted-foreground" dir="auto">{says}</p> : null}
       {turns && data?.turns ? <div className="max-h-80 w-full overflow-auto border-l-2 pl-3 text-base wrap-anywhere whitespace-pre-wrap" dir="auto" ref={(el) => void (el && (el.scrollTop = el.scrollHeight))}>{data.turns}</div> : null}
     </>
+  );
+}
+
+/** Words typed in the box under an item that takes an answer, in place of its buttons. They go only by a press on Send here, after the usual wait with Undo, and never by the Enter that brought them: a press in the first moments, or from a key still held, does nothing. */
+function Typed({ item, words, proposed, hands }: { item: WorkItem; words: string; proposed: boolean; hands: Hands }) {
+  const reply = useReply(hands);
+  const since = useRef(Date.now());
+  const send = () => {
+    if (Date.now() - since.current < DEAF_MS) return;
+    hands.untype();
+    reply(item, words, true);
+  };
+  return (
+    <div className="flex flex-col gap-3 py-1">
+      <p dir="auto" className="rounded-xl bg-muted px-4 py-3 text-base wrap-anywhere whitespace-pre-wrap">
+        {words}
+      </p>
+      <div className={BUTTONS}>
+        <Button variant={proposed ? "default" : "secondary"} className={PILL} onKeyDown={(e) => e.repeat && e.preventDefault()} onClick={send}>
+          Send to {sendName(item)}
+        </Button>
+        <Button variant="secondary" className={PILL} onClick={() => hands.untype(true)}>
+          Change it
+        </Button>
+        <Button variant="ghost" className={QUIET} onClick={() => (hands.untype(), hands.mark(item, "hidden"))}>
+          Not now
+        </Button>
+      </div>
+    </div>
   );
 }
 
@@ -96,6 +132,7 @@ function Pressed({ item, replies, hands, more }: { item: WorkItem; replies: stri
   const shown = actions.filter((a) => a.key !== "" || item.state === "needs_you");
   // A session that takes no answer from here shows its last words, so there is more to it than a way to open it.
   const unreached = item.source === "session" && !answers;
+  if (answers && hands.typed?.item === item.id) return <Typed item={item} words={hands.typed.words} proposed={hands.typed.proposed} hands={hands} />;
   const button = (a: Action) => (
     <Button key={a.key} variant={a.look === "later" ? "ghost" : a.look === "yes" ? "default" : "secondary"} className={a.look === "later" ? QUIET : PILL} onClick={() => void press(a.key)}>
       {a.key === "copy" && copied ? "Copied" : a.label}
@@ -109,11 +146,6 @@ function Pressed({ item, replies, hands, more }: { item: WorkItem; replies: stri
       {item.source === "session" && !item.say && (item.state === "needs_you" || item.state === "set_aside") ? <p className="text-base text-muted-foreground">{cannotReach(item)}</p> : null}
       <div className={BUTTONS}>
         {shown.filter((a) => a.look !== "later").map(button)}
-        {answers ? (
-          <Button variant={shown[0]?.look === "yes" ? "ghost" : "secondary"} className={shown[0]?.look === "yes" ? QUIET : PILL} onClick={() => hands.aim(item)}>
-            {IN_WORDS}
-          </Button>
-        ) : null}
         {shown.filter((a) => a.look === "later").map(button)}
         {more}
       </div>
@@ -157,6 +189,12 @@ function Draft({ item, hands }: { item: WorkItem; hands: Hands }) {
         <Button className={PILL} disabled={isLoading || (!chat && !text.trim())} onClick={() => void (chat ? press("yes", `Yes: ${item.title}`) : press("send", `Sent: ${text}`))}>
           {chat ? "Yes" : "Send"}
         </Button>
+        {/* A reply June or the owner changed can be the stored one again. */}
+        {!chat && text !== (item.draft ?? "") ? (
+          <Button variant="secondary" className={PILL} disabled={isLoading} onClick={() => hands.draft(item.id)}>
+            Put the old one back
+          </Button>
+        ) : null}
         <Button variant={chat ? "secondary" : "ghost"} className={chat ? PILL : QUIET} disabled={isLoading} onClick={() => void (chat ? press("no", `No: ${item.title}`) : hands.mark(item, "hidden"))}>
           {chat ? "No" : "Not now"}
         </Button>

@@ -7,8 +7,9 @@ import { afterEach, expect, test, vi } from "vitest";
 import { OPEN_AT_KEY } from "../app/state";
 import { DEAF_MS } from "../box";
 import { closeNotice } from "../shared/notice";
+import type { DaemonEvent } from "../shared/wire";
 import { juneApi, type PagePart, type WorkItem, type WorkPage } from "./api";
-import { makeStore, ui, type AppStore } from "./store";
+import { makeStore, progress, ui, type AppStore } from "./store";
 import { renderApp as render } from "./testing";
 import { STATUS_MS } from "./work";
 
@@ -33,7 +34,6 @@ const ask = item("job:j1", { state: "needs_you", source: "job", title: "Export",
 const session = item("session:s1", { state: "needs_you", title: "Tide fix", question: "Merge it?", say: true, resume: "claude --resume s1", dir: "/code/tide" });
 const part = (i: WorkItem, over: Partial<PagePart> = {}): PagePart => ({ text: `About ${i.title}`, item: i.id, tier: "now", why: ["blocks", "Stopped until you answer"], ...over });
 
-const JUNE = "Ask June, or give it something to do";
 const press = async (name: string | RegExp) => userEvent.click(await screen.findByRole("button", { name }));
 const gone = (left: () => void) => waitFor(left, { timeout: HOLD_MS + 2000 });
 /** Answers the requests a test names itself, and leaves the rest to the fake daemon. */
@@ -41,6 +41,18 @@ const daemonBut = (own: (url: string, request: Request) => Response | undefined 
   const daemon = globalThis.fetch;
   vi.stubGlobal("fetch", async (request: Request) => (await own(request.url, request.clone() as Request)) ?? daemon(request));
 };
+
+/** Types words in the box under the card in front and, once its Send takes a press, presses it. */
+const answer = async (words: string, to: string) => {
+  await userEvent.type(await screen.findByPlaceholderText("Answer in words, or ask June anything"), `${words}{Enter}`);
+  await screen.findByRole("button", { name: `Send to ${to}` });
+  await new Promise((r) => setTimeout(r, DEAF_MS));
+  await press(`Send to ${to}`);
+};
+/** Plays the daemon's event stream for the ask the fake daemon names: one event, or with none the end of June's run. */
+const stream = (store: AppStore) => (ev?: Partial<DaemonEvent>) => act(() => void store.dispatch(ev ? progress.eventArrived({ id: "ask-1", type: "status", ...ev } as DaemonEvent) : progress.runEnded("ask-1")));
+/** Everything the window posted that a session, a job or a person would get. */
+const sent = (calls: { method: string; path: string }[]) => calls.filter((c) => c.method === "POST" && /\/(say|answer)$|^\/drafts\//.test(c.path));
 
 /** A page whose parts for now are what needs the owner, as the daemon names them. */
 const page = (lead: string, ...parts: PagePart[]): WorkPage => ({ at, lead, parts, needs: parts.filter((p) => p.tier === "now").map((p) => p.item) });
@@ -91,36 +103,16 @@ test("a session that cannot be opened shows its last turns, asked for with the w
   expect(await screen.findByText("claude: Merge it?")).toBeTruthy();
 });
 
-test("an answer, pressed or in words, waits three seconds with Undo and then goes with the question the owner saw", { timeout: 30000 }, async () => {
+test("a pressed answer waits three seconds with Undo and then goes with the question the owner saw", { timeout: 30000 }, async () => {
   const { calls } = renderApp({ work: [ask], page: page("One is stuck", part(ask, { replies: ["Use tabs"] })) }, { place: "work" });
   await press("Use tabs");
   expect(await screen.findByText("Sending to Export: Use tabs")).toBeTruthy();
   expect(calls.some((c) => c.path === "/jobs/j1/answer")).toBe(false);
   await gone(() => expect(calls).toContainEqual({ method: "POST", path: "/jobs/j1/answer", body: { text: "Use tabs", question: "Tabs?" } }));
   expect(await screen.findByText("Sent to Export: Use tabs")).toBeTruthy();
-  cleanup();
-  const typed = renderApp({ work: [ask], page: page("One is stuck", part(ask)) }, { place: "work" });
-  await press("Answer in words");
-  // The field says who gets the words and has the keyboard.
-  const field = screen.getByRole("textbox", { name: "To Export" }) as HTMLTextAreaElement;
-  expect(screen.getByText("To Export")).toBeTruthy();
-  expect(document.activeElement).toBe(field);
-  await userEvent.keyboard("Tabs, please{Enter}");
-  expect(await screen.findByText("Sending to Export: Tabs, please")).toBeTruthy();
-  expect(screen.queryByText("To Export")).toBeNull();
-  // Undo puts the item in front and the words in the field, for whom they were.
-  await press("Undo");
-  expect(await screen.findByRole("heading", { name: "About Export" })).toBeTruthy();
-  await waitFor(() => expect(field.value).toBe("Tabs, please"));
-  expect(screen.getByText("To Export")).toBeTruthy();
-  await new Promise((r) => setTimeout(r, HOLD_MS + 200));
-  expect(typed.calls.some((c) => c.path === "/jobs/j1/answer")).toBe(false);
-  await userEvent.type(field, "{Enter}");
-  await gone(() => expect(typed.calls).toContainEqual({ method: "POST", path: "/jobs/j1/answer", body: { text: "Tabs, please", question: "Tabs?" } }));
-  expect(typed.calls.some((c) => c.path === "/ask")).toBe(false);
 });
 
-test("typed words go to June, whatever is shown, and to an item only after Answer in words on it", async () => {
+test("typed words go to June, whatever is shown, with the card in front or the open row of the list as what they may be about", async () => {
   const told = (calls: { method: string; path: string; body?: unknown }[]) => calls.filter((c) => c.method === "POST" && (c.path === "/ask" || /(answer|say)$/.test(c.path)));
   const asked = async (before: () => Promise<unknown>) => {
     const { calls } = renderApp({ work: [session, ask], page: page("", part(session), part(ask)) }, { place: "work" });
@@ -137,14 +129,12 @@ test("typed words go to June, whatever is shown, and to an item only after Answe
   // With everything open no card is on the screen, so none goes along.
   const all = await asked(async () => userEvent.click(await screen.findByRole("button", { name: ALL })));
   expect([all.path, all.body.item]).toEqual(["/ask", undefined]);
-  const left = await asked(async () => {
-    await press("Answer in words");
-    await userEvent.keyboard("half{Escape}");
-    expect(screen.getByText("To Tide fix")).toBeTruthy();
-    await userEvent.keyboard("{Escape}");
-    expect(screen.queryByText("To Tide fix")).toBeNull();
+  // An open row of the list is the card.
+  const row = await asked(async () => {
+    await userEvent.click(await screen.findByRole("button", { name: ALL }));
+    await press(/^Export Tabs\?/);
   });
-  expect(left.path).toBe("/ask");
+  expect([row.path, row.body.item]).toEqual(["/ask", "job:j1"]);
 });
 
 test("a step that lacks something takes the words typed on the page as what was missing, and opens no chat", async () => {
@@ -202,7 +192,7 @@ test("more that waits is listed by one button under the card and stepped through
   // While the draft holds words the keys do not step, wherever the focus is.
   await userEvent.keyboard("{ArrowRight}");
   await front("About Job 2");
-  const field = screen.getByPlaceholderText(JUNE);
+  const field = screen.getByRole("textbox", { name: "Ask June" });
   await userEvent.type(field, "Tabs");
   (field as HTMLElement).blur();
   await userEvent.keyboard("{ArrowRight}{ArrowLeft}{ArrowLeft}");
@@ -289,69 +279,7 @@ test("a finished review is approved or its note copied, and a session that takes
   renderApp({ work: [{ ...asks, say: false }], page: page("", part(asks, { replies: ["Yes, merge"] })) }, { place: "work" });
   expect(await screen.findByRole("button", { name: "Open it" })).toBeTruthy();
   expect(screen.queryByRole("button", { name: "Yes, merge" })).toBeNull();
-  expect(screen.queryByRole("button", { name: "Answer in words" })).toBeNull();
   expect(screen.getByText("June cannot reach this session.")).toBeTruthy();
-});
-
-test("words for an item go with the question they were begun under, and to nothing once it asks something else or is gone", { timeout: 30000 }, async () => {
-  const { calls, store } = renderApp({ work: [session, ask], page: page("", part(session), part(ask)) }, { place: "work" });
-  const change = (to: (items: WorkItem[]) => void) => act(() => void store.dispatch(juneApi.util.updateQueryData("work", 7, (w) => to(w.items))));
-  // From a row of the list, with nothing of it in front.
-  await userEvent.click(await screen.findByRole("button", { name: ALL }));
-  await press(/^Tide fix Merge it\?/);
-  await press("Answer in words");
-  await userEvent.keyboard("Yes");
-  const field = screen.getByRole("textbox", { name: "To Tide fix" }) as HTMLTextAreaElement;
-  const box = () => field.value;
-  change((items) => void (items[0].question = "Delete it?"));
-  expect(await screen.findAllByText("Delete it?")).toBeTruthy();
-  await userEvent.type(field, "{Enter}");
-  expect(await screen.findByText("Tide fix is not waiting for this any more, so nothing was sent.")).toBeTruthy();
-  // The words go back into the field only by a press, and pressed again on the item they are for what is asked now.
-  expect(box()).toBe("");
-  await press("Back to the field");
-  expect(box()).toBe("Yes");
-  await press("Answer in words");
-  change((items) => void items.splice(0, 1));
-  await waitFor(() => expect(screen.queryByText("Delete it?")).toBeNull());
-  await userEvent.type(field, "{Enter}");
-  await press("Back to the field");
-  expect(box()).toBe("Yes");
-  expect(screen.getByText("To Tide fix")).toBeTruthy();
-  expect(calls.some((c) => c.method === "POST")).toBe(false);
-  // With no words begun the field is June's again by itself.
-  await userEvent.clear(field);
-  await waitFor(() => expect(screen.queryByText("To Tide fix")).toBeNull());
-});
-
-test("an answer that did not go comes back with its reason and its words, but never into other words, unless it may have arrived", { timeout: 30000 }, async () => {
-  let status = 409;
-  const sent: unknown[] = [];
-  renderApp({ work: [session], page: page("", part(session)) }, { place: "work" });
-  daemonBut(async (url, request) => (url.endsWith("/say") ? (sent.push(await request.json()), new Response("June did not send that.", { status })) : undefined));
-  await press("Answer in words");
-  const field = document.activeElement as HTMLTextAreaElement;
-  await userEvent.keyboard("Yes{Enter}");
-  await userEvent.type(field, "one more thing");
-  expect(await screen.findByText("Tide fix: June did not send that.", {}, { timeout: HOLD_MS + 2000 })).toBeTruthy();
-  expect(field.value).toBe("one more thing");
-  expect(screen.queryByText("To Tide fix")).toBeNull();
-  // An empty field stays empty until the owner asks for the words, and what is begun there is still June's afterwards.
-  await userEvent.clear(field);
-  expect([field.value, screen.queryByText("To Tide fix")]).toEqual(["", null]);
-  await userEvent.type(field, "for June");
-  await press("Back to the field");
-  expect(field.value).toBe("Yes");
-  expect(screen.getByText("To Tide fix")).toBeTruthy();
-  expect(screen.queryByText("Tide fix: June did not send that.")).toBeNull();
-  status = 500;
-  await userEvent.type(field, "{Enter}");
-  expect(await screen.findByText("Tide fix: Look at the session before you send it again.", {}, { timeout: HOLD_MS + 2000 })).toBeTruthy();
-  expect(field.value).toBe("for June");
-  expect(screen.queryByRole("button", { name: "Back to the field" })).toBeNull();
-  await press("Put away");
-  expect(screen.queryByText(/Look at the session/)).toBeNull();
-  expect(sent).toEqual([{ text: "Yes", question: "Merge it?" }, { text: "Yes", question: "Merge it?" }]);
 });
 
 test("each of several things that wait can be taken back, also beside a notice and after the page was left", async () => {
@@ -373,26 +301,11 @@ test("each of several things that wait can be taken back, also beside a notice a
   expect(calls.some((c) => c.path.endsWith("/answer"))).toBe(false);
 });
 
-test("words begun for somebody are not in a new chat, and are there again when that somebody has the field", async () => {
-  const { store, calls } = renderApp({ work: [ask], page: page("", part(ask)) }, { place: "work" });
-  await press("Answer in words");
-  await userEvent.keyboard("Tell Ines yes");
-  act(() => void store.dispatch(ui.chatDraftOpened()));
-  await waitFor(() => expect(screen.queryByText("To Export")).toBeNull());
-  const chat = (await screen.findByRole("textbox", { name: "Ask June" })) as HTMLTextAreaElement;
-  expect(chat.value).toBe("");
-  await userEvent.type(chat, "{Enter}");
-  expect(calls.some((c) => c.path === "/ask")).toBe(false);
-  act(() => void store.dispatch(ui.placeShown("work")));
-  expect(((await screen.findByRole("textbox", { name: "To Export" })) as HTMLTextAreaElement).value).toBe("Tell Ines yes");
-});
-
 test("what did not go is there after the page was loaded afresh, with its reason and its words, until it is put away", { timeout: 30000 }, async () => {
   const canned = { work: [session], page: page("", part(session)) };
   renderApp(canned, { place: "work" });
   daemonBut((url) => (url.endsWith("/say") ? new Response("The session has moved on.", { status: 409 }) : undefined));
-  await press("Answer in words");
-  await userEvent.keyboard("Yes{Enter}");
+  await answer("Yes", "tide");
   // A page that ends inside the wait says that nothing went.
   expect(makeStore().getState().ui.workUnsent.map((u) => [u.says, u.words])).toEqual([["Tide fix: The window closed first, so nothing was sent.", "Yes"]]);
   await screen.findByText("Tide fix: The session has moved on.", {}, { timeout: HOLD_MS + 2000 });
@@ -400,7 +313,7 @@ test("what did not go is there after the page was loaded afresh, with its reason
   renderApp(canned, { place: "work" });
   expect(await screen.findByText("Tide fix: The session has moved on.")).toBeTruthy();
   await press("Back to the field");
-  expect((screen.getByRole("textbox", { name: "To Tide fix" }) as HTMLTextAreaElement).value).toBe("Yes");
+  expect((screen.getByRole("textbox", { name: "Ask June" }) as HTMLTextAreaElement).value).toBe("Yes");
   expect(makeStore().getState().ui.workUnsent).toEqual([]);
 });
 
@@ -520,4 +433,84 @@ test("the page says one thing that happened at a time, and it goes after a few s
   expect(screen.queryByText("Opened in your terminal")).toBeNull();
   expect(screen.queryByText("Not now: Export")).toBeNull();
   vi.useRealTimers();
+});
+
+test("words typed under a card reach it only by a press on its Send, which Undo takes back with the words", { timeout: 30000 }, async () => {
+  const { calls, store } = renderApp({ work: [session], page: page("", part(session)) }, { place: "work" });
+  const emit = stream(store);
+  const field = (await screen.findByPlaceholderText("Answer in words, or ask June anything")) as HTMLTextAreaElement;
+  // A second Enter right after the first asks nothing more and sends nothing, and neither does a press on Send in its first moments.
+  await userEvent.type(field, "Yes, merge it{Enter}{Enter}");
+  await press("Send to tide");
+  expect(screen.queryByText(/^Sending to/)).toBeNull();
+  expect(calls.filter((c) => c.path === "/ask").map((c) => (c.body as { item: string }).item)).toEqual(["session:s1"]);
+  // June's reading of the words is shown on the card, and still nothing goes.
+  await waitFor(() => expect(store.getState().progress.run?.askId).toBe("ask-1"));
+  emit({ type: "propose", text: "Yes, merge", detail: JSON.stringify({ do: "answer", item: "session:s1", question: "Merge it?" }) });
+  expect(await screen.findByText("Yes, merge")).toBeTruthy();
+  await new Promise((r) => setTimeout(r, HOLD_MS + 200));
+  expect(sent(calls)).toEqual([]);
+  await press("Send to tide");
+  expect(await screen.findByText("Sending to Tide fix: Yes, merge")).toBeTruthy();
+  await press("Undo");
+  await waitFor(() => expect(field.value).toBe("Yes, merge"));
+  await new Promise((r) => setTimeout(r, HOLD_MS + 200));
+  expect(sent(calls)).toEqual([]);
+  // Change it puts the words in the box, and a press on Send sends them with the question the owner saw.
+  emit();
+  await userEvent.type(field, "{Enter}");
+  await press("Change it");
+  expect(field.value).toBe("Yes, merge");
+  emit();
+  await answer("", "tide");
+  await gone(() => expect(sent(calls)).toEqual([{ method: "POST", path: "/work/session%3As1/say", body: { text: "Yes, merge", question: "Merge it?" } }]));
+});
+
+test("what June proposes is dropped when the item asks something else, changes a reply without sending it, and puts off with Undo", async () => {
+  const draft = item("draft:4", { state: "needs_you", source: "draft", title: "Tomas", draft: "Thursday works." });
+  const { calls, store } = renderApp({ work: [session, draft], page: page("", part(session), part(draft)) }, { place: "work" });
+  const emit = stream(store);
+  const propose = (what: string, id: string, question: string, text = "") => emit({ type: "propose", text, detail: JSON.stringify({ do: what, item: id, question }) });
+  const type = async (words: string) => userEvent.type(await screen.findByPlaceholderText("Answer in words, or ask June anything"), `${words}{Enter}`);
+  const asked = () => waitFor(() => expect(store.getState().progress.run?.askId).toBe("ask-1"));
+  await type("Yes");
+  await asked();
+  propose("answer", "session:s1", "Merge it?", "Yes, merge");
+  expect(await screen.findByText("Yes, merge")).toBeTruthy();
+  act(() => void store.dispatch(juneApi.util.updateQueryData("work", 7, (w) => void (w.items[0].question = "Delete it?"))));
+  await waitFor(() => expect(screen.queryByRole("button", { name: "Send to tide" })).toBeNull());
+  emit();
+  // Not now, typed: the item is put off as its own button does it.
+  await waitFor(() => expect(store.getState().progress.run).toBeUndefined());
+  await type("later");
+  await asked();
+  propose("later", "session:s1", "Delete it?");
+  expect(await screen.findByText("Not now: Tide fix")).toBeTruthy();
+  expect(screen.getByRole("button", { name: "Undo" })).toBeTruthy();
+  emit();
+  // A reply is changed in its field, where the stored one can be put back.
+  await waitFor(() => expect(store.getState().progress.run).toBeUndefined());
+  const reply = (await screen.findByRole("textbox", { name: "Reply for Tomas" })) as HTMLTextAreaElement;
+  await type("say Friday");
+  await asked();
+  propose("reword", "draft:4", "", "Friday works.");
+  await waitFor(() => expect(reply.value).toBe("Friday works."));
+  // A card that has just come in front is deaf to a press for a moment.
+  await new Promise((r) => setTimeout(r, DEAF_MS));
+  await press("Put the old one back");
+  expect(reply.value).toBe("Thursday works.");
+  expect(sent(calls)).toEqual([]);
+});
+
+test("words keep what they were begun under, whose name stands beside the box, whatever is opened afterwards", async () => {
+  const { calls } = renderApp({ work: [session, ask], page: page("", part(session), part(ask)) }, { place: "work" });
+  await userEvent.type(await screen.findByPlaceholderText("Answer in words, or ask June anything"), "Yes");
+  expect(screen.getByText("About tide")).toBeTruthy();
+  await userEvent.click(screen.getByRole("button", { name: ALL }));
+  await press(/^Export Tabs\?/);
+  expect(screen.getByText("About tide")).toBeTruthy();
+  await userEvent.type(screen.getByRole("textbox", { name: "Ask June" }), "{Enter}");
+  await waitFor(() => expect(calls.filter((c) => c.path === "/ask").map((c) => (c.body as { item?: string }).item)).toEqual(["session:s1"]));
+  // With no words there is nothing to name.
+  expect(screen.queryByText("About tide")).toBeNull();
 });

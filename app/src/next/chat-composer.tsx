@@ -53,6 +53,7 @@ function useSend({
   said,
   start,
   instead,
+  onAsked,
   fresh,
   draft,
   job,
@@ -64,6 +65,7 @@ function useSend({
   said?: Said;
   start?: () => Promise<string | undefined>;
   instead?: (words: string) => Promise<void>;
+  onAsked?: (words: string) => void;
   fresh: boolean;
   draft: string;
   job?: JobRun;
@@ -124,10 +126,11 @@ function useSend({
       return;
     }
     dispatch(ui.asked({ conversationId: key, text: "" }));
+    onAsked?.(question);
     // The run is tracked under the draft's own key until the daemon says which conversation it actually opened.
     const opened = await ask(id || key, { question, conversation_id: id, brain, context, said });
     if (opened === undefined) dispatch(ui.asked({ conversationId: key, text: question }));
-    else if (fresh && !conversationId && opened) dispatch(ui.conversationOpened(opened));
+    else if (fresh && !conversationId && opened && !onAsked) dispatch(ui.conversationOpened(opened));
   };
   return send;
 }
@@ -302,7 +305,9 @@ export function Composer({
   said,
   start,
   instead,
+  onAsked,
   to,
+  about,
   onLeave,
   fresh = false,
 }: {
@@ -316,8 +321,12 @@ export function Composer({
   start?: () => Promise<string | undefined>;
   /** What the words do in place of an ask, for a field that answers something directly. */
   instead?: (words: string) => Promise<void>;
+  /** Told the words of an ask as it goes to June, by a page that shows the talk itself: the ask then opens nothing in History, where its conversation is still kept. */
+  onAsked?: (words: string) => void;
   /** Who gets the words when it is not June, said in front of them. A new one takes the keyboard. */
   to?: { name: string };
+  /** What the words were begun about when that is not plain June, said in front of them while there are any, since the placeholder is hidden then. */
+  about?: string;
   /** Escape on an empty box that names somebody, which gives it back to June. */
   onLeave?: () => void;
   /** Whether this composer may open a conversation of its own on the first message it sends, naming none to the daemon and letting it open one — a fresh chat draft, which Chats opens on "New chat" instead of creating the conversation up front. Tasks never sets this: its own `start` is what opens a conversation there, named after the task. */
@@ -330,7 +339,7 @@ export function Composer({
   const mineJob = useAppSelector((s) => (key ? s.progress.jobs[key] : undefined));
   const running =
     useAppSelector((s) => Boolean(s.progress.run)) || Boolean(mineJob && isJobLive(mineJob.state) && !mineJob.question);
-  const send = useSend({ key, conversationId, brain, context, said, start, instead, fresh, draft, job: mineJob });
+  const send = useSend({ key, conversationId, brain, context, said, start, instead, onAsked, fresh, draft, job: mineJob });
   const box = useRef<HTMLTextAreaElement>(null);
   const { dictating, notice: dictateNotice, toggle: toggleDictate, stopWaiting } = useDictation(key);
 
@@ -407,9 +416,9 @@ export function Composer({
               ) : null}
             </>
           )}
-          {to ? (
-            <span dir="auto" className="flex max-w-[40%] shrink-0 self-start py-1.5 pl-2 text-lead font-medium text-muted-foreground md:text-ui" title={to.name}>
-              <span className="truncate">To {to.name}</span>:
+          {to || (about && draft) ? (
+            <span dir="auto" className="flex max-w-[40%] shrink-0 self-start py-1.5 pl-2 text-lead font-medium text-muted-foreground md:text-ui" title={to?.name ?? about}>
+              <span className="truncate">{to ? `To ${to.name}` : `About ${about}`}</span>:
             </span>
           ) : null}
           <Textarea

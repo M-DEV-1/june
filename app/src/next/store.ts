@@ -25,11 +25,14 @@ export type HistoryKind = "chats" | "meetings" | "days";
 /** Names of pages that are now part of another one. The bar, the daemon's notices and links still use them, and placeShown takes each to where its content is. */
 export type OldPlace = HistoryKind | "tasks" | "routines" | "routine";
 
-/** An item the owner answers in words. `name` is who gets them, and `lacks` what June's own step on it made when the words are for that. */
+/** Whom words on the Work page were for: an item, or June's own step on it, with `lacks` what that step made. `name` is who gets them. */
 export type WorkTo = { name: string; item: WorkItem; lacks?: Ready };
 
-/** The key in `ask` under which the words for an item, or for June's own step on it, are kept, so they never show in a field that does not say who gets them. */
-const wordsFor = (to: WorkTo): string => `${to.lacks ? "step" : "to"}:${to.item.id}`;
+/** The last words typed in the box on the Work page and what came of them: the item they were typed under with its question as shown, the answer June's card tool proposed for it, and her reply. Nothing here is sent without a press on the item. */
+export type WorkTalk = { words: string; item?: string; question?: string; text?: string; reply?: string };
+
+/** The key in `ask` under which the words are kept: the box's own, or one for June's step on an item, so they never show in a field that does not say who gets them. */
+const wordsFor = (to: WorkTo): string => (to.lacks ? `step:${to.item.id}` : DRAFT_CHAT);
 
 /** What came of something sent: whether it went, the sentence to say, and whether typed words may be sent again. */
 export type Went = { done: boolean; says: string; back?: boolean };
@@ -92,8 +95,9 @@ type UiState = {
   openRails: string[];
   /** The item picked on the Work page. */
   workId?: string;
-  /** Who gets the words typed on the Work page when it is not June: the item with the question the owner saw, or June's own step on it when that came back lacking something. */
-  workTo?: WorkTo;
+  /** June's own step that came back lacking something, when the words typed on the Work page are for it. */
+  workTo?: WorkTo & { lacks: Ready };
+  workTalk?: WorkTalk;
   /** What was sent from the Work page and is not settled yet, oldest first. */
   workOut: WorkOut[];
   /** What did not go, oldest first, until the owner takes it back or puts it away. */
@@ -134,7 +138,7 @@ const initialUi: UiState = {
 /** Gives the field on the Work page to somebody, with these words before any begun for them since. */
 function fill(s: UiState, to: WorkTo, words: string): void {
   const key = wordsFor(to);
-  s.workTo = to;
+  s.workTo = to.lacks ? { ...to, lacks: to.lacks } : undefined;
   s.ask[key] = [words, s.ask[key]].filter(Boolean).join(" ");
 }
 
@@ -207,9 +211,17 @@ const uiSlice = createSlice({
     workPicked(s, a: PayloadAction<string | undefined>) {
       s.workId = a.payload;
     },
-    /** The owner pressed "Answer in words" on an item, or gave the field back to June. */
-    workAimed(s, a: PayloadAction<WorkTo | undefined>) {
+    /** The field is for June's step on an item, or is given back to June. */
+    workAimed(s, a: PayloadAction<UiState["workTo"]>) {
       s.workTo = a.payload;
+    },
+    /** Words were typed in the box on the Work page, or what came of the last ones is put away. */
+    workTalked(s, a: PayloadAction<WorkTalk | undefined>) {
+      s.workTalk = a.payload;
+    },
+    /** June's reply to those words, or the answer her card tool proposed, has come. */
+    workTalkGot(s, a: PayloadAction<Pick<WorkTalk, "text" | "reply">>) {
+      if (s.workTalk) Object.assign(s.workTalk, a.payload);
     },
     /** Says what has just happened on the Work page, in place of an older notice, which would read as being about it. */
     workTold(s, a: PayloadAction<string | undefined>) {
@@ -223,7 +235,7 @@ const uiSlice = createSlice({
       s.workUnsent = s.workUnsent.filter((u) => u.words || u.to.item.id !== id);
       s.workSaid = s.notice = s.workId = undefined;
     },
-    /** Undo: nothing goes, the item is in front again, and typed words are in the field for whom they were. */
+    /** Undo: nothing goes, the item is in front again, and typed words are back in the box. */
     workTakenBack(s, a: PayloadAction<string>) {
       const out = s.workOut.find((o) => o.item.id === a.payload && o.stage === "held");
       if (!out) return;
@@ -396,6 +408,8 @@ export type Run = {
   answer: string;
   steps: Step[];
   evidence: Evidence[];
+  /** What the card tool proposed for the item the question was typed under: answer, reword or later, with the item and question the daemon had from this ask, and the words. */
+  proposal?: { do: string; item: string; question: string; text: string };
   /** Whether the daemon has already said this question is over. Only ever set for a question whose "done" beat POST /ask's own reply, which is the one case the finish cannot be carried out where it arrives. */
   finished?: boolean;
   /** The "done" and "error" events that arrived before POST /ask had answered, by ask id, true for a done. Until then there is no id to tell this question's end from another client's — the hover window, a curl, a routine all finish on the same stream — so each is kept here and askAccepted settles whether one of them was this question's. */
@@ -644,6 +658,12 @@ const progressSlice = createSlice({
           run.steps.push({ n: run.steps.length + 1, name: ev.text ?? "", detail: ev.detail ?? "", failed: ev.failed });
           run.status = ev.detail || ev.text || "";
           break;
+        case "propose": {
+          // Only this window's own ask proposes here. One that comes before the ask's id is known is let go, which loses June's reading and nothing else.
+          const { do: what, item, question } = detailOf(ev.detail);
+          if (run.askId && typeof what === "string" && typeof item === "string") run.proposal = { do: what, item, question: String(question ?? ""), text: ev.text ?? "" };
+          break;
+        }
         case "answer":
           run.status = "";
           run.answer += ev.text ?? "";
