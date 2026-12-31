@@ -98,6 +98,8 @@ export type Canned = {
   recording?: boolean;
   /** The routes that should fail, each written "METHOD /path", so a test can see what the window says when a write does not go through. */
   fails?: string[];
+  /** Whether every change is refused, so that what a press showed can be seen to go back. */
+  refuses?: boolean;
   /** Whether a pressed step fails. */
   stepFails?: boolean;
 };
@@ -319,6 +321,7 @@ export function daemonFetch(canned: Canned = {}, calls: Call[] = [], emit?: (ev:
 
   let work = [...(canned.work ?? [])];
   let meetings = canned.meetings ?? [];
+  let typedTasks = 8;
   const marks = new Map<string, string>();
   const changed = () => emit?.({ id: "work", type: "work", text: "" });
   /** The items the owner has changed, which the page June wrote is no longer true about. */
@@ -472,8 +475,9 @@ export function daemonFetch(canned: Canned = {}, calls: Call[] = [], emit?: (ev:
       return { status: 200, body: { tasks: filtered } };
     }
     if (method === "POST" && path === "/tasks") {
-      tasks = [{ id: "task-9", title: (body as { title: string }).title, source: "you", owner: "me", when: new Date().toISOString(), done: false, conversation_id: "c9", detail: "you said" }, ...tasks];
-      return { status: 201, body: { id: "task-9", conversation_id: "c9" } };
+      const id = `task-${++typedTasks}`;
+      tasks = [{ id, title: (body as { title: string }).title, source: "you", owner: "me", when: new Date().toISOString(), done: false, conversation_id: "c9", detail: "you said" }, ...tasks];
+      return { status: 201, body: { id, conversation_id: "c9" } };
     }
     if (method === "POST" && done) {
       const status = typeof body === "object" && body !== null && "status" in body ? String((body as { status: unknown }).status) : "";
@@ -701,7 +705,7 @@ export function daemonFetch(canned: Canned = {}, calls: Call[] = [], emit?: (ev:
     // A restarting daemon is not there at all once its shutdown is over, which fetch says by throwing rather than by any status.
     if (Date.now() >= stoppingUntil && Date.now() < downUntil) throw new TypeError("Failed to fetch");
     calls.push({ method, path: url.pathname, body });
-    if (fails.has(`${method} ${url.pathname}`)) return new Response("no", { status: 500 });
+    if (fails.has(`${method} ${url.pathname}`) || (canned.refuses && method !== "GET")) return new Response("no", { status: 500 });
     // The one route that takes its time: the real one listens for three seconds before it answers.
     if (method === "POST" && url.pathname === "/setup/mic-test") {
       const mic = canned.mic ?? { device: "Microphone Array (Realtek Audio)", heard: true, peak: 0.42, consent: "allowed" };
@@ -1208,6 +1212,7 @@ const newerRelease: UpdateView = {
 /** What the page's query string asks the fake daemon to be, on top of the demo. Input: the query string. Output: the fixture.
  *
  * ?moment=1, 2, 3, 4 or 5 is a busy morning, a quiet evening, a failed job, messages to answer, or two finished reviews and a session that takes an answer on the Work page, ?moment=0 is the busy morning with nothing to write the page, ?empty=1 has no work at all, and ?many=1 has 52 items with long titles.
+ * ?refuse=1 refuses every change.
  * ?firstrun=1 answers /settings and /brains as a daemon that cannot answer yet, so the panels Settings and the chat page only draw in that state can be screenshotted.
  * ?onboarding=1 is a fresh install on Windows: setup not done, Claude signed in, an expired ChatGPT login, no Gemini key, an NVIDIA laptop with no local features yet. On top of it, nobrain=1 signs everything out, chatgpt=1 keeps ChatGPT signed in (and so answering, ahead of Claude), grok=1 adds a signed-in Grok, mic=blocked or mic=silent fails the microphone test the two ways it can (mic=denied is blocked with the microphone also refusing to open), gpu=none is a machine without an NVIDIA card, and done=fail has finishing setup fail to save.
  * ?update=1 offers a newer June (update=fail has its download fail the checksum, update=linux is a machine June cannot replace itself on, update=later has the daily check find it a few seconds after the page opens).
@@ -1218,6 +1223,7 @@ function fixtureFor(search: string): Canned {
   const q = new URLSearchParams(search);
   let canned: Canned = demo;
   canned = { ...canned, page: undefined, ...moment(Number(q.get("moment") ?? 1)) };
+  if (q.get("refuse") === "1") canned = { ...canned, refuses: true };
   if (q.get("step") === "fail") canned = { ...canned, stepFails: true };
   // 52 items, 29 of them set aside and the rest of the added ones done, with titles of up to 400 characters.
   if (q.get("many") === "1") {
