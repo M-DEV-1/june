@@ -1,7 +1,7 @@
-/** The Settings screen: how the window looks, the hotkey that opens it, what the daemon is allowed to watch, which brain answers and on which model and the Gemini key, the local features downloaded onto this machine, what the daemon is running on it, which version of June this is, and the token ledger. Every value is read off GET /settings, GET /setup, GET /brains, GET /status, GET /components, GET /update and GET /usage, and every control writes through the route that owns the setting, except the theme, which both windows share through localStorage. The page is a stack of grouped cards, the way a desktop settings pane is built, rather than a run of rows under grey capitals. */
+/** The Settings screen: a first page of ten rows, and the pages they open for the voice, the models and accounts, what runs on this computer, and use, storage and version. Every value is read from the daemon and every control writes through the route that owns the setting, except the theme, which both windows share through localStorage. */
 
-import { Fragment, useDeferredValue } from "react";
-import { Check, ChevronDown } from "lucide-react";
+import { Fragment, useCallback, useDeferredValue, useState } from "react";
+import { ChevronDown } from "lucide-react";
 
 import { Button } from "@/components/ui/button";
 import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigger } from "@/components/ui/dropdown-menu";
@@ -12,18 +12,17 @@ import {
   errorStatus,
   errorWord,
   useBrainsQuery,
-  useChangeRuleMutation,
-  useChangeHabitMutation,
+  useComponentsQuery,
   useHabitsQuery,
   usePickBrainMutation,
   usePreviewVoiceMutation,
+  useRoutinesQuery,
   useRulesQuery,
   useSaveSettingsMutation,
-  useSetCaptureMutation,
   useSetLiveModelMutation,
   useSettingsQuery,
   useSetupQuery,
-  useTrackerQuery,
+  useUpdateQuery,
   useUsageQuery,
   useVoicesQuery,
   SEARCH_PROVIDERS,
@@ -37,24 +36,16 @@ import {
 import { bytes, cachedInput, compact, hhmm, hotkeyKeys, modelEffort, perQuestion, tokens, took } from "./format";
 import { ModelServer } from "./model-server";
 import { AutostartSwitch, BrainChoices, GeminiKey } from "./onboarding";
-import { FeatureList } from "./onboarding-features";
-import { Blank, BrainPicker, Group, HEAD, NO_SHORTCUT, ON_WINDOWS, PageHeader, Reading, Scroller, SectionHeading, TAIL, useHotkeyUnavailable, useWide } from "./parts";
+import { FeatureList, useFeaturesUnderWay } from "./onboarding-features";
+import { Blank, BrainPicker, Group, NO_SHORTCUT, ON_WINDOWS, useHotkeyUnavailable } from "./parts";
+import { OwnPage } from "./routines";
+import { Heading, Line, Page } from "./settings-parts";
 import { settings as settingsUi, ui, useAppDispatch, useAppSelector, type Theme } from "./store";
 import { UpdateStatus } from "./update";
-import { VoicePicker } from "./voice-picker";
+import { useVoiceName, VoicePicker } from "./voice-picker";
 
 /** The keys the installer registers, drawn when the daemon reports no accelerator of its own. */
 const INSTALLED_HOTKEY = ["Ctrl", "Alt", "Space"];
-
-/** What each brain is, in a line a person can read. The daemon's own notes are written for whoever maintains June — a command to run, a file to edit, a policy to cite — so the window says it in its own words, and says nothing for a brain it has no line for. */
-const BRAIN_NOTES: Record<string, string> = {
-  antigravity: "Answers on the Google plan you already pay for.",
-  gemini: "Answers on your Gemini key. Google's free tier allows a limited number of requests a day.",
-  codex: "Answers on your ChatGPT plan, through the Codex app's sign-in.",
-  claude: "Answers on your Claude plan, through Claude Code's sign-in.",
-  grok: "Grok offers no choice of model, so there is nothing to pick here.",
-  server: "Answers on the server you set above. Talking to June out loud still uses Gemini.",
-};
 
 /** What to do before June can answer at all, drawn only while the daemon still says none of the ways of answering text is set up. Input: none — it reads GET /settings itself, so it can sit at the top of Settings without being passed anything. Output: the panel, or nothing once the daemon reports an empty step list. The daemon's own steps say which file and which command; the panel offers the same ways first-run setup does instead, none of which needs a terminal or a text editor. */
 export function FirstRunPanel() {
@@ -76,19 +67,6 @@ function SetUpCard({ lead }: { lead: string }) {
       <h2 className="text-doc text-foreground">June can't answer yet</h2>
       <p className="mt-1.5 mb-5 text-read text-muted-foreground">{lead} The quickest is a key from Google — free to get, and it also lets you talk to June out loud.</p>
       <BrainChoices geminiKey={setup?.gemini_key ?? false} />
-    </div>
-  );
-}
-
-/** One labelled row of a group. Input: the label, the sentence under it when there is one, and the control. Output: the row. */
-function Row({ label, hint, children }: { label: string; hint?: string; children: React.ReactNode }) {
-  return (
-    <div className="flex items-center justify-between gap-6 px-3.5 py-2.5">
-      <div className="min-w-0">
-        <div className="text-ui">{label}</div>
-        {hint ? <div className="mt-0.5 text-meta text-muted-foreground">{hint}</div> : null}
-      </div>
-      <div className="shrink-0">{children}</div>
     </div>
   );
 }
@@ -117,8 +95,8 @@ function Machine({ s }: { s: SettingsView }) {
   // With no embedding model the value is a sentence about what search falls back to, not a model id, so it stays in the body face.
   const noEmbeddings = s.embed_model === "none";
   return (
-    <section className="mt-10">
-      <SectionHeading>This machine</SectionHeading>
+    <section>
+      <Heading>This machine</Heading>
       <Group>
         <div className="divide-y">
           <Fact label="Model" hint="answers with" value={s.brain} mono />
@@ -149,13 +127,15 @@ function previewProblem(e: unknown, geminiKey: boolean): string {
   if (errorStatus(e) !== 503) return said || "Could not play that voice";
   const word = errorWord(e);
   if (word === "no_speaker" || /speaker/i.test(said)) return "This machine has no speaker to play it through";
-  if (word === "no_key" || /gemini|key/i.test(said) || !geminiKey) return "Hearing a voice needs a Gemini key. Add one under Brain.";
+  if (word === "no_key" || /gemini|key/i.test(said) || !geminiKey) return "Hearing a voice needs a Gemini key. Add one under Models and accounts.";
   return "This machine has no speaker to play it through";
 }
 
-/** The Voice section: the Live model, and the voice picker under it. Input: whether a Gemini key is saved, undefined while that is not known. Output: the section. */
-function VoiceSection({ geminiKey }: { geminiKey?: boolean }) {
+/** The Voice page: the voice list, and the live model as one quiet line under it. */
+function VoicePage({ onBack }: { onBack: () => void }) {
   const dispatch = useAppDispatch();
+  const { data: setup } = useSetupQuery();
+  const geminiKey = setup?.gemini_key;
   const { data } = useVoicesQuery();
   const models = data?.models ?? [];
   const [setLiveModel] = useSetLiveModelMutation();
@@ -179,93 +159,33 @@ function VoiceSection({ geminiKey }: { geminiKey?: boolean }) {
   };
 
   return (
-    <section className="mt-10">
-      <SectionHeading>Voice</SectionHeading>
+    <Page title="Voice" onBack={onBack}>
       {/* Said before the play button is pressed rather than after: with no key, talking out loud and hearing a voice you have not played before both need one. */}
-      {geminiKey === false ? <p className="mb-3 text-meta text-muted-foreground">Talking to June out loud, and hearing a voice you haven't played before, need a Gemini key. Add one under Brain.</p> : null}
-      <Group>
-        {models.length > 0 ? (
-          <Row label="Model">
-            <DropdownMenu>
-              <DropdownMenuTrigger asChild>
-                <Button variant="ghost" size="sm" aria-label="Model" className="gap-1 px-1.5 font-normal text-muted-foreground hover:text-foreground">
-                  <span className="text-foreground">{currentModel ? currentModel.label : "not set"}</span>
-                  <ChevronDown className="opacity-60" />
-                </Button>
-              </DropdownMenuTrigger>
-              {/* A handful of models, so nothing here scrolls. Each trait is a full sentence about the trade — latency against tone — so it sits on its own line under the label rather than crowding beside it the way a voice's one-word trait does. */}
-              <DropdownMenuContent align="end" className="w-72">
-                {models.map((m) => (
-                  <DropdownMenuItem key={m.name} onClick={() => void pickModel(m)} className="items-start gap-2 whitespace-nowrap">
-                    <Check className={`mt-0.5 size-3.5 shrink-0 ${m.current ? "" : "invisible"}`} />
-                    <span className="flex flex-col whitespace-normal">
-                      <span className={m.current ? "font-medium text-foreground" : undefined}>{m.label}</span>
-                      <span className="text-meta text-muted-foreground">{m.trait}</span>
-                    </span>
-                  </DropdownMenuItem>
-                ))}
-              </DropdownMenuContent>
-            </DropdownMenu>
-          </Row>
-        ) : null}
-        <VoicePicker playing={isLoading ? originalArgs : undefined} onPlay={(id) => void preview(id)} />
-      </Group>
-    </section>
-  );
-}
-
-/** The rules June has learned from presses, each with a way to turn it off or on and to forget it, and under them the habits June prepares for, each with a way to turn it off and to forget it. Input: none. Output: the section, or nothing until GET /rules has answered, which on a daemon without the route is never. */
-function LearnedSection() {
-  const dispatch = useAppDispatch();
-  const { data: rules } = useRulesQuery();
-  const [changeRule] = useChangeRuleMutation();
-  const { data: habits } = useHabitsQuery();
-  const [changeHabit] = useChangeHabitMutation();
-  if (!rules) return null;
-  // The daemon gives a refused habit and a turned-off one the same state, so only those that are on are listed.
-  const on = habits?.filter((h) => h.state === "on") ?? [];
-
-  const failed = () => dispatch(ui.noticed({ text: "Could not change that", kind: "error" }));
-  const change = (id: number, to: "on" | "off" | "forget") => changeRule({ id, change: to }).unwrap().catch(failed);
-  const changed = (id: number, to: "off" | "forget") => changeHabit({ id, change: to }).unwrap().catch(failed);
-
-  const quiet = "font-normal text-muted-foreground hover:text-foreground";
-  return (
-    <section className="mt-10">
-      <SectionHeading>What June has learned</SectionHeading>
-      <Group>
-        {rules.length === 0 && on.length === 0 ? (
-          <p className="px-3.5 py-3 text-ui text-muted-foreground">Nothing yet. June learns from what you press and what you put off.</p>
-        ) : (
-          <div className="divide-y">
-            {rules.map((r) => (
-              <Row key={r.id} label={r.says} hint={r.on ? undefined : "Off"}>
-                <div className="flex gap-1">
-                  <Button variant="ghost" size="sm" className={quiet} onClick={() => void change(r.id, r.on ? "off" : "on")}>
-                    {r.on ? "Turn off" : "Turn on"}
-                  </Button>
-                  <Button variant="ghost" size="sm" className={quiet} onClick={() => void change(r.id, "forget")}>
-                    Forget
-                  </Button>
-                </div>
-              </Row>
-            ))}
-            {on.map((h) => (
-              <Row key={`habit:${h.id}`} label={h.says} hint={`${h.where}, ${h.when}`}>
-                <div className="flex gap-1">
-                  <Button variant="ghost" size="sm" className={quiet} onClick={() => void changed(h.id, "off")}>
-                    Turn off
-                  </Button>
-                  <Button variant="ghost" size="sm" className={quiet} onClick={() => void changed(h.id, "forget")}>
-                    Forget
-                  </Button>
-                </div>
-              </Row>
-            ))}
-          </div>
-        )}
-      </Group>
-    </section>
+      {geminiKey === false ? <p className="mb-3 text-ui text-muted-foreground">Talking to June out loud, and hearing a voice you haven't played before, need a Gemini key. Add one under Models and accounts.</p> : null}
+      <VoicePicker playing={isLoading ? originalArgs : undefined} onPlay={(id) => void preview(id)} />
+      {models.length > 0 ? (
+        <div className="mt-3 flex items-center gap-1 text-ui text-muted-foreground">
+          Talks through
+          <DropdownMenu>
+            <DropdownMenuTrigger asChild>
+              <Button variant="ghost" size="sm" aria-label="Model" className="gap-1 px-1.5 font-normal">
+                {currentModel ? currentModel.label : "not set"}
+                <ChevronDown className="opacity-60" />
+              </Button>
+            </DropdownMenuTrigger>
+            <DropdownMenuContent align="start" className="w-72">
+              {models.map((m) => (
+                <DropdownMenuItem key={m.name} onClick={() => void pickModel(m)} className="flex-col items-start gap-0">
+                  <span className={m.current ? "font-semibold" : undefined}>{m.label}</span>
+                  <span className="text-meta text-muted-foreground">{m.trait}</span>
+                </DropdownMenuItem>
+              ))}
+            </DropdownMenuContent>
+          </DropdownMenu>
+          <span>A change is heard from the next call.</span>
+        </div>
+      ) : null}
+    </Page>
   );
 }
 
@@ -503,38 +423,126 @@ export function UsageLedger({ usage, up }: { usage?: Usage; up: boolean }) {
   );
 }
 
-/** The Settings screen. Input: none. Output: the page. */
-export function SettingsScreen() {
+/** A press that opens a page: the true state in a few words, then a chevron. */
+function Opens({ label, state, onOpen, id }: { label: string; state: string; onOpen: () => void; id?: string }) {
+  return (
+    <button type="button" id={id} aria-label={label} onClick={onOpen} className="flex min-h-14 w-full items-center justify-between gap-6 border-t text-left text-read outline-none first:border-t-0 focus-visible:ring-2 focus-visible:ring-ring">
+      <span>{label}</span>
+      <span className="text-muted-foreground">{state} ›</span>
+    </button>
+  );
+}
+
+/** The first page of Settings: ten rows in three groups. Input: how to open one of the other pages. */
+function FirstPage({ open }: { open: (page: string) => void }) {
   const dispatch = useAppDispatch();
   const theme = useAppSelector((s) => s.settings.theme);
+  const { data: daemon } = useSettingsQuery();
+  const { data: setup } = useSetupQuery();
+  const { data: brainList } = useBrainsQuery();
+  const { data: routines } = useRoutinesQuery();
+  const { data: rules } = useRulesQuery();
+  const { data: habits } = useHabitsQuery();
+  const { data: components } = useComponentsQuery();
+  const underWay = useFeaturesUnderWay();
+  const { data: update } = useUpdateQuery();
+  const voice = useVoiceName();
+  const [saveSettings] = useSaveSettingsMutation();
+  const hotkeyGone = useHotkeyUnavailable();
+  // The daemon reads the accelerator live off gsettings; the keys the installer registers are the fallback for a daemon that reports none.
+  const live = hotkeyKeys(daemon?.hotkey ?? "");
+  const keys = live.length ? live : INSTALLED_HOTKEY;
+
+  const brains = brainList?.brains ?? [];
+  const signedIn = brains.filter((b) => b.signed_in).length;
+  const thinks = brainList?.automatic ? "Automatic" : (brains.find((b) => b.default)?.name ?? "");
+  const count = (n: number, word: string) => `${n} ${word}${n === 1 ? "" : "s"}`;
+  const habitCount = (rules?.length ?? 0) + (habits?.filter((h) => h.state === "on").length ?? 0);
+  const features = components?.features ?? [];
+  const ready = features.filter((f) => f.state === "installed" || f.state === "external").length;
+  const local = underWay.length ? "Downloading" : components?.restart_pending ? "Restart June to finish" : features.length ? `${ready} of ${features.length} ready` : "";
+  const version = update?.available ? `June ${update.latest} is out` : update?.state === "failed" ? "Could not check for updates" : update ? "Up to date" : (setup?.version ?? "");
+  const noKey = setup?.gemini_key === false;
+
+  return (
+    <Page title="Settings">
+      {/* Nothing else on this page matters while June cannot answer, so the ways to fix it go above the first group and disappear on their own once the daemon reports nothing left to set up. */}
+      {daemon?.first_run?.steps?.length ? (
+        <div className="mt-4">
+          <FirstRunPanel />
+        </div>
+      ) : null}
+      <Heading>June</Heading>
+      <div>
+        <Opens label="Voice" state={voice} onOpen={() => open("voice")} />
+        <Opens label="Thinks with" state={brainList && !signedIn ? "Nothing signed in" : thinks} onOpen={() => open("models")} />
+        <Opens label="What June does on its own" state={routines ? `${count(routines.length, "routine")}, ${count(habitCount, "habit")}` : ""} onOpen={() => open("own")} />
+      </div>
+
+      <Heading>This computer</Heading>
+      <div>
+        <Line label="Look">
+          {/* Manual activation: an arrow key moves along the three without changing the window's colours until Enter or Space picks one. */}
+          <Tabs value={theme} activationMode="manual" onValueChange={(v) => dispatch(settingsUi.themePicked(v as Theme))}>
+            <TabsList aria-label="Look" variant="line" className="gap-3">
+              {(["light", "dark", "system"] as const).map((t) => (
+                <TabsTrigger key={t} value={t} className="text-read font-normal capitalize after:hidden data-active:font-semibold">
+                  {t}
+                </TabsTrigger>
+              ))}
+            </TabsList>
+          </Tabs>
+        </Line>
+        {/* Another program holding the keys leaves them doing nothing, so the row says so, and where June opens from instead, rather than drawing keys that will not work. */}
+        <Line label="Open June with" hint={hotkeyGone ? NO_SHORTCUT : undefined}>
+          <span className={`text-ui text-muted-foreground ${hotkeyGone ? "line-through" : ""}`}>{keys.join(" ")}</span>
+        </Line>
+        {setup ? (
+          <Line label={ON_WINDOWS ? "Start with Windows" : "Start when you log in"}>
+            <AutostartSwitch on={setup.autostart} label={ON_WINDOWS ? "Start with Windows" : "Start when you log in"} />
+          </Line>
+        ) : null}
+        {daemon?.meetings_offer ? (
+          // The daemon starts its call watcher only when offering was on as it started (cmd/daemon.go), and meetings_enabled says whether it is running; Ask to Off holds at once, Off to Ask only from the next start, so the row says so rather than looking as if it took.
+          <Line label="Ask to record calls" hint={daemon.meetings_offer === "ask" && !daemon.meetings_enabled ? "June starts asking the next time it starts" : undefined}>
+            <Switch
+              checked={daemon.meetings_offer === "ask"}
+              aria-label="Ask to record calls"
+              onCheckedChange={(on) =>
+                void saveSettings({ meetings_offer: on ? "ask" : "off" })
+                  .unwrap()
+                  .catch(() => dispatch(ui.noticed({ text: "Could not change that setting", kind: "error" })))
+              }
+            />
+          </Line>
+        ) : (
+          <Line label="Ask to record calls">
+            <span className="text-read text-muted-foreground">{daemon?.meetings_enabled ? "On" : "Off"}</span>
+          </Line>
+        )}
+      </div>
+
+      <Heading>Rarely needed</Heading>
+      <div>
+        {/* The ids are where "Set it up" and a failed answer's link scroll to. */}
+        <Opens id="brain" label="Models and accounts" state={brainList ? `${signedIn} signed in${noKey ? ", no Gemini key" : ""}` : ""} onOpen={() => open("models")} />
+        <Opens id="local-features" label="What runs on this computer" state={local} onOpen={() => open("local")} />
+        <Opens label="Use, storage and version" state={version} onOpen={() => open("use")} />
+      </div>
+    </Page>
+  );
+}
+
+/** The Models and accounts page: which AI answers and on which model, the Gemini key, the owner's own server, the coding tool and what happens when one cannot answer. */
+function ModelsPage({ onBack }: { onBack: () => void }) {
+  const dispatch = useAppDispatch();
   const { data: daemon, isError } = useSettingsQuery();
   const { data: setup } = useSetupQuery();
   const { data: brainList } = useBrainsQuery();
   const brains = brainList?.brains ?? [];
-  const { data: tracker } = useTrackerQuery();
-  const { data: usage } = useUsageQuery();
-  // The ledger is far below what the window shows, so it is drawn after the first screenful.
-  const settled = useDeferredValue(true, false);
   const [pickBrain] = usePickBrainMutation();
-  const [setCapture] = useSetCaptureMutation();
   const [saveSettings] = useSaveSettingsMutation();
-  const hotkeyGone = useHotkeyUnavailable();
-  const [wide, pane] = useWide();
-  // The daemon reads the accelerator live off gsettings; the keys the installer registers are the fallback for a daemon that reports none.
-  const live = hotkeyKeys(daemon?.hotkey ?? "");
-  const keys = live.length ? live : INSTALLED_HOTKEY;
-  // /status is the live answer and /settings is what was true when the page was read, so the live one wins when it is there.
-  const watching = tracker ? !tracker.paused : (daemon?.capture_enabled ?? false);
-  const pausedUntil = tracker?.paused ? (tracker.paused_until ?? "") : "";
-  const firstRun = Boolean(daemon?.first_run?.steps?.length);
-
-  const watch = async (on: boolean) => {
-    try {
-      await setCapture(on).unwrap();
-    } catch {
-      dispatch(ui.noticed({ text: on ? "Could not start watching" : "Could not pause watching", kind: "error" }));
-    }
-  };
+  const [serverOpen, setServerOpen] = useState(false);
 
   const pickModel = async (brain: string, model: string) => {
     try {
@@ -545,7 +553,7 @@ export function SettingsScreen() {
     }
   };
 
-  /** Writes one of the daemon's settings, and says on the rail when it did not go through; the control shows what the daemon reads back either way. */
+  /** Writes one of the daemon's settings, and says on the rail when it did not go through. */
   const save = async (change: SettingsChange) => {
     try {
       await saveSettings(change).unwrap();
@@ -555,217 +563,151 @@ export function SettingsScreen() {
   };
 
   return (
-    <div ref={pane} data-pane className="flex h-full min-h-0 flex-col">
-      <PageHeader wide={wide}>
-        <h1 className="text-ui font-medium">Settings</h1>
-      </PageHeader>
-      <Scroller bodyClassName={`${HEAD} ${TAIL}`}>
-        <Reading wide={wide}>
-          {/* Nothing else on this page matters while June cannot answer, so the ways to fix it go above the first group and disappear on their own once the daemon reports nothing left to set up. */}
-          {firstRun ? (
-            <div className="mb-8">
-              <FirstRunPanel />
-            </div>
-          ) : null}
-          <section>
-            <SectionHeading>This window</SectionHeading>
-            <Group>
-              <div className="divide-y">
-                <Row label="Look">
-                  {/* Manual activation: an arrow key moves along the three without changing the window's colours until Enter or Space picks one. */}
-                  <Tabs value={theme} activationMode="manual" onValueChange={(v) => dispatch(settingsUi.themePicked(v as Theme))}>
-                    <TabsList aria-label="Look">
-                      <TabsTrigger value="light">Light</TabsTrigger>
-                      <TabsTrigger value="dark">Dark</TabsTrigger>
-                      <TabsTrigger value="system">System</TabsTrigger>
-                    </TabsList>
-                  </Tabs>
-                </Row>
-                {/* Another program holding the keys leaves them doing nothing, so the row says so, and where June opens from instead, rather than drawing keys that will not work. */}
-                <Row label="Hotkey" hint={hotkeyGone ? NO_SHORTCUT : "the shortcut that opens this window"}>
-                  <div className={`flex gap-1 ${hotkeyGone ? "line-through opacity-60" : ""}`}>
-                    {keys.map((k) => (
-                      <kbd key={k} className="rounded-xs border border-hairline-strong px-1.5 py-0.5 text-micro text-muted-foreground uppercase">
-                        {k}
-                      </kbd>
-                    ))}
-                  </div>
-                </Row>
-                {setup ? (
-                  <Row label={ON_WINDOWS ? "Start with Windows" : "Start when you log in"} hint="June opens in the background when you sign in, so it is always keeping notes">
-                    <AutostartSwitch on={setup.autostart} label={ON_WINDOWS ? "Start with Windows" : "Start when you log in"} />
-                  </Row>
-                ) : null}
-                <Row label="Watching the screen" hint={pausedUntil ? `Paused until ${hhmm(pausedUntil)} — it starts again by itself` : "what June sees is what it can remember"}>
-                  <Switch checked={watching} aria-label="Watching the screen" onCheckedChange={(on) => void watch(on)} />
-                </Row>
-                {daemon?.meetings_offer ? (
-                  // The daemon starts its call watcher only when offering was on as it started (cmd/daemon.go), and meetings_enabled says whether it is running; Ask to Off holds at once, Off to Ask only from the next start, so the row says so rather than looking as if it took.
-                  <Row
-                    label="Offer to record calls"
-                    hint={
-                      daemon.meetings_offer === "ask" && !daemon.meetings_enabled
-                        ? "June starts asking the next time it starts — after a restart, or when you next sign in"
-                        : "when another app uses the microphone for a while, June asks whether to record the call"
-                    }
-                  >
-                    <Tabs value={daemon.meetings_offer} activationMode="manual" onValueChange={(v) => void save({ meetings_offer: v === "off" ? "off" : "ask" })}>
-                      <TabsList aria-label="Offer to record calls">
-                        <TabsTrigger value="ask">Ask</TabsTrigger>
-                        <TabsTrigger value="off">Off</TabsTrigger>
-                      </TabsList>
-                    </Tabs>
-                  </Row>
+    <Page title="Models and accounts" onBack={onBack}>
+      <div>
+        {brains.length > 0 ? (
+          <Line label="Default" hint="Answers a chat that names none">
+            <BrainPicker current="" brains={brains} automatic={brainList?.automatic} />
+          </Line>
+        ) : (
+          <p className="py-3 text-read text-muted-foreground">{isError ? "Not connected." : "No brains reported."}</p>
+        )}
+        {brains.filter((b) => b.signed_in || !setup || (b.id !== "gemini" && b.id !== "server")).map((b) => (
+          <Line key={b.id} label={b.name} hint={b.signed_in ? `Signed in${b.account ? `, ${b.account}` : ""}${b.default && !brainList?.automatic ? ", in use" : ""}` : "Not signed in"}>
+            {b.signed_in ? (
+              <div className="flex flex-wrap justify-end gap-x-4">
+                {(b.models ?? []).length === 0 ? (
+                  <span className="text-ui text-muted-foreground">no model choice</span>
                 ) : (
-                  <Row label="Recording meetings" hint="whether June offers to record your calls">
-                    <span className="text-ui text-muted-foreground">{daemon?.meetings_enabled ? "On" : "Off"}</span>
-                  </Row>
+                  // "" leads the row as the brain's own default: a brain nobody pinned a model for runs on it, and pressing it is the way back after pinning one. The owner's server has no default of its own.
+                  [...(b.id === "server" ? [] : [""]), ...b.models].map((m) => (
+                    <button
+                      key={m || "default"}
+                      type="button"
+                      aria-pressed={m === b.model}
+                      onClick={() => void pickModel(b.id, m)}
+                      className={`min-h-9 rounded-sm text-read outline-none focus-visible:ring-2 focus-visible:ring-ring ${m === b.model ? "font-semibold" : "text-muted-foreground hover:text-foreground"}`}
+                    >
+                      {m ? modelEffort(m).model : "Its default"}
+                      {/* Antigravity publishes one model id per effort, so the suffix is drawn as its own word. */}
+                      {m && modelEffort(m).effort ? <span className="ml-1 opacity-60">· {modelEffort(m).effort}</span> : null}
+                    </button>
+                  ))
                 )}
               </div>
-            </Group>
-          </section>
-
-          {/* The id is where an answer that failed for want of a key or a login sends the person. */}
-          <section id="brain" className="mt-10 scroll-mt-8">
-            <SectionHeading>Brain</SectionHeading>
-            <Group>
-              {/* The panel at the top already holds the key box while nothing can answer, and two boxes for one key would ask which one counts. A daemon too old to answer GET /setup cannot take a key from here at all. */}
-              {setup && !firstRun ? (
-                <div className="border-b px-3.5 py-3">
-                  <GeminiKey saved={setup.gemini_key} manage />
-                </div>
-              ) : null}
-              {setup && !firstRun ? (
-                <div className="border-b px-3.5 py-3">
-                  <ModelServer setup={setup} model={brains.find((b) => b.id === "server")?.model} />
-                </div>
-              ) : null}
-              <div className="border-b">
-                <Row label="Show Claude plan usage" hint="Reads your Claude Code login's usage from an undocumented Anthropic endpoint. Turn off if you would rather it did not.">
-                  <Switch
-                    checked={daemon?.claude_usage_from_login ?? true}
-                    aria-label="Show Claude plan usage"
-                    onCheckedChange={(on) => void save({ claude_usage_from_login: on })}
-                  />
-                </Row>
+            ) : null}
+          </Line>
+        ))}
+        {/* A daemon too old to answer GET /setup cannot take a key or a server from here at all. */}
+        {setup ? (
+          <>
+            <div className="border-t py-3">
+              <GeminiKey saved={setup.gemini_key} manage />
+            </div>
+            {serverOpen ? (
+              <div className="border-t py-3">
+                <ModelServer setup={setup} model={brains.find((b) => b.id === "server")?.model} />
               </div>
-              {daemon?.allow_fallback !== undefined ? (
-                <div className="border-b">
-                  {/* The daemon reads this for background work only (agent.DutyFallbackAllowed); a question you ask is still handed on when the AI you picked is out of allowance or signed out, so the hint names what the switch covers and promises nothing about questions. */}
-                  <Row label="If your chosen AI can't answer, try my other signed-in AIs" hint="Covers June's background work: tidying its notes and writing up meetings. On, that can use up the allowance on your other plans; off, only the AI you picked does it.">
-                    <Switch checked={daemon.allow_fallback} aria-label="If your chosen AI can't answer, try my other signed-in AIs" onCheckedChange={(on) => void save({ allow_fallback: on })} />
-                  </Row>
-                </div>
-              ) : null}
-              {brains.length > 0 ? (
-                <div className="border-b">
-                  {/* The same control as the header of Chats and Tasks, so the way back to letting June pick is in Settings too and not only in a chat's header. */}
-                  <Row label="Default brain" hint="what a chat that names none is answered by">
-                    <BrainPicker current="" brains={brains} automatic={brainList?.automatic} />
-                  </Row>
-                </div>
-              ) : null}
-              {daemon?.code_tools?.length ? (
-                <div className="border-b">
-                  <Row label="Coding tool" hint="what June runs coding work with">
-                    <DropdownMenu>
-                      <DropdownMenuTrigger asChild>
-                        <Button variant="ghost" size="sm" aria-label="Coding tool" className="gap-1 px-1.5 font-normal">
-                          {daemon.code_tool || "the one I used last"}
-                          <ChevronDown className="opacity-60" />
-                        </Button>
-                      </DropdownMenuTrigger>
-                      <DropdownMenuContent align="end">
-                        {["", ...daemon.code_tools].map((t) => (
-                          <DropdownMenuItem key={t} onClick={() => void save({ code_tool: t })}>
-                            <Check className={t === (daemon.code_tool ?? "") ? "" : "invisible"} />
-                            {t || "the one I used last"}
-                          </DropdownMenuItem>
-                        ))}
-                      </DropdownMenuContent>
-                    </DropdownMenu>
-                  </Row>
-                </div>
-              ) : null}
-              {brains.length === 0 ? (
-                <p className="px-3.5 py-3 text-ui text-muted-foreground">{isError ? "Not connected." : "No brains reported."}</p>
-              ) : (
-                <div className="divide-y">
-                  {brains.map((b) => (
-                    <div key={b.id} className="px-3.5 py-3">
-                      <div className="flex items-baseline justify-between gap-4">
-                        <span className="text-ui font-medium">{b.name}</span>
-                        <span className={`text-meta ${b.signed_in ? "text-muted-foreground" : "text-destructive"}`}>
-                          {b.signed_in ? (b.account ? `signed in · ${b.account}` : "signed in") : "not signed in"}
-                        </span>
-                      </div>
-                      {b.signed_in ? (
-                        <div className="mt-2 flex flex-wrap gap-1">
-                          {(b.models ?? []).length === 0 ? (
-                            <span className="text-meta text-muted-foreground">no model choice exposed</span>
-                          ) : (
-                            // "" leads the row as "default model": a brain nobody pinned a model for runs on its own default, which is the chip lit for it, and pressing it is the way back to that after pinning one. Lighting the first listed model instead claimed a pin that was never made.
-                            [...(b.id === "server" ? [] : [""]), ...b.models].map((m) => (
-                              <button
-                                key={m || "default"}
-                                type="button"
-                                aria-pressed={m === b.model}
-                                onClick={() => void pickModel(b.id, m)}
-                                className={`rounded-full px-2.5 py-1 text-meta outline-none transition-colors focus-visible:ring-2 focus-visible:ring-ring ${m === b.model ? "bg-primary/15 text-foreground" : "bg-muted text-muted-foreground hover:bg-hover hover:text-foreground"}`}
-                              >
-                                {m ? modelEffort(m).model : "default model"}
-                                {/* Antigravity has no effort setting of its own: it publishes one model id per effort, so the suffix is the dial and is drawn as its own word rather than buried in the id. */}
-                                {m && modelEffort(m).effort ? (
-                                  <span className="ml-1 opacity-60">· {modelEffort(m).effort}</span>
-                                ) : null}
-                              </button>
-                            ))
-                          )}
-                        </div>
-                      ) : null}
-                      {BRAIN_NOTES[b.id] ? <p className="mt-1.5 text-meta text-muted-foreground">{BRAIN_NOTES[b.id]}</p> : null}
-                    </div>
-                  ))}
-                </div>
-              )}
-            </Group>
-          </section>
+            ) : (
+              <Line label="Your own server" hint={setup.model_server || "Ollama, LM Studio, OpenRouter and the like"}>
+                <Button variant="secondary" onClick={() => setServerOpen(true)}>
+                  {setup.model_server ? "Change" : "Set up"}
+                </Button>
+              </Line>
+            )}
+          </>
+        ) : null}
+        {daemon?.code_tools?.length ? (
+          <Line label="Coding tool" hint="What June runs coding work with">
+            <DropdownMenu>
+              <DropdownMenuTrigger asChild>
+                <Button variant="ghost" size="sm" aria-label="Coding tool" className="gap-1 px-1.5 font-normal">
+                  {daemon.code_tool || "the one I used last"}
+                  <ChevronDown className="opacity-60" />
+                </Button>
+              </DropdownMenuTrigger>
+              <DropdownMenuContent align="end">
+                {["", ...daemon.code_tools].map((t) => (
+                  <DropdownMenuItem key={t} onClick={() => void save({ code_tool: t })} className={t === (daemon.code_tool ?? "") ? "font-semibold" : undefined}>
+                    {t || "the one I used last"}
+                  </DropdownMenuItem>
+                ))}
+              </DropdownMenuContent>
+            </DropdownMenu>
+          </Line>
+        ) : null}
+      </div>
 
-          <LearnedSection />
-
-          <VoiceSection geminiKey={setup?.gemini_key} />
-
-          {/* The id is where the composer's "Set it up" for voice typing lands. */}
-          <section id="local-features" className="mt-10 scroll-mt-8">
-            <SectionHeading aside="run on this PC, not online">Local features</SectionHeading>
-            <FeatureList manage />
-          </section>
-
-          {daemon ? <Machine s={daemon} /> : null}
-
-          <section className="mt-10">
-            <SectionHeading>About June</SectionHeading>
-            <Group>
-              <div className="divide-y">
-                <Row label="Version" hint={daemon?.update_check === false ? "automatic checks are off; Check now still asks" : "June looks for a newer one once a day"}>
-                  <UpdateStatus version={setup?.version || daemon?.version || ""} />
-                </Row>
-                {daemon?.update_check !== undefined ? (
-                  <Row label="Check for updates" hint="once a day, June asks GitHub whether a newer version is out">
-                    <Switch checked={daemon.update_check} aria-label="Check for updates" onCheckedChange={(on) => void save({ update_check: on })} />
-                  </Row>
-                ) : null}
-              </div>
-            </Group>
-          </section>
-
-          {/* The ledger is the last section of this page rather than a destination of its own, and it opens on the figures and the week's bars rather than on a table. */}
-          <section className="mt-10">
-            <SectionHeading aside="counts, not prices — the daemon reports no money">Token use</SectionHeading>
-            {settled ? <UsageLedger usage={usage} up={!isError} /> : null}
-          </section>
-        </Reading>
-      </Scroller>
-    </div>
+      <Heading>When it can't answer</Heading>
+      <div>
+        {daemon?.allow_fallback !== undefined ? (
+          // The daemon reads this for background work only (agent.DutyFallbackAllowed), so the hint promises nothing about questions.
+          <Line label="Try my other signed-in AIs" hint="For tidying notes and writing up calls. It can use up your other plans.">
+            <Switch checked={daemon.allow_fallback} aria-label="Try my other signed-in AIs" onCheckedChange={(on) => void save({ allow_fallback: on })} />
+          </Line>
+        ) : null}
+        <Line label="Show how much of my Claude plan is used" hint="Reads your Claude Code login's usage from an undocumented Anthropic address">
+          <Switch checked={daemon?.claude_usage_from_login ?? true} aria-label="Show Claude plan usage" onCheckedChange={(on) => void save({ claude_usage_from_login: on })} />
+        </Line>
+      </div>
+    </Page>
   );
+}
+
+/** The Use, storage and version page. */
+function UsePage({ onBack }: { onBack: () => void }) {
+  const dispatch = useAppDispatch();
+  const { data: daemon, isError } = useSettingsQuery();
+  const { data: setup } = useSetupQuery();
+  const { data: usage } = useUsageQuery();
+  // The ledger is far below what the window shows, so it is drawn after the first screenful.
+  const settled = useDeferredValue(true, false);
+  const [saveSettings] = useSaveSettingsMutation();
+  return (
+    <Page title="Use, storage and version" onBack={onBack}>
+      <Line label="Version">
+        <UpdateStatus version={setup?.version || daemon?.version || ""} />
+      </Line>
+      {daemon?.update_check !== undefined ? (
+        <Line label="Check for updates" hint="Once a day, June asks GitHub whether a newer version is out">
+          <Switch
+            checked={daemon.update_check}
+            aria-label="Check for updates"
+            onCheckedChange={(on) =>
+              void saveSettings({ update_check: on })
+                .unwrap()
+                .catch(() => dispatch(ui.noticed({ text: "Could not change that setting", kind: "error" })))
+            }
+          />
+        </Line>
+      ) : null}
+      {daemon ? <Machine s={daemon} /> : null}
+      <Heading>Token use</Heading>
+      <p className="mb-4 text-ui text-muted-foreground">Counts, not prices.</p>
+      {settled ? <UsageLedger usage={usage} up={!isError} /> : null}
+    </Page>
+  );
+}
+
+/** Which page of Settings is showing, "" for the first. The shell's ui.settingsPage takes this over when the parts are joined. */
+function useSettingsPage() {
+  return useState("");
+}
+
+/** The Settings screen: the first page, or the page one of its rows opened. */
+export function SettingsScreen() {
+  const [page, show] = useSettingsPage();
+  const back = useCallback(() => show(""), [show]);
+  if (page === "voice") return <VoicePage onBack={back} />;
+  if (page === "models") return <ModelsPage onBack={back} />;
+  if (page === "local")
+    return (
+      <Page title="What runs on this computer" onBack={back}>
+        <p className="mb-4 text-ui text-muted-foreground">These run on this PC, not online.</p>
+        <FeatureList manage />
+      </Page>
+    );
+  if (page === "use") return <UsePage onBack={back} />;
+  if (page === "own") return <OwnPage onBack={back} />;
+  return <FirstPage open={show} />;
 }

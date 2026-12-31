@@ -17,22 +17,24 @@ const rules = [
   { id: 7, says: "No banner for sessions in lantern.", on: true },
   { id: 4, says: "Reviews for acme/widgets are not made ahead.", on: false },
 ];
-const section = async () => (await screen.findByRole("heading", { name: "What June has learned" })).closest("section")!;
-const row = (says: string) => within(screen.getByText(says).parentElement!.parentElement!);
+/** Opens "What June does on its own" from the first page of Settings. */
+const openOwn = async () => userEvent.click(await screen.findByRole("button", { name: "What June does on its own" }));
+const rowOf = (says: string) => within(screen.getByText(says).closest("li")!);
 
 test("each rule can be turned off and on again, and forgotten", async () => {
   const { calls } = renderApp({ rules }, { place: "settings" });
-  await section();
+  await openOwn();
   for (const r of rules) {
-    expect(screen.getByText(r.says)).toBeTruthy();
-    const [now, next] = r.on ? ["Turn off", "Turn on"] : ["Turn on", "Turn off"];
-    await userEvent.click(row(r.says).getByRole("button", { name: now }));
-    await userEvent.click(await row(r.says).findByRole("button", { name: next }));
-    await row(r.says).findByRole("button", { name: now });
+    const toggle = () => screen.getByRole("switch", { name: r.says });
+    await waitFor(() => expect(toggle().getAttribute("aria-checked")).toBe(String(r.on)));
+    await userEvent.click(toggle());
+    await waitFor(() => expect(toggle().getAttribute("aria-checked")).toBe(String(!r.on)));
+    await userEvent.click(toggle());
+    await waitFor(() => expect(toggle().getAttribute("aria-checked")).toBe(String(r.on)));
     expect(calls.filter((c) => c.method === "POST" && c.path.startsWith(`/rules/${r.id}/`)).map((c) => c.path.split("/")[3])).toEqual(r.on ? ["off", "on"] : ["on", "off"]);
   }
   for (const r of rules) {
-    await userEvent.click(row(r.says).getByRole("button", { name: "Forget" }));
+    await userEvent.click(rowOf(r.says).getByRole("button", { name: "Forget" }));
     await waitFor(() => expect(screen.queryByText(r.says)).toBeNull());
     expect(calls.some((c) => c.method === "POST" && c.path === `/rules/${r.id}/forget`)).toBe(true);
   }
@@ -41,9 +43,10 @@ test("each rule can be turned off and on again, and forgotten", async () => {
 
 test("a daemon without the route gets no section", async () => {
   const { calls } = renderApp({}, { place: "settings" });
+  await openOwn();
   await waitFor(() => expect(calls.some((c) => c.path === "/rules")).toBe(true));
-  await screen.findByRole("heading", { name: "About June" });
-  expect(screen.queryByRole("heading", { name: "What June has learned" })).toBeNull();
+  await screen.findByRole("heading", { name: /At a time/ });
+  expect(screen.queryByRole("heading", { name: /Learned from you/ })).toBeNull();
 });
 
 const habits = [
@@ -74,9 +77,18 @@ test("something that needs the owner comes before an offer", async () => {
 
 test("Settings lists the habits that are on, to turn off or forget", async () => {
   const { calls } = renderApp({ rules: [], habits }, { place: "settings" });
+  await openOwn();
   await screen.findByText(habits[1].says);
   expect(screen.queryByText(habits[0].says)).toBeNull();
-  await userEvent.click(row(habits[1].says).getByRole("button", { name: "Turn off" }));
+  await userEvent.click(screen.getByRole("switch", { name: habits[1].says }));
   await waitFor(() => expect(screen.queryByText(habits[1].says)).toBeNull());
   expect(calls.some((c) => c.method === "POST" && c.path === "/habits/1/off")).toBe(true);
+});
+
+test("a refused change goes back", async () => {
+  renderApp({ rules, fails: ["POST /rules/7/off"] }, { place: "settings" });
+  await openOwn();
+  const toggle = await screen.findByRole("switch", { name: rules[0].says });
+  await userEvent.click(toggle);
+  await waitFor(() => expect(toggle.getAttribute("aria-checked")).toBe("true"));
 });
