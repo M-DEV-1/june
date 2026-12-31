@@ -43,7 +43,7 @@ type ActionItem struct {
 	Key   string `json:"key"`
 }
 
-// Event is one line of the /events SSE stream. Type is one of "status", "tool", "answer", "done", "error". Text carries that type's payload: "Checking." for status, a tool name for tool, the final answer for answer, an error message for error, and is empty for done. Detail is only populated on tool events: a short summary of what that tool call is doing (its args before it runs) or found (its result after), so the window can show live progress while a multi-step turn is still going. Detail also says why on the "idle" state event that ends a voice session the daemon gave up on. Failed is only meaningful on the after-call tool event: true when that tool's result was an error, so the window can show a failed step instead of a done one. Evidence and Actions are only populated on answer events, and so is ConversationID: it names the conversation the answer was stored in, so the window knows which thread to append it to.
+// Event is one line of the /events SSE stream. Type is one of "status", "tool", "propose", "answer", "done", "error". Text carries that type's payload: "Checking." for status, a tool name for tool, the final answer for answer, an error message for error, and is empty for done. Detail is only populated on tool events: a short summary of what that tool call is doing (its args before it runs) or found (its result after), so the window can show live progress while a multi-step turn is still going. On a "propose" event, which the card tool of an ask typed under a card sends, Text is the words for an answer or a reworded reply and Detail is the JSON of agent.Proposal: {"do": "answer", "reword" or "later", "item", "question"}, the item and question as the box showed them; the window shows it on that card and sends nothing until the owner presses. Detail also says why on the "idle" state event that ends a voice session the daemon gave up on. Failed is only meaningful on the after-call tool event: true when that tool's result was an error, so the window can show a failed step instead of a done one. Evidence and Actions are only populated on answer events, and so is ConversationID: it names the conversation the answer was stored in, so the window knows which thread to append it to.
 type Event struct {
 	ID             string         `json:"id"`
 	Type           string         `json:"type"`
@@ -562,6 +562,11 @@ func (s *Server) run(asker Asker, id string, convID int64, question, screenConte
 	if box.material != "" {
 		ctx = agent.WithUnderItem(ctx)
 	}
+	// What the card tool proposes is shown on the card by the window, which sends it only when the owner presses.
+	ctx = agent.WithProposer(ctx, func(p agent.Proposal) {
+		detail, _ := json.Marshal(p)
+		s.hub.broadcast(Event{ID: id, Type: "propose", Text: p.Text, Detail: string(detail), Evidence: []EvidenceItem{}, Actions: []ActionItem{}})
+	})
 	ctx = agent.WithOwnWords(ctx, question)
 	// An asker that can read the thread is given it, so a follow-up like "do it again" knows what it refers to.
 	var trace agent.TurnTrace
