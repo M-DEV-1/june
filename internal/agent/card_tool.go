@@ -2,8 +2,10 @@ package agent
 
 import (
 	"context"
+	"fmt"
 	"slices"
 	"strings"
+	"unicode/utf8"
 
 	"google.golang.org/genai"
 )
@@ -41,6 +43,14 @@ func WithProposer(ctx context.Context, propose func(Proposal)) context.Context {
 	return context.WithValue(ctx, proposerKey{}, propose)
 }
 
+// cardTextMax is the longest answer or reply the card tool proposes, in characters, so the card's Send stays in sight.
+const cardTextMax = 2000
+
+type typedKey struct{}
+
+// WithTyped marks an ask the owner typed in a window, where a job is answered only by a press on its card. Input: the ask's context. Output: the marked context.
+func WithTyped(ctx context.Context) context.Context { return context.WithValue(ctx, typedKey{}, true) }
+
 // carded returns the item and question of the card an ask was typed under. Output: both as the box showed them, and false for an ask typed under no card, which is also every voice turn.
 func carded(ctx context.Context) ([2]string, bool) {
 	shown, _ := ctx.Value(shownItemKey{}).([2]string)
@@ -74,6 +84,8 @@ func (a *Agent) card(ctx context.Context, args map[string]any) string {
 		text, said = "", "The card is put off, and they see Undo. It comes back when it moves again."
 	case text == "":
 		return toolError("text is needed: their answer, or the whole new reply")
+	case utf8.RuneCountInString(text) > cardTextMax:
+		return toolError(fmt.Sprintf("text is too long for a card: keep it under %d characters", cardTextMax))
 	case do == "answer" && asks:
 		said = "They now see Send with those words under the card. Nothing was sent, and nothing is until they press it."
 	case do == "reword" && draft:

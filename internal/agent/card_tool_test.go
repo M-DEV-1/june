@@ -42,8 +42,10 @@ func TestCardProposesAndSendsNothing(t *testing.T) {
 			}
 		}
 	}
-	if out := a.card(under("job:7"), map[string]any{"do": "answer", "text": " "}); !strings.HasPrefix(out, "error") || len(got) != 0 {
-		t.Errorf("an empty answer was proposed: %s", out)
+	for _, text := range []string{" ", strings.Repeat("a\n", cardTextMax)} {
+		if out := a.card(under("job:7"), map[string]any{"do": "answer", "text": text}); !strings.HasPrefix(out, "error") || len(got) != 0 {
+			t.Errorf("an empty or overlong answer was proposed: %s", out)
+		}
 	}
 	for name, ctx := range map[string]context.Context{
 		"a voice turn":          WithProposer(WithShownItem(t.Context(), "", ""), func(p Proposal) { got = append(got, p) }),

@@ -31,6 +31,13 @@ func TestCodeJobAnswersOnlyTheQuestionShown(t *testing.T) {
 			t.Fatalf("%+v was answered: %q", ctx, out)
 		}
 	}
+	// A typed ask answers no job, with a card in front or none, and names the job's card.
+	for _, item := range []string{"", "job:code-1", "session:s1"} {
+		before := len(got)
+		if out := a.codeJob(WithTyped(WithShownItem(t.Context(), item, "Ship it?")), args); !strings.HasPrefix(out, "error") || !strings.Contains(out, "code-1") || len(got) != before {
+			t.Fatalf("a typed ask under %q answered a job: %q", item, out)
+		}
+	}
 	// With no box, as in voice, the job's question has to be named, in a turn the owner started.
 	args["question"] = "Ship it?"
 	spoken := WithShownItem(WithQuestion(t.Context(), "yes, ship it"), "", "")

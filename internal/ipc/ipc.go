@@ -400,7 +400,7 @@ func plainQuote(text, title string) string {
 // shownBytes caps what the box said, which is a lead, one question and its choices.
 const shownBytes = 1200
 
-// Ask handles POST /ask. Input: JSON body {"question": string, "context": string, "conversation_id": string, "brain": string, "go": bool, "shown": string, "item": string, "item_question": string}, everything but the question optional. shown is what the box said when the owner wrote, in plain text, and item and item_question are the work item the owner is talking about and its question as shown, which is the only question an answer of theirs may be passed on to. go carries the user's explicit go-ahead for the one guarded step (a send, a delete, a purchase — see agent.WithGo) this exact question is asking for; it applies to this turn only. Output: 202 with JSON {"id": string, "conversation_id": string} written immediately; the question then runs in the background and its progress and answer arrive on /events tagged with that id. A conversation_id appends this question and its answer to that conversation; without one a conversation is opened, titled from the question's first eight words, and its id comes back in the body. A body that fails to decode as JSON gets 400, and so does a blank question, and so does one naming a brain this daemon has no asker for — the message names the brains it does have — because a question meant for one model answered by another, under the other's name, is not something the window or an eval can see. An empty brain field is not a name and always means the default asker.
+// Ask handles POST /ask. Input: JSON body {"question": string, "context": string, "conversation_id": string, "brain": string, "go": bool, "shown": string, "item": string, "item_question": string, "proposes": bool}, everything but the question optional. shown is what the box said when the owner wrote, in plain text, and item and item_question are the work item the owner is talking about and its question as shown, which is the only question an answer of theirs may be passed on to. go carries the user's explicit go-ahead for the one guarded step (a send, a delete, a purchase — see agent.WithGo) this exact question is asking for; it applies to this turn only. Output: 202 with JSON {"id": string, "conversation_id": string} written immediately; the question then runs in the background and its progress and answer arrive on /events tagged with that id. A conversation_id appends this question and its answer to that conversation; without one a conversation is opened, titled from the question's first eight words, and its id comes back in the body. A body that fails to decode as JSON gets 400, and so does a blank question, and so does one naming a brain this daemon has no asker for — the message names the brains it does have — because a question meant for one model answered by another, under the other's name, is not something the window or an eval can see. An empty brain field is not a name and always means the default asker.
 func (s *Server) Ask(w http.ResponseWriter, r *http.Request) {
 	var req struct {
 		Question       string `json:"question"`
@@ -411,6 +411,8 @@ func (s *Server) Ask(w http.ResponseWriter, r *http.Request) {
 		Shown          string `json:"shown"`
 		Item           string `json:"item"`
 		ItemQuestion   string `json:"item_question"`
+		// Proposes says the asking window shows what the card tool proposes; without it the tool is not offered.
+		Proposes bool `json:"proposes"`
 	}
 	if !DecodeJSON(w, r, &req) {
 		return
@@ -445,7 +447,7 @@ func (s *Server) Ask(w http.ResponseWriter, r *http.Request) {
 			slog.Error("ask: could not store what the box showed", "conversation_id", convID, "error", err)
 		}
 	}
-	box := boxAsk{material: shown, item: req.Item, question: req.ItemQuestion}
+	box := boxAsk{material: shown, item: req.Item, question: req.ItemQuestion, proposes: req.Proposes}
 	// The thread so far is read before this question is stored, so the model is given what was said before rather than a copy of what is being asked right now.
 	history := s.historyFor(r.Context(), convID)
 	if convID != 0 {
@@ -513,7 +515,11 @@ func (s *Server) historyFor(ctx context.Context, convID int64) agent.History {
 }
 
 // boxAsk is what the box held when the owner wrote: its text as material for the model, and the work item and question an answer may be passed on to.
-type boxAsk struct{ material, item, question string }
+type boxAsk struct {
+	material, item, question string
+	// proposes is true when the asking window shows what the card tool proposes.
+	proposes bool
+}
 
 // lastShown returns the newest stored text of what the box showed in a conversation, "" for none.
 func (s *Server) lastShown(ctx context.Context, convID int64) string {
@@ -567,8 +573,8 @@ func (s *Server) run(asker Asker, id string, convID int64, question, screenConte
 	if allowGo {
 		ctx = agent.WithGo(ctx)
 	}
-	ctx = agent.WithShownItem(ctx, box.item, box.question)
-	if box.material != "" {
+	ctx = agent.WithTyped(agent.WithShownItem(ctx, box.item, box.question))
+	if box.material != "" && box.proposes {
 		ctx = agent.WithUnderItem(ctx)
 	}
 	// What the card tool proposes is shown on the card by the window, which sends it only when the owner presses.

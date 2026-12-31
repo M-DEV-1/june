@@ -133,15 +133,18 @@ func (a *Agent) codeJob(ctx context.Context, args map[string]any) string {
 		}
 		return "The review has started. A card shows the verdict when it is done, or why there is none. Nothing is posted or approved without their press. Do not wait for it."
 	}
-	// An answer goes out only in a turn the owner started, with no card in front of them or later in a conversation, to the question the model names. A changed question is refused by the job.
+	// An answer goes out only in a spoken turn the owner started, to the question the model names. A changed question is refused by the job.
 	if arg("action") == "answer" {
 		shown, owner := ctx.Value(shownItemKey{}).([2]string)
 		if !owner {
 			return toolError("a job is answered only when they have just asked for it")
 		}
-		// Words typed under a card reach nobody without their press on it, which the card tool readies.
+		// Typed words reach nobody without their press on a card: under a card the card tool readies it, and anywhere else they are told which card to open, so a misread of their words sends nothing.
 		if _, under := carded(ctx); under {
 			return toolError("nothing was sent, because they wrote under a card: words for that card go through the card tool, and any other job is answered on its own card")
+		}
+		if ctx.Value(typedKey{}) != nil {
+			return toolError(fmt.Sprintf("nothing was sent: what they type answers a job only by their press on its card. Tell them to open job %s on the Work page and answer it there", id))
 		}
 		if strings.TrimPrefix(shown[0], "job:") != id {
 			shown = [2]string{id, arg("question")}
@@ -161,7 +164,7 @@ func (a *Agent) codeJob(ctx context.Context, args map[string]any) string {
 		}
 		return fmt.Sprintf("Sent %q as the answer to %q (job %s).", arg("text"), shown[1], id)
 	}
-	// A job of the same project that waits for an answer is named first, so a new one is started on purpose and not in place of an answer.
+	// A job or session of the same project that waits for an answer is named first, so a new one is started on purpose and not in place of an answer.
 	if fresh, _ := args["new"].(bool); arg("action") == "start" && !fresh && a.Waits != nil {
 		dir := arg("dir")
 		if a.CodeJobs != nil {
@@ -171,8 +174,8 @@ func (a *Agent) codeJob(ctx context.Context, args map[string]any) string {
 			}
 		}
 		for _, w := range a.Waits(ctx) {
-			if in, err := filepath.Rel(w.Dir, dir); err == nil && strings.HasPrefix(w.ID, "job:") && w.Dir != "" && filepath.IsLocal(in) {
-				return fmt.Sprintf("Nothing was started. Job %s in this project waits for an answer to %q. If their words answer that, use action answer with that id and question; to start another job all the same, call start again with new set to true.", strings.TrimPrefix(w.ID, "job:"), w.Question)
+			if in, err := filepath.Rel(w.Dir, dir); err == nil && w.Dir != "" && filepath.IsLocal(in) {
+				return fmt.Sprintf("Nothing was started. %s in this project waits for an answer to %q. If their words answer that, it is answered on its card, by the card tool when they wrote under it; to start another job all the same, call start again with new set to true.", w.ID, w.Question)
 			}
 		}
 	}

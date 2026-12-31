@@ -66,7 +66,7 @@ func TestAsk_UnderACardProposesAndNeverSends(t *testing.T) {
 	}
 	// The item's last turns go to the brain with the box, with secrets taken out.
 	s.ItemEnd = func(item string) string { return "said by " + item }
-	under := `{"question":"yes","shown":"Question: Ship it?","item":"job:code-1","item_question":"Ship it?"}`
+	under := `{"question":"yes","shown":"Question: Ship it?","item":"job:code-1","item_question":"Ship it?","proposes":true}`
 	card := map[string]any{"tool": "card", "do": "answer", "text": "yes", "item": "session:other", "question": "made up"}
 	job := map[string]any{"tool": "code_job", "action": "answer", "id": "code-1", "text": "yes", "question": "Ship it?"}
 	got := proposed(under, card, job)
@@ -79,7 +79,10 @@ func TestAsk_UnderACardProposesAndNeverSends(t *testing.T) {
 	if got := proposed(under); len(got) != 0 {
 		t.Errorf("an answer in words proposed %+v", got)
 	}
-	if got := proposed(`{"question":"yes"}`, card); len(got) != 0 {
-		t.Errorf("an ask under no card proposed %+v", got)
+	// With no card, and from a window that shows no proposals, nothing is proposed and the job is still not answered.
+	for _, body := range []string{`{"question":"yes"}`, strings.Replace(under, `,"proposes":true`, "", 1)} {
+		if got := proposed(body, card, job); len(got) != 0 {
+			t.Errorf("the ask %s proposed %+v", body, got)
+		}
 	}
 }
