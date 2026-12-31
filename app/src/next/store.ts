@@ -16,11 +16,17 @@ export type { Theme };
 /** The key a fresh, unsaved chat draft's composer text and job are kept under, before the first message has opened a real conversation and given it a real id. */
 export const DRAFT_CHAT = "__draft__";
 
-/** The screens the window can be showing. Each of Tasks, Meetings and Days is one page whose header carries a picker; none of them holds a list of its own beside the sidebar, because the sidebar is for chats and nothing else. */
-export type Place = "work" | "chats" | "tasks" | "days" | "meetings" | "settings" | "routines";
+/** The three pages of the window. */
+export type Place = "work" | "history" | "settings";
+
+/** What History can have open beside its list. */
+export type HistoryKind = "chats" | "meetings" | "days";
+
+/** Names of pages that are now part of another one. The bar, the daemon's notices and links still use them, and placeShown takes each to where its content is. */
+export type OldPlace = HistoryKind | "tasks" | "routines" | "routine";
 
 /** What each searchable list is being filtered by. Empty strings mean the whole list shows. */
-export type Queries = { chats: string; tasks: string; days: string; meetings: string };
+export type Queries = { history: string; tasks: string };
 
 /** An item the owner answers in words. `name` is who gets them, and `lacks` what June's own step on it made when the words are for that. */
 export type WorkTo = { name: string; item: WorkItem; lacks?: Ready };
@@ -65,6 +71,13 @@ type UiState = {
   place: Place;
   /** Where Escape goes back to when Settings is showing. */
   back: Place;
+  /** Whether Work shows its Everything list in place of the one thing in front. */
+  workAll: boolean;
+  /** The page open inside Settings: "" for the first one, or "voice", "models", "local", "use" or "own". */
+  settingsPage: string;
+  /** What is open on the right of History, and the one kind its list is narrowed to, if any. */
+  history: HistoryKind;
+  historyOnly?: HistoryKind;
   conversationId?: string;
   /** An unsaved chat draft is open: the composer is ready but nothing is picked, and the conversation last open stays selected underneath rather than being cleared, since App.tsx's own "keep some chat picked whenever any exist" effect would otherwise just reselect it the instant this is set. Every screen that shows this reads chatDraft first and shows the fresh, empty page instead of the conversation still sitting in conversationId. Cleared the moment any real conversation is opened — the draft's own first message included, since that is answered by opening one. */
   chatDraft?: boolean;
@@ -92,15 +105,14 @@ type UiState = {
   /** The conversation opened for a task that had none of its own, by task id. A task June noticed in a meeting is a note, not a row the daemon can hang a conversation off, and there is no route that ties the two together, so the window remembers the pairing for as long as it is open and reuses it rather than opening a second conversation on the next question. */
   taskChats: Record<string, string>;
   paletteOpen: boolean;
-  /** What the sidebar's notice line says, and whether it reads as a failure (red, "text-destructive") or as plain status (the normal muted foreground). */
+  /** What the notice line in the top row says, and whether it reads as a failure (red, "text-destructive") or as plain status (the normal muted foreground). */
   notice?: { text: string; kind: "info" | "error" };
-  /** The most recent notice to reach the window with no action yet — the live one the rail line offers Done/1h/Evening/Tomorrow buttons for. Cleared the moment the daemon's answer comes back as the same notice with its action set (see reactToNotice), which is what the buttons are replaced by. */
-  /** at is when the notice reached this window, stamped here because the daemon sends none: the card reads it against the clock to say "now", then "5m ago" (see noticeAge). */
+  /** The newest notice nobody has acted on yet, said in the top row (top-bar.tsx) until it is opened, closed or answered in the bar. */
   liveNotice?: LiveNotice;
 };
 
-/** The notice the sidebar's card is showing. at is when it reached this window, stamped by the window because the daemon sends none: the card reads it against the clock to say "now", then "5m ago" (see noticeAge). */
-export type LiveNotice = Pick<Notice, "kind" | "id" | "title" | "body" | "actions" | "expires"> & { at: number };
+/** The notice the top row says. Its answer buttons are on the bar's card, and `place` and `id` are what a press on it opens here. */
+export type LiveNotice = Pick<Notice, "kind" | "id" | "title" | "body" | "expires"> & { place?: string };
 
 /** What Escape does, dispatched once and answered by whichever slices have something to give up. */
 export const escaped = createAction("escaped");
@@ -108,7 +120,10 @@ export const escaped = createAction("escaped");
 const initialUi: UiState = {
   place: "work",
   back: "work",
-  query: { chats: "", tasks: "", days: "", meetings: "" },
+  workAll: false,
+  settingsPage: "",
+  history: "chats",
+  query: { history: "", tasks: "" },
   ask: {},
   newTask: "",
   taskChats: {},
@@ -125,35 +140,68 @@ function fill(s: UiState, to: WorkTo, words: string): void {
   s.ask[key] = [words, s.ask[key]].filter(Boolean).join(" ");
 }
 
+/** Shows a page. Leaving one that is not Settings records it as the one Escape returns to from there. */
+function goTo(s: UiState, place: Place): void {
+  if (place === s.place) return;
+  if (s.place !== "settings") s.back = s.place;
+  s.place = place;
+  s.notice = undefined;
+}
+
+/** Shows History with one kind open, and drops a filter that would hide it from the list. */
+function openHistory(s: UiState, kind: HistoryKind): void {
+  goTo(s, "history");
+  s.history = kind;
+  if (s.historyOnly !== kind) s.historyOnly = undefined;
+}
+
 const uiSlice = createSlice({
   name: "ui",
   initialState: (): UiState => ({ ...initialUi, workUnsent: keptUnsent() }),
   reducers: {
-    /** Shows one of the places, remembering where to come back to. Leaving a place that is not Settings records it as the one Escape returns to, so Settings never becomes its own back destination. */
-    placeShown(s, a: PayloadAction<Place>) {
-      if (a.payload === s.place) return;
-      if (s.place !== "settings") s.back = s.place;
-      s.place = a.payload;
-      s.notice = undefined;
+    /** Shows one of the pages at its start, or for an old name the part of a page that holds what it named. */
+    placeShown(s, a: PayloadAction<Place | OldPlace>) {
+      switch (a.payload) {
+        case "work":
+        case "tasks":
+          goTo(s, "work");
+          s.workAll = a.payload === "tasks";
+          break;
+        case "settings":
+        case "routines":
+        case "routine":
+          goTo(s, "settings");
+          s.settingsPage = a.payload === "settings" ? "" : "own";
+          break;
+        case "history":
+          goTo(s, "history");
+          break;
+        default:
+          openHistory(s, a.payload);
+      }
     },
-    /** What one of the rows at the foot of the sidebar does: shows its place when it is not showing, and Chats when it is, so the row that is lit is also the way back to the conversation that was open. */
-    footToggled(s, a: PayloadAction<Place>) {
-      uiSlice.caseReducers.placeShown(s, { ...a, payload: s.place === a.payload ? "chats" : a.payload });
+    /** Turns the Work page's Everything list on or off. */
+    workAllShown(s, a: PayloadAction<boolean>) {
+      s.workAll = a.payload;
     },
-    /** Opens a conversation, from whichever place the sidebar was clicked in, and shows Chats, so a chat clicked from Tasks, Days or Settings is a way back. Ends a chat draft, if one was open — a real conversation, the draft's own first message included, is always what a draft was for. */
+    /** Opens one of the pages inside Settings, or its first one with "". */
+    settingsPageShown(s, a: PayloadAction<string>) {
+      s.settingsPage = a.payload;
+    },
+    /** Narrows History's list to one kind, or shows all of them. */
+    historyNarrowed(s, a: PayloadAction<HistoryKind | undefined>) {
+      s.historyOnly = a.payload;
+    },
+    /** Opens a conversation in History, from whichever page it was asked on. Ends a chat draft, if one was open: a real conversation, the draft's own first message included, is always what a draft was for. */
     conversationOpened(s, a: PayloadAction<string | undefined>) {
-      uiSlice.caseReducers.placeShown(s, { ...a, payload: "chats" });
-      s.place = "chats";
+      openHistory(s, "chats");
       s.conversationId = a.payload;
       s.chatDraft = false;
       s.paletteOpen = false;
     },
-    /** Opens an unsaved chat draft: nothing is posted and nothing is selected, so nothing appears in the sidebar's own list until the draft's first message opens a real conversation (see conversationOpened, which is what ends the draft). */
+    /** Opens an unsaved chat draft: nothing is posted, so nothing appears in the list until the draft's first message opens a real conversation (see conversationOpened, which is what ends the draft). */
     chatDraftOpened(s) {
-      if (s.place !== "chats") {
-        if (s.place !== "settings") s.back = s.place;
-        s.place = "chats";
-      }
+      openHistory(s, "chats");
       s.chatDraft = true;
       s.paletteOpen = false;
     },
@@ -226,18 +274,19 @@ const uiSlice = createSlice({
     },
     /** Opens one day's page. */
     dayOpened(s, a: PayloadAction<string>) {
+      openHistory(s, "days");
       s.date = a.payload;
-      s.place = "days";
     },
     /** Opens one meeting's minutes. */
     meetingOpened(s, a: PayloadAction<string>) {
+      openHistory(s, "meetings");
       s.meetingId = a.payload;
-      s.place = "meetings";
     },
     /** Opens one routine's row. */
     routineOpened(s, a: PayloadAction<string>) {
+      goTo(s, "settings");
+      s.settingsPage = "own";
       s.routineId = a.payload;
-      s.place = "routines";
     },
     /** Records what one list's search field holds. */
     searched(s, a: PayloadAction<{ list: keyof Queries; text: string }>) {
@@ -263,20 +312,21 @@ const uiSlice = createSlice({
     noticed(s, a: PayloadAction<UiState["notice"]>) {
       s.notice = a.payload;
     },
-    /** Records, or clears, the live notice the rail line offers buttons for — see reactToNotice, the only dispatcher. */
+    /** Records, or clears, the notice the top row says (see reactToNotice). */
     liveNoticeSet(s, a: PayloadAction<UiState["liveNotice"]>) {
       s.liveNotice = a.payload;
     },
-    /** Puts the layout flag on another of its options, so the alternative can be tried without a rebuild. */
   },
   extraReducers: (build) => {
-    // Escape clears the notice first, and otherwise comes back from Settings to the place it was opened from.
+    // Escape clears the notice first, then goes back from a page inside Settings to its first one, and from there to the page Settings was opened from.
     build.addCase(escaped, (s) => {
       if (s.notice) {
         s.notice = undefined;
         return;
       }
-      if (s.place === "settings") s.place = s.back;
+      if (s.place !== "settings") return;
+      if (s.settingsPage) s.settingsPage = "";
+      else s.place = s.back;
     });
   },
 });
@@ -642,7 +692,7 @@ type SetupState = {
   unclaimedFailure?: { error: string; at: number };
 };
 
-/** How long a "restart_failed" with no wait to land in is held for one about to begin, and then how long before it is said on the rail's notice line instead. */
+/** How long a "restart_failed" with no wait to land in is held for one about to begin, and then how long before it is said on the top row's notice line instead. */
 const RESTART_FAILED_GRACE_MS = 3000;
 
 /** Reads an event's JSON detail. Input: the detail string, or undefined. Output: the object, or an empty one for anything that does not parse, so a reader only ever has to default missing fields. */
@@ -738,7 +788,7 @@ export const progress = progressSlice.actions;
 export const setupUi = setupSlice.actions;
 
 /** Every tag the window reads, for the moments everything on screen may be stale at once: the stream coming back after a drop, and a restarted daemon. */
-const EVERY_TAG = ["Conversation", "Task", "Day", "Meeting", "Settings", "Brain", "Usage", "Tracker", "Routine", "Job", "Setup", "Component", "Update", "Work", "Rules"] as const;
+const EVERY_TAG = ["Conversation", "Task", "Day", "Meeting", "Settings", "Brain", "Usage", "Tracker", "Routine", "Setup", "Component", "Update", "Work", "Rules"] as const;
 
 /** How often a restart is checked on. */
 const RESTART_POLL_MS = 600;
@@ -747,14 +797,14 @@ const RESTART_SLOW_MS = 45_000;
 /** How long a daemon that never stops answering is waited on before the restart is taken not to be happening. Past the replacement's own wait for its predecessor (predecessorWait in cmd/lifecycle.go, 150 seconds), the daemon still answering is the old one with no restart under way. */
 const RESTART_UNSEEN_MS = 180_000;
 
-/** What a "notice" event does outside the progress slice. One arriving fresh, with no action yet, becomes the sidebar's liveNotice — the rail line's own Done/1h/Evening/Tomorrow buttons, wired through useActOnNoticeMutation in sidebar.tsx. Once its action is set — the daemon's answer to one of those buttons, or to the desktop notification's own — it says so on the rail line instead (the one surface every notice already reaches, alongside the routine run result "Could not add that routine" and the rest of ui.notice's callers), clears liveNotice so the buttons are gone, and, for a task notice pressed Done, tells the Tasks screen's cache to read the list again, since the daemon closed that task through its own task-done path (see internal/proactive/notify.go's markDone) without this window's POST /tasks/{id}/done ever running to invalidate it. */
+/** What a "notice" event does outside the progress slice. One nobody has acted on is said in the top row, and one that comes back with its action set, from the bar or the desktop, is replaced by a line saying what was done. */
 function reactToNotice(n: Notice, api: { dispatch: AppDispatch }): void {
   // A meeting's moments ("Recording saved", "Transcribing meeting", "Meeting summary ready") are the only word this window gets that minutes were filed and their action items lifted, and the meetings list is subscribed for the life of the window, so nothing else would read it again until the window lost and regained focus.
   if (n.kind === "meeting" || n.kind === "card") api.dispatch(juneApi.util.invalidateTags(["Meeting", "Task", "Day"]));
   // An offer to prepare something has its own card on the Work page, so it is read again and not shown a second time as a notice.
   if (n.kind === "habit") return void api.dispatch(juneApi.util.invalidateTags(["Routine"]));
   if (!n.action) {
-    api.dispatch(uiSlice.actions.liveNoticeSet({ kind: n.kind, id: n.id, title: n.title, body: n.body, actions: n.actions, expires: n.expires, at: Date.now() }));
+    api.dispatch(uiSlice.actions.liveNoticeSet({ kind: n.kind, id: n.id, title: n.title, body: n.body, expires: n.expires, place: n.place }));
     return;
   }
   api.dispatch(uiSlice.actions.liveNoticeSet(undefined));
@@ -790,7 +840,7 @@ export function streamMiddleware(open: typeof events = events) {
       if (stop) return;
       stop = open(
         async (ev) => {
-          // A live voice session sends up to twenty of these a second and nothing in this window draws them; dropping them here keeps them out of both listener matchers and the sidebar patch below. The microphone test's own are the one meter this window does draw.
+          // A live voice session sends up to twenty of these a second and nothing in this window draws them; dropping them here keeps them out of both listener matchers and the list patch below. The microphone test's own are the one meter this window does draw.
           if (ev.type === "level") {
             if (ev.id === MIC_TEST_ID) api.dispatch(setupSlice.actions.micLevelHeard(ev.detail));
             return;
@@ -900,7 +950,7 @@ export function streamMiddleware(open: typeof events = events) {
       api.dispatch(setupSlice.actions.restartEnded());
     },
   });
-  // A failure that no wait took up within the grace — a restart nobody here was waiting on, such as the one setup put off — is said on the rail's notice line, since nothing else would ever say it.
+  // A failure that no wait took up within the grace — a restart nobody here was waiting on, such as the one setup put off — is said on the top row's notice line, since nothing else would ever say it.
   listener.startListening({
     actionCreator: setupSlice.actions.restartFailed,
     effect: async (action, api) => {
@@ -913,7 +963,7 @@ export function streamMiddleware(open: typeof events = events) {
       api.dispatch(uiSlice.actions.noticed({ text: why ? `June couldn't restart: ${why}` : "June couldn't restart", kind: "error" }));
     },
   });
-  // A live job is not a conversation the daemon knows about, so nothing tells the sidebar's own GET /conversations to say what it is doing; this patches the row's subtitle straight into the RTK Query cache instead; every other field is left as the daemon last sent it, and a job with no row to find (a fresh draft, before the first message opened one) patches nothing.
+  // A live job is not a conversation the daemon knows about, so nothing tells GET /conversations to say what it is doing; this patches the row's subtitle straight into the RTK Query cache instead; every other field is left as the daemon last sent it, and a job with no row to find (a fresh draft, before the first message opened one) patches nothing.
   const startTyped = listener.startListening.withTypes<RootState, AppDispatch>();
   // Reacts to eventArrived itself rather than to the open() callback above, so a "notice" event lands the same way whether the real stream carried it or a test (or the ?mock=1 fixture in mock.ts) dispatched progress.eventArrived directly.
   startTyped({

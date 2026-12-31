@@ -1,19 +1,7 @@
-/** The Chats screen: the open conversation's turns, the question in flight while it runs, and the composer where the next one is typed. The thread and the composer are exported because the Tasks screen talks to a task through the same two pieces, with the task itself sent along as context. */
+/** One chat as History shows it: its title and who answers it, the turns with the question in flight, and the box where the next one is typed. */
 
-import {
-  useBrainsQuery,
-  useConversationQuery,
-  useConversationsQuery,
-} from "./api";
-import {
-  HEAD,
-  MEASURE,
-  PageHeader,
-  Scroller,
-  TAIL,
-  BrainPicker,
-  useWide,
-} from "./parts";
+import { useBrainsQuery, useConversationQuery, useConversationsQuery } from "./api";
+import { BrainPicker, Scroller } from "./parts";
 import { NoBrainPanel } from "./settings";
 import { DRAFT_CHAT, useAppSelector } from "./store";
 import { Composer } from "./chat-composer";
@@ -23,87 +11,54 @@ import { greeting } from "./format";
 
 export { Composer, Thread };
 
-/** The Chats screen. Input: none — the conversation showing and the question in flight both come from the store. Output: the header, the thread and the composer, on one page with nothing beside it. */
-export function ChatsScreen() {
+/** The open chat, or a fresh one. Input: none; both come from the store. Output: the chat beside the list, and its box across the page's foot. */
+export function ChatPane() {
   const conversationId = useAppSelector((s) => s.ui.conversationId);
   const chatDraft = useAppSelector((s) => s.ui.chatDraft);
   const run = useAppSelector((s) => s.progress.run);
   const jobs = useAppSelector((s) => s.progress.jobs);
-  // A chat draft shows as though nothing were picked, even though conversationId still names whatever was open before "New chat" — cleared would only have App.tsx's own "keep some chat picked" effect put it straight back the instant one exists.
+  // A fresh chat shows as though nothing were picked, though conversationId still names the one that was open before it.
   const shownId = chatDraft ? undefined : conversationId;
-  const {
-    data: convs = [],
-    isError,
-    isLoading: listLoading,
-  } = useConversationsQuery();
-  // currentData rather than data: RTK Query keeps the previous arg's result in data while a skipped query stays uninitialized, which would leave a draft showing the conversation it was opened over instead of nothing.
-  const { currentData: view, isLoading } = useConversationQuery(shownId ?? "", {
-    skip: !shownId,
-  });
+  const { data: convs = [], isError, isLoading: listLoading } = useConversationsQuery();
+  // currentData rather than data: RTK Query keeps the previous chat's result in data, which would show under a fresh one.
+  const { currentData: view, isLoading } = useConversationQuery(shownId ?? "", { skip: !shownId });
   const { data: brainList } = useBrainsQuery();
   const brains = brainList?.brains ?? [];
-  // Nothing typed can be answered while no brain is signed in, so the pane says so instead of showing the thread. An empty list is a daemon that said nothing, not one that has no brain: a real one always lists every brain it knows.
+  // Nothing typed can be answered while no brain is signed in, so the pane says so in place of the thread. An empty list is a daemon that said nothing, since a real one always lists every brain it knows.
   const noBrain = brains.length > 0 && !brains.some((b) => b.signed_in);
-  const [wide, pane] = useWide();
   const firstDay = useFirstDay();
-
   const current = convs.find((c) => c.id === shownId);
-  // In a wide pane the rail's track is always reserved, filled or not, so the header, the thread and the composer sit at the same place in every chat: a column that moved left the moment a reply called a tool, and back when the next chat had none, read as the page jumping about (2026-09-05).
-  const railed = wide;
-  // A fresh draft has no conversationId yet, tracked under this sentinel until the first message sent from it opens a real one and the composer's own send() moves everything over to that id.
+  // A fresh chat is kept under this name until its first message opens a real one.
   const key = shownId ?? DRAFT_CHAT;
-  const mine = run && run.conversationId === key ? run : undefined;
-  const mineJob = jobs[key];
 
   return (
-    <div ref={pane} data-pane className="flex h-full min-h-0 flex-col">
-      <PageHeader wide={wide} railed={railed}>
-        <h1 className="truncate text-ui font-medium" title={current?.title}>
-          {current?.title ?? "June"}
-        </h1>
-        <div className="ml-auto">
-          <BrainPicker
-            current={view?.brain ?? current?.brain ?? ""}
-            brains={brains}
-            automatic={brainList?.automatic}
-          />
+    <>
+      <article className="flex min-h-0 w-full max-w-[660px] min-w-0 flex-col text-[16px] leading-[1.6]">
+        <div className="flex min-h-11 shrink-0 items-center justify-between gap-5 pb-4">
+          <h1 className="truncate text-title" title={current?.title}>
+            {current?.title ?? "New chat"}
+          </h1>
+          <BrainPicker current={view?.brain ?? current?.brain ?? ""} brains={brains} automatic={brainList?.automatic} />
         </div>
-      </PageHeader>
-      {!noBrain ? (
-        <Thread
-          view={view}
-          up={!isError}
-          loading={isLoading || listLoading}
-          // A chat that exists and is empty says so. A fresh draft is the front door instead: the time of day, one line saying June has been keeping track, and a few things it can do.
-          empty={shownId ? "Nothing said in this chat yet." : greeting()}
-          hint={
-            shownId
-              ? "Ask a question below and June answers from what it has seen and heard."
-              : firstDay
-                ? FIRST_DAY_HINT
-                : "I have been keeping track. What would you like to do?"
-          }
-          action={shownId ? undefined : <ChatSuggestions />}
-          run={mine}
-          job={mineJob}
-          wide={wide}
-          newest={key}
-        />
-      ) : (
-        <Scroller bodyClassName={`${HEAD} ${TAIL}`}>
-          <div className={MEASURE}>
+        {noBrain ? (
+          <Scroller>
             <NoBrainPanel />
-          </div>
-        </Scroller>
-      )}
-      <Composer
-        conversationId={shownId}
-        draftKey={key}
-        brain={view?.brain}
-        wide={wide}
-        railed={railed}
-        fresh={!shownId}
-      />
-    </div>
+          </Scroller>
+        ) : (
+          <Thread
+            view={view}
+            up={!isError}
+            loading={isLoading || listLoading}
+            empty={shownId ? "Nothing said in this chat yet." : greeting()}
+            hint={shownId ? "Ask a question below and June answers from what it has seen and heard." : firstDay ? FIRST_DAY_HINT : "I have been keeping track. What would you like to do?"}
+            action={shownId ? undefined : <ChatSuggestions />}
+            run={run?.conversationId === key ? run : undefined}
+            job={jobs[key]}
+            newest={key}
+          />
+        )}
+      </article>
+      <Composer conversationId={shownId} draftKey={key} brain={view?.brain} placeholder={shownId ? "Go on with this chat" : undefined} fresh={!shownId} />
+    </>
   );
 }

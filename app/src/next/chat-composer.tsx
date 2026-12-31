@@ -23,8 +23,26 @@ import {
 } from "./api";
 import type { Said } from "../box";
 import { isJobLive, jobGoal } from "../shared/job";
-import { Reading, useOpenSettingsAt } from "./parts";
+import { useOpenSettingsAt } from "./parts";
 import { progress, ui, useAppDispatch, useAppSelector, type JobRun, type RootState } from "./store";
+
+/** Asks June a question and shows it as running, for the box and for Try again. Output: the function, taking what the run is kept under and the question; it answers the conversation the question landed in, or undefined, after saying so, when June did not take it. */
+export function useAskNow() {
+  const dispatch = useAppDispatch();
+  const [ask] = useAskMutation();
+  return async (key: string, body: Parameters<typeof ask>[0]): Promise<string | undefined> => {
+    dispatch(progress.askSent({ conversationId: key, question: body.question }));
+    try {
+      const res = await ask(body).unwrap();
+      dispatch(progress.askAccepted({ askId: res.id, conversationId: res.conversation_id }));
+      return res.conversation_id;
+    } catch {
+      dispatch(progress.askFailed());
+      dispatch(ui.noticed({ text: "Could not send that question", kind: "error" }));
+      return undefined;
+    }
+  };
+}
 
 /** Everything that happens when the box is sent, which is three different things wearing one button: answering the question a stuck job is waiting on, starting a "do:" job, and asking an ordinary question. Input: the conversation the draft belongs to, the conversation it would be sent to, the brain and context to send alongside it, the way to open a conversation for a task that has none, whether this composer may let the daemon open one of its own, the draft itself, and the job in flight for this conversation. Output: the send, and whether there is anywhere to send to at all. */
 function useSend({
@@ -51,7 +69,7 @@ function useSend({
   job?: JobRun;
 }) {
   const dispatch = useAppDispatch();
-  const [ask] = useAskMutation();
+  const ask = useAskNow();
   const [startJob] = useStartJobMutation();
   const [answerJob] = useAnswerJobMutation();
   const ready = Boolean(conversationId || start || fresh);
@@ -97,7 +115,7 @@ function useSend({
       return;
     }
 
-    // A task June noticed owns no conversation until it is asked about; opening one is the same POST /conversations the rail's New chat used to make. A fresh chat draft owns none either, and names none at all: the daemon opens one of its own on an ask that names no conversation, which is what turns this composer's first message into the conversation itself.
+    // A task June noticed owns no conversation until it is asked about; opening one is the same POST /conversations any client can make. A fresh chat draft owns none either, and names none at all: the daemon opens one of its own on an ask that names no conversation, which is what turns this composer's first message into the conversation itself.
     let id: string | undefined;
     if (conversationId) id = conversationId;
     else if (start) id = await start();
@@ -107,28 +125,10 @@ function useSend({
       return;
     }
     dispatch(ui.asked({ conversationId: key, text: "" }));
-    // The run is tracked under the draft's own key until the daemon says which conversation it actually opened — id is "" for that first message, so there is nothing else to track it under yet.
-    dispatch(progress.askSent({ conversationId: id || key, question }));
-    try {
-      const res = await ask({
-        question,
-        conversation_id: id,
-        brain,
-        context,
-        said,
-      }).unwrap();
-      dispatch(
-        progress.askAccepted({
-          askId: res.id,
-          conversationId: res.conversation_id,
-        }),
-      );
-      if (fresh && !conversationId && res.conversation_id) dispatch(ui.conversationOpened(res.conversation_id));
-    } catch {
-      dispatch(progress.askFailed());
-      dispatch(ui.asked({ conversationId: key, text: question }));
-      dispatch(ui.noticed({ text: "Could not send that question", kind: "error" }));
-    }
+    // The run is tracked under the draft's own key until the daemon says which conversation it actually opened.
+    const opened = await ask(id || key, { question, conversation_id: id, brain, context, said });
+    if (opened === undefined) dispatch(ui.asked({ conversationId: key, text: question }));
+    else if (fresh && !conversationId && opened) dispatch(ui.conversationOpened(opened));
   };
   return { send, ready };
 }
@@ -306,8 +306,6 @@ export function Composer({
   instead,
   to,
   onLeave,
-  wide = false,
-  railed = false,
   fresh = false,
 }: {
   conversationId?: string;
@@ -326,9 +324,6 @@ export function Composer({
   to?: { name: string };
   /** Escape on an empty box that names somebody, which gives it back to June. */
   onLeave?: () => void;
-  wide?: boolean;
-  /** Whether the thread above this composer has a rail beside it. When it has, the composer reserves the same width so it sits under the words rather than under the middle of the pane; when it has not, it is the same single centred column the thread is. */
-  railed?: boolean;
   /** Whether this composer may open a conversation of its own on the first message it sends, naming none to the daemon and letting it open one — a fresh chat draft, which Chats opens on "New chat" instead of creating the conversation up front. Tasks never sets this: its own `start` is what opens a conversation there, named after the task. */
   fresh?: boolean;
 }) {
@@ -344,7 +339,10 @@ export function Composer({
   const { dictating, notice: dictateNotice, toggle: toggleDictate, stopWaiting } = useDictation(key);
 
   // A conversation that is opened, from the bar's box or the list, has its field ready for the next words.
-  useEffect(() => box.current?.focus(), [conversationId, to]);
+  // Rows walked with the keyboard, and a search still being typed, keep the keyboard.
+  useEffect(() => {
+    if (!document.activeElement?.matches("[data-history] :focus-visible")) box.current?.focus();
+  }, [conversationId, to]);
 
   // The box is as tall as what is in it, up to a third of the window, after which it scrolls. WebKitGTK has no field-sizing, so the height is measured rather than declared: reset to nothing first, or a line that was deleted would leave the box tall.
   useEffect(() => {
@@ -355,13 +353,9 @@ export function Composer({
   }, [draft]);
 
   return (
-    <div className="shrink-0 pb-6">
-      {/* The spacer stands in for the rail so the composer sits under the words above it rather than under the middle of the pane. */}
-      <Reading
-        wide={wide}
-        rail={wide && railed ? <div aria-hidden /> : undefined}
-      >
-        <div className="flex items-end gap-1 rounded-2xl border border-hairline-strong bg-card p-1.5 shadow-lg transition-shadow focus-within:border-ring focus-within:ring-3 focus-within:ring-ring/40">
+    <div className="col-span-full shrink-0 px-8 pt-2 pb-6">
+      <div className="mx-auto w-full max-w-[640px]">
+        <div className="flex items-end gap-1 rounded-[26px] border border-hairline-strong bg-card p-2 shadow-sm transition-shadow focus-within:border-ring focus-within:ring-3 focus-within:ring-ring/40">
           {dictating === "transcribing" ? (
             // Stop has been pressed and whisper is still on it. Said here, beside the box, because the box itself may already hold a half-typed question that would hide a placeholder; and a button, because words that never come must not hold the mic and Enter until the wait runs out.
             <Tooltip>
@@ -410,7 +404,7 @@ export function Composer({
                 <span role="status" className="flex h-8 shrink-0 items-center gap-1.5 px-1 text-ui text-muted-foreground">
                   {dictateNotice.text}
                   {dictateNotice.setUp ? (
-                    <button type="button" onClick={() => openSettingsAt("local-features")} className="text-foreground underline underline-offset-2 outline-none hover:text-primary focus-visible:ring-2 focus-visible:ring-ring">
+                    <button type="button" onClick={() => openSettingsAt("local")} className="text-foreground underline underline-offset-2 outline-none hover:text-primary focus-visible:ring-2 focus-visible:ring-ring">
                       Set it up
                     </button>
                   ) : null}
@@ -485,7 +479,7 @@ export function Composer({
             </TooltipContent>
           </Tooltip>
         </div>
-      </Reading>
+      </div>
     </div>
   );
 }

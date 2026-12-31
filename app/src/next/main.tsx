@@ -7,7 +7,7 @@ import { Provider } from "react-redux";
 import App from "./App";
 import { devToken, juneApi } from "./api";
 import "./index.css";
-import { progress, settings, store, ui, type Place, type Theme } from "./store";
+import { progress, settings, store, ui, type OldPlace, type Place, type Theme } from "./store";
 import { applyTheme, readTheme, storeTheme } from "../shared/theme";
 import { installMock } from "./mock";
 import { rememberWindow } from "./window";
@@ -42,7 +42,7 @@ store.subscribe(() => {
 // The window comes back the size it was and where it was, and keeps recording where it goes; nothing happens on the first run, because there is nothing stored yet, and a mock page never places a window at all.
 if (!mocked) void rememberWindow();
 
-if (place) store.dispatch(ui.placeShown(place as Place));
+if (place) store.dispatch(ui.placeShown(place as Place | OldPlace));
 if (chat) store.dispatch(ui.conversationOpened(chat));
 
 // One SSE connection for the whole window; the middleware in store.ts owns it and feeds every message into the progress slice.

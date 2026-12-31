@@ -3,13 +3,16 @@
 import { useEffect } from "react";
 
 import { OPEN_AT_KEY } from "../app/state";
-import { ui, useAppDispatch, type AppDispatch, type Place } from "./store";
+import { ui, useAppDispatch, type AppDispatch, type OldPlace, type Place } from "./store";
 
-/** Every place a notice may name here, kept local rather than shared with the old window's own list (src/app/state.ts's PLACES), which has no "routines" — the two windows' Place types have diverged and each reads its own notices against its own screens. */
-const places: Place[] = ["work", "chats", "tasks", "days", "meetings", "settings", "routines"];
+/** Every place a notice or the bar may name: the pages, and the older names placeShown still takes to where their content is. */
+const places: (Place | OldPlace)[] = ["work", "history", "settings", "chats", "tasks", "days", "meetings", "routines", "routine"];
+
+/** A page, or an older name for part of one, and the row to open there. */
+type Target = { place: Place | OldPlace; id?: string };
 
 /** Reads a notice target out of what the hover wrote. Input: the text stored under OPEN_AT_KEY, or null when nothing is stored. Output: the target, or undefined when nothing was stored, the text is not JSON, or its place names no screen this window has. An empty id means the notice pointed at a screen but no row on it. */
-export function parseOpenAt(text: string | null): { place: Place; id?: string } | undefined {
+export function parseOpenAt(text: string | null): Target | undefined {
   if (!text) return undefined;
   let raw: unknown;
   try {
@@ -17,10 +20,13 @@ export function parseOpenAt(text: string | null): { place: Place; id?: string } 
   } catch {
     return undefined;
   }
-  if (typeof raw !== "object" || raw === null) return undefined;
-  const { place, id } = raw as { place?: unknown; id?: unknown };
-  if (typeof place !== "string" || !places.includes(place as Place)) return undefined;
-  return { place: place as Place, id: typeof id === "string" && id !== "" ? id : undefined };
+  return typeof raw === "object" && raw !== null ? parseTarget(raw) : undefined;
+}
+
+/** The target in what names a place and a row, such as a notice. Input: that. Output: the target, or undefined for a place this window does not have. */
+export function parseTarget({ place, id }: { place?: unknown; id?: unknown }): Target | undefined {
+  if (typeof place !== "string" || !(places as string[]).includes(place)) return undefined;
+  return { place: place as Target["place"], id: typeof id === "string" && id !== "" ? id : undefined };
 }
 
 /** Opens this window at what was pressed in the bar, when the window starts and, for one that is open already, as the bar names it. Call once near the top of App. */
@@ -40,7 +46,11 @@ export function useOpenAtOnShow(): void {
 function openAt(dispatch: AppDispatch): void {
   const target = parseOpenAt(localStorage.getItem(OPEN_AT_KEY));
   localStorage.removeItem(OPEN_AT_KEY);
-  if (!target) return;
+  if (target) openTarget(dispatch, target);
+}
+
+/** Shows a place and opens its row, for the bar's clicks and for the notice in the top row. */
+export function openTarget(dispatch: AppDispatch, target: Target): void {
   dispatch(ui.placeShown(target.place));
   if (!target.id) return;
   switch (target.place) {
@@ -60,9 +70,8 @@ function openAt(dispatch: AppDispatch): void {
       dispatch(ui.meetingOpened(target.id));
       break;
     case "routines":
+    case "routine":
       dispatch(ui.routineOpened(target.id));
-      break;
-    case "settings":
       break;
   }
 }

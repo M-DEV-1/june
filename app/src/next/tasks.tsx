@@ -107,7 +107,6 @@ export function TasksScreen() {
           <Thread
             view={view}
             up={!isError}
-            sources={false}
             empty={emptyLine}
             hint={selected ? "Ask below and June answers with this task as the subject." : undefined}
             run={mine}

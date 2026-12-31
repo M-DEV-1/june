@@ -1,7 +1,6 @@
 /** One of June's replies, rendered as text a person actually reads rather than as one plain paragraph: tables, task lists and strikethrough from GitHub-flavoured markdown, $...$ and $$...$$ as real typeset maths, headings no bigger than the page's own section heading, and a link that opens in the system browser instead of navigating this window away from the chat. No raw HTML ever runs — react-markdown's default turns a stray `<script>` or `<img onerror>` back into the literal text, which is also what keeps a reply safe from anything a tool result or a model slipped into the words. Input: the reply's text, exactly as the daemon sent it. Output: the structured reply. A user's own turn is left as plain text elsewhere — this is only for what June said back. */
 
-import { createContext, useContext, useState, type ComponentPropsWithoutRef, type ReactNode } from "react";
-import { Check, Copy } from "lucide-react";
+import { createContext, useContext, type ComponentPropsWithoutRef, type ReactNode } from "react";
 import ReactMarkdown, { type Components } from "react-markdown";
 import remarkGfm from "remark-gfm";
 import remarkMath from "remark-math";
@@ -9,6 +8,7 @@ import rehypeKatex from "rehype-katex";
 import "katex/dist/katex.min.css";
 
 import { useOpenUrlMutation } from "./api";
+import { CopyWord } from "./chat-reply";
 import { ui, useAppDispatch } from "./store";
 
 /** Whether a link is one the daemon will actually open. Input: the href, already through react-markdown's own urlTransform, which blanks every scheme but http, https, irc, mailto and xmpp. Output: true for http and https, which is all POST /open takes (see internal/ipc/open.go, which refuses the rest before running any command). */
@@ -19,40 +19,22 @@ function opens(href: string | undefined): boolean {
 /** What a link the daemon would refuse is drawn as instead of a link, said in the title so the address is not simply dead under the pointer. */
 const NOT_OPENABLE = "June opens http and https links only, so this is shown as text.";
 
-/** How long the copy button says what happened before going back to offering the copy. Long enough to read, short enough that the button is ready again by the time anyone reaches for it twice. */
-const COPIED_MS = 1600;
-
 /** A fenced code block with a way to get its text out. June writes prompts, commands and briefs into these for the user to use somewhere else, and selecting one by hand in a narrow column that scrolls sideways is a drag past the edge of the pane.
  * The text copied is the block's own textContent read off the DOM, not the markdown behind it: what the reader sees is what lands on the clipboard, with no fence and no language tag.
  * Input: the children react-markdown built for the block. Output: the block, with the button over its top-right corner.
  */
 function CodeBlock({ children, ...p }: { children?: ReactNode }) {
-  const [said, setSaid] = useState<"" | "Copied" | "Could not copy">("");
-  const copy = (e: React.MouseEvent<HTMLButtonElement>) => {
-    // The trailing newline a fenced block always ends with is dropped: pasted into a terminal it would run the command rather than leave it on the prompt to be read first.
-    const text = (e.currentTarget.parentElement?.querySelector("pre")?.textContent ?? "").replace(/\n$/, "");
-    // A WebKitGTK webview off a secure origin has no navigator.clipboard, so this is asked for rather than assumed, and a refusal is said on the button instead of thrown into the console.
-    void Promise.resolve()
-      .then(() => navigator.clipboard.writeText(text))
-      .then(() => setSaid("Copied"))
-      .catch(() => setSaid("Could not copy"))
-      .finally(() => setTimeout(() => setSaid(""), COPIED_MS));
-  };
   return (
     <div className="group relative mt-2">
-      <pre className="overflow-x-auto rounded-md bg-sunken p-3 pr-11 font-mono text-meta" {...p}>
+      <pre className="overflow-x-auto rounded-md bg-sunken p-3 pr-16 font-mono text-meta" {...p}>
         {children}
       </pre>
       {/* Always there rather than on hover: a control that appears only under the pointer is one nobody finds, and the block has room for it. */}
-      <button
-        type="button"
-        aria-label={said || "Copy"}
-        title={said || "Copy"}
-        onClick={copy}
-        className="absolute top-1.5 right-1.5 flex size-7 items-center justify-center rounded-md text-muted-foreground transition-colors hover:bg-hover hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring focus-visible:outline-none"
-      >
-        {said === "Copied" ? <Check className="size-3.5 text-primary" /> : <Copy className="size-3.5" />}
-      </button>
+      {/* The newline a block always ends with is dropped, since pasted into a terminal it would run the command. */}
+      <CopyWord
+        text={(button) => (button.parentElement?.querySelector("pre")?.textContent ?? "").replace(/\n$/, "")}
+        className="absolute top-1.5 right-1.5 rounded-md px-2 py-1 text-ui text-muted-foreground hover:bg-hover hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring focus-visible:outline-none"
+      />
     </div>
   );
 }

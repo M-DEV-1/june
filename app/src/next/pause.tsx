@@ -1,11 +1,12 @@
-/** Pausing what June watches, and saying so wherever the person looks: the control beside June's face at the top of the rail, which pauses for a quarter of an hour, an hour or until resumed, and the strip across the top of every screen while June is paused. Settings keeps its own on/off switch, which is the until-resumed pause. */
+/** Pausing what June watches, and saying so wherever the person looks: June's face and state at the right of the top row, which opens the menu of pauses, and the strip under it on every page while June is paused. */
 
 import { useEffect } from "react";
-import { Eye, EyeOff, Pause, Play } from "lucide-react";
 
 import { Button } from "@/components/ui/button";
 import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigger } from "@/components/ui/dropdown-menu";
 import { usePauseForMutation, useSetCaptureMutation, useTrackerQuery } from "./api";
+import type { JuneState } from "../shared/faces";
+import { Face } from "./face";
 import { hhmm } from "./format";
 import { ui, useAppDispatch } from "./store";
 
@@ -42,37 +43,30 @@ export function pausedWords(until: string): string {
   return until ? `paused until ${hhmm(until)}` : "paused";
 }
 
-/** The button beside June's face: a menu of pauses while June watches, and Resume while it is paused. Input: whether it is paused, and when a timed pause ends. Output: the button. In the rail folded to icons the face and its words are hidden and this is all that is left, so there it shows an open eye while June watches and a shut one on a filled square while it is paused; its name says the state as well as the action for the same reason. */
-export function PauseControl({ paused, until = "" }: { paused: boolean; until?: string }) {
+/** June's face and what June is doing, in the top row. A press opens the pauses, and Resume while paused. Input: the state to show, whether the daemon answers (without it there is nothing to pause), whether June is paused, and when a timed pause ends. */
+export function PauseControl({ june, up, paused, until }: { june: JuneState; up: boolean; paused: boolean; until: string }) {
   const dispatch = useAppDispatch();
   const [pauseFor] = usePauseForMutation();
   const [setCapture] = useSetCaptureMutation();
   const said = (text: string) => () => dispatch(ui.noticed({ text, kind: "error" }));
-  if (paused) {
-    const name = `June is ${pausedWords(until)}. Resume watching`;
-    return (
-      <Button
-        variant="ghost"
-        size="icon-sm"
-        aria-label={name}
-        title={name}
-        className="text-muted-foreground hover:text-foreground group-data-[collapsible=icon]:bg-sidebar-accent group-data-[collapsible=icon]:text-foreground"
-        onClick={() => void setCapture(true).unwrap().catch(said("Could not start watching"))}
-      >
-        <Play className="group-data-[collapsible=icon]:hidden" />
-        <EyeOff className="hidden group-data-[collapsible=icon]:block" />
-      </Button>
-    );
-  }
+  const words = june === "paused" ? pausedWords(until) : june;
+  const shown = (
+    <>
+      <Face state={june} still className="border-0! bg-transparent! px-0! text-ui" />
+      <span className="first-letter:uppercase">{words}</span>
+    </>
+  );
+  const look = "flex min-h-11 shrink-0 items-center gap-2.5 rounded-sm text-ui text-muted-foreground";
+  if (!up) return <div className={look}>{shown}</div>;
   return (
     <DropdownMenu>
       <DropdownMenuTrigger asChild>
-        <Button variant="ghost" size="icon-sm" aria-label="June is watching. Pause watching" title="June is watching. Pause watching" className="text-muted-foreground hover:text-foreground">
-          <Pause className="group-data-[collapsible=icon]:hidden" />
-          <Eye className="hidden group-data-[collapsible=icon]:block" />
-        </Button>
+        <button type="button" aria-label={paused ? `June is ${pausedWords(until)}. Resume watching` : "June is watching. Pause watching"} className={`${look} outline-none hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring`}>
+          {shown}
+        </button>
       </DropdownMenuTrigger>
-      <DropdownMenuContent align="start">
+      <DropdownMenuContent align="end" className="w-auto">
+        {paused ? <DropdownMenuItem onClick={() => void setCapture(true).unwrap().catch(said("Could not start watching"))}>Resume watching</DropdownMenuItem> : null}
         {PAUSES.map((p) => (
           <DropdownMenuItem key={p.minutes} onClick={() => void pauseFor(p.minutes).unwrap().catch(said("Could not pause watching"))}>
             {p.label}
@@ -90,11 +84,11 @@ export function PausedBanner() {
   const [setCapture, { isLoading }] = useSetCaptureMutation();
   if (!paused) return null;
   return (
-    <div role="status" className="flex shrink-0 flex-wrap items-center gap-x-3 gap-y-1.5 border-b bg-card px-4 py-2 text-ui">
+    <div role="status" className="flex shrink-0 flex-wrap items-center gap-x-3 gap-y-1.5 bg-muted px-8 py-2 text-ui">
       <span>
         June is {pausedWords(until)}
         <span className="text-muted-foreground">
-          {until ? " — it isn't watching your screen, and starts again by itself." : " — it isn't watching your screen, so it won't remember what you do until you resume."}
+          {until ? ". It isn't watching your screen, and starts again by itself." : ". It isn't watching your screen, so it won't remember what you do until you resume."}
         </span>
       </span>
       <Button size="sm" className="ml-auto" disabled={isLoading} onClick={() => void setCapture(true).unwrap().catch(() => dispatch(ui.noticed({ text: "Could not start watching", kind: "error" })))}>

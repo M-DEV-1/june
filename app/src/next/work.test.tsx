@@ -474,7 +474,7 @@ test("an item opened from the bar is the card, whether the window was open or no
 test("a notice closed in the bar goes from the app", async () => {
   const { store } = renderApp({ work: [ask] }, { place: "work" });
   await screen.findByRole("button", { name: "Not now" });
-  act(() => void store.dispatch(ui.liveNoticeSet({ kind: "brief", id: "", title: "Brief", body: "", at: Date.now() })));
+  act(() => void store.dispatch(ui.liveNoticeSet({ kind: "brief", id: "", title: "Brief", body: "" })));
   expect(screen.getAllByRole("group", { name: "Notice from June" }).length).toBeGreaterThan(0);
   closeNotice({ kind: "brief", id: "", title: "Brief" });
   const key = "june-notice-closed";
