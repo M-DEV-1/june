@@ -215,6 +215,11 @@ type Service struct {
 	// Raise brings the window of process pid to the front and reports whether it had one. Open uses it for a session that is open in a terminal.
 	Raise func(ctx context.Context, pid uint32) (bool, error)
 
+	// Shown reports whether has holds for the text the window in front shows now, and false when that cannot or may not be read; nil reads none. glanced holds, by item, what a look at it found (see glance), one of which runs at a time.
+	Shown    func(ctx context.Context, has func(text string) bool) bool
+	glanced  map[string]glanced
+	glancing sync.Mutex
+
 	// Paused reports whether June may start nothing of her own, and so writes no page.
 	Paused func() bool
 
@@ -330,7 +335,12 @@ func (s *Service) Run(ctx context.Context) {
 		case <-ctx.Done():
 			return
 		case <-tick.C:
-			if s.Listening != nil && s.Listening() && (s.Scan(ctx) || looks%announceEvery == 0) {
+			if s.Listening == nil || !s.Listening() {
+				continue
+			}
+			changed := s.Scan(ctx)
+			go s.glance(ctx)
+			if changed || looks%announceEvery == 0 {
 				s.publish(ctx)
 			}
 		}

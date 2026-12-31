@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"testing"
+	"time"
 )
 
 type fixedEye struct{ a *Activity }
@@ -67,5 +68,40 @@ func TestPaused_NoLookAndNoListing(t *testing.T) {
 	}
 	if _, _, _, err := Observe(context.Background()); !errors.Is(err, ErrPaused) {
 		t.Errorf("Observe while paused = %v, want %v", err, ErrPaused)
+	}
+}
+
+// FrontShows looks in the window's own text and then in its picture, and says no when June is paused, in a call or may not read the window, or when that becomes so while she reads.
+func TestFrontShows(t *testing.T) {
+	for name, c := range map[string]struct {
+		app, text      string
+		paused, inCall bool
+		during         func(*Daemon)
+		read, want     bool
+	}{
+		"its own text":        {app: "Editor", text: "the words", read: true, want: true},
+		"only in its picture": {app: "Editor", text: "File Edit View", read: true, want: true},
+		"paused":              {app: "Editor", text: "the words", paused: true},
+		"in a call":           {app: "Editor", text: "the words", inCall: true},
+		"blocked":             {app: "Vault", text: "the words"},
+		"paused as she reads": {app: "Editor", text: "the words", during: (*Daemon).Pause, read: true},
+		"left as she reads":   {app: "Editor", text: "the words", during: func(d *Daemon) { d.eye = fixedEye{&Activity{App: "Vault"}} }, read: true},
+	} {
+		read := false
+		d := &Daemon{eye: fixedEye{&Activity{App: c.app}}, blocklist: []string{"vault"}, inCall: func() bool { return c.inCall }}
+		d.bounds.text, d.bounds.screenshot = time.Second, time.Second
+		d.paused.Store(c.paused)
+		d.text = func() (screenRead, error) {
+			read = true
+			if c.during != nil {
+				c.during(d)
+			}
+			return screenRead{text: c.text}, nil
+		}
+		d.screenshot = func(context.Context, string) (windowShot, error) { return windowShot{png: []byte("p")}, nil }
+		d.ocr = func(context.Context, []byte) string { return "the words" }
+		if got := d.FrontShows(t.Context(), func(text string) bool { return text == "the words" }); got != c.want || read != c.read {
+			t.Errorf("%s: read %t, got %t", name, read, got)
+		}
 	}
 }

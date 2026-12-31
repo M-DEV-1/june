@@ -1990,6 +1990,17 @@ describe("the pill asking by itself", () => {
     expect(line()).toBe("waits");
   });
 
+  it("does not grow for what the owner has in front of them, and still does for the next thing", async () => {
+    const { daemon, work } = await bar();
+    daemon.presence.mockImplementation(async (item?: string) => ({ idle_ms: 5000, full_screen: false, hush: item === "job:here" }));
+    await work([]);
+    await work([fresh("job:here")], ["Ship"]);
+    await go(60_000);
+    expect([line(), asks()]).toEqual(["waits", undefined]);
+    await work([fresh("job:here"), fresh("job:b")], ["Ship"]);
+    expect(asks()).toBe("Ship job:b?");
+  });
+
   it("grows at most once in three minutes, and what came in between only lights up", async () => {
     const { work } = await bar();
     await work([]);

@@ -95,10 +95,13 @@ export async function stopDictation(id: string): Promise<string> {
 /** How long one read of the card may take before it is given up on, in milliseconds. /context reads the focused window through AT-SPI and can block for seconds; the window is already on screen by the time these run (see open in bar/june.ts), so giving up costs a question without its screen rather than a hover that never appears. */
 const READ_TIMEOUT_MS = 3000;
 
-/** Reads a JSON body from the daemon under READ_TIMEOUT_MS. Input: the path to GET. Output: the parsed body, or null when the daemon answered with an error, could not be reached, or did not answer in time. */
-async function readJson<T>(path: string): Promise<T | null> {
+/** How long the daemon may look at the screen for an item, in milliseconds: a picture of it takes up to 7 seconds to read on this machine. */
+const LOOK_TIMEOUT_MS = 15_000;
+
+/** Reads a JSON body from the daemon under READ_TIMEOUT_MS or the time given. Input: the path to GET and that time. Output: the parsed body, or null when the daemon answered with an error, could not be reached, or did not answer in time. */
+async function readJson<T>(path: string, within = READ_TIMEOUT_MS): Promise<T | null> {
   const controller = new AbortController();
-  const timer = setTimeout(() => controller.abort(), READ_TIMEOUT_MS);
+  const timer = setTimeout(() => controller.abort(), within);
   try {
     const res = await fetch(`${base}${path}`, {
       headers: authHeaders(),
@@ -203,8 +206,8 @@ export async function jobAnswer(id: string, text: string, question?: string): Pr
   return (await post(`/jobs/${encodeURIComponent(id)}/answer`, { text, question }))?.ok === true;
 }
 
-/** How long ago the owner last touched the keyboard or the pointer, in milliseconds, and whether the window they are in fills the screen, or null where that is not known. */
-export const presence = () => readJson<{ idle_ms: number; full_screen: boolean }>("/presence");
+/** How long ago the owner last touched the keyboard or the pointer, in milliseconds, whether the window they are in fills the screen, and whether June should not raise a work item by herself, since they have it in front of them or paused her; null where that is not known. Input: the item's id, if it is about one. */
+export const presence = (item?: string) => readJson<{ idle_ms: number; full_screen: boolean; hush?: boolean }>(`/presence${item ? `?item=${encodeURIComponent(item)}` : ""}`, item ? LOOK_TIMEOUT_MS : undefined);
 
 /** The meeting recording running now, null when none is, or undefined when the daemon did not say. */
 export async function meetingLive(): Promise<{ started_at: string; window: string } | null | undefined> {

@@ -700,3 +700,36 @@ func diff(last *string, text string) string {
 	*last = text
 	return text
 }
+
+// frontOCRWait bounds the reading of one picture in FrontShows.
+const frontOCRWait = 10 * time.Second
+
+// FrontShows reports whether has holds for what the window in front shows now: for its own text, or else for what OCR reads in its picture. Nothing of it is kept. It is false when neither can be read, when WindowInFront names no window, in a call, and when the owner paused or left the window meanwhile.
+func (d *Daemon) FrontShows(ctx context.Context, has func(text string) bool) bool {
+	pauses := d.pauseChanges.Load()
+	act, ok := d.WindowInFront(ctx)
+	if !ok || d.inCall != nil && d.inCall() {
+		return false
+	}
+	textCtx, cancel := context.WithTimeout(ctx, d.bounds.text)
+	defer cancel()
+	found := has(withBudget(textCtx, func() string {
+		r, err := d.text()
+		if err != nil {
+			return ""
+		}
+		return r.text
+	}))
+	// A window can publish its menus and draw the rest, so any that did not hold it is pictured.
+	if !found && d.ocr != nil && isRealWindow(act) {
+		shotCtx, cancel := context.WithTimeout(ctx, d.bounds.screenshot)
+		defer cancel()
+		if pic := withBudget(shotCtx, func() windowShot { p, _ := d.screenshot(shotCtx, act.App); return p }); len(pic.png) > 0 {
+			ocrCtx, cancel := context.WithTimeout(ctx, frontOCRWait)
+			defer cancel()
+			found = has(withBudget(ocrCtx, func() string { return d.ocr(ocrCtx, pic.png) }))
+		}
+	}
+	now, ok := d.WindowInFront(ctx)
+	return found && ok && now.App == act.App && !d.pausedSince(pauses)
+}

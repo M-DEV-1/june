@@ -20,6 +20,8 @@ const BACK_MS = 10 * 60_000;
 const TOLD_MS = 4000;
 /** How long June says she is recording before she leaves the screen for the rest of the call. */
 const ANNOUNCE_MS = 4000;
+/** How long a look at the screen may take before the owner's hands are checked again, in milliseconds. */
+const HANDS_AGAIN_MS = 1000;
 /** How long the pill stays grown while nobody touches it, how long after the pointer has been on it and left, the least time from one growing to the next, and how often at most it looks whether it may grow, in milliseconds. */
 const GROWN_MS = 10000;
 const GROWN_LEFT_MS = 4000;
@@ -216,6 +218,16 @@ export function createHover() {
         }
         const first = news();
         if (clear === false || !first) continue;
+        if (clear && !first.notice) {
+          const asked = Date.now();
+          if (await api.pause(desk.hush(first.id))) {
+            api.dispatch(h.metAll(selectNames(api.getState()).filter((_n, i) => selectQueue(api.getState())[i] === first.id)));
+            continue;
+          }
+          // The owner can have gone on typing while the screen was read.
+          if (Date.now() - asked > HANDS_AGAIN_MS && (await api.pause(desk.clear())) === false) continue;
+        }
+        if (!news()) return;
         if (clear) {
           grew = Date.now();
           api.dispatch(h.grew(first));

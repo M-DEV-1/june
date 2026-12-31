@@ -851,6 +851,7 @@ func startDaemonServices(ctx context.Context, listener net.Listener) (stop func(
 	// Not counted as a press, since the model does it and what it reads could ask for it.
 	workList.ReadCodex(util.CodexHome())
 	workList.Raise = windowRaiser.ByPid
+	workList.Shown = daemon.FrontShows
 	drafts := &inbox.Service{Store: store, Paused: daemon.IsPaused, Brain: dutyBrain(spend.Requests), Changed: func() { go workList.Refresh(ctx) }}
 	drafts.Review = func(context.Context, string) (string, bool, error) { return "", false, errors.New("code jobs are off") }
 	drafts.Prepare = func(ctx context.Context, question string, links []string) (string, error) {

@@ -380,12 +380,17 @@ func TestMeeting_DeleteRefusesANoteThatIsNotAMeeting(t *testing.T) {
 
 func TestPresence(t *testing.T) {
 	for _, tc := range []struct {
+		path string
 		err  error
 		code int
 		body string
-	}{{nil, http.StatusOK, `{"full_screen":true,"idle_ms":1500}`}, {errors.New("no probe"), http.StatusNoContent, ""}} {
+	}{
+		{"/presence", nil, http.StatusOK, `{"full_screen":true,"hush":false,"idle_ms":1500}`},
+		{"/presence?item=job:1", nil, http.StatusOK, `{"full_screen":true,"hush":true,"idle_ms":1500}`},
+		{"/presence", errors.New("no probe"), http.StatusNoContent, ""},
+	} {
 		w := httptest.NewRecorder()
-		Presence(func() (time.Duration, error) { return 1500 * time.Millisecond, tc.err }, func() bool { return true })(w, httptest.NewRequest(http.MethodGet, "/presence", nil))
+		Presence(func() (time.Duration, error) { return 1500 * time.Millisecond, tc.err }, func() bool { return true }, func(context.Context, string) bool { return true })(w, httptest.NewRequest(http.MethodGet, tc.path, nil))
 		if w.Code != tc.code || strings.TrimSpace(w.Body.String()) != tc.body {
 			t.Errorf("err %v: got %d %q", tc.err, w.Code, w.Body.String())
 		}
