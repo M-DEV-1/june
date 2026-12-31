@@ -1,14 +1,8 @@
 /** What a "do:" job shows in the thread while it runs and once it ends: the state word, the ticking clock, the Stop/Pause controls, the plan it opened with, the step list, the stuck question and the closing line with what it cost. */
 
 import { useEffect, useState } from "react";
-import { Check, Circle, Pause, Play, Square, X } from "lucide-react";
 
 import { Button } from "@/components/ui/button";
-import {
-  Tooltip,
-  TooltipContent,
-  TooltipTrigger,
-} from "@/components/ui/tooltip";
 import { useSetJobPauseMutation, useStopJobMutation } from "./api";
 import { isJobLive } from "../shared/job";
 import { costLine, jobStateWord, took } from "./format";
@@ -26,27 +20,17 @@ function Elapsed({ startedAt, live }: { startedAt: number; live: boolean }) {
   return <span>{took(now - startedAt)}</span>;
 }
 
-/** One row of a job's live step list: a tick, a cross, a muted mark for a check that already held, or a plain circle for a step still running, the action it took, the change it was written down to expect, and — once wait_for has checked it — why that check went the way it did. Input: the step. Output: the row. */
+/** One row of a job's live step list: a dot, the action it took, the change it was written down to expect, and, once wait_for has checked it, why that check went the way it did. The dot is hollow while the step runs, red when its check failed, and grey when the check held before the step, which proves nothing about it. Input: the step. Output: the row. */
 function JobStepView({ step }: { step: JobRun["steps"][number] }) {
-  const mark = step.heldBefore ? (
-    // A check that was already true before the step took it says nothing about what the step did, so it is neither ticked nor crossed; the words are in the mark's own place rather than in an icon, since there is no shape that reads as "this proves nothing".
-    <span className="mt-0.5 shrink-0" title="The check already held before this step, so it says nothing about what the step did">
-      already held
-    </span>
-  ) : step.outcome === "pass" ? (
-    <Check className="mt-0.5 size-3.5 shrink-0 text-work" />
-  ) : step.outcome === "fail" ? (
-    <X className="mt-0.5 size-3.5 shrink-0 text-destructive" />
-  ) : (
-    <Circle className="mt-0.5 size-3.5 shrink-0 text-muted-foreground" />
-  );
+  const dot = step.heldBefore ? "bg-hairline-strong" : step.outcome === "pass" ? "bg-work" : step.outcome === "fail" ? "bg-destructive" : "border border-muted-foreground";
   return (
     <li className="flex items-start gap-2 text-meta text-muted-foreground">
-      {mark}
+      <span aria-hidden className={`mt-1.5 size-1.5 shrink-0 rounded-full ${dot}`} />
       <div>
         <div className="text-foreground">{step.text}</div>
         {step.expect ? <div>expecting {step.expect}</div> : null}
-        {step.why ? <div>{step.why}</div> : null}
+        {step.outcome === "fail" ? <div className="text-destructive">{["Did not work", step.why].filter(Boolean).join(": ")}</div> : step.why ? <div>{step.why}</div> : null}
+        {step.heldBefore ? <div>This already held before the step.</div> : null}
       </div>
     </li>
   );
@@ -57,26 +41,16 @@ function JobControls({ id, paused }: { id: string; paused: boolean }) {
   const dispatch = useAppDispatch();
   const [stopJob] = useStopJobMutation();
   const [setJobPause] = useSetJobPauseMutation();
-  // A refused press leaves the job exactly as it was, so the rail says so rather than the button looking like it took.
+  // A refused press leaves the job exactly as it was, so the top row says so rather than the button looking like it took.
   const failed = (text: string) => () => dispatch(ui.noticed({ text, kind: "error" }));
   return (
-    <div className="ml-auto flex items-center gap-0.5 text-muted-foreground">
-      <Tooltip>
-        <TooltipTrigger asChild>
-          <Button variant="ghost" size="icon-sm" aria-label={paused ? "Resume" : "Pause"} onClick={() => setJobPause({ id, pause: !paused }).unwrap().catch(failed(paused ? "Could not resume that job" : "Could not pause that job"))}>
-            {paused ? <Play /> : <Pause />}
-          </Button>
-        </TooltipTrigger>
-        <TooltipContent side="top">{paused ? "Resume" : "Pause"}</TooltipContent>
-      </Tooltip>
-      <Tooltip>
-        <TooltipTrigger asChild>
-          <Button variant="ghost" size="icon-sm" aria-label="Stop" onClick={() => stopJob(id).unwrap().catch(failed("Could not stop that job"))}>
-            <Square />
-          </Button>
-        </TooltipTrigger>
-        <TooltipContent side="top">Stop</TooltipContent>
-      </Tooltip>
+    <div className="ml-auto flex items-center text-muted-foreground">
+      <Button variant="ghost" size="sm" className="font-normal" onClick={() => setJobPause({ id, pause: !paused }).unwrap().catch(failed(paused ? "Could not resume that job" : "Could not pause that job"))}>
+        {paused ? "Resume" : "Pause"}
+      </Button>
+      <Button variant="ghost" size="sm" className="font-normal" onClick={() => stopJob(id).unwrap().catch(failed("Could not stop that job"))}>
+        Stop
+      </Button>
     </div>
   );
 }
