@@ -14,7 +14,7 @@ import { AT_WORK, type Stage } from "../step";
 import { Stop } from "./talk";
 import { Dots } from "./Dots";
 import { useHover, useRun, useTall } from "./hooks";
-import { Deaf, Going } from "./Line";
+import { Clock, Deaf, Going } from "./Line";
 import { next } from "./events";
 import { askJune, askNext, open, takeKeys } from "./june";
 import { doneTalking, pressNotice } from "./notices";
@@ -202,7 +202,7 @@ function useShown() {
   const now = useHover((s) => {
     const talk = s.talking ? lastTurn(s) : undefined;
     const aimed = !talk && s.to && "need" in s.to && stillWaits(s, s.to.need) ? s.to.need.id : undefined;
-    return { notice: s.view.notice, talk, asking: s.view.state === "asking", card: selectCard(s), front: s.front, others: selectPlace(s).of, to: s.to, aimed, trouble: s.trouble, unsent: s.unsent, sending: s.sending, told: s.told, jobs: s.jobs, call: !!s.call, waits: s.next.length };
+    return { notice: s.view.notice, talk, asking: s.view.state === "asking", card: selectCard(s), front: s.front, others: selectPlace(s).of, to: s.to, aimed, trouble: s.trouble, unsent: s.unsent, sending: s.sending, told: s.told, jobs: s.jobs, call: s.call, waits: s.next.length };
   }, shallowEqual);
   // Nothing changes between a button going down and coming up, or the press would have nothing to land on.
   const pressing = useHover((s) => s.pressing);
@@ -251,7 +251,7 @@ export function Sheet() {
         )}
         {told && <p className="told" role="status">{told}</p>}
         <Jobs jobs={running} />
-        {call && !talk && <div className="row"><Stop label="Stop recording" onStop={() => void run(stopCall())} /></div>}
+        {call && !talk && <div className="row"><span dir="auto">{call.name || "Recording"}</span><Clock since={call.startedAt} /><Stop label="Stop recording" onStop={() => void run(stopCall())} /></div>}
       </Deaf>
     </div>
   );

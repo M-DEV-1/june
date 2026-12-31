@@ -54,9 +54,14 @@ export const refresh = (): Run<Promise<void>> => async (dispatch, get) => {
   void daemon.canTalk().then((can) => dispatch(h.talkable(can)));
 };
 
-/** Reads the running recording. A daemon that is up and did not answer says nothing about the call. */
+/** How many reads of the running recording were begun, and the newest of them that was answered. */
+let [callAsked, callAnswered] = [0, 0];
+/** Reads the running recording. A daemon that is up and did not answer says nothing about the call, and neither does a read that a later one was answered before. */
 export const syncCall = (): Run<Promise<void>> => async (dispatch, get) => {
+  const read = ++callAsked;
   const live = await daemon.meetingLive();
+  if (read < callAnswered) return;
+  if (live !== undefined) callAnswered = read;
   if (live === undefined && get().up && get().call) return;
   dispatch(h.called(live ? { name: live.window, startedAt: Date.parse(live.started_at) } : undefined));
 };

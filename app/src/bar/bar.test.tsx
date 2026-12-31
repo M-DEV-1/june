@@ -1131,6 +1131,32 @@ describe("June's jobs", () => {
 });
 
 describe("a call", () => {
+  it("says what its stop is for in the open bar, and stays ended when a slow read of it comes late", async () => {
+    const { daemon, send, hotkey } = await bar();
+    const call = { window: "", started_at: new Date().toISOString() };
+    daemon.meetingLive.mockResolvedValue(call);
+    send({ type: "recording", text: "on" });
+    await go();
+    let late = (_: typeof call) => {};
+    daemon.meetingLive.mockReturnValueOnce(new Promise((done) => (late = done)));
+    await hotkey();
+    expect(button("Stop recording")!.parentElement!.textContent).toMatch(/^Recording0:0\d$/);
+    daemon.meetingLive.mockResolvedValue(null);
+    send({ type: "recording", text: "off" });
+    await go();
+    late(call);
+    await go(1000);
+    expect(button("Stop recording")).toBeUndefined();
+    // One that fails does not stand in the way of the one before it.
+    daemon.meetingLive.mockReturnValueOnce(new Promise((done) => (late = done))).mockResolvedValueOnce(undefined);
+    send({ type: "recording", text: "on" });
+    send({ type: "recording", text: "on" });
+    await go();
+    late(call);
+    await go();
+    expect(button("Stop recording")).toBeDefined();
+  });
+
   it("leaves the bar where it is unless the owner chose to hide it", async () => {
     const { daemon, send, notice, hotkey } = await bar();
     daemon.meetingLive.mockResolvedValue({ window: "Platform sync", started_at: new Date().toISOString() });
