@@ -10,6 +10,7 @@ import type {
   DaySummary,
   DayView,
   Feature,
+  LibraryVoice,
   LiveModel,
   Meeting,
   TranscriptLine,
@@ -57,6 +58,8 @@ export type Canned = {
   voices?: Voice[];
   /** The Live models GET /voices reports beside the voice roster, one carrying current true. */
   models?: LiveModel[];
+  /** What GET /voices/library lists; left out, the route answers 503, as a daemon with no key does. */
+  voiceLibrary?: LibraryVoice[];
   settings?: Partial<SettingsView>;
   usage?: Usage;
   paused?: boolean;
@@ -605,12 +608,19 @@ export function daemonFetch(canned: Canned = {}, calls: Call[] = [], emit?: (ev:
       runUpdate();
       return { status: 202, body: update };
     }
+    if (method === "GET" && path === "/voices/library") return canned.voiceLibrary ? { status: 200, body: { voices: canned.voiceLibrary } } : { status: 503, body: {} };
     if (method === "GET" && path === "/voices") return { status: 200, body: { voices: canned.voices ?? [], models: canned.models ?? [] } };
     // Picking a voice or a Live model in the mock answers the roster with that one marked, so the section behaves the way it does against a real daemon rather than freezing on its first answer. A body names one or the other, never both, same as the real route.
     if (method === "POST" && path === "/voices") {
       const { name, model } = body as { name?: string; model?: string };
-      if (model) return { status: 200, body: { voices: canned.voices ?? [], models: (canned.models ?? []).map((m) => ({ ...m, current: m.name === model })) } };
-      return { status: 200, body: { voices: (canned.voices ?? []).map((v) => ({ ...v, current: v.name === (name ?? "") })), models: canned.models ?? [] } };
+      if (model) {
+        canned = { ...canned, models: (canned.models ?? []).map((m) => ({ ...m, current: m.name === model })) };
+        return { status: 200, body: { voices: canned.voices ?? [], models: canned.models } };
+      }
+      // Held, so the GET that follows a change answers with it.
+      canned = { ...canned, voices: (canned.voices ?? []).some((v) => v.name === name) ? canned.voices : [...(canned.voices ?? []), { name: name ?? "", trait: "", current: false, studio: false }] };
+      canned = { ...canned, voices: canned.voices!.map((v) => ({ ...v, current: v.name === name })) };
+      return { status: 200, body: { voices: canned.voices, models: canned.models ?? [] } };
     }
     // Nothing can be played in a browser, so the mock reports a machine with no speaker, which is a real answer the section already knows how to say.
     if (method === "POST" && path === "/voices/preview") return { status: 503, body: {} };
@@ -745,6 +755,17 @@ function featuresFixture(gpu: boolean, states: Record<string, Feature["state"]> 
     ],
     restart_pending: false,
   };
+}
+
+/** Made-up library voices for ?mock=1, so the picker has enough to search. */
+function madeUpVoices(): LibraryVoice[] {
+  const accents = [["en-IN", "Indian English"], ["en-US", "General American"], ["en-GB", "London English"], ["hi-IN", "Standard Hindi"], ["ja-JP", "Tokyo Japanese"]];
+  const studio = ["Iapetus", "Kore", "Puck"].map((name, i) => ({ id: name.toLowerCase(), name, language: "en-US", accent: "General American", gender: i === 1 ? "female" : "male", pitch: "medium", description: "A studio voice." }));
+  return studio.concat(
+    accents.flatMap(([language, accent]) =>
+      ["Podcaster", "Narrator", "Teacher", "Coach"].flatMap((who) => [1, 2, 3, 4, 5, 6].map((n) => ({ id: `${language.toLowerCase()}-${who.toLowerCase()}-${n}`, name: `${who} ${n}`, language, accent, gender: n % 2 ? "male" : "female", pitch: ["low", "medium", "high"][n % 3], description: `${who} voice. Warm and unhurried.` }))),
+    ),
+  );
 }
 
 /** What ?mock=1 shows: enough of every screen to see the design working — a conversation with an answer, its sources and a failed ask; work of both kinds; a recording with real minutes; a day's page; brains signed in and not; and a week of token use. This is the only fixture the browser mode has, because its whole job is to make one page look at. */
@@ -1019,16 +1040,18 @@ export const demo: Canned = {
     { id: "3", text: "when Vexil replies about the venue, tell me", schedule: "when Vexil replies about the venue", enabled: true, last_run: "", last_answer: "" },
   ],
   voices: [
-    { name: "Iapetus", trait: "Clear", current: true },
-    { name: "Sulafat", trait: "Warm", current: false },
-    { name: "Algenib", trait: "Gravelly", current: false },
-    { name: "Puck", trait: "Upbeat", current: false },
-    { name: "Sadaltager", trait: "Knowledgeable", current: false },
+    { name: "Iapetus", trait: "Clear", current: true, studio: true },
+    { name: "Sulafat", trait: "Warm", current: false, studio: true },
+    { name: "Algenib", trait: "Gravelly", current: false, studio: true },
+    { name: "Puck", trait: "Upbeat", current: false, studio: true },
+    { name: "Sadaltager", trait: "Knowledgeable", current: false, studio: true },
   ],
+  voiceLibrary: madeUpVoices(),
   models: [
-    { name: "gemini-3.1-flash-live-preview", label: "Gemini 3.1 Flash Live", trait: "Fast — about two seconds to first word, one tone, hears everything", current: true },
-    { name: "gemini-3.8-live", label: "Gemini 3.8 Live", trait: "Always decides whether the audio was meant for it, and cannot be told not to", current: false },
-    { name: "gemini-2.5-flash-native-audio-preview-12-2025", label: "Gemini 2.5 Native Audio", trait: "Warm — five to eight seconds, but it has moods and can ignore the room", current: false },
+    { name: "gemini-3.1-flash-live-preview", label: "Gemini 3.1 Flash Live", trait: "Fast — about two seconds to first word, one tone, hears everything", current: true, library: false },
+    { name: "gemini-4-live", label: "Gemini 4 Live", trait: "Quick, and the best company", current: false, library: true },
+    { name: "gemini-3.8-live", label: "Gemini 3.8 Live", trait: "Always decides whether the audio was meant for it, and cannot be told not to", current: false, library: false },
+    { name: "gemini-2.5-flash-native-audio-preview-12-2025", label: "Gemini 2.5 Native Audio", trait: "Warm — five to eight seconds, but it has moods and can ignore the room", current: false, library: false },
   ],
   brains: [
     {

@@ -1,7 +1,7 @@
 /** The Settings screen: how the window looks, the hotkey that opens it, what the daemon is allowed to watch, which brain answers and on which model and the Gemini key, the local features downloaded onto this machine, what the daemon is running on it, which version of June this is, and the token ledger. Every value is read off GET /settings, GET /setup, GET /brains, GET /status, GET /components, GET /update and GET /usage, and every control writes through the route that owns the setting, except the theme, which both windows share through localStorage. The page is a stack of grouped cards, the way a desktop settings pane is built, rather than a run of rows under grey capitals. */
 
 import { Fragment, useDeferredValue } from "react";
-import { Check, ChevronDown, Loader2, Play } from "lucide-react";
+import { Check, ChevronDown } from "lucide-react";
 
 import { Button } from "@/components/ui/button";
 import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigger } from "@/components/ui/dropdown-menu";
@@ -21,7 +21,6 @@ import {
   useSaveSettingsMutation,
   useSetCaptureMutation,
   useSetLiveModelMutation,
-  useSetVoiceMutation,
   useSettingsQuery,
   useSetupQuery,
   useTrackerQuery,
@@ -34,7 +33,6 @@ import {
   type SettingsView,
   type Usage,
   type UsageWindow,
-  type Voice,
 } from "./api";
 import { bytes, cachedInput, compact, hhmm, hotkeyKeys, modelEffort, perQuestion, tokens, took } from "./format";
 import { ModelServer } from "./model-server";
@@ -43,6 +41,7 @@ import { FeatureList } from "./onboarding-features";
 import { Blank, BrainPicker, Group, HEAD, NO_SHORTCUT, ON_WINDOWS, PageHeader, Reading, Scroller, SectionHeading, TAIL, useHotkeyUnavailable, useWide } from "./parts";
 import { settings as settingsUi, ui, useAppDispatch, useAppSelector, type Theme } from "./store";
 import { UpdateStatus } from "./update";
+import { VoicePicker } from "./voice-picker";
 
 /** The keys the installer registers, drawn when the daemon reports no accelerator of its own. */
 const INSTALLED_HOTKEY = ["Ctrl", "Alt", "Space"];
@@ -154,25 +153,14 @@ function previewProblem(e: unknown, geminiKey: boolean): string {
   return "This machine has no speaker to play it through";
 }
 
-/** The voice picker: a single select showing the current voice and the trait that says how it sounds, with every one of Gemini Live's thirty prebuilt voices behind it the same way, and a play button beside it that previews whichever voice is currently picked. Input: whether a Gemini key is saved, undefined while that is not known. Output: the section. */
+/** The Voice section: the Live model, and the voice picker under it. Input: whether a Gemini key is saved, undefined while that is not known. Output: the section. */
 function VoiceSection({ geminiKey }: { geminiKey?: boolean }) {
   const dispatch = useAppDispatch();
   const { data } = useVoicesQuery();
-  const voices = data?.voices ?? [];
   const models = data?.models ?? [];
-  const [setVoice] = useSetVoiceMutation();
   const [setLiveModel] = useSetLiveModelMutation();
-  const [previewVoice, { isLoading: playing }] = usePreviewVoiceMutation();
-  const current = voices.find((v) => v.current);
+  const [previewVoice, { isLoading, originalArgs }] = usePreviewVoiceMutation();
   const currentModel = models.find((m) => m.current);
-
-  const pick = async (voice: Voice) => {
-    try {
-      await setVoice(voice.name).unwrap();
-    } catch {
-      dispatch(ui.noticed({ text: "Could not change the voice", kind: "error" }));
-    }
-  };
 
   const pickModel = async (model: LiveModel) => {
     try {
@@ -182,10 +170,9 @@ function VoiceSection({ geminiKey }: { geminiKey?: boolean }) {
     }
   };
 
-  const preview = async () => {
-    if (!current) return;
+  const preview = async (id: string) => {
     try {
-      await previewVoice(current.name).unwrap();
+      await previewVoice(id).unwrap();
     } catch (e) {
       dispatch(ui.noticed({ text: previewProblem(e, geminiKey ?? true), kind: "error" }));
     }
@@ -194,7 +181,6 @@ function VoiceSection({ geminiKey }: { geminiKey?: boolean }) {
   return (
     <section className="mt-10">
       <SectionHeading>Voice</SectionHeading>
-      <p className="mb-3 text-meta text-muted-foreground">Heard the next time a live voice session starts, not the one already running — the daemon reads this when it dials.</p>
       {/* Said before the play button is pressed rather than after: with no key, talking out loud and hearing a voice you have not played before both need one. */}
       {geminiKey === false ? <p className="mb-3 text-meta text-muted-foreground">Talking to June out loud, and hearing a voice you haven't played before, need a Gemini key. Add one under Brain.</p> : null}
       <Group>
@@ -222,36 +208,7 @@ function VoiceSection({ geminiKey }: { geminiKey?: boolean }) {
             </DropdownMenu>
           </Row>
         ) : null}
-        {voices.length === 0 ? (
-          <p className="px-3.5 py-3 text-ui text-muted-foreground">No voices reported.</p>
-        ) : (
-          <Row label="Voice">
-            <div className="flex items-center gap-2">
-              <DropdownMenu>
-                <DropdownMenuTrigger asChild>
-                  <Button variant="ghost" size="sm" aria-label="Voice" className="gap-1 px-1.5 font-normal text-muted-foreground hover:text-foreground">
-                    <span className="text-foreground">{current ? `${current.name} — ${current.trait}` : "not set"}</span>
-                    <ChevronDown className="opacity-60" />
-                  </Button>
-                </DropdownMenuTrigger>
-                {/* Thirty voices is more than a menu can show at once, so it is bounded and scrolls inside itself rather than covering the page. Each row is one line — a wrapped name reads as two entries — and the one in use carries a tick in a gutter every row reserves, so nothing shifts sideways as the selection moves. */}
-                <DropdownMenuContent align="end" className="max-h-72 w-56 overflow-y-auto">
-                  {voices.map((v) => (
-                    <DropdownMenuItem key={v.name} onClick={() => void pick(v)} className="gap-2 whitespace-nowrap">
-                      <Check className={`size-3.5 shrink-0 ${v.current ? "" : "invisible"}`} />
-                      <span className={v.current ? "font-medium text-foreground" : undefined}>
-                        {v.name} — {v.trait}
-                      </span>
-                    </DropdownMenuItem>
-                  ))}
-                </DropdownMenuContent>
-              </DropdownMenu>
-              <Button variant="ghost" size="icon-sm" aria-label={current ? `Play ${current.name}` : "Play"} disabled={playing || !current} onClick={() => void preview()}>
-                {playing ? <Loader2 className="animate-spin" /> : <Play />}
-              </Button>
-            </div>
-          </Row>
-        )}
+        <VoicePicker playing={isLoading ? originalArgs : undefined} onPlay={(id) => void preview(id)} />
       </Group>
     </section>
   );

@@ -327,11 +327,14 @@ export type Usage = {
 /** GET /status: whether the tracker is paused right now, and when a pause for a set time ends by itself (RFC3339; "" or absent for a pause that lasts until resumed). POST /pause and POST /resume are what change it. */
 export type TrackerStatus = { paused: boolean; paused_until?: string };
 
-/** One of Gemini Live's thirty prebuilt voices, on GET or POST /voices. Mirrors ipc.VoiceView. trait is Google's own one-word description of how it sounds ("Bright", "Gravelly"), shown beside the name because thirty star names say nothing on their own about how any of them sounds. current marks the one a live session dials with next; exactly one row carries it. */
-export type Voice = { name: string; trait: string; current: boolean };
+/** One voice in Google's library, on GET /voices/library. Mirrors agent.LibraryVoice. */
+export type LibraryVoice = { id: string; name: string; language: string; accent: string; gender: string; pitch: string; description: string };
+
+/** One of Gemini Live's studio voices, or the library voice in use, on GET or POST /voices. Mirrors ipc.VoiceView. trait is Google's own one-word description of how it sounds ("Bright", "Gravelly"), shown beside the name because thirty star names say nothing on their own about how any of them sounds. current marks the one a live session dials with next; exactly one row carries it. */
+export type Voice = { name: string; trait: string; current: boolean; studio: boolean };
 
 /** One of the Live models on GET or POST /voices. Mirrors ipc.LiveModelView. trait is the trade choosing it costs and buys, in one line — latency against tone, and whether the model decides for itself that audio was aimed at it. current marks the one a live session dials with next; exactly one row carries it. */
-export type LiveModel = { name: string; label: string; trait: string; current: boolean };
+export type LiveModel = { name: string; label: string; trait: string; current: boolean; library: boolean };
 
 /** GET /voices' whole body: the voice roster and the Live models beside it. */
 export type Voices = { voices: Voice[]; models: LiveModel[] };
@@ -544,6 +547,29 @@ async function moveWork(id: string, state: WorkState, { dispatch, getState, quer
   await queryFulfilled.catch(() => patches.forEach((p) => p.undo()));
 }
 
+/** The last change to the voice settings, which the next one waits for, so the daemon ends on the last press. */
+let lastChange: Promise<unknown> = Promise.resolve();
+let changes = 0;
+
+function inTurn(send: () => unknown): Promise<{ data: Voices } | { error: FetchBaseQueryError }> {
+  const sent = lastChange.then(send) as Promise<{ data: Voices } | { error: FetchBaseQueryError }>;
+  lastChange = sent.catch(() => {});
+  return sent;
+}
+
+/** Changes the cached voice list at the press. Only the latest change undoes itself on refusal or reads the list again, so an earlier one never overwrites it. */
+async function showAtOnce({ dispatch, queryFulfilled }: { dispatch: ThunkDispatch<any, unknown, UnknownAction>; queryFulfilled: Promise<unknown> }, change: (draft: Voices) => void): Promise<void> {
+  const mine = ++changes;
+  const patch = dispatch(juneApi.util.updateQueryData("voices", undefined, change));
+  const refused = await queryFulfilled.then(
+    () => false,
+    () => true,
+  );
+  if (mine !== changes) return;
+  if (refused) patch.undo();
+  dispatch(juneApi.util.invalidateTags([{ type: "Voice" as const, id: "LIST" }]));
+}
+
 /** Every daemon route the window reads or writes, as one RTK Query API. The daemon wraps its lists in an object named after the list ("conversations", "tasks", "days", "meetings", "brains"), so each list endpoint unwraps that here and components get a plain array. */
 export const juneApi = createApi({
   reducerPath: "june",
@@ -740,25 +766,32 @@ export const juneApi = createApi({
       transformResponse: brainsBody,
       invalidatesTags: ["Brain", "Settings"],
     }),
-    /** The whole voice roster and the Live models beside it: all thirty of Gemini Live's prebuilt voices, one carrying current true, and the models June can speak through, one of which also carries current true. */
+    /** The whole voice roster and the Live models beside it: the studio voices, one carrying current true, and the models June can speak through, one of which also carries current true. */
     voices: build.query<Voices, void>({
       query: () => "/voices",
       transformResponse: (r: Partial<Voices>) => ({ voices: r.voices ?? [], models: r.models ?? [] }),
       providesTags: [{ type: "Voice" as const, id: "LIST" }],
     }),
-    /** Sets which voice June speaks in and persists it; the daemon answers the same body GET /voices would, with the new one marked current. A session already under way keeps the voice it dialled with, so this is heard on the next one, not this one. 400 for a name that is not one of the thirty. */
+    voiceLibrary: build.query<LibraryVoice[], void>({
+      query: () => "/voices/library",
+      transformResponse: (r: { voices?: LibraryVoice[] }) => r.voices ?? [],
+      keepUnusedDataFor: 3600,
+    }),
+    /** Sets which voice June speaks in and persists it; the daemon answers the same body GET /voices would, with the new one marked current. A session already under way keeps the voice it dialled with, so this is heard on the next one, not this one. 400 for a name that is not a voice. */
     setVoice: build.mutation<Voices, string>({
-      query: (name) => ({ url: "/voices", method: "POST", body: { name } }),
-      transformResponse: (r: Partial<Voices>) => ({ voices: r.voices ?? [], models: r.models ?? [] }),
-      invalidatesTags: [{ type: "Voice" as const, id: "LIST" }],
+      queryFn: (name, _api, _extra, baseQuery) => inTurn(() => baseQuery({ url: "/voices", method: "POST", body: { name } })),
+      onQueryStarted: (name, api) =>
+        showAtOnce(api, (draft) => {
+          if (!draft.voices.some((v) => v.name === name)) draft.voices.push({ name, trait: "", current: false, studio: false });
+          draft.voices.forEach((v) => (v.current = v.name === name));
+        }),
     }),
     /** Sets which Live model a voice session dials and persists it; the daemon answers the same body GET /voices would, with the new one marked current. Heard on the next session, same as setVoice. 400 for a name that is not one of the two. */
     setLiveModel: build.mutation<Voices, string>({
-      query: (model) => ({ url: "/voices", method: "POST", body: { model } }),
-      transformResponse: (r: Partial<Voices>) => ({ voices: r.voices ?? [], models: r.models ?? [] }),
-      invalidatesTags: [{ type: "Voice" as const, id: "LIST" }],
+      queryFn: (model, _api, _extra, baseQuery) => inTurn(() => baseQuery({ url: "/voices", method: "POST", body: { model } })),
+      onQueryStarted: (model, api) => showAtOnce(api, (draft) => draft.models.forEach((m) => (m.current = m.name === model))),
     }),
-    /** Speaks one fixed line out of this machine's speaker in the named voice, without changing which voice is configured — hearing a voice first is the whole point, so nothing here is invalidated. Answers {played: name}. 400 for a name that is not one of the thirty, 500 when synthesis or playback failed, 503 when this daemon has no speaker to play through. */
+    /** Speaks one fixed line out of this machine's speaker in the named voice, without changing which voice is configured — hearing a voice first is the whole point, so nothing here is invalidated. Answers {played: name}. 400 for a name that is not a voice, 500 when synthesis or playback failed, 503 when this daemon has no speaker to play through. */
     previewVoice: build.mutation<{ played: string }, string>({
       query: (name) => ({ url: "/voices/preview", method: "POST", body: { name } }),
     }),
@@ -1042,6 +1075,7 @@ export const {
   useBrainsQuery,
   usePickBrainMutation,
   useVoicesQuery,
+  useVoiceLibraryQuery,
   useSetVoiceMutation,
   useSetLiveModelMutation,
   usePreviewVoiceMutation,
