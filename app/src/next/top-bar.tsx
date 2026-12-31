@@ -95,7 +95,9 @@ export function TopBar() {
             aria-current={place === p.place ? "page" : undefined}
             onPointerEnter={p.place === "settings" ? () => FOR_SETTINGS.forEach((q) => dispatch(juneApi.util.prefetch(q, undefined, {}))) : undefined}
             onClick={() => dispatch(ui.placeShown(p.place))}
-            className="min-h-11 rounded-sm text-read text-muted-foreground outline-none hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring aria-[current=page]:font-semibold aria-[current=page]:text-foreground"
+            data-label={p.label}
+            // Its bold form, unseen, holds the width, so no word moves when another page is opened.
+            className="min-h-11 rounded-sm text-read text-muted-foreground outline-none after:invisible after:block after:h-0 after:overflow-hidden after:font-semibold after:content-[attr(data-label)] hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring aria-[current=page]:font-semibold aria-[current=page]:text-foreground"
           >
             {p.label}
           </button>

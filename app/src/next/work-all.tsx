@@ -89,7 +89,7 @@ export function Row({ item, part, doing, open, onOpen, hands }: { item: WorkItem
         ) : null}
       </button>
       {open ? (
-        <div className="flex flex-col gap-3 pb-4">
+        <div className="flex flex-col gap-3 pt-2 pb-4">
           {/* A task from a call says when it was under its title already. */}
           {task && under ? null : (
             <p className="text-ui text-muted-foreground" title={[item.dir, item.branch].filter(Boolean).join(", ")}>
