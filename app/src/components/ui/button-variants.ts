@@ -32,10 +32,10 @@ export const buttonVariants = cva(
         "icon-lg": "size-9",
       },
     },
-    // The one filled button of a card or a form is the same ink pill everywhere.
+    // The one filled button of a card or a form is the same ink pill everywhere, and the ones beside it are grey pills.
     compoundVariants: [
-      { variant: "default", className: "rounded-full" },
-      { variant: "default", size: ["default", "sm"], className: "px-4" },
+      { variant: ["default", "secondary"], className: "rounded-full" },
+      { variant: ["default", "secondary"], size: ["default", "sm"], className: "px-4" },
     ],
     defaultVariants: {
       variant: "default",
