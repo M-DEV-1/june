@@ -38,7 +38,6 @@ import { OPENED_MS } from "./parts";
 import { onNoticeClosed } from "../shared/notice";
 import { ChatsScreen } from "./chats";
 import { WorkScreen } from "./work";
-import { TasksScreen } from "./tasks";
 import { DaysScreen } from "./days";
 import { MeetingsScreen } from "./meetings";
 import { Onboarding, RestartScreen, useFirstQuestionAfterRestart } from "./onboarding";
@@ -75,9 +74,8 @@ function Screen() {
   const place = useAppSelector((s) => s.ui.place);
   switch (place) {
     case "work":
-      return <WorkScreen />;
     case "tasks":
-      return <TasksScreen />;
+      return <WorkScreen />;
     case "days":
       return <DaysScreen />;
     case "meetings":

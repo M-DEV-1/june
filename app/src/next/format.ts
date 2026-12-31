@@ -285,14 +285,18 @@ export function took(ms: number): string {
   return `${minutes}m ${String(seconds).padStart(2, "0")}s`;
 }
 
-/** The second line under a task, when there is one worth showing. Input: the task. Output: its detail, or "" when the detail only repeats the title — GET /tasks sends the whole stored note a noticed task's title was parsed out of, which is not worth a second line. A task June noticed says where it came from, since its detail is the meeting or note that raised it. */
-export function taskDetail(task: Task): string {
-  const detail = (task.detail ?? "").trim();
-  if (!detail || !task.title) return "";
-  if (detail === task.title || detail.includes(task.title)) return "";
-  // A task the user typed carries "you said" as its source; the row already reads as theirs, so the words add nothing.
-  if (detail === "you said") return "";
-  return task.source === "noticed" ? `from ${detail}` : detail;
+/** Where a task came from, for the line under its title. Input: the task and the moment its date is read against. Output: "From the call Budget review, Friday" for one June noticed, and "" for one the user typed in. */
+export function taskFrom(task: Task, now: Date = new Date()): string {
+  if (task.source !== "noticed") return "";
+  const [name] = raisedIn(task);
+  const when = shortWhen(task.when, now);
+  return [name ? `From the call ${name}` : "From a call", when === hhmm(task.when) ? `today at ${when}` : when].filter(Boolean).join(", ");
+}
+
+/** A noticed task's detail line in its two parts, the meeting's name and its day as YYYY-MM-DD, either of them "" when the line has none. */
+function raisedIn(task: Task): [name: string, day: string] {
+  const [, name = "", day = ""] = /^(.*?)(?:(?:^|, )(\d{4}-\d{2}-\d{2}))?$/.exec((task.detail ?? "").trim()) ?? [];
+  return [name, day];
 }
 
 /** A moment in a recording. Input: seconds from its start. Output: "1:05", or "1:02:05" past an hour. */
@@ -501,12 +505,10 @@ export function meetingTasks(tasks: Task[], meeting: Meeting): Task[] {
     : isoDay(d);
   return tasks.filter((t) => {
     if (t.source !== "noticed") return false;
-    const detail = (t.detail ?? "").trim();
-    const dated = detail.match(/^(.*), (\d{4}-\d{2}-\d{2})$/);
-    const name = dated ? dated[1] : detail;
+    const [name, raised] = raisedIn(t);
     if (name !== title) return false;
     // Every instance of a recurring meeting carries the same name, so the day is what tells Monday's standup from Tuesday's. A task filed before the daemon carried the date, or a meeting whose own date will not parse, falls back to the name alone.
-    return !dated || !day || dated[2] === day;
+    return !raised || !day || raised === day;
   });
 }
 
@@ -531,7 +533,7 @@ export function minutesSection(minutes: string, heading: string): MinutesLine[] 
   return out;
 }
 
-/** What the composer on the Tasks page sends alongside a question, so the answer is about the task rather than about nothing. Input: the task. Output: one short passage naming the task and where it came from, or "" when there is no task. The conversation the question goes into carries the rest of the context by itself, which is why none of it is repeated here.
+/** What goes to June with a question about a task, so the answer is about the task rather than about nothing. Input: the task. Output: one short passage naming the task and where it came from, or "" when there is no task. The conversation the question goes into carries the rest of the context by itself, which is why none of it is repeated here.
  */
 export function taskContext(task?: Task): string {
   if (!task?.title) return "";
@@ -671,3 +673,6 @@ export function waited(iso: string, now: Date = new Date()): string {
   if (min < 60) return `${min}m`;
   return min < 1440 ? `${Math.floor(min / 60)}h` : `${Math.floor(min / 1440)}d`;
 }
+
+/** The id a task has on the work list. Input: a task as GET /tasks gives it, "task-7" for one the user typed in and a plain number for one June noticed. Output: "task:7" or "owed:7". */
+export const workId = (task: Pick<Task, "id">): string => (task.id.startsWith("task-") ? task.id.replace("-", ":") : `owed:${task.id}`);

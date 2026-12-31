@@ -1,7 +1,7 @@
 /** What a meeting left the user to do, drawn either as a page section or as a rail block. */
 
 import type { Task } from "./api";
-import { TaskTick } from "./tasks";
+import { TaskTick } from "./task-tick";
 import { Group, RailBlock, SectionHeading } from "./parts";
 
 /** What the meeting left the user to do, as a card. Input: the tasks this meeting raised, which GET /tasks has already narrowed to the ones that are the user's own and still open, and whether it is being drawn in the rail rather than in the page. Output: the card, with each item tickable in place, or nothing when the meeting raised none for them. Anything the meeting left with somebody else is in the minutes, which is where the model wrote it. */

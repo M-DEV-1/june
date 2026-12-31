@@ -215,8 +215,8 @@ const uiSlice = createSlice({
       const [unsent] = s.workUnsent.splice(a.payload.at, 1);
       if (unsent && a.payload.back) fill(s, unsent.to, unsent.words);
     },
-    /** Selects one task, which is the one the composer at the foot of the page talks to. */
-    taskOpened(s, a: PayloadAction<string>) {
+    /** Names a task for the Work page to open in its Everything list, which lets go of it once it has. */
+    taskOpened(s, a: PayloadAction<string | undefined>) {
       s.taskId = a.payload;
     },
 

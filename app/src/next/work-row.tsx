@@ -1,21 +1,20 @@
-/** One item on the Work page: the line that names it, what can be done about it, and what is behind it. */
+/** What can be done about an item on the Work page, in the card and in an opened row alike. */
 
 import { actionsFor, allow, allowing, approve, approving, cannotReach, IN_WORDS, replyOf, say, sentTo, type Action, type Posted } from "../actions";
 import { useState, type ReactNode } from "react";
-import { ChevronRight } from "lucide-react";
 
 import { Button } from "@/components/ui/button";
 import { Textarea } from "@/components/ui/textarea";
-import { errorStatus, useActDraftMutation, useAnswerCodeMutation, useOpenWorkMutation, useRecentWorkQuery, useStepWorkMutation, useStopCodeMutation, type WorkItem } from "./api";
-import { waited } from "./format";
+import { errorStatus, useActDraftMutation, useAnswerCodeMutation, useOpenWorkMutation, useRecentWorkQuery, useStepWorkMutation, type WorkItem } from "./api";
 import { useOpenLink } from "./parts";
 import { ui, useAppDispatch, type Went } from "./store";
 import type { Ready } from "../step";
-import { WorkingDots } from "./working-dots";
 
 /** What an item can do to the page: put a mark on itself, say that it was dealt with, send something to a person or a session, take the field for an answer in the owner's words, say something in the status line, and keep a reply that is being changed. */
 export type Hands = {
   mark: (item: WorkItem, mark: "done" | "hidden") => void;
+  /** Takes the mark on an item back. */
+  back: (item: WorkItem) => void;
   answered: (item: WorkItem, words: string) => void;
   /** Waits HOLD_MS with Undo, with the item out of the way, and then sends. Input: the item, the words to say meanwhile, what sends it, and the words when they were typed, which can be put back in the field when they do not go. */
   send: (item: WorkItem, words: string, go: () => Promise<Went>, typed?: string) => void;
@@ -48,36 +47,29 @@ export function useReply(hands: Hands): (item: WorkItem, words: string, typed?: 
 
 export const jobId = (item: WorkItem) => item.id.replace(/^job:/, "");
 export const folder = (dir = "") => dir.split(/[\\/]/).filter(Boolean).pop() ?? "";
+/** The name of the repository in a pull request's link, or "". */
+export const repo = (url = "") => /\/([^/]+)\/(?:pull|pulls|merge_requests)\/\d+/.exec(url)?.[1] ?? "";
+/** A row of buttons, whose first one stands in line with the words above it also when it is a quiet one. */
+export const BUTTONS = "flex flex-wrap items-center gap-2 *:first:data-[variant=ghost]:-ml-2";
 /** The one button of a card that is filled. */
 export const MAIN = "bg-foreground text-background hover:bg-foreground/85";
-const PILL = "h-auto min-h-10 max-w-full shrink rounded-full px-4 py-2 text-base wrap-anywhere whitespace-normal";
-export const QUIET = "h-8 px-2 text-base font-normal text-muted-foreground";
+export const PILL = "h-auto min-h-11 max-w-full shrink rounded-full px-5 py-2 text-base wrap-anywhere whitespace-normal";
+export const QUIET = "h-11 px-2 text-base font-normal text-muted-foreground";
 
-/** A line that opens what is under it when pressed, with moving dots while something in it runs. */
-export function Press({ open, onPress, className = "", running, children }: { open: boolean; onPress: () => void; className?: string; running?: boolean; children: ReactNode }) {
-  return (
-    <button type="button" aria-expanded={open} onClick={onPress} className={`-mx-3 flex w-[calc(100%+1.5rem)] items-center gap-3 rounded-md px-3 py-2 text-left outline-none hover:bg-hover focus-visible:ring-2 focus-visible:ring-ring ${className}`}>
-      {children}
-      {running ? <WorkingDots label="Running" /> : null}
-      <ChevronRight className={`size-4 shrink-0 text-muted-foreground transition-transform ${open ? "rotate-90" : ""}`} />
-    </button>
-  );
-}
-
-/** A session June could not open, shown in place: where it is and its last turns, as plain text. */
-export function Recent({ id, turns = true }: { id: string; turns?: boolean }) {
+/** A session's last turns in place, as plain text. Input: its item's id, whether to show the turns, and whether June tried to open it, which then says why she could not. */
+export function Recent({ id, turns = true, tried = true }: { id: string; turns?: boolean; tried?: boolean }) {
   const { data, isError } = useRecentWorkQuery(id, { refetchOnMountOrArgChange: true });
   const says = data?.says ?? (isError ? "June could not open it." : "June could not open it. Reading what it said…");
   return (
     <>
-      <p role="status" className="text-base text-muted-foreground" dir="auto">{says}</p>
+      {tried ? <p role="status" className="text-base text-muted-foreground" dir="auto">{says}</p> : null}
       {turns && data?.turns ? <div className="max-h-80 w-full overflow-auto border-l-2 pl-3 text-base wrap-anywhere whitespace-pre-wrap" dir="auto" ref={(el) => void (el && (el.scrollTop = el.scrollHeight))}>{data.turns}</div> : null}
     </>
   );
 }
 
-/** The buttons of a finished review, a session or a job that asks, as the one rule for what can be pressed gives them: approve or copy the note, answer with a choice or in words, open it, open the pull request, or put it off. A note can be changed before it is copied. */
-function Pressed({ item, replies, hands }: { item: WorkItem; replies: string[]; hands: Hands }) {
+/** The buttons of a finished review, a session or a job that asks, as the one rule for what can be pressed gives them: approve or copy the note, answer with a choice or in words, open it, open the pull request, or put it off, and then what the surface adds. A note can be changed before it is copied. */
+function Pressed({ item, replies, hands, more }: { item: WorkItem; replies: string[]; hands: Hands; more?: ReactNode }) {
   const dispatch = useAppDispatch();
   const openLink = useOpenLink();
   const [open, opened] = useOpenWorkMutation();
@@ -102,8 +94,10 @@ function Pressed({ item, replies, hands }: { item: WorkItem; replies: string[]; 
       .catch(() => {});
   };
   const shown = actions.filter((a) => a.key !== "" || item.state === "needs_you");
+  // A session that takes no answer from here shows its last words, so there is more to it than a way to open it.
+  const unreached = item.source === "session" && !answers;
   const button = (a: Action) => (
-    <Button key={a.key} variant={a.look === "later" ? "ghost" : "secondary"} className={a.look === "later" ? "h-10 px-2 text-base font-normal text-muted-foreground" : `${PILL} ${a.look === "yes" ? MAIN : ""}`} onClick={() => void press(a.key)}>
+    <Button key={a.key} variant={a.look === "later" ? "ghost" : "secondary"} className={a.look === "later" ? QUIET : `${PILL} ${a.look === "yes" ? MAIN : ""}`} onClick={() => void press(a.key)}>
       {a.key === "copy" && copied ? "Copied" : a.label}
     </Button>
   );
@@ -111,16 +105,17 @@ function Pressed({ item, replies, hands }: { item: WorkItem; replies: string[]; 
     <div className="flex flex-col gap-3 py-1">
       {note ? <Textarea value={text} onChange={(e) => (setText(e.target.value), setCopied(false))} aria-label="The note" className="max-h-64 px-3 text-base md:text-base" /> : null}
       {opened.isLoading ? <p role="status" className="text-base text-muted-foreground">Opening it…</p> : null}
-      {opened.isError ? <Recent id={item.id} turns={!item.message} /> : null}
-      {item.source === "session" && !item.say && item.state === "needs_you" ? <p className="text-base text-muted-foreground">{cannotReach(item)}</p> : null}
-      <div className="flex flex-wrap items-center gap-2">
+      {opened.isError || unreached ? <Recent id={item.id} turns={!item.message} tried={opened.isError} /> : null}
+      {item.source === "session" && !item.say && (item.state === "needs_you" || item.state === "set_aside") ? <p className="text-base text-muted-foreground">{cannotReach(item)}</p> : null}
+      <div className={BUTTONS}>
         {shown.filter((a) => a.look !== "later").map(button)}
         {answers ? (
-          <Button variant="secondary" className={`${PILL} ${shown[0]?.look === "yes" ? "" : MAIN}`} onClick={() => hands.aim(item)}>
+          <Button variant={shown[0]?.look === "yes" ? "ghost" : "secondary"} className={shown[0]?.look === "yes" ? QUIET : PILL} onClick={() => hands.aim(item)}>
             {IN_WORDS}
           </Button>
         ) : null}
         {shown.filter((a) => a.look === "later").map(button)}
+        {more}
       </div>
     </div>
   );
@@ -162,7 +157,7 @@ function Draft({ item, hands }: { item: WorkItem; hands: Hands }) {
         <Button className={`${PILL} ${MAIN}`} disabled={isLoading || (!chat && !text.trim())} onClick={() => void (chat ? press("yes", `Yes: ${item.title}`) : press("send", `Sent: ${text}`))}>
           {chat ? "Yes" : "Send"}
         </Button>
-        <Button variant="secondary" className={PILL} disabled={isLoading} onClick={() => void (chat ? press("no", `No: ${item.title}`) : hands.mark(item, "hidden"))}>
+        <Button variant={chat ? "secondary" : "ghost"} className={chat ? PILL : QUIET} disabled={isLoading} onClick={() => void (chat ? press("no", `No: ${item.title}`) : hands.mark(item, "hidden"))}>
           {chat ? "No" : "Not now"}
         </Button>
       </div>
@@ -171,75 +166,25 @@ function Draft({ item, hands }: { item: WorkItem; hands: Hands }) {
 }
 
 /** Whether an item is a reply June wrote or her question about a chat, which only its own buttons settle. */
-const prepared = (item: WorkItem) => item.source === "draft" || item.source === "chat";
+export const prepared = (item: WorkItem) => item.source === "draft" || item.source === "chat";
 /** Whether an item is the owner's own task or promise. */
-const own = (item: WorkItem) => item.source === "task" || item.source === "meeting";
+export const own = (item: WorkItem) => item.source === "task" || item.source === "meeting";
 
-/** The one thing to do about an item, or nothing when it asks for nothing. */
-export function Act({ item, replies = [], hands }: { item: WorkItem; replies?: string[]; hands: Hands }) {
+/** Whether the shared rule in actions.ts gives an item its buttons. */
+export const pressable = (item: WorkItem) => !prepared(item) && !own(item) && item.state !== "done" && Boolean(item.asks || item.review || item.resume || item.source === "session");
+
+/** The buttons of an item, followed by what the surface adds to them. */
+export function Act({ item, replies = [], hands, more }: { item: WorkItem; replies?: string[]; hands: Hands; more?: ReactNode }) {
   if (prepared(item)) return item.state === "needs_you" || item.state === "set_aside" ? <Draft item={item} hands={hands} /> : null;
-  if (own(item) && item.state !== "done")
-    return (
-      <Button className={`my-1 ${PILL} ${MAIN}`} onClick={() => hands.mark(item, "done")}>
-        Mark done
-      </Button>
-    );
-  return (item.asks || item.review || item.resume || item.source === "session") && item.state !== "done" ? <Pressed item={item} replies={replies} hands={hands} /> : null;
-}
-
-/** What is behind an item: where it comes from, and the ways to put it away. */
-function Detail({ item, hands }: { item: WorkItem; hands: Hands }) {
-  const dispatch = useAppDispatch();
-  const openLink = useOpenLink();
-  const [stop] = useStopCodeMutation();
-  const [kind, n] = item.id.split(":");
-  const acts: [words: string, act: () => void][] = [];
-  if (item.link) acts.push(["Pull request", () => openLink(item.link!)]);
-  if (own(item))
-    acts.push([
-      "Open in Tasks",
-      () => {
-        dispatch(ui.placeShown("tasks"));
-        // The Tasks page names a typed task "task-<n>" and a meeting's action item by its number alone.
-        dispatch(ui.taskOpened(kind === "task" ? `task-${n}` : n));
-      },
-    ]);
-  if (kind === "job" && item.running) acts.push(["Stop", () => void stop(jobId(item)).unwrap().catch(() => dispatch(ui.noticed({ text: "Could not stop that job", kind: "error" })))]);
-  if (item.state !== "done" && !prepared(item) && !own(item)) acts.push(["Mark done", () => hands.mark(item, "done")]);
-  if (item.state === "needs_you" && !prepared(item) && !item.asks && !item.resume) acts.push(["Set aside", () => hands.mark(item, "hidden")]);
-  const about = [folder(item.dir), item.source === "meeting" ? "from a meeting" : "", `${waited(item.last_at)} ago`].filter(Boolean);
+  if (pressable(item)) return <Pressed item={item} replies={replies} hands={hands} more={more} />;
   return (
-    <div className="pb-1 text-base break-words">
-      <p className="text-muted-foreground" title={[item.dir, item.branch].filter(Boolean).join(", ")}>
-        {about.join(", ")}
-      </p>
-      <div className="-ml-2 flex flex-wrap">
-        {acts.map(([words, act]) => (
-          <Button key={words} variant="ghost" className={QUIET} aria-label={`${words}: ${item.title}`} onClick={act}>
-            {words}
-          </Button>
-        ))}
-      </div>
-    </div>
-  );
-}
-
-/** One item on one line, which opens what is behind it and what can be done about it. */
-export function Row({ item, hands }: { item: WorkItem; hands: Hands }) {
-  const [open, setOpen] = useState(false);
-  const said = item.question || item.title;
-  return (
-    <div>
-      <Press open={open} onPress={() => setOpen(!open)} running={item.running} className="text-base">
-        <span className={`min-w-0 flex-1 ${open ? "break-words whitespace-pre-wrap" : "truncate"}`}>{said}</span>
-      </Press>
-      {open ? (
-        <div className="pb-3">
-          {item.question ? <p className="text-base break-words">{item.title}</p> : null}
-          <Detail item={item} hands={hands} />
-          <Act item={item} hands={hands} />
-        </div>
+    <div className={BUTTONS}>
+      {own(item) && item.state !== "done" ? (
+        <Button className={`${PILL} ${MAIN}`} onClick={() => hands.mark(item, "done")}>
+          Mark done
+        </Button>
       ) : null}
+      {more}
     </div>
   );
 }

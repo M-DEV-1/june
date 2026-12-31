@@ -1,7 +1,7 @@
 /** The work a day raised, as it reads on the Days page. */
 
 import type { DayView } from "./api";
-import { TaskTick } from "./tasks";
+import { TaskTick } from "./task-tick";
 import { Group, SectionHeading } from "./parts";
 
 /** The work a day raised, as it reads on the page: the same tick the Tasks screen draws, wired to the same POST /tasks/{id}/done, so ticking one here and ticking it there are the same action on the same row — the "Task" tag both screens' queries carry means either one refetches the other. Input: the day's tasks. Output: the block, or nothing when the day raised none. */
