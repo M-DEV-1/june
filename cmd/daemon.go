@@ -596,7 +596,7 @@ func startDaemonServices(ctx context.Context, listener net.Listener) (stop func(
 	})
 	scheduler.Paused, scheduler.InCall = daemon.IsPaused, meetingRecorder.Active
 	learned := rules.New(store, func(says string) {
-		scheduler.Say(proactive.Notice{Title: "June learned something (see Settings)", Body: says, Place: "settings", Kind: "note", Actions: proactive.OpenOnly})
+		scheduler.Say(proactive.Notice{Title: "June learned something (see Settings)", Body: says, Place: "settings", ID: "own", Kind: "note", Actions: proactive.OpenOnly})
 	})
 	scheduler.Press, scheduler.Less = learned.Press, learned.Less
 

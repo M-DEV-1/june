@@ -3,7 +3,7 @@
 import { useEffect } from "react";
 
 import { OPEN_AT_KEY } from "../app/state";
-import { ui, useAppDispatch, type AppDispatch, type OldPlace, type Place } from "./store";
+import { SETTINGS_PAGES, ui, useAppDispatch, type AppDispatch, type OldPlace, type Place } from "./store";
 
 /** Every place a notice or the bar may name: the pages, and the older names placeShown still takes to where their content is. */
 const places: (Place | OldPlace)[] = ["work", "history", "settings", "chats", "tasks", "days", "meetings", "routines", "routine"];
@@ -68,6 +68,10 @@ export function openTarget(dispatch: AppDispatch, target: Target): void {
       break;
     case "meetings":
       dispatch(ui.meetingOpened(target.id));
+      break;
+    case "settings":
+      // An id that names no page, as an older daemon sends, stays on the first one.
+      dispatch(ui.settingsPageShown(SETTINGS_PAGES.find((p) => p === target.id) ?? ""));
       break;
     case "routines":
     case "routine":

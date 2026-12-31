@@ -6,21 +6,22 @@ import { Command, CommandDialog, CommandEmpty, CommandGroup, CommandInput, Comma
 import { useConversationsQuery, useDaysQuery, useMeetingsQuery } from "./api";
 import { historyRows, hits } from "./format";
 import { OPEN_KEPT } from "./history";
-import { ui, useAppDispatch, useAppSelector } from "./store";
+import { ui, useAppDispatch, useAppSelector, type SettingsPage } from "./store";
 
+const IN_SETTINGS: [string, SettingsPage][] = [
+  ["Voice", "voice"],
+  ["What June does on its own", "own"],
+  ["Models and accounts", "models"],
+  ["What runs on this computer", "local"],
+  ["Use, storage and version", "use"],
+];
 const PAGES = [
   { label: "Work", go: [ui.placeShown("work")] },
   { label: "Everything", go: [ui.placeShown("tasks")] },
   { label: "History", go: [ui.placeShown("history")] },
   { label: "New chat", go: [ui.chatDraftOpened()] },
   { label: "Settings", go: [ui.placeShown("settings")] },
-  ...[
-    ["Voice", "voice"],
-    ["What June does on its own", "own"],
-    ["Models and accounts", "models"],
-    ["What runs on this computer", "local"],
-    ["Use, storage and version", "use"],
-  ].map(([label, page]) => ({ label, go: [ui.placeShown("settings"), ui.settingsPageShown(page)] })),
+  ...IN_SETTINGS.map(([label, page]) => ({ label, go: [ui.placeShown("settings"), ui.settingsPageShown(page)] })),
 ];
 
 /** How many chats, calls and days are offered at once; typing finds the others. */

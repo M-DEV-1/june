@@ -40,7 +40,7 @@ import { FeatureList, useFeaturesUnderWay } from "./onboarding-features";
 import { Blank, BrainPicker, Group, NO_SHORTCUT, ON_WINDOWS, useHotkeyUnavailable } from "./parts";
 import { OwnPage } from "./routines";
 import { Heading, Line, Page } from "./settings-parts";
-import { settings as settingsUi, ui, useAppDispatch, useAppSelector, type Theme } from "./store";
+import { settings as settingsUi, ui, useAppDispatch, useAppSelector, type Theme, type SettingsPage } from "./store";
 import { UpdateStatus } from "./update";
 import { useVoiceName, VoicePicker } from "./voice-picker";
 
@@ -434,7 +434,7 @@ function Opens({ label, state, onOpen }: { label: string; state: string; onOpen:
 }
 
 /** The first page of Settings: ten rows in three groups. Input: how to open one of the other pages. */
-function FirstPage({ open }: { open: (page: string) => void }) {
+function FirstPage({ open }: { open: (page: SettingsPage) => void }) {
   const dispatch = useAppDispatch();
   const theme = useAppSelector((s) => s.settings.theme);
   const { data: daemon } = useSettingsQuery();
@@ -692,7 +692,7 @@ function UsePage({ onBack }: { onBack: () => void }) {
 export function SettingsScreen() {
   const dispatch = useAppDispatch();
   const page = useAppSelector((s) => s.ui.settingsPage);
-  const show = (to: string) => void dispatch(ui.settingsPageShown(to));
+  const show = (to: SettingsPage) => void dispatch(ui.settingsPageShown(to));
   const back = () => show("");
   if (page === "voice") return <VoicePage onBack={back} />;
   if (page === "models") return <ModelsPage onBack={back} />;

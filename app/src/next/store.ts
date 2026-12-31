@@ -19,6 +19,10 @@ export const DRAFT_CHAT = "__draft__";
 /** The three pages of the window. */
 export type Place = "work" | "history" | "settings";
 
+/** The pages behind the first one of Settings. A notice or the bar may name one as its id. */
+export const SETTINGS_PAGES = ["voice", "own", "models", "local", "use"] as const;
+export type SettingsPage = "" | (typeof SETTINGS_PAGES)[number];
+
 /** What History can have open beside its list. */
 export type HistoryKind = "chats" | "meetings" | "days";
 
@@ -70,8 +74,8 @@ type UiState = {
   back: Place;
   /** Whether Work shows its Everything list in place of the one thing in front. */
   workAll: boolean;
-  /** The page open inside Settings: "" for the first one, or "voice", "models", "local", "use" or "own". */
-  settingsPage: string;
+  /** The page open inside Settings, "" for the first one. */
+  settingsPage: SettingsPage;
   /** What is open on the right of History, and the one kind its list is narrowed to, if any. */
   history: HistoryKind;
   historyOnly?: HistoryKind;
@@ -183,7 +187,7 @@ const uiSlice = createSlice({
       s.workAll = a.payload;
     },
     /** Opens one of the pages inside Settings, or its first one with "". */
-    settingsPageShown(s, a: PayloadAction<string>) {
+    settingsPageShown(s, a: PayloadAction<SettingsPage>) {
       s.settingsPage = a.payload;
     },
     /** Narrows History's list to one kind, or shows all of them. */
