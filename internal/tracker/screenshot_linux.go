@@ -20,6 +20,9 @@ import (
 
 var screenshotSeq atomic.Uint64
 
+// shooting is held while gnome-shell takes a picture, since it refuses a second one from the same program meanwhile.
+var shooting = make(chan struct{}, 1)
+
 // xdg-desktop-portal PermissionStore: where the compositor records the user's screenshot allow/deny decision. Unsandboxed binaries (us) get the empty app-id.
 const (
 	permStoreService = "org.freedesktop.impl.portal.PermissionStore"
@@ -64,6 +67,12 @@ func screenshotShell(ctx context.Context) ([]byte, error) {
 	}
 	defer cleanup()
 
+	select {
+	case shooting <- struct{}{}:
+		defer func() { <-shooting }()
+	case <-ctx.Done():
+		return nil, ctx.Err()
+	}
 	// Signature is (include_cursor, flash, filename) -> (success, filename_used). flash=false is the whole point of this path.
 	var ok bool
 	var used string
