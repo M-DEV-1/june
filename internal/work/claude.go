@@ -162,6 +162,7 @@ func addClaude(s *session, line []byte) {
 		s.Open = true
 		// Words from anyone begin a turn, and the reply is that turn's alone. A tool's result has none.
 		if t != "" {
+			s.turn(r.Origin.Kind == "human")
 			s.Question, s.Reply = "", ""
 		}
 		if r.Origin.Kind == "human" {

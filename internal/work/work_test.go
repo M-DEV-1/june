@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"reflect"
 	"runtime"
 	"slices"
 	"strconv"
@@ -145,14 +146,14 @@ func TestAppendShortenAndLargeRecord(t *testing.T) {
 		line(map[string]any{"type": "attachment", "blob": strings.Repeat("x", 4*classifyBytes)})
 	whole := parse(t, head+tail, session{})
 	for _, cut := range []int{len(head), len(head) + 10, len(head + tail)} {
-		if got := parse(t, head+tail, parse(t, (head + tail)[:cut], session{})); got != whole {
+		if got := parse(t, head+tail, parse(t, (head + tail)[:cut], session{})); !reflect.DeepEqual(got, whole) {
 			t.Fatalf("cut at %d: %+v, want %+v", cut, got, whole)
 		}
 	}
 	if whole.Question != "Ready?" || whole.Open || whole.Offset != int64(len(head+tail)) {
 		t.Fatalf("large trailing record: %+v", whole)
 	}
-	if got := parse(t, head, whole); got != parse(t, head, session{}) {
+	if got := parse(t, head, whole); !reflect.DeepEqual(got, parse(t, head, session{})) {
 		t.Fatalf("shortened file: %+v", got)
 	}
 }

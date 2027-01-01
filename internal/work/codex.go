@@ -41,6 +41,7 @@ func addCodex(s *session, line []byte) {
 	case p.Type == "task_complete" || p.Type == "turn_aborted":
 		s.Open, s.Last, s.Question, s.Reply = false, r.Timestamp, question(p.Last), util.LastRunes(strings.TrimSpace(p.Last), replyRunes)
 	case p.Item.Type == "UserMessage" && len(p.Item.Content) > 0:
+		s.turn(true)
 		s.Human, s.Question, s.Asked, s.Reply = true, "", tail(p.Item.Content[0].Text), ""
 		if s.Prompt == "" {
 			s.Prompt = util.Runes(strings.Join(strings.Fields(p.Item.Content[0].Text), " "), titleRunes)

@@ -403,7 +403,7 @@ func (s *Service) Scan(ctx context.Context) bool {
 			continue
 		}
 		next, err := read(path, info.Size(), old, add)
-		if err != nil || next == old {
+		if err != nil || next.Offset == old.Offset {
 			continue
 		}
 		s.mu.Lock()

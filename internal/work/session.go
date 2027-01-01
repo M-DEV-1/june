@@ -6,10 +6,12 @@ import (
 	"encoding/json"
 	"io"
 	"os"
+	"slices"
 	"strings"
 	"time"
 	"unicode"
 
+	"june/internal/hide"
 	"june/internal/util"
 )
 
@@ -36,6 +38,36 @@ type session struct {
 	Branch  string    `json:"branch,omitempty"`
 	PR      string    `json:"pr,omitempty"`
 	Last    time.Time `json:"last"`
+	// Past is the last pastMost exchanges before the one in Asked and Reply, oldest first.
+	Past []exchange `json:"past,omitempty"`
+	// Before is the end of what answered Asked before a note from the harness began a turn of its own.
+	Before string `json:"before,omitempty"`
+}
+
+// exchange is the end of something the owner wrote to a session and the end of what it answered.
+type exchange struct {
+	Asked string `json:"they_wrote"`
+	Reply string `json:"it_answered,omitempty"`
+}
+
+const pastMost, pastRunes = 4, 600
+
+// ending is the last n runes of text with its secrets taken out. They go before the cut, since half a key no longer looks like one.
+func ending(text string, n int) string {
+	return util.LastRunes(hide.Secrets(util.LastRunes(text, 2*n)), n)
+}
+
+// turn ends the turn that words from anyone follow. The owner's words end the exchange too, which is kept if it had an answer.
+func (s *session) turn(human bool) {
+	reply := strings.TrimSpace(s.Before + "\n\n" + s.Reply)
+	s.Before = util.LastRunes(reply, 2*pastRunes)
+	if !human {
+		return
+	}
+	if s.Before = ""; s.Asked != "" && reply != "" {
+		s.Past = append(slices.Clone(s.Past), exchange{ending(s.Asked, pastRunes), ending(reply, pastRunes)})
+		s.Past = s.Past[max(0, len(s.Past)-pastMost):]
+	}
 }
 
 type record struct {
