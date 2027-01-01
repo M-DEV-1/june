@@ -215,8 +215,8 @@ type Service struct {
 	// Raise brings the window of process pid to the front and reports whether it had one. Open uses it for a session that is open in a terminal.
 	Raise func(ctx context.Context, pid uint32) (bool, error)
 
-	// Shown reports whether has holds for the text the window in front shows now, and false when that cannot or may not be read; nil reads none. glanced holds, by item, what a look at it found (see glance), one of which runs at a time.
-	Shown    func(ctx context.Context, has func(text string) bool) bool
+	// Shown reports whether has holds for the text the window in front shows now, and whether June is blind to it because reading it failed; nil reads none. glanced holds, by item, what a look at it found (see glance), one of which runs at a time.
+	Shown    func(ctx context.Context, has func(text string) bool) (shown, blind bool)
 	glanced  map[string]glanced
 	glancing sync.Mutex
 

@@ -8,8 +8,8 @@ import (
 )
 
 // showing stands in for a window that shows text.
-func showing(text string) func(context.Context, func(string) bool) bool {
-	return func(_ context.Context, has func(string) bool) bool { return has(text) }
+func showing(text string) func(context.Context, func(string) bool) (bool, bool) {
+	return func(_ context.Context, has func(string) bool) (bool, bool) { return has(text), false }
 }
 
 // What a session said counts as seen when its words are on the screen in front, however that is wrapped or misread a little, and not when the screen shows something else about the same thing. A look made as it came still counts after the owner has gone on.
@@ -57,5 +57,39 @@ func TestWhatIsOnTheScreenIsSeen(t *testing.T) {
 	}
 	if shows("Merge it?", "Merge it?") {
 		t.Error("two words were taken for a match")
+	}
+}
+
+// Where the screen could not be read June raises nothing, and a look that failed is made again.
+func TestAFailedLookIsNotNobodyThere(t *testing.T) {
+	s := paned(t).Service
+	const reply = "All of the importer's checks pass again on the new queue. Should I drop the old table now?"
+	for path, f := range s.cache.Files {
+		f.Reply, f.Question, f.Last = reply, "Should I drop the old table now?", time.Now()
+		s.cache.Files[path] = f
+	}
+	id, looks := "session:"+paneSession, 0
+	s.Shown = func(context.Context, func(string) bool) (bool, bool) { looks++; return false, true }
+	s.glance(t.Context())
+	s.glance(t.Context())
+	if !s.Hush(t.Context(), id) || looks != 3 {
+		t.Errorf("raised it after %d looks that failed", looks)
+	}
+	// A look that runs already is waited for, and what it finds is enough.
+	started, finish := make(chan bool), make(chan bool)
+	s.Shown = func(_ context.Context, has func(string) bool) (bool, bool) {
+		looks++
+		close(started)
+		<-finish
+		return has(reply), false
+	}
+	go s.glance(t.Context())
+	<-started
+	hushed := make(chan bool)
+	go func() { hushed <- s.Hush(t.Context(), id) }()
+	time.Sleep(20 * time.Millisecond)
+	close(finish)
+	if !<-hushed || looks != 4 {
+		t.Errorf("did not use the look that ran, %d looks", looks)
 	}
 }

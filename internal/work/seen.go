@@ -3,6 +3,7 @@ package work
 import (
 	"cmp"
 	"context"
+	"log/slog"
 	"maps"
 	"path/filepath"
 	"regexp"
@@ -80,7 +81,7 @@ func (s *Service) glance(ctx context.Context) {
 	}
 	// It ends at the first that is found, since a window rarely shows two.
 	var there string
-	seen := s.Shown(ctx, func(text string) bool {
+	seen, blind := s.Shown(ctx, func(text string) bool {
 		for id, f := range said {
 			if shows(text, f.Reply) {
 				there = id
@@ -89,6 +90,10 @@ func (s *Service) glance(ctx context.Context) {
 		}
 		return false
 	})
+	// Nothing was seen of the screen, so the next look tries again.
+	if blind {
+		return
+	}
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	if s.glanced == nil {
@@ -99,7 +104,7 @@ func (s *Service) glance(ctx context.Context) {
 	}
 }
 
-// Hush reports whether June should not raise an item by herself: she is paused, so cannot see whether the owner is already there, or they have what it says in front of them now, or had when it came. Input: the item's id.
+// Hush reports whether June should not raise an item by herself: she is paused, so cannot see whether the owner is already there, or they have what it says in front of them now, or had when it came, or the window in front could not be read, so nobody can tell. It waits for a glance that runs, which may have found it. Input: the item's id.
 func (s *Service) Hush(ctx context.Context, id string) bool {
 	if s.Paused != nil && s.Paused() {
 		return true
@@ -110,8 +115,18 @@ func (s *Service) Hush(ctx context.Context, id string) bool {
 		return false
 	}
 	it := list.Items[i]
+	s.glancing.Lock()
+	defer s.glancing.Unlock()
 	s.mu.Lock()
 	was := s.glanced[id]
 	s.mu.Unlock()
-	return was.seen && was.at.Equal(it.LastAt) || s.Shown != nil && s.Shown(ctx, func(text string) bool { return shows(text, it.Message) || shows(text, it.Question) })
+	if was.seen && was.at.Equal(it.LastAt) {
+		return true
+	}
+	if s.Shown == nil {
+		return false
+	}
+	shown, blind := s.Shown(ctx, func(text string) bool { return shows(text, it.Message) || shows(text, it.Question) })
+	slog.Debug("looked whether the owner has an item in front", "item", id, "shown", shown, "blind", blind)
+	return shown || blind
 }

@@ -22,8 +22,11 @@ export const desk = {
   over: async (): Promise<boolean | undefined> => undefined,
   /** Whether the pill may grow by itself now: the owner is there, their hands are still, and neither the pointer nor a full-screen window is in the way. Undefined where that cannot be told. */
   clear: async (): Promise<boolean | undefined> => true,
-  /** Whether June should not raise an item by herself: the owner has it in front of them, or paused her. */
-  hush: async (item: string): Promise<boolean> => (await daemon.presence(item))?.hush === true,
+  /** Whether June should not raise an item by herself: the owner has it in front of them, or paused her, or no answer came in time to tell. */
+  hush: async (item: string): Promise<boolean> => {
+    const owner = await daemon.presence(item);
+    return !owner || owner.hush === true;
+  },
   /** The page's own read of the daemon's stream, which the shell takes over. */
   events: (run: (ev: DaemonEvent) => void): void => void daemon.events(run),
   token: async (): Promise<string | undefined> => undefined,

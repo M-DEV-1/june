@@ -2051,6 +2051,15 @@ describe("the pill asking by itself", () => {
     expect(line()).toBe("waits");
   });
 
+  it("does not grow when no answer comes on what the owner has in front of them", async () => {
+    const { daemon, work } = await bar();
+    daemon.presence.mockImplementation(async (item?: string) => (item ? null : { idle_ms: 5000, full_screen: false }));
+    await work([]);
+    await work([fresh("job:a")], ["Ship"]);
+    await go(60_000);
+    expect([line(), asks()]).toEqual(["waits", undefined]);
+  });
+
   it("does not grow for what the owner has in front of them, and still does for the next thing", async () => {
     const { daemon, work } = await bar();
     daemon.presence.mockImplementation(async (item?: string) => ({ idle_ms: 5000, full_screen: false, hush: item === "job:here" }));

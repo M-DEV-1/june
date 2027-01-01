@@ -77,10 +77,14 @@ func TestFrontShows(t *testing.T) {
 		app, text      string
 		paused, inCall bool
 		during         func(*Daemon)
+		refused, slow  bool
 		read, want     bool
+		blind          bool
 	}{
 		"its own text":        {app: "Editor", text: "the words", read: true, want: true},
 		"only in its picture": {app: "Editor", text: "File Edit View", read: true, want: true},
+		"picture refused":     {app: "Editor", text: "File Edit View", refused: true, read: true},
+		"picture too late":    {app: "Editor", text: "File Edit View", slow: true, read: true, blind: true},
 		"paused":              {app: "Editor", text: "the words", paused: true},
 		"in a call":           {app: "Editor", text: "the words", inCall: true},
 		"blocked":             {app: "Vault", text: "the words"},
@@ -98,10 +102,22 @@ func TestFrontShows(t *testing.T) {
 			}
 			return screenRead{text: c.text}, nil
 		}
-		d.screenshot = func(context.Context, string) (windowShot, error) { return windowShot{png: []byte("p")}, nil }
+		if c.slow {
+			d.bounds.screenshot = time.Millisecond
+		}
+		d.screenshot = func(ctx context.Context, _ string) (windowShot, error) {
+			if c.refused {
+				return windowShot{}, errors.New("no")
+			}
+			if c.slow {
+				<-ctx.Done()
+				return windowShot{}, ctx.Err()
+			}
+			return windowShot{png: []byte("p")}, nil
+		}
 		d.ocr = func(context.Context, []byte) string { return "the words" }
-		if got := d.FrontShows(t.Context(), func(text string) bool { return text == "the words" }); got != c.want || read != c.read {
-			t.Errorf("%s: read %t, got %t", name, read, got)
+		if got, blind := d.FrontShows(t.Context(), func(text string) bool { return text == "the words" }); got != c.want || blind != c.blind || read != c.read {
+			t.Errorf("%s: read %t, got %t, blind %t", name, read, got, blind)
 		}
 	}
 }

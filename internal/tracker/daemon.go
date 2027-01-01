@@ -704,12 +704,12 @@ func diff(last *string, text string) string {
 // frontOCRWait bounds the reading of one picture in FrontShows.
 const frontOCRWait = 10 * time.Second
 
-// FrontShows reports whether has holds for what the window in front shows now: for its own text, or else for what OCR reads in its picture. Nothing of it is kept. It is false when neither can be read, when WindowInFront names no window, in a call, and when the owner paused or left the window meanwhile.
-func (d *Daemon) FrontShows(ctx context.Context, has func(text string) bool) bool {
+// FrontShows reports whether has holds for what the window in front shows now: for its own text, or else for what OCR reads in its picture. Nothing of it is kept. It is false when WindowInFront names no window, in a call, and when the owner paused or left the window meanwhile. blind is true when the picture or its reading took too long, so nobody can tell. A picture that is refused does not count, since a blocked window can stay open for hours.
+func (d *Daemon) FrontShows(ctx context.Context, has func(text string) bool) (shown, blind bool) {
 	pauses := d.pauseChanges.Load()
 	act, ok := d.WindowInFront(ctx)
 	if !ok || d.inCall != nil && d.inCall() {
-		return false
+		return false, false
 	}
 	textCtx, cancel := context.WithTimeout(ctx, d.bounds.text)
 	defer cancel()
@@ -724,12 +724,16 @@ func (d *Daemon) FrontShows(ctx context.Context, has func(text string) bool) boo
 	if !found && d.ocr != nil && isRealWindow(act) {
 		shotCtx, cancel := context.WithTimeout(ctx, d.bounds.screenshot)
 		defer cancel()
-		if pic := withBudget(shotCtx, func() windowShot { p, _ := d.screenshot(shotCtx, act.App); return p }); len(pic.png) > 0 {
+		pic := withBudget(shotCtx, func() windowShot { p, _ := d.screenshot(shotCtx, act.App); return p })
+		blind = shotCtx.Err() != nil
+		if len(pic.png) > 0 {
 			ocrCtx, cancel := context.WithTimeout(ctx, frontOCRWait)
 			defer cancel()
 			found = has(withBudget(ocrCtx, func() string { return d.ocr(ocrCtx, pic.png) }))
+			blind = !found && ocrCtx.Err() != nil
 		}
 	}
 	now, ok := d.WindowInFront(ctx)
-	return found && ok && now.App == act.App && !d.pausedSince(pauses)
+	same := ok && now.App == act.App && !d.pausedSince(pauses)
+	return found && same, blind && same
 }
