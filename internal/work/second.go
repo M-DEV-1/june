@@ -50,7 +50,7 @@ func (s *Service) second(ctx context.Context, it Item, label string) (Ready, err
 	b.WriteString("\nThe person wrote:\n" + ending(it.asked, lastAsked) + "\n\nThe agent answered:\n" + ending(it.said, lastReply))
 	answer, err := ask(ctx, util.Quote(hide.Secrets(b.String()))+"\n"+secondAsk)
 	if err != nil {
-		return Ready{}, err
+		return Ready{}, &StepError{Say: strings.ToUpper(name[:1]) + name[1:] + " could not answer just now.", Err: err}
 	}
 	r, err := made(answer, label)
 	if err == nil && r.Text == "" {
