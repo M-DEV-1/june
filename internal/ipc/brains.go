@@ -320,7 +320,7 @@ func brainList(ctx context.Context, cfg config.JuneConfig, home string, has func
 	list := []BrainView{
 		{
 			ID:         "antigravity",
-			Name:       "Antigravity",
+			Name:       brainNames["antigravity"],
 			SignedIn:   loggedIn("antigravity", home, has),
 			Models:     agyList,
 			LimitsNote: agyNote,
@@ -328,14 +328,14 @@ func brainList(ctx context.Context, cfg config.JuneConfig, home string, has func
 		},
 		{
 			ID:       "gemini",
-			Name:     "Gemini",
+			Name:     brainNames["gemini"],
 			SignedIn: os.Getenv("GEMINI_API_KEY") != "",
 			Models:   geminiModels(cfg.Brain),
 			Note:     "Gemini answers with your Gemini key. A free key allows a set number of questions a day, which a busy day can use up.",
 		},
 		{
 			ID:       "codex",
-			Name:     "Codex",
+			Name:     brainNames["codex"],
 			SignedIn: loggedIn("codex", home, has),
 			Account:  codexAccount,
 			Models:   []string{"gpt-5.5", "gpt-5.6-luna"},
@@ -343,14 +343,14 @@ func brainList(ctx context.Context, cfg config.JuneConfig, home string, has func
 		},
 		{
 			ID:       "grok",
-			Name:     "Grok",
+			Name:     brainNames["grok"],
 			SignedIn: has("grok"),
 			Models:   []string{},
 			Note:     "Grok answers under the plan you already pay for. It offers no choice of model, so there is nothing to pick here.",
 		},
 		{
 			ID:       agent.ProviderServer,
-			Name:     "Your own model server",
+			Name:     brainNames[agent.ProviderServer],
 			SignedIn: cfg.ModelServer != "",
 			Account:  cfg.ModelServer,
 			Models:   serverModels,
@@ -358,7 +358,7 @@ func brainList(ctx context.Context, cfg config.JuneConfig, home string, has func
 		},
 		{
 			ID:       "claude",
-			Name:     "Claude",
+			Name:     brainNames["claude"],
 			SignedIn: loggedIn("claude", home, has),
 			Account:  claudeAccount,
 			Models:   []string{"haiku", "sonnet", "opus"},
@@ -406,6 +406,31 @@ func brainList(ctx context.Context, cfg config.JuneConfig, home string, has func
 		list[i].Model = modelFor(list[i].ID, cfg, def)
 	}
 	return list
+}
+
+// brainNames is what the window calls each brain, by its id.
+var brainNames = map[string]string{"antigravity": "Antigravity", "gemini": "Gemini", "codex": "Codex", "grok": "Grok", agent.ProviderServer: "Your own model server", "claude": "Claude"}
+
+// SecondBrain finds the brain that can look at a coding tool's stuck session: the first that background work could use now and that is neither the tool's own nor set to one of its models, on the model the owner picked for it. Grok is used only when it is the picked brain. Input: the config and the tool, "claude" or "codex". Output: the brain and the name the window gives it, "" when there is none.
+func SecondBrain(cfg config.JuneConfig, tool string) (config.BrainConfig, string) {
+	for _, id := range agent.RouteDuty(agent.Need{}) {
+		if id == tool || id == agent.ProviderGrok && agent.PreferredProvider() != id || id == agent.ProviderAgy && agyRefused.Load() {
+			continue
+		}
+		provider := agent.ConfigProvider(id)
+		row := defaultBrainID(provider)
+		model := modelFor(row, cfg, defaultBrainID(cfg.Brain.Provider))
+		if strings.Contains(strings.ToLower(model), tool) {
+			continue
+		}
+		name := brainNames[row]
+		// This name stands inside a sentence there.
+		if id == agent.ProviderServer {
+			name = "your own model server"
+		}
+		return config.BrainConfig{Provider: provider, Model: model}, name
+	}
+	return config.BrainConfig{}, ""
 }
 
 // automaticRank is the order the router tries the brains in when none is picked (see the cards in internal/agent/router.go), by the ids this file uses. Grok answers no ask, so it is not in it.

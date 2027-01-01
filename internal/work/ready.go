@@ -25,6 +25,8 @@ type Ready struct {
 	Goal string `json:"goal,omitempty"`
 	// Counted means a press on the item, or its being ignored, has been recorded since the text was made.
 	Counted bool `json:"counted,omitempty"`
+	// Until is when the session a second model looked at had last moved. The result goes once the session moves again.
+	Until time.Time `json:"until,omitzero"`
 }
 
 var (
@@ -166,7 +168,7 @@ func (s *Service) Take(ctx context.Context, item, label string, done func(Ready,
 	if err == nil && label != "" && label != o.Label {
 		err = ErrStepTaken
 	}
-	if err == nil && (o.Kind == StepAsk && s.Asker == nil || o.Kind == StepJob && s.StartJob == nil) {
+	if err == nil && (o.Kind == StepAsk && s.Asker == nil || o.Kind == StepSecond && s.Second == nil || o.Kind == StepJob && s.StartJob == nil) {
 		err = ErrNoStep
 	}
 	if err != nil {
@@ -332,12 +334,13 @@ func (s *Service) keep(item string, r Ready) {
 	s.save()
 }
 
-// finish asks June the goal of a step marked as running, with the item's own words under it as quoted material and then told, what the owner said about it or "", and keeps her answer or the reason it failed.
+// finish asks June the goal of a step marked as running, with the item's own words under it as quoted material and then told, what the owner said about it or "", or asks the second model about the session, and keeps the answer or the reason it failed.
 func (s *Service) finish(ctx context.Context, item string, o *Offer, told string) (Ready, error) {
-	about := ""
+	about, it := "", Item{}
 	if list, err := s.build(ctx, DefaultDays); err == nil {
 		if i := slices.IndexFunc(list.Items, func(it Item) bool { return it.ID == item }); i >= 0 {
-			about = util.Quote(list.Items[i].Title + "\n" + list.Items[i].Question)
+			it = list.Items[i]
+			about = util.Quote(it.Title + "\n" + it.Question)
 		}
 	}
 	ask := s.Asker
@@ -346,11 +349,16 @@ func (s *Service) finish(ctx context.Context, item string, o *Offer, told string
 		ask = s.AskerAhead
 	}
 	s.mu.Unlock()
-	answer, err := ask(ctx, hide.Secrets(o.Goal+"\n"+about+told)+stepShape)
 	var r Ready
-	if err == nil {
-		r, err = made(answer, o.Label)
-		r.Goal = o.Goal
+	var err error
+	if o.Kind == StepSecond {
+		r, err = s.second(ctx, it, o.Label)
+	} else {
+		var answer string
+		if answer, err = ask(ctx, hide.Secrets(o.Goal+"\n"+about+told)+stepShape); err == nil {
+			r, err = made(answer, o.Label)
+			r.Goal = o.Goal
+		}
 	}
 	s.mu.Lock()
 	if err != nil {
@@ -374,10 +382,12 @@ func (s *Service) finish(ctx context.Context, item string, o *Offer, told string
 	return r, err
 }
 
-// clear drops what June made for an item that is done or gone. Input: the items of the usual list, since a shorter one leaves out some that still stand. The caller holds the lock.
+// clear drops what June made for an item that is done or gone, and what a second model said of a session that has moved on. Input: the items of the usual list, since a shorter one leaves out some that still stand. The caller holds the lock.
 func (s *Service) clear(items []Item) {
-	for id := range s.cache.Ready {
-		if !slices.ContainsFunc(items, func(it Item) bool { return it.ID == id && it.State != Done }) {
+	for id, r := range s.cache.Ready {
+		if !slices.ContainsFunc(items, func(it Item) bool {
+			return it.ID == id && it.State != Done && (r.Until.IsZero() || !it.LastAt.After(r.Until))
+		}) {
 			delete(s.cache.Ready, id)
 		}
 	}

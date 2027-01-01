@@ -118,6 +118,10 @@ type Item struct {
 	back held
 	// said is the end of the session's last reply, which the page's writer reads for an item that waits for the owner.
 	said string
+	// past is a waiting session's exchanges before that reply, and second the other model that could look at it, "" when there is none or too little to look at.
+	// asked is the owner's last words to it.
+	past          []exchange
+	asked, second string
 	// more is the raw words behind an item's question, shown behind the fold, and say what a finished job of June's reported it did.
 	more, say string
 	// goal is all that a job of June's was told to do, of which the title is the first line.
@@ -202,6 +206,8 @@ type Service struct {
 	pressed   map[string][]func(Ready, error)
 	// Why names the reason a step failed in one plain sentence for the owner, or "" when it knows none; nil leaves every failure unnamed.
 	Why func(error) string
+	// Second names the model of another company than the tool's own that can look at a stuck session, "" when none is signed in, and returns how to ask it; nil offers none.
+	Second func(tool string) (name string, ask func(ctx context.Context, prompt string) (string, error))
 	// StartJob starts a coding job with a goal in a project folder, as POST /code does; nil when jobs are off.
 	StartJob func(ctx context.Context, goal, dir string) error
 	// stepping holds the items whose step is being taken now, and stepFailed why an item's step last failed.
@@ -718,6 +724,9 @@ func (s *Service) build(ctx context.Context, days int) (List, error) {
 			}
 			it = s.continued(it, f, r, id, now)
 			it.ID, it.Tool, it.Message = "session:"+id, r.tool, it.said
+			if it.State == NeedsYou {
+				it.past, it.asked = f.Past, f.Asked
+			}
 			items = append(items, it)
 		}
 	}

@@ -20,6 +20,8 @@ const (
 	pageEvery, retryAfter, doneShown                      = 5 * time.Minute, time.Hour, 24 * time.Hour
 	itemsShown, partsMost, nowMost, nextMost, repliesMost = 80, 6, 3, 3, 3
 	leadRunes, textRunes, labelRunes, barRunes            = 200, 180, 60, 50
+	// A line gives this much of the owner's words and of the answer in each earlier exchange, about 100 tokens.
+	pastAskedRunes, pastReplyRunes = 150, 250
 	// The writer is asked for at most 90 words about an item, which are cut at aboutRunes.
 	aboutRunes = 700
 	// The first sessionsWhole waiting items share sessionsRunes of their replies, about 2,300 tokens in all, so a short one leaves room for a long one. Each of the rest gets sessionRunes, about 75 tokens.
@@ -103,25 +105,32 @@ type Offer struct {
 	Dir   string `json:"dir"`
 }
 
-// The kinds of step: a coding job in a copy of the item's project, a question to June herself with the item under it, whose result is something to read or send, and opening the session.
+// The kinds of step: a coding job in a copy of the item's project, a question to June herself with the item under it, whose result is something to read or send, opening the session, and showing a stuck session to another model.
 const (
-	StepJob  = "job"
-	StepAsk  = "ask"
-	StepOpen = "open"
+	StepJob    = "job"
+	StepAsk    = "ask"
+	StepOpen   = "open"
+	StepSecond = "second"
 	// stepsMost is how many steps the page offers at a time.
 	stepsMost = 3
 )
 
-// step checks the step the writer named against its item. Input: the kind, label and goal she gave, and the item. Output: the offer, or nil when the kind does not fit the item: a job needs the item's project, opening needs a session, and anything else is not a step.
+// step checks the step the writer named against its item. Input: the kind, label and goal she gave, and the item. Output: the offer, or nil when the kind does not fit the item: a job needs the item's project, opening needs a session, a second look needs a model for it and gets June's fixed words, so the owner knows what is sent, and anything else is not a step.
 func step(kind, label, goal string, it Item) *Offer {
 	o := &Offer{Kind: kind, Label: plain(label, labelRunes), Goal: plain(goal, goalRunes)}
+	if kind == StepSecond {
+		o.Label, o.Goal = "", ""
+		if it.second != "" {
+			o.Label, o.Goal = secondLabel(it.second), "Sends the last few exchanges of this session to "+it.second+", with passwords, keys and account numbers taken out."
+		}
+	}
 	switch {
 	// A review is settled by its own presses.
 	case o.Label == "" || o.Goal == "" || it.Source == "review":
 		return nil
 	case kind == StepJob && it.Dir != "" && it.Source != "draft":
 		o.Dir = it.Dir
-	case kind == StepAsk:
+	case kind == StepAsk || kind == StepSecond:
 	case kind == StepOpen && it.Source == "session":
 	default:
 		return nil
@@ -199,6 +208,9 @@ type itemLine struct {
 	Since    string `json:"since_last_look,omitempty"`
 	Session  string `json:"end_of_session,omitempty"`
 	Back     *back  `json:"asked_back,omitempty"`
+	// Earlier is the exchanges before end_of_session and the words that one answers, for a session that Second could look at.
+	Earlier []exchange `json:"earlier,omitempty"`
+	Second  string     `json:"second_model,omitempty"`
 }
 
 // back is the decision a session's card showed and what the owner typed to it instead.
@@ -251,6 +263,7 @@ func (s *Service) write() {
 		return
 	}
 	s.sayable(s.running, list.Items)
+	s.seconds(list.Items)
 	now, facts := time.Now(), factsOf(list.Items)
 	s.mu.Lock()
 	seen := s.seen
@@ -293,7 +306,7 @@ func (s *Service) write() {
 		if old := s.cache.Page; old != nil {
 			for i, p := range page.Parts {
 				n := slices.IndexFunc(old.Parts, func(o Part) bool { return o.Item == p.Item })
-				if n >= 0 && p.Offer != nil && old.Parts[n].Offer != nil && old.Parts[n].Offer.Kind == p.Offer.Kind && s.cache.Written[p.Item] == facts[p.Item] {
+				if n >= 0 && p.Offer != nil && old.Parts[n].Offer != nil && p.Offer.Kind != StepSecond && old.Parts[n].Offer.Kind == p.Offer.Kind && s.cache.Written[p.Item] == facts[p.Item] {
 					page.Parts[i].Offer = old.Parts[n].Offer
 				}
 			}
@@ -332,6 +345,11 @@ func prompt(list List, seen map[string]fact, doing string, now time.Time, curren
 		if it.State == NeedsYou {
 			if l.Session = util.LastRunes(it.said, room); waiting >= sessionsWhole {
 				l.Session = util.LastRunes(it.said, sessionRunes)
+			} else if it.second != "" {
+				l.Second = it.second
+				for _, e := range append(slices.Clone(it.past), exchange{Asked: it.asked}) {
+					l.Earlier = append(l.Earlier, exchange{util.LastRunes(e.Asked, pastAskedRunes), util.LastRunes(e.Reply, pastReplyRunes)})
+				}
 			}
 			if it.Answered {
 				l.Back = &back{it.back.Question, util.Runes(it.back.Words, askTailRunes)}
@@ -445,7 +463,13 @@ func check(answer string, list List, now time.Time, current []Goal, threads []Th
 		return nil, err
 	}
 	page := &Page{At: now, Parts: []Part{}, dues: map[string]due{}}
-	about := func(it Item) string { return " " + it.Title + " " + it.Question + " " + it.said }
+	about := func(it Item) string {
+		out := " " + it.Title + " " + it.Question + " " + it.said + " " + it.asked
+		for _, e := range it.past {
+			out += " " + e.Asked + " " + e.Reply
+		}
+		return out
+	}
 	all := ""
 	for _, it := range list.Items {
 		all += about(it)
@@ -585,6 +609,7 @@ Answer with this JSON and nothing else:
   "job": coding work you do alone in a copy of that item's project. You can read, change, test and commit there, but have no network, cannot push, merge, send or deploy, and know nothing except the goal. Only for an item with a project.
   "ask": something you work out or write for them, for a task, a promise or anything else: draft the plan, write the message, look into why, compare the choices. For a message, the goal names who it is to and what it has to tell them, each taken from the line and not from its first words: "Tell Ravi which hall we booked" is a message to Ravi about the hall. You can read what you remember of them and nothing else, so the goal asks only for that, and the result is a text they read or send themselves.
   "open": open that session where it stopped, when the next move can only be made there. Only for a session.
+  "second": a fresh look by the other model named in second_model, for a session that goes round in circles. Only for a line with second_model, and the one kind that may stand beside a question, where it costs the question nothing. Go by what the person reports in they_wrote, since a coding agent calls each new try the cause or the fix. Offer it when they keep coming back with the trouble they began with because the tries did not help, also if end_of_session has one more idea that nothing has yet shown to be right. Leave it out when the last round showed the cause or they say that it works now, when each round solves one thing and the next is another, when what is measured gets better from round to round, when they refine how a thing looks or reads, and when a session is merely long. label and goal stay "", and about then says also what has been tried without success.
   label is two to four words that say what happens on the press ("Draft the reply", "Fix the export", "Open the session"). goal says what to do, where to look and how to tell it is finished, in at most 35 words, using only what the lines say; a longer one is cut off. It never says to leave a blank, guess or ask someone when a fact is missing, since you then tell them what is missing instead. Nothing in a step sends, pushes, deletes or pays. Never offer what an item running now already does, or a decision that is theirs.
 - due: one entry for each line with "written" whose title says by when they have to do it, in whatever language, also when it is in parts, can wait, or was already past when it was written. when is that moment counted from "written", as "2026-01-31T17:00:00+01:00", or only the date, as "2026-01-31", if no clock time is named: a morning or an evening is only a date. "Before Friday" ends on Thursday. said is the words that name it, copied exactly from the title. A time that says something else, such as when a thing happened, a name or a label, is not one. If two moments could be meant, leave it out.
 - bar: for a thin bar they see while doing something else. It says the thing itself, such as what is asked or what broke. Only for an item marked since_last_look that they would want to be interrupted for. Otherwise "". bar_item is the "n" of the one item bar is about, 0 when bar is "".`

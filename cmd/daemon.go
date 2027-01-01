@@ -829,6 +829,14 @@ func startDaemonServices(ctx context.Context, listener net.Listener) (stop func(
 		ipcServer.RecordTokenUse(tr, "", "prepared step")
 		return tr.Answer, err
 	}
+	// A stuck session goes to another model only when the owner presses for it, so it counts with the asks.
+	workList.Second = func(tool string) (string, func(context.Context, string) (string, error)) {
+		c, name := ipc.SecondBrain(liveConfig.Get(), tool)
+		if name == "" {
+			return "", nil
+		}
+		return name, spend.Named("second look", tally.Wrap(brainProviderName(c), brain.Metered(c, apiKey, geminiQuota, true, geminiQuotaOpts, codexAsker), store))
+	}
 	workList.Ahead = func() bool { return !liveConfig.Get().Proactive.PrepareOff }
 	workList.Recording = func() bool { return meetingRecorder != nil && meetingRecorder.Active() }
 	scheduler.SetTaskWorth(workList.Known, workList.Worth)
