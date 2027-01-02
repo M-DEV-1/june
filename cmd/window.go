@@ -37,7 +37,7 @@ var exeSuffix = func() string {
 	return ""
 }()
 
-// windowBinary finds the desktop window to run. Input: none; it reads JUNE_WINDOW, the daemon's own location, and the current working directory. Output: the path to run, the full list of candidates it checked (so a caller with nothing to run can tell the user exactly where it looked), and errNoWindow when there is none. It looks at JUNE_WINDOW first so a developer can point at any build, then beside the daemon binary as an installed copy would sit, then at the two paths a checkout builds into, then at those same two paths under the working directory — `go build -o june . && ./june` from the repo root leaves the daemon binary sitting next to nothing, but app/src-tauri/target still hangs off the checkout's own working directory.
+// windowBinary finds the desktop window to run. Input: none; it reads JUNE_WINDOW and the daemon's own location. Output: the path to run, the full list of candidates it checked (so a caller with nothing to run can tell the user exactly where it looked), and errNoWindow when there is none. It looks at JUNE_WINDOW first so a developer can point at any build, then beside the daemon binary as an installed copy would sit, then at the two paths a checkout builds into. The working directory is never looked in, since June may be started from a folder somebody else filled.
 func windowBinary() (string, []string, error) {
 	var candidates []string
 	seen := map[string]bool{}
@@ -56,15 +56,6 @@ func windowBinary() (string, []string, error) {
 		add(filepath.Join(dir, "june-window"+exeSuffix))
 		add(filepath.Join(dir, "app", "src-tauri", "target", "release", "june"+exeSuffix))
 		add(filepath.Join(dir, "app", "src-tauri", "target", "debug", "june"+exeSuffix))
-	}
-	if cwd, err := os.Getwd(); err == nil {
-		add(filepath.Join(cwd, "app", "src-tauri", "target", "release", "june"+exeSuffix))
-		add(filepath.Join(cwd, "app", "src-tauri", "target", "debug", "june"+exeSuffix))
-		if matches, err := filepath.Glob(filepath.Join(cwd, "dist", "*", "june-window"+exeSuffix)); err == nil {
-			for _, m := range matches {
-				add(m)
-			}
-		}
 	}
 	for _, path := range candidates {
 		info, err := os.Stat(path)

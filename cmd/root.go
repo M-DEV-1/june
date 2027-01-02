@@ -34,7 +34,7 @@ var rootCmd = &cobra.Command{
 	Use:   "june",
 	Short: "June is a native OS companion for all everyday needs.",
 	Long:  `June is an ambient AI agent designed for power users. It operates as a thin, standalone Go binary that silently tracks your digital workspace activity locally. By maintaining a private memory of your day, June provides instant, context-aware assistance.`,
-	// Every command, doctor included, starts here: the working directory is settled first, because the checkout's .env is read relative to it — the login entry passes --workdir for exactly that — and then the env files are read, once. They used to be read in Execute and again in runRoot after the chdir, which printed the "no .env file" line twice on every start.
+	// Every command, doctor included, starts here: the working directory is settled first, and then the env files are read, once. They used to be read in Execute and again in runRoot after the chdir, which printed the "no .env file" line twice on every start.
 	PersistentPreRun: func(cmd *cobra.Command, args []string) {
 		if workdir, _ := cmd.Flags().GetString("workdir"); workdir != "" {
 			if err := os.Chdir(workdir); err != nil {
@@ -70,18 +70,22 @@ type rootOptions struct {
 // exitCode is what the process exits with once the command has returned and its deferred cleanup — the telemetry shutdown above all — has run. Written by runRoot or doctor on the one goroutine cobra calls them from, read by Execute after that call has come back.
 var exitCode int
 
-// loadEnvFiles reads the two files a key may live in, in precedence order: the repo checkout's own .env for a run started from there, then a fixed file under the data directory for every other way june is launched. godotenv never overwrites a variable that is already set, so the first one to carry a key wins and the real environment still beats both.
-// It runs for every command, not just the daemon. june doctor used to read only the environment the shell handed over, so a key in the file the first-run panel tells the user to write was invisible to it, and doctor reported no brain on a machine that had one.
-// Without the data-directory file the key had exactly one source and it was relative to the process's working directory: start june from anywhere but the checkout and GEMINI_API_KEY was empty, which is voice failing completely with nothing in the log to say why. The first-run panel has been telling the user to put the key in that file all along, and nothing read it.
+// loadEnvFiles reads the two files a key may live in, for every command: the .env beside the program, for a run from a checkout, then the fixed one in the data directory. A variable that is already set stays, so the real environment wins and then the first file.
+// The working directory's .env is not read, since June may be started from a folder somebody else filled, and a variable can name a program to run.
 // The daemons this process starts are handed the environment as it was before the files were read (util.StartupEnviron), so they read the files afresh instead of inheriting what this one read.
 func loadEnvFiles() {
-	cwdEnv := godotenv.Load()
-	dataEnv := godotenv.Load(filepath.Join(config.DataDir(), "env"))
-	if cwdEnv != nil && dataEnv != nil {
-		slog.Info("no .env file found, reading the environment as it is", "looked_in", []string{".env", filepath.Join(config.DataDir(), "env")})
+	files := []string{filepath.Join(config.DataDir(), "env")}
+	if exe, err := os.Executable(); err == nil {
+		files = append([]string{filepath.Join(filepath.Dir(exe), ".env")}, files...)
 	}
-	secureEnvFile(".env")
-	secureEnvFile(filepath.Join(config.DataDir(), "env"))
+	found := false
+	for _, file := range files {
+		found = godotenv.Load(file) == nil || found
+		secureEnvFile(file)
+	}
+	if !found {
+		slog.Info("no .env file found, reading the environment as it is", "looked_in", files)
+	}
 }
 
 // reportFailure says why june could not start or show June. Input: the sentence for the user. Output: none.
@@ -108,7 +112,7 @@ func Execute() {
 func init() {
 	rootCmd.PersistentFlags().Bool("daemon", false, "Run as background daemon")
 	rootCmd.PersistentFlags().String("autostart", "", "Turn start-on-login on or off, persist it to the config, and exit (on|off)")
-	rootCmd.PersistentFlags().String("workdir", "", "Change to this directory before doing anything else — the login autostart entry passes it, because June loads .env relative to the working directory and a session manager launches from an arbitrary one")
+	rootCmd.PersistentFlags().String("workdir", "", "Change to this directory before doing anything else — the login autostart entry passes it, because a session manager launches from an arbitrary one")
 	rootCmd.Flags().String("update-check", "", "Turn the daily check for a new version of June on or off, persist it to the config, and exit (on|off)")
 	rootCmd.Flags().Bool("quit", false, "Ask the running daemon to shut down and wait for it to exit; exits 0 once no daemon is running, 1 if one still is")
 	rootCmd.Flags().Int("wait-pid", 0, "With --daemon: first wait for this process (the daemon being replaced) to exit and free the port")

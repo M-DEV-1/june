@@ -104,7 +104,7 @@ func autostartCommand() (string, error) {
 	if gui := filepath.Join(filepath.Dir(exe), "junew.exe"); util.Exists(gui) {
 		exe = gui
 	}
-	// The Run key offers no working-directory setting the way an XDG .desktop entry's Path= does, and June loads .env relative to the working directory, so the entry passes --workdir with the binary's own directory instead.
+	// The Run key offers no working-directory setting the way an XDG .desktop entry's Path= does, so the entry passes --workdir with the binary's own directory, and June never holds whatever folder login started it in.
 	// EscapeArg quotes a path with spaces and doubles a trailing backslash, so a root directory like C:\ does not swallow the closing quote.
 	return windows.EscapeArg(exe) + " --daemon --workdir " + windows.EscapeArg(filepath.Dir(exe)), nil
 }
