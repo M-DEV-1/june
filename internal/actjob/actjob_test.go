@@ -406,6 +406,27 @@ func TestRunner_PauseAndResume(t *testing.T) {
 	}
 }
 
+// A pause ends a row of actions after the one that is running.
+func TestRunner_APauseEndsABurst(t *testing.T) {
+	exec := &fakeExec{block: make(chan struct{}), blockTool: "click"}
+	r, _, _ := newRunner(t, exec, script(burstReply("S16 E8", "click", "press_key", "press_key"), doneReply("Playing.")))
+	id, err := r.Start(t.Context(), "play S16 E8", Opts{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	for !slices.Contains(exec.names(), "click") {
+		time.Sleep(time.Millisecond)
+	}
+	if err := r.Pause(id); err != nil {
+		t.Fatal(err)
+	}
+	close(exec.block)
+	waitState(t, r, id, Paused)
+	if got := exec.names(); slices.Contains(got, "press_key") {
+		t.Errorf("went on after the pause: %v", got)
+	}
+}
+
 // pausedExec is an executor whose owner can pause June.
 type pausedExec struct {
 	fakeExec

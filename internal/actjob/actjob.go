@@ -713,8 +713,8 @@ func (r *Runner) loop(ctx context.Context, l *live) {
 				failedAt = i
 				break
 			}
-			// A stop that came while this action ran ends the burst here, and the step is still recorded below: the action reached the screen whether or not anything checks it now.
-			if ctx.Err() != nil {
+			// A stop or a pause that came while this action ran ends the burst here, and the step is still recorded below: the action reached the screen whether or not anything checks it now.
+			if ctx.Err() != nil || l.paused.Load() || r.screenPaused(ctx) {
 				break
 			}
 		}
