@@ -1785,7 +1785,7 @@ dependencies = [
 
 [[package]]
 name = "june"
-version = "0.3.0"
+version = "0.3.0-beta.1"
 dependencies = [
  "gdkx11",
  "gtk",
