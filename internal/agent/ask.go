@@ -1384,7 +1384,9 @@ func (a *Agent) reflectiveLesson(ctx context.Context, app string, trace TurnTrac
 	if summary == "" {
 		return ""
 	}
-	tr, err := a.askRouted(ctx, Need{}, nil, fmt.Sprintf(reflectivePromptFmt, app, trace.Question, summary))
+	// What was on the screen is in the summary, so this ask gets June's memory and no tool that acts.
+	ctx = context.WithValue(ctx, limitsKey{}, &limits{tools: memoryTools, offer: memoryTools})
+	tr, err := a.askRouted(ctx, Need{}, nil, fmt.Sprintf(reflectivePromptFmt, app, trace.Question, util.Quote(summary)))
 	if err != nil {
 		slog.Warn("lessons: the reflective call failed, skipping", "error", err)
 		return ""
