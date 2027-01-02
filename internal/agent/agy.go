@@ -223,6 +223,10 @@ func agyCredentialFile(name string) bool {
 
 // scrubAgyCredentials removes the credential files copied into one throwaway HOME's .gemini. Only regular files are removed: a symlink there is the real file under a second name, and removing the link would leave the file alone anyway, but nothing here goes near what a link points at. Input: the HOME's .gemini directory. Output: none — a file that will not go is logged.
 func scrubAgyCredentials(gemini string) {
+	// Another user of the machine can put a link here that points at the owner's own files.
+	if info, err := os.Lstat(gemini); err != nil || !info.IsDir() {
+		return
+	}
 	entries, err := os.ReadDir(gemini)
 	if err != nil {
 		return
