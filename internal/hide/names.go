@@ -90,7 +90,7 @@ func classify(ctx context.Context, url, text string) ([]span, error) {
 		if kinds[i] == "" || strings.IndexFunc(text[p.start:p.end], inWord) < 0 {
 			continue
 		}
-		s := span{strings.LastIndexFunc(text[:p.start], notWord) + 1, len(text), kinds[i]}
+		s := span{len(strings.TrimRightFunc(text[:p.start], inWord)), len(text), kinds[i]}
 		if n := strings.IndexFunc(text[p.end:], notWord); n >= 0 {
 			s.end = p.end + n
 		}
