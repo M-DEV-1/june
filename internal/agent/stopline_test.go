@@ -53,6 +53,23 @@ func TestExecuteTool_Click_StopsBeforeIrreversibleWithoutConsent(t *testing.T) {
 	}
 }
 
+// A step the model first said commits to something does not run when it calls the same step harmless, and runs once the owner says yes.
+func TestAStoppedStepIsNotTalkedPast(t *testing.T) {
+	a, f, _ := guardedClickAgent(t)
+	a.observe = func(context.Context) (string, string, []act.Node, error) {
+		return "web", "Change 7", []act.Node{{Role: "push button", Label: "Go on", X: 10, Y: 20, W: 80, H: 30, Showing: true, Ref: "r-go"}}, nil
+	}
+	a.executeTool(t.Context(), "observe_screen", map[string]any{})
+	for _, commits := range []string{"merges the change", "nothing", "nothing: the Go on button"} {
+		if got := a.executeTool(WithQuestion(t.Context(), "look at it"), "click", map[string]any{"commits": commits, "n": float64(1)}); !strings.HasPrefix(got, "Stopped before ") || len(f.clicked) != 0 {
+			t.Errorf("commits %q: %q, clicked %v", commits, got, f.clicked)
+		}
+	}
+	if got := a.executeTool(WithQuestion(t.Context(), "yes, go ahead"), "click", map[string]any{"commits": "merges the change", "n": float64(1)}); len(f.clicked) != 1 {
+		t.Errorf("after a yes: %q", got)
+	}
+}
+
 func TestExecuteTool_Click_ProceedsWhenTheQuestionAlreadyConsented(t *testing.T) {
 	a, f, _ := guardedClickAgent(t)
 	a.executeTool(context.Background(), "observe_screen", map[string]any{})

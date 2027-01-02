@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"regexp"
 	"slices"
+	"strconv"
 	"strings"
 	"time"
 	"unicode"
@@ -232,10 +233,7 @@ func (a *Agent) mayAct(ctx context.Context, s step) string {
 		// Enter is not let through: in a chat it sends, whatever has the keyboard.
 		why = ""
 	}
-	if why == "" {
-		return ""
-	}
-	key := strings.Join([]string{s.how, s.keys, s.window, s.item.Role, s.item.Label, s.item.Ref}, "\x00")
+	key := strings.Join([]string{s.how, s.keys, strconv.FormatBool(s.enter), s.window, s.item.Role, s.item.Label, s.item.Ref}, "\x00")
 	question, verb, state := questionFrom(ctx), matchedVerb(s.item, s.window), a.askState(ctx)
 	turn := fmt.Sprintf("%p %s %s", state, turnIDFrom(ctx), question)
 	// A job keeps its own question. A conversation's is answered in a later ask, so the agent keeps that one.
@@ -246,6 +244,13 @@ func (a *Agent) mayAct(ctx context.Context, s step) string {
 	onPage := a.webTab(ctx) != nil
 	pending.mu.Lock()
 	defer pending.mu.Unlock()
+	if why == "" {
+		// A step the owner was asked about does not get past the question by being called harmless the second time.
+		if pending.asked.key != key || time.Since(pending.asked.at) >= yesLasts {
+			return ""
+		}
+		why = "you were asked about it and have not said yes"
+	}
 	approved := pending.approved.stands(onPage)
 	said := goAllowed(ctx) || goAhead(question, verb)
 	// A job may wait hours for its owner, but words said in a talk long after the question do not answer it.
