@@ -2,6 +2,7 @@ package proactive
 
 import (
 	"context"
+	"strconv"
 	"strings"
 	"sync"
 	"testing"
@@ -276,7 +277,7 @@ func TestMaybeTaskNotices_CapsPerMeetingAndSkipsOthers(t *testing.T) {
 			t.Errorf("notice %d body = %q, should never carry someone else's item", i, p.body)
 		}
 	}
-	if !strings.Contains(f.sent[2].body, "and 1 more in Tasks") {
+	if !strings.Contains(f.sent[2].body, "and 1 more in Work") {
 		t.Errorf("last notice body = %q, want it to mention the 1 item left over", f.sent[2].body)
 	}
 
@@ -285,6 +286,50 @@ func TestMaybeTaskNotices_CapsPerMeetingAndSkipsOthers(t *testing.T) {
 	if f.count() != 3 {
 		t.Errorf("posted %d task notices after a second tick with nothing new, want still 3", f.count())
 	}
+}
+
+// A new task is announced once the page knows it and finds it worth it, a later one waits its turn, and a page that never comes holds nothing back for good.
+func TestTaskNoticesWaitForThePage(t *testing.T) {
+	ctx := context.Background()
+	s, store, f := testScheduler(t)
+	known, worth := false, map[string]bool{}
+	s.SetTaskWorth(func(string) bool { return known }, func(item string) bool { return worth[item] })
+	s.maybeTaskNotices(ctx)
+	add := func(texts ...string) {
+		t.Helper()
+		var items []memory.ActionItem
+		for _, text := range texts {
+			items = append(items, memory.ActionItem{Owner: "Me", Text: text, Status: memory.StatusOpen, Priority: memory.PriorityNormal, Source: "Standup", Raised: time.Now()})
+		}
+		if _, err := store.AddActionItems(ctx, items); err != nil {
+			t.Fatal(err)
+		}
+	}
+	tick := func(want int, why string) {
+		t.Helper()
+		if s.maybeTaskNotices(ctx); f.count() != want {
+			t.Fatalf("%s: %d notices, want %d", why, f.count(), want)
+		}
+	}
+	add("Send the report by Friday", "Tidy the desk")
+	all, err := store.ActionItemsByOwner(ctx, memory.OwnerMe)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, a := range all {
+		worth[taskItem(strconv.FormatInt(a.NoteID, 10))] = strings.Contains(a.Text, "report")
+	}
+	tick(0, "before the page")
+	known = true
+	tick(1, "once the page knows them")
+	tick(1, "a second look")
+	known = false
+	add("Call the bank")
+	tick(1, "a new one before the page")
+	if _, err := store.DB().Exec(`UPDATE notes SET created_at = datetime('now', '-2 hours')`); err != nil {
+		t.Fatal(err)
+	}
+	tick(2, "a page that did not come")
 }
 
 // assertNoSnoozes fails the test when anything was put away for later.

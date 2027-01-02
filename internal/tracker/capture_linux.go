@@ -196,7 +196,7 @@ func (s *focusSupervisor) current() *focusWatcher { return s.cur.Load() }
 // supervise keeps a focus watcher connected until ctx ends. Input: a context, a dial function returning a watcher already subscribed to window signals together with the channel those signals arrive on, and a sleep used for the backoff — the last two are parameters so this loop can be tested without an accessibility bus. It publishes the watcher while its connection is up, consumes signals until that connection drops, withdraws the watcher, logs why it stopped, and dials again after a wait that grows to focusRetryMax while dialling keeps failing.
 // The dead watcher is withdrawn rather than kept, and its replacement starts with an empty focus state, because both the seen flag and the window references belong to the connection they were learned on. A dead watcher left in place went on reporting that it had seen a focus signal, which is the flag that turns off the fallback tree walk, so its death took the healthy paths down with it.
 func (s *focusSupervisor) supervise(ctx context.Context, dial func() (*focusWatcher, chan *dbus.Signal, error), sleep func(time.Duration)) {
-	backoff := focusRetryMin
+	backoff, lost := focusRetryMin, false
 	for ctx.Err() == nil {
 		w, sigs, err := dial()
 		s.settle()
@@ -204,11 +204,18 @@ func (s *focusSupervisor) supervise(ctx context.Context, dial func() (*focusWatc
 			slog.Warn("cannot watch window focus, the accessibility bus did not answer", "error", err, "retry_in", backoff)
 		} else {
 			backoff = focusRetryMin
+			// A bus that was restarted has forgotten that accessibility is on, and a browser opened while it is off does not connect.
+			if lost {
+				enableATSPI()
+			}
+			// The numbers a restarted bus gives out begin again, so what was known of them is about other programs.
+			pidCache.Clear()
 			s.cur.Store(w)
 			slog.Info("watching window focus over the accessibility bus")
 			w.run(sigs) // returns when the bus closes the signal channel under it
 			s.cur.Store(nil)
 			w.close()
+			lost = true
 			slog.Warn("the window focus watcher lost its bus connection, reconnecting", "retry_in", backoff)
 		}
 		if ctx.Err() != nil {
@@ -270,7 +277,7 @@ func (w *focusWatcher) run(sigs chan *dbus.Signal) {
 		defer cancel()
 		app := getName(ctx, w.conn, getParent(ctx, w.conn, ref))
 		title := getName(ctx, w.conn, ref)
-		if app == "mutter-x11-frames" {
+		if app == x11Frames {
 			// An X11 window's activation is announced by the compositor's frame process, not by the app inside it: the frame's own Name is already the window's title, which title holds, but there is no cheaper way from AT-SPI alone to reach the real client's name. Logged once so it is visible without repeating for every such window, and at Debug because the title is often a mail subject or a document name — the same reason WriteEpisode keeps the title off its trace span.
 			frameAppLogged.Do(func() {
 				slog.Debug("an X11 window activated through its mutter frame; reporting the frame as the app name since the accessibility bus does not expose the real client here", "title", title)
@@ -364,7 +371,10 @@ func atspiExtract(ctx context.Context) (screenRead, error) {
 
 	// Read the window the desktop last activated. Choosing by STATE_ACTIVE instead pulls in windows that have lost focus but kept the bit, which is how a Teams tab's text ended up filed against whatever the user was really doing.
 	if w := focus(); w != nil {
-		if ref, _, ok := w.state.get(); ok {
+		if ref, app, ok := w.state.get(); ok {
+			if offLimits(app, getName(ctx, conn, ref)) != "" {
+				return screenRead{}, nil
+			}
 			tree := walkWindow(ctx, conn, ref)
 			return screenRead{text: trimText(documentText(tree)), url: pageURL(tree)}, nil
 		}
@@ -396,7 +406,7 @@ func atspiExtract(ctx context.Context) (screenRead, error) {
 			if ctx.Err() != nil {
 				break
 			}
-			if !hasState(ctx, conn, win, stateActive) {
+			if !hasState(ctx, conn, win, stateActive) || offLimits(getName(ctx, conn, app), getName(ctx, conn, win)) != "" {
 				continue
 			}
 			// found the focused window — walk its subtree, then apply documentText's role-aware rule: browser chrome lives outside any DOCUMENT_WEB node, so keep only that when present; native apps have none and fall back to the full tree.
@@ -542,13 +552,7 @@ func scanForActive(ctx context.Context, conn *dbus.Conn) (activeWindow, bool) {
 	return firstActive, foundAny
 }
 
-// WindowTitleFor returns the title of a window belonging to the named application, or empty when the desktop does not report one.
-//
-// Input: the application's process name, such as "brave" or "chrome". Output: the title of one of its windows, preferring the longest, or empty when nothing matches.
-//
-// This asks the desktop rather than June's own history, because history lags: a call is joined seconds before the tracker next records a window. It is best-effort and often returns nothing — an application publishes an accessibility tree only if it was built or launched to, and Brave installed as a snap frequently publishes none at all even when launched with --force-renderer-accessibility. The caller falls back to history, which is why this failing is not a failure.
-// X11 would list every window regardless, but this desktop is Wayland and XWayland reports an empty _NET_CLIENT_LIST, so there is nothing to read there.
-// The longest title is preferred because a browser's several windows include short utility ones and the call is the window that names itself fully. Nothing here knows which applications host meetings; it answers only "what is this program showing".
+// WindowTitleFor returns the title of a window belonging to the named program, read from the desktop because June's own history lags it. Input: the program's process name, such as "brave". Output: the title of its active window, or of the longest-titled one when none is active, or "" when the program publishes no accessibility tree.
 func WindowTitleFor(ctx context.Context, app string) string {
 	if app == "" {
 		return ""
@@ -559,7 +563,7 @@ func WindowTitleFor(ctx context.Context, app string) string {
 	return withBudget(ctx, func() string { return scanWindowTitle(ctx, app) })
 }
 
-// scanWindowTitle is WindowTitleFor's actual read, kept apart so the wrapper above can abandon it at the deadline. Input: a context bounding the bus calls and the application's process name. Output: the longest window title that application publishes, or "" when it publishes none.
+// scanWindowTitle is WindowTitleFor's actual read, kept apart so the wrapper above can abandon it at the deadline. Input: a context bounding the bus calls and the application's process name. Output: the same as WindowTitleFor.
 func scanWindowTitle(ctx context.Context, app string) string {
 	conn, err := dialTheBus(ctx)
 	if err != nil {
@@ -587,7 +591,15 @@ func scanWindowTitle(ctx context.Context, app string) string {
 			continue
 		}
 		for _, w := range wins {
-			if t := strings.TrimSpace(getName(ctx, conn, w)); len(t) > len(best) {
+			t := strings.TrimSpace(getName(ctx, conn, w))
+			if IsPrivateWindow(name, t) {
+				continue
+			}
+			// A call has just been joined, so its window is the one in front.
+			if active, _ := activeAndFocused(ctx, conn, w); active && t != "" {
+				return t
+			}
+			if len(t) > len(best) {
 				best = t
 			}
 		}

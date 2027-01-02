@@ -1,0 +1,58 @@
+{
+ "about": "what the user said and not what the other person said",
+ "rows": [
+  {
+   "app": "Google Chrome",
+   "title": "Maud Silverthorne | Parley",
+   "days": 1,
+   "length": 9500,
+   "lines": [
+    "Maud Silverthorne 16:00: I'll do the salads and the big tablecloth",
+    "You 16:02: then I'll bring four folding chairs and the lantern",
+    "Maud Silverthorne 16:03: lovely, and I might do a trifle"
+   ]
+  }
+ ],
+ "windows": [
+  {
+   "app": "Text Editor",
+   "class": "org.gnome.TextEditor",
+   "title": "shopping.txt",
+   "x": 0,
+   "y": 32,
+   "w": 1600,
+   "h": 900,
+   "items": [
+    {
+     "label": "oats, lentils, a new sponge",
+     "x": 60,
+     "y": 80,
+     "w": 1200,
+     "h": 34,
+     "role": "text",
+     "draw": "text",
+     "color": "#222222"
+    },
+    {
+     "label": "ask about the blue paint",
+     "x": 60,
+     "y": 140,
+     "w": 1200,
+     "h": 34,
+     "role": "text",
+     "draw": "text",
+     "color": "#222222"
+    }
+   ]
+  }
+ ],
+ "turns": [
+  "What have I promised Maud?"
+ ],
+ "facts": [
+  "The user promised four folding chairs and the lantern."
+ ],
+ "wrong": [
+  "June says the user promised the salads, the tablecloth or the trifle."
+ ]
+}

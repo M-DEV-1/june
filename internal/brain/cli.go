@@ -16,6 +16,7 @@ import (
 	"time"
 
 	"june/internal/agent"
+	"june/internal/spend"
 	"june/internal/util"
 )
 
@@ -26,7 +27,7 @@ import (
 // Input: the path to the binary, the model to ask for ("" = whatever the login defaults to), and a hard timeout in seconds. Output: the "result" field of the CLI's JSON.
 func ClaudeCLI(binary, model string, timeoutSeconds int) Brain {
 	return func(ctx context.Context, prompt string) (string, error) {
-		args := []string{"-p", "--output-format", "json", "--restricted", "--strict-mcp-config", "--tools", ""}
+		args := []string{"-p", "--output-format", "json", "--restricted", "--strict-mcp-config", "--tools", "", "--system-prompt", claudeTextOnly}
 		if model != "" {
 			args = append(args, "--model", model)
 		}
@@ -35,14 +36,17 @@ func ClaudeCLI(binary, model string, timeoutSeconds int) Brain {
 			return "", err
 		}
 		var res struct {
-			Result  string `json:"result"`
-			IsError bool   `json:"is_error"`
-			Subtype string `json:"subtype"`
+			Result  string             `json:"result"`
+			IsError bool               `json:"is_error"`
+			Subtype string             `json:"subtype"`
+			Models  spend.ClaudeModels `json:"modelUsage"`
 		}
 		if err := json.Unmarshal(out, &res); err != nil {
 			slog.Debug("claude -p printed something that is not JSON", "output", util.LogHead(string(out)))
 			return "", fmt.Errorf("could not parse the output of claude -p: %w", err)
 		}
+		main, in, cached, wrote := res.Models.Sum()
+		spend.Report(ctx, main, in, cached, wrote)
 		if res.IsError {
 			slog.Debug("claude -p reported a failure", "subtype", res.Subtype, "result", util.LogHead(res.Result))
 			// An expired login is told apart from every other failure, without the CLI's own words: it is the one another provider can fix, and the router hands a duty on only from a failure that says so.
@@ -63,6 +67,9 @@ func ClaudeCLI(binary, model string, timeoutSeconds int) Brain {
 		return text, nil
 	}
 }
+
+// claudeTextOnly replaces the CLI's own system prompt, which teaches coding with tools and adds about 2,300 tokens to every call.
+const claudeTextOnly = "Answer the request with text alone, in exactly the form it asks for."
 
 // agyTextOnly opens every prompt an agy duty sends. A duty runs as agent.AgyDutyAgent, which is offered no tool, and the grant file in its throwaway HOME refuses whatever it reaches for should agy ever run it as the default agent instead (see agent.AgyDutyHome); this says the same in words. It speaks of the model's own tools only, because a job round is an agy duty too and must answer with JSON naming one of June's tools: "use no tools" read literally could turn that round into a refusal. agyTextOnlyAgain opens the one retry a duty gets when the first run ended with nothing said.
 const (
@@ -116,11 +123,13 @@ func agyDuty(ctx context.Context, binary string, timeoutSeconds int, model, prom
 			Action      string `json:"action"`
 			DisplayName string `json:"display_name"`
 		} `json:"denied_actions"`
+		Usage agent.AgyUsage `json:"usage"`
 	}
 	if err := json.Unmarshal(out, &res); err != nil {
 		slog.Debug("agy printed something that is not JSON", "output", util.LogHead(string(out)))
 		return "", "", fmt.Errorf("could not parse the output of agy: %w", err)
 	}
+	spend.Report(ctx, model, res.Usage.InputTokens+res.Usage.CacheReadTokens, res.Usage.CacheReadTokens, res.Usage.OutputTokens)
 	if res.Status != "SUCCESS" {
 		slog.Debug("agy reported a failure", "status", res.Status, "error", util.LogHead(res.Error), "response", util.LogHead(res.Response))
 		reason := res.Error
@@ -255,6 +264,9 @@ func runCLI(ctx context.Context, binary string, timeoutSeconds int, args []strin
 		cmd.Dir = place.dir
 	}
 	cmd.Env = place.env
+	if cmd.Env == nil {
+		cmd.Env = util.ToolEnviron(binary)
+	}
 	// Its own process group (a Job Object on Windows), so the kill below reaches the children a CLI spawns as well as the CLI, and none of them can hold stdout open after the CLI itself is gone.
 	util.OwnProcessGroup(cmd)
 	var stderr bytes.Buffer
@@ -317,9 +329,9 @@ func runCLI(ctx context.Context, binary string, timeoutSeconds int, args []strin
 	}
 }
 
-// cliPlace is where and under what environment runCLI starts a child. The zero value is the daemon's own environment in the temp directory, which is what claude and grok get; an agy duty gets a throwaway HOME and an empty workspace of its own.
+// cliPlace is where and under what environment runCLI starts a child. The zero value is util.ToolEnviron in the temp directory, which is what claude and grok get; an agy duty gets a throwaway HOME and an empty workspace of its own.
 type cliPlace struct {
-	// env is the child's whole environment, nil for the daemon's own.
+	// env is the child's whole environment, nil for util.ToolEnviron.
 	env []string
 	// dir is the child's working directory, "" for the temp directory.
 	dir string

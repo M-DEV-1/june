@@ -84,7 +84,7 @@ func TestSettings_RealValuesFromDiskAndConfig(t *testing.T) {
 				VoiceModel: noVoiceKey, Brain: noBrainSignedIn, EmbedModel: config.LocalEmbedModel,
 				MeetingsEnabled: true, CaptureEnabled: true, KeepAudioDays: -1,
 				DaemonStarted: "2026-09-04T08:00:00Z", Version: "dev", FirstRun: noFirstRunSteps(), ClaudeUsageFromLogin: true,
-				UpdateCheck: true, AllowFallback: true, MeetingsOffer: meetingsOfferAsk,
+				UpdateCheck: true, AllowFallback: true, HidePrivate: true, MeetingsOffer: meetingsOfferAsk,
 			},
 		},
 		{
@@ -97,7 +97,7 @@ func TestSettings_RealValuesFromDiskAndConfig(t *testing.T) {
 				VoiceModel: noVoiceKey, Brain: "claude-cli sonnet", EmbedModel: "none",
 				MeetingsEnabled: false, CaptureEnabled: false, KeepAudioDays: -1,
 				DaemonStarted: "2026-09-04T08:00:00Z", Version: "dev", FirstRun: noFirstRunSteps(), ClaudeUsageFromLogin: true,
-				UpdateCheck: true, AllowFallback: true, MeetingsOffer: meetingsOfferAsk,
+				UpdateCheck: true, AllowFallback: true, HidePrivate: true, MeetingsOffer: meetingsOfferAsk,
 			},
 		},
 		{
@@ -110,7 +110,7 @@ func TestSettings_RealValuesFromDiskAndConfig(t *testing.T) {
 				VoiceModel: noVoiceKey, Brain: config.BrainClaudeCLI, EmbedModel: "none",
 				MeetingsEnabled: true, CaptureEnabled: true, KeepAudioDays: -1,
 				DaemonStarted: "2026-09-04T08:00:00Z", Version: "dev", FirstRun: noFirstRunSteps(), ClaudeUsageFromLogin: true,
-				UpdateCheck: true, AllowFallback: true, MeetingsOffer: meetingsOfferAsk,
+				UpdateCheck: true, AllowFallback: true, HidePrivate: true, MeetingsOffer: meetingsOfferAsk,
 			},
 		},
 	}
@@ -125,7 +125,7 @@ func TestSettings_RealValuesFromDiskAndConfig(t *testing.T) {
 			var got SettingsView
 			getJSON(t, srv, "/", &got)
 			// The hotkey is whatever the platform answers (Windows always reports the chord its window registers), and TestSettings_Hotkey covers it.
-			c.want.Hotkey = windowHotkey()
+			c.want.Hotkey, c.want.CodeTools = windowHotkey(), []string{}
 			if !reflect.DeepEqual(got, c.want) {
 				t.Errorf("Settings() = %+v, want %+v", got, c.want)
 			}

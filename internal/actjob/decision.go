@@ -1,6 +1,7 @@
 package actjob
 
 import (
+	"cmp"
 	"context"
 	"encoding/json"
 	"fmt"
@@ -86,7 +87,7 @@ func burst(d decision) []action {
 	return actions
 }
 
-// describeAction renders one decision as the line a hover shows while the step runs. The fallback for a decision that wrote no words for itself is the tool and its arguments, redacted as the checkpoint redacts them, so what the user dictated into type_text never goes out on the event stream either.
+// describeAction renders one decision as the line a hover shows while the step runs.
 func describeAction(d decision) string {
 	// A burst says how many actions it took whatever else the line holds: a user watching a job go past sees one line per round, and a line reading "click" where three taps landed is the trail lying about what happened on their screen.
 	if n := len(burst(d)); n > 1 {
@@ -95,19 +96,12 @@ func describeAction(d decision) string {
 	return describeOneAction(d)
 }
 
-// describeOneAction is the line for a single action: the model's own words for it, or the tool and its redacted arguments when it wrote none.
+// describeOneAction is the line for a single action: the model's own words for it, or the plain words a finished act run is told in.
 func describeOneAction(d decision) string {
 	if d.Next != "" {
 		return d.Next
 	}
-	if len(d.Args) == 0 {
-		return d.Tool
-	}
-	args, err := json.Marshal(db.StorableArgs(d.Tool, d.Args))
-	if err != nil {
-		return d.Tool
-	}
-	return d.Tool + " " + string(args)
+	return cmp.Or(db.RenderActStep(db.ActStep{Name: d.Tool, Args: d.Args}), "worked on the screen")
 }
 
 // overBudget reports whether a job has spent what it was given, and which budget it was. Input: the job. Output: true and the plain reason, or false and "".
@@ -144,7 +138,7 @@ func outOfRoomQuestion(j Job) string {
 			verified++
 		}
 	}
-	q := fmt.Sprintf("I have taken %d steps on %q, %d of which checked out, and I am not there yet.", len(j.Steps), j.Goal, verified)
+	q := fmt.Sprintf("I have taken %d steps on %q, %d of which checked out, and I am not there yet.", len(j.Steps), firstLine(j.Goal), verified)
 	if j.Estimate > 0 {
 		q += fmt.Sprintf(" I thought it would take about %d.", j.Estimate)
 	}
@@ -162,9 +156,9 @@ func summarise(j Job, why string) string {
 			verified++
 		}
 	}
-	out := fmt.Sprintf("I stopped short of %q: %s. I took %d steps, %d of which checked out.", j.Goal, why, len(j.Steps), verified)
+	out := fmt.Sprintf("I stopped short of %q: %s. I took %d steps, %d of which checked out.", firstLine(j.Goal), why, len(j.Steps), verified)
 	if n := len(j.Steps); n > 0 {
-		out += fmt.Sprintf(" The last thing I did was %s, and %s.", j.Steps[n-1].Tool, j.Steps[n-1].Why)
+		out += " " + lastThing(j.Steps[n-1])
 	}
 	if j.Next != "" {
 		out += " Next would have been: " + j.Next + "."
@@ -225,22 +219,43 @@ func failedWhy(actions []action, at int, result string) string {
 	return fmt.Sprintf("action %d of %d, %s, did not go through, so the burst stopped there and nothing was checked: %s", at+1, len(actions), actions[at].Tool, said)
 }
 
+// firstLine is the part of a goal that names the task. A goal June wrote herself has instructions for the model below it.
+func firstLine(goal string) string {
+	line, _, _ := strings.Cut(goal, "\n")
+	return line
+}
+
+// lastThing says what a job did last, in the words it was announced with, and what came of it unless it only read.
+func lastThing(s Step) string {
+	said := "The last thing I did: " + strings.TrimSuffix(strings.TrimSpace(s.Text), ".") + "."
+	if why := forTheUser(s.Why); why != "" && s.Outcome != "read" {
+		said += " What came of it: " + why + "."
+	}
+	return said
+}
+
 // stuckQuestion is the one plain question a job asks when three checks in a row on the same step have failed. Input: the job. Output: the question, in the model's own words for what it was trying when it has them.
 func stuckQuestion(j Job) string {
 	last := j.Steps[len(j.Steps)-1]
 	q := fmt.Sprintf("I am stuck after %d tries.", stuckAfter)
 	if j.Next != "" {
-		q += " I was trying to " + strings.TrimSuffix(j.Next, ".") + "."
+		q += " The next step was: " + strings.TrimSuffix(j.Next, ".") + "."
 	}
-	q += fmt.Sprintf(" The last thing I did was %s, expecting %s; %s.", last.Tool, last.Expect.Describe(), last.Why)
-	if last.Result != "" {
-		q += " It answered: " + util.Runes(last.Result, 300) + "."
-	}
-	return q + " What should I do instead?"
+	return q + " " + lastThing(last) + " What should I do instead?"
 }
 
 // checkedOut reports whether a step is one that actually showed the goal moving: a check that passed and was not already true before the action. It is what the done guard, the progress line and the closing sentence all count, so a job cannot end on, or claim progress from, a check that told it nothing.
 func checkedOut(s Step) bool { return s.Outcome == "pass" && !s.HeldBefore }
+
+// lastActionCheckedOut reports whether the newest step that did more than read is one that checked out.
+func lastActionCheckedOut(steps []Step) bool {
+	for i := len(steps) - 1; i >= 0; i-- {
+		if steps[i].Outcome != "read" {
+			return checkedOut(steps[i])
+		}
+	}
+	return false
+}
 
 // checkHolds reads a step's check once, before the action runs, off a single reading of the screen. Input: the job's context and the change the model wrote down. Output: true when the screen already satisfies it, false when it does not, when the step named no check at all, or when this executor cannot take the reading.
 // It does not go through wait_for: that tool polls for up to five seconds and, on a list check that matches, walks the window a second time to see whether another window came to the front. Neither is worth anything here — nothing has acted yet, so there is nothing to wait for and nothing for the front window to have changed under — and both were paid on every step of every job.

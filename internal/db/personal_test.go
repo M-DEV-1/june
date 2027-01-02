@@ -58,7 +58,7 @@ func TestPersonalContext_ConsolidatorCannotSeeIt(t *testing.T) {
 	}
 
 	// What consolidation actually does: replace every fact with its own curated set.
-	if err := store.ReplaceAllNotes(ctx, []string{"the user reads about databases"}); err != nil {
+	if err := db.ReplaceFacts(ctx, store, "the user reads about databases"); err != nil {
 		t.Fatalf("ReplaceAllNotes: %v", err)
 	}
 

@@ -2,6 +2,8 @@ package recorder
 
 import (
 	"context"
+	"fmt"
+	"math/rand"
 	"os"
 	"path/filepath"
 	"strings"
@@ -55,7 +57,7 @@ func TestTranscribeWAV_SilentClipIsNotAnError(t *testing.T) {
 	for _, c := range cases {
 		t.Run(c.name, func(t *testing.T) {
 			bin := fakeWhisper(t, c.stdout, c.stderr)
-			segs, err := transcribeWAV(context.Background(), bin, testWAV(t), speakerMe, "", 0)
+			segs, err := transcribeWAV(context.Background(), bin, testWAV(t), speakerMe, 0)
 			if err != nil {
 				t.Fatalf("transcribeWAV: %v", err)
 			}
@@ -184,32 +186,6 @@ func runArgs(t *testing.T, argLog string) []string {
 	return out
 }
 
-// A run that loops on a silence marker is redone without the prompt, and the redo has to keep everything else the first run had — above all the model flags, without which whisper-cli looks for a model that is not there and the whole meeting fails.
-func TestTranscribeWAV_TheUnprimedRetryKeepsTheModelFlags(t *testing.T) {
-	looped := "[00:00:00.000 --> 00:00:01.000]   [ Silence ]\n[00:00:01.000 --> 00:00:02.000]   [ Silence ]\n[00:00:02.000 --> 00:00:03.000]   hello"
-	bin, argLog := fakeWhisperLogging(t, looped)
-
-	if _, err := transcribeWAV(context.Background(), bin, testWAV(t), speakerMe, "Participants: Vexil Quorin.", 0); err != nil {
-		t.Fatalf("transcribeWAV: %v", err)
-	}
-
-	runs := runArgs(t, argLog)
-	if len(runs) != 2 {
-		t.Fatalf("whisper ran %d times, want 2: the primed run and the unprimed redo\n%v", len(runs), runs)
-	}
-	if !strings.Contains(runs[0], "--prompt") {
-		t.Errorf("the first run carried no prompt: %s", runs[0])
-	}
-	if strings.Contains(runs[1], "--prompt") {
-		t.Errorf("the redo still carried the prompt it was redone to drop: %s", runs[1])
-	}
-	for i, args := range runs {
-		if !strings.Contains(args, "-m ") {
-			t.Errorf("run %d lost the model flags, so whisper has no model to load: %s", i, args)
-		}
-	}
-}
-
 // fakeWhisperDyingOnTheGPUFirst returns a stand-in for whisper-cli, with a model beside it so the run takes the GPU path, that dies the way the real one died on 2026-09-06 (the Vulkan allocation failure on stderr) on its first run and prints stdout on every run after that. Output: its path and the path of the log each run appends its arguments to.
 func fakeWhisperDyingOnTheGPUFirst(t *testing.T, stdout string) (bin, argLog string) {
 	t.Helper()
@@ -223,7 +199,7 @@ func fakeWhisperDyingOnTheGPUFirst(t *testing.T, stdout string) (bin, argLog str
 func TestTranscribeWAV_RetriesOnTheCPUWhenTheGPURunDies(t *testing.T) {
 	bin, argLog := fakeWhisperDyingOnTheGPUFirst(t, "[00:00:00.000 --> 00:00:01.000]   shall we ship on friday")
 
-	segs, err := transcribeWAV(context.Background(), bin, testWAV(t), speakerMe, "", 0)
+	segs, err := transcribeWAV(context.Background(), bin, testWAV(t), speakerMe, 0)
 	if err != nil {
 		t.Fatalf("transcribeWAV: %v", err)
 	}
@@ -242,5 +218,114 @@ func TestTranscribeWAV_RetriesOnTheCPUWhenTheGPURunDies(t *testing.T) {
 	}
 	if !strings.Contains(runs[1], "-m ") {
 		t.Errorf("the retry lost the model flags, so whisper has no model to load: %s", runs[1])
+	}
+}
+
+// A file found to be Hindi is read a second time and the fuller reading is kept; any other language is read once.
+func TestTranscribeWAV_ReadsHindiAgain(t *testing.T) {
+	line := "[00:00:00.000 --> 00:00:01.000]   "
+	for _, c := range []struct{ language, second, want string }{
+		{"hi", "kal ship karna hai", "kal ship karna hai"},
+		{"hi", "kal", "ship it"},
+		{"en", "kal ship karna hai", "ship it"},
+		{"hi", hindiStyle + " " + hindiStyle, "ship it"},
+	} {
+		bin, _ := fakeWhisperLogging(t, line+"ship it")
+		t.Setenv("FAKE_WHISPER_STDOUT_PROMPTED", line+c.second)
+		t.Setenv("FAKE_WHISPER_STDERR", "auto-detected language: "+c.language+" (p = 0.9)")
+		segs, err := transcribeWAV(context.Background(), bin, testWAV(t), speakerCall, 0)
+		if err != nil || len(segs) != 1 || segs[0].Text != c.want {
+			t.Errorf("%s, second reading %q: got %+v, %v, want %q", c.language, c.second, segs, err, c.want)
+		}
+	}
+}
+
+// Common phrases and whole sentences that come back far apart in ordinary speech are all kept.
+func TestDropHallucinations_KeepsPhrasesThatRecurFarApart(t *testing.T) {
+	rng := rand.New(rand.NewSource(4))
+	phrases := []string{"at the end of", "I think we should", "one of the things"}
+	for range 200 {
+		n := 0
+		filler := func() string {
+			words := make([]string, 8+rng.Intn(40))
+			for i := range words {
+				words[i] = fmt.Sprintf("w%d", n)
+				n++
+			}
+			return strings.Join(words, " ")
+		}
+		phrase := phrases[rng.Intn(len(phrases))]
+		var segs []Segment
+		for range 3 + rng.Intn(20) {
+			segs = append(segs, Segment{Text: phrase + " " + filler()}, Segment{Text: "let us move to the next item."}, Segment{Text: filler()})
+		}
+		want := renderTranscript(append([]Segment{}, segs...))
+		if got := renderTranscript(dropHallucinations(segs)); got != want {
+			t.Fatalf("words were lost:\n%s\nbecame\n%s", want, got)
+		}
+	}
+}
+
+// A loop of one sentence, cut into segments anywhere and with words added or swapped between copies, collapses to one copy.
+func TestDropHallucinations_CollapsesADriftingLoopToOneCopy(t *testing.T) {
+	rng := rand.New(rand.NewSource(5))
+	for range 200 {
+		sentence := strings.Fields("so now you have used a total of the budget")[:7+rng.Intn(4)]
+		var words []string
+		for c := range 5 + rng.Intn(20) {
+			one := append([]string{}, sentence...)
+			if c > 0 && rng.Intn(4) == 0 {
+				one[len(one)-1] = fmt.Sprintf("x%d", c)
+			}
+			if c > 0 && rng.Intn(4) == 0 {
+				one = append(one, "yes", "okay")
+			}
+			words = append(words, one...)
+		}
+		var segs []Segment
+		for len(words) > 0 {
+			k := min(len(words), 1+rng.Intn(25))
+			segs = append(segs, Segment{Text: strings.Join(words[:k], " ")})
+			words = words[k:]
+		}
+		var kept []string
+		for _, s := range dropHallucinations(segs) {
+			kept = append(kept, strings.Fields(s.Text)...)
+		}
+		got := strings.Join(kept, " ")
+		// Words that differ between copies are said once, so they stay; every stretch of the repeated sentence is there once.
+		if !strings.HasPrefix(got, strings.Join(sentence, " ")) {
+			t.Fatalf("the first copy of %q was cut: %q", sentence, got)
+		}
+		for i := 0; i+loopShingleWords <= len(sentence); i++ {
+			if w := strings.Join(sentence[i:i+loopShingleWords], " "); strings.Count(got, w) != 1 {
+				t.Fatalf("a loop of %q became %q", sentence, got)
+			}
+		}
+	}
+}
+
+// People repeat themselves: a thing said three times over, and clauses that open alike, stay whole.
+func TestDropHallucinations_KeepsWhatPeopleRepeat(t *testing.T) {
+	for _, said := range []string{
+		"I think that is right. Yeah I think that is right. I think that is right too.",
+		"one two three four five one two three four five one two three four five go",
+		"we need to check the roof, we need to check the doors and locks, we need to check the old pump outside, we need to check the lights in the hall, then lunch",
+	} {
+		if got := renderTranscript(dropHallucinations([]Segment{{Text: said}})); got != renderTranscript([]Segment{{Text: said}}) {
+			t.Errorf("%q became %q", said, got)
+		}
+	}
+}
+
+// A long sentence that loops with one word changed each time is said once.
+func TestDropHallucinations_CollapsesALoopOfALongSentence(t *testing.T) {
+	long := "the committee will look at the second draft of the plan on the day after the holidays and then send it to number"
+	var segs []Segment
+	for i := range 8 {
+		segs = append(segs, Segment{Text: fmt.Sprintf("%s %d", long, i)})
+	}
+	if got := renderTranscript(dropHallucinations(segs)); strings.Count(got, "second draft of the plan") != 1 {
+		t.Errorf("the loop became %q", got)
 	}
 }

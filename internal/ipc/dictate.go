@@ -12,6 +12,7 @@ import (
 	"os"
 	"path/filepath"
 	"runtime"
+	"slices"
 	"strconv"
 	"strings"
 	"sync"
@@ -34,6 +35,8 @@ const dictateRate = 16000
 var (
 	// Full scale for 16-bit audio is 32768. A quiet room reads a few tens, ordinary speech a couple of thousand, so 500 sits between them with room on both sides.
 	dictateSpeechRMS = 500.0
+	// Below this there is no voice at all, not even a soft one.
+	dictateRoomRMS = 30.0
 	// Enough speech to be sure somebody said something rather than knocked the desk.
 	dictateMinSpeech = 600 * time.Millisecond
 	// A breath mid-sentence is shorter than this; the end of a thought is longer.
@@ -174,7 +177,12 @@ func (d *Dictation) capture(cur *dictating, chunks <-chan []byte) {
 	// How much speech has been heard in total, and how long it has been quiet since the last of it. Both are measured from the audio itself rather than from the clock, so the gate behaves the same against a test's canned chunks as against a live microphone.
 	var spoken, quiet time.Duration
 	selfStopped := false
+	var told time.Time
 	for chunk := range chunks {
+		if time.Since(told) >= 100*time.Millisecond {
+			told = time.Now()
+			d.hub.level(cur.id, audio.PCMLevel(chunk), 0)
+		}
 		cur.mu.Lock()
 		cur.pcm = append(cur.pcm, chunk...)
 		full := len(cur.pcm) >= capBytes
@@ -253,6 +261,10 @@ func (d *Dictation) finish(cur *dictating) (string, error) {
 	cur.mu.Lock()
 	raw := cur.pcm
 	cur.mu.Unlock()
+	if !d.heard(raw) {
+		d.hub.broadcast(Event{ID: cur.id, Type: "dictation", Evidence: []EvidenceItem{}, Actions: []ActionItem{}})
+		return "", nil
+	}
 
 	f, err := os.CreateTemp("", "june-dictation-*.wav")
 	if err != nil {
@@ -284,6 +296,16 @@ func (d *Dictation) finish(cur *dictating) (string, error) {
 
 	d.hub.broadcast(Event{ID: cur.id, Type: "dictation", Text: text, Evidence: []EvidenceItem{}, Actions: []ActionItem{}})
 	return text, nil
+}
+
+// heard reports whether any tenth of a second of a recording is louder than a quiet room. Whisper writes words of its own for a recording of nothing.
+func (d *Dictation) heard(pcm []byte) bool {
+	for block := range slices.Chunk(pcm, max(d.rate/10*2, 2)) {
+		if chunkRMS(block) >= dictateRoomRMS {
+			return true
+		}
+	}
+	return false
 }
 
 // touched tells the server a dictation began or ended, when there is one to tell.
@@ -364,12 +386,12 @@ func whisperText(ctx context.Context, wavPath, prompt string) (string, error) {
 	} else if _, err := recorder.WhisperCPPBinary(config.DataDir()); err != nil {
 		// Without the override the program and its model both have to be there, the same test the meeting recorder makes: a program with no model beside it is a Set up cancelled before the model arrived, and run without -m whisper-cli fails on a default model path of its own. Settings is where it gets set up; nobody is expected to place files by hand.
 		slog.Info("dictation refused: voice typing is not set up", "error", err)
-		return "", errors.New("voice typing is not set up yet: open June → Settings → Local features and set up Voice typing & meeting transcripts")
+		return "", errors.New("voice typing is not set up yet: open June → Settings → What runs on this computer and set up Voice typing & meeting transcripts")
 	}
 	if info, err := os.Stat(bin); err != nil || info.IsDir() {
 		// Only JUNE_WHISPER_CPP gets here, so the path is a developer's; the log keeps it and the window gets the sentence a missing setup gets.
 		slog.Warn("dictation refused: JUNE_WHISPER_CPP names no program", "path", bin)
-		return "", errors.New("voice typing is not set up yet: open June → Settings → Local features and set up Voice typing & meeting transcripts")
+		return "", errors.New("voice typing is not set up yet: open June → Settings → What runs on this computer and set up Voice typing & meeting transcripts")
 	}
 
 	// -nt drops the timestamps, which a dictation has no use for, so stdout is the words and nothing else.

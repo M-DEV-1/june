@@ -49,12 +49,12 @@
     --text-base--line-height: 1.62;
 
     --font-heading: var(--font-sans);
-    /* Geist first, then the desktop's own face, then Inter for a machine that has it. */
-    --font-sans: "Geist Variable", system-ui, "Inter", "Cantarell", "Noto Sans", sans-serif;
-    --font-mono: ui-monospace, "Source Code Pro", "DejaVu Sans Mono", monospace;
+    --font-sans: var(--face-sans);
+    --font-mono: var(--face-mono);
 
-    /* Work in flight, and nothing else. */
+    /* Work in flight, and what waits for the owner. */
     --color-work: var(--work);
+    --color-done: var(--done);
     /* The three washes every row, menu item and selected thing is drawn with, so no component mixes its own alpha. */
     --color-hover: var(--hover);
     --color-selected: var(--selected);
@@ -98,6 +98,9 @@
     --radius-3xl: 24px;
     --radius-4xl: 28px;
 
+    /* A change of look is over within a tenth of a second of the press. */
+    --default-transition-duration: 80ms;
+
     /* Only three, and only on something that actually floats. */
     --shadow-sm: 0 1px 2px var(--shade-1);
     --shadow-md: 0 4px 12px -2px var(--shade-2), 0 0 0 1px var(--border);
@@ -106,11 +109,6 @@
 }
 
 /* The raw colour and shadow tokens (the :root and [data-theme="dark"] custom properties) live in ../shared/tokens.css, shared with the hover window's src/styles.css. Nothing outside that file names a colour. */
-
-/* A selected sidebar row is told apart by weight as well as its wash; Geist is a variable face so 590 reads as a real step up from the row beside it rather than a fake bold. Light mode already separates a selected row well enough on its wash alone. */
-[data-theme="dark"] [data-active="true"] {
-    font-weight: 590;
-}
 
 @layer base {
   * {
@@ -169,23 +167,6 @@
     font-size: 15px;
     line-height: 1.62;
     letter-spacing: -0.003em;
-    }
-
-  /* Reading size in a pane wide enough for the rail: one step up from 15/1.62 and no further. A window twice as wide gets one step, not two — the point of a measure is that it stops. The size is set on the row rather than on the column so that "ch" in the row's own track width resolves against the size the text is actually set in. */
-  .reading-wide {
-    font-size: 16px;
-    line-height: 1.6;
-    letter-spacing: -0.004em;
-    }
-
-  /* The same one step, for a page that has no rail beside it and stays a single centred column. Written out rather than composed with @apply, which drops margin-inline when it is mixed with a class of this file's own. */
-  .measure-wide {
-    width: 100%;
-    max-width: 72ch;
-    margin-inline: auto;
-    font-size: 16px;
-    line-height: 1.6;
-    letter-spacing: -0.004em;
     }
 
   /* A block of prose that is meant to read as a document rather than as a list of fields: the minutes of a meeting, a day's page. It takes its size from the column it sits in, so the one step up at a wide pane carries into every paragraph, heading and list without any of them naming a size. Headings are the text colour and are told apart by weight and by the space above them; a list is a real list with its marker in the margin; a quote is a sunken block, not italics. */

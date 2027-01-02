@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"math"
 	"net/http"
 	"net/http/httptest"
@@ -26,6 +27,18 @@ type voiceFakeMic struct {
 	closed   atomic.Bool
 	ampMu    sync.Mutex
 	amp      float64
+	state    string
+}
+
+func (m *voiceFakeMic) MicState() string {
+	m.ampMu.Lock()
+	defer m.ampMu.Unlock()
+	return m.state
+}
+func (m *voiceFakeMic) setState(s string) {
+	m.ampMu.Lock()
+	m.state = s
+	m.ampMu.Unlock()
 }
 
 func (m *voiceFakeMic) StartCapture(ctx context.Context) (<-chan []byte, error) {
@@ -53,6 +66,7 @@ type voiceFakeSpeaker struct {
 
 func (s *voiceFakeSpeaker) Play(pcm []byte) error { return nil }
 func (s *voiceFakeSpeaker) Flush()                {}
+func (s *voiceFakeSpeaker) Hold(time.Duration)    {}
 func (s *voiceFakeSpeaker) CurrentAmplitude() float64 {
 	s.ampMu.Lock()
 	defer s.ampMu.Unlock()
@@ -67,6 +81,7 @@ func (s *voiceFakeSpeaker) Close() error { s.closed.Store(true); return nil }
 
 // voiceFakeRunner is a voiceRunner that never dials anything: Run blocks until its context is cancelled, and the test drives the session's observable behaviour by writing to the same channels a real agent writes to.
 type voiceFakeRunner struct {
+	hushed  atomic.Bool
 	text    chan agent.ResponseChunk
 	tools   chan agent.ToolActivity
 	running chan struct{}
@@ -77,6 +92,8 @@ type voiceFakeRunner struct {
 	usage   agent.TokenUsage
 }
 
+func (r *voiceFakeRunner) Hushed() bool { return r.hushed.Load() }
+
 func newVoiceFakeRunner() *voiceFakeRunner {
 	return &voiceFakeRunner{
 		text:    make(chan agent.ResponseChunk, 16),
@@ -86,7 +103,7 @@ func newVoiceFakeRunner() *voiceFakeRunner {
 	}
 }
 
-func (f *voiceFakeRunner) Run(ctx context.Context, mic <-chan []byte) error {
+func (f *voiceFakeRunner) Run(ctx context.Context, mic <-chan []byte, opened func()) error {
 	f.running <- struct{}{}
 	<-ctx.Done()
 	f.ended <- struct{}{}
@@ -108,7 +125,7 @@ type voiceFailingRunner struct {
 	goAways int64
 }
 
-func (f *voiceFailingRunner) Run(ctx context.Context, mic <-chan []byte) error {
+func (f *voiceFailingRunner) Run(ctx context.Context, mic <-chan []byte, opened func()) error {
 	if f.calls.Add(1) <= f.goAways {
 		return agent.ErrGoAway
 	}
@@ -117,6 +134,7 @@ func (f *voiceFailingRunner) Run(ctx context.Context, mic <-chan []byte) error {
 func (f *voiceFailingRunner) Text() <-chan agent.ResponseChunk { return make(chan agent.ResponseChunk) }
 func (f *voiceFailingRunner) Tools() <-chan agent.ToolActivity { return make(chan agent.ToolActivity) }
 func (f *voiceFailingRunner) Usage() agent.TokenUsage          { return agent.TokenUsage{} }
+func (f *voiceFailingRunner) Hushed() bool                     { return false }
 
 // newVoiceServer wires a Server with only the routes a voice test needs — /events plus the three voice routes, under the same names cmd/daemon.go gives them — and a VoiceSession whose audio and agent are the fakes above.
 func newVoiceServer(t *testing.T) (*httptest.Server, *VoiceSession, *voiceFakeMic, *voiceFakeSpeaker, *voiceFakeRunner) {
@@ -222,6 +240,46 @@ func TestVoiceStart_ReturnsIDAndGoesActive(t *testing.T) {
 	}
 }
 
+// voiceSlowRunner ends only when it is let go, long after it was cancelled.
+type voiceSlowRunner struct {
+	*voiceFakeRunner
+	letGo chan struct{}
+}
+
+func (f *voiceSlowRunner) Run(ctx context.Context, mic <-chan []byte, opened func()) error {
+	opened()
+	close(f.running)
+	<-f.letGo
+	return ctx.Err()
+}
+
+func TestVoiceStop_ClosesTheMicBeforeASlowRunEnds(t *testing.T) {
+	srv, v, mic, spk, fake := newVoiceServer(t)
+	run := &voiceSlowRunner{fake, make(chan struct{})}
+	v.open = func() (audio.Microphone, audio.Speaker, voiceRunner, error) { return mic, spk, run, nil }
+	voicePost(t, srv, "/voice/start").Body.Close()
+	<-run.running
+
+	stopped := make(chan struct{})
+	go func() {
+		defer close(stopped)
+		v.end()
+	}()
+	for deadline := time.Now().Add(time.Second); !mic.closed.Load(); time.Sleep(time.Millisecond) {
+		if time.Now().After(deadline) {
+			t.Error("the microphone stayed open while the run was ending")
+			break
+		}
+	}
+	select {
+	case <-stopped:
+		t.Error("the stop did not wait for the run")
+	default:
+	}
+	close(run.letGo)
+	<-stopped
+}
+
 func TestVoiceStop_EndsTheRunAndFreesTheAudio(t *testing.T) {
 	srv, _, mic, spk, run := newVoiceServer(t)
 
@@ -276,6 +334,7 @@ func TestVoiceEvents_HeardSaidAndStateReachASubscriber(t *testing.T) {
 
 	want := []struct{ typ, text string }{
 		{"state", "listening"},
+		{"line", lineConnecting},
 		{"heard", "what was I doing"},
 		{"state", "speaking"},
 		{"said", "the API doc"},
@@ -293,6 +352,34 @@ func TestVoiceEvents_HeardSaidAndStateReachASubscriber(t *testing.T) {
 			t.Fatalf("event id = %q, want %q", ev.ID, body.ID)
 		}
 	}
+}
+
+// TestVoiceSaid_SpacesOneReplyFromTheNext verifies the first piece of a reply that follows another carries the space between them, after a finished turn or a cut one, while pieces of one reply are passed on as they come.
+func TestVoiceSaid_SpacesOneReplyFromTheNext(t *testing.T) {
+	srv, _, _, _, run := newVoiceServer(t)
+	events, closeSSE := readSSE(t, srv)
+	defer closeSSE()
+	voicePost(t, srv, "/voice/start").Body.Close()
+	<-run.running
+
+	run.text <- agent.ResponseChunk{Text: "Good"}
+	run.text <- agent.ResponseChunk{Text: "bye then."}
+	run.text <- agent.ResponseChunk{TurnBoundary: true}
+	run.text <- agent.ResponseChunk{Text: "Right, you"}
+	run.text <- agent.ResponseChunk{Text: "[connection lost]", Sender: agent.SenderSystem}
+	run.text <- agent.ResponseChunk{Text: "Hello there."}
+
+	want := "Goodbye then. Right, you Hello there."
+	said := ""
+	for len(said) < len(want)-2 {
+		if ev := mustEvent(t, events); ev.Type == "said" {
+			said += ev.Text
+		}
+	}
+	if said != want {
+		t.Errorf("said = %q, want %q", said, want)
+	}
+	voicePost(t, srv, "/voice/stop").Body.Close()
 }
 
 // TestVoiceSession_FilesWhatWasSaidAsVoiceTurns verifies a session's speech lands in one conversation as voice turns: each side's pieces joined into one turn, a turn filed when the other side starts or the turn ends, and whatever is still held filed when the session stops.
@@ -339,6 +426,59 @@ func TestVoiceSession_FilesWhatWasSaidAsVoiceTurns(t *testing.T) {
 	}
 }
 
+// TestVoiceState_FollowsTheSpeakerAfterTheTurnEnds verifies the session stays "speaking" while a finished turn is still being played, through a short pause in it, and is "listening" once the speaker is silent, while the turn itself is filed at once.
+func TestVoiceState_FollowsTheSpeakerAfterTheTurnEnds(t *testing.T) {
+	store := dbtest.Open(t)
+	srv, _, _, spk, run := newVoiceServerStore(t, store)
+	voicePost(t, srv, "/voice/start").Body.Close()
+	<-run.running
+
+	stillSpeaking := func(during string, wait time.Duration) {
+		t.Helper()
+		for end := time.Now().Add(wait); time.Now().Before(end); time.Sleep(20 * time.Millisecond) {
+			if _, _, state := voiceStatus(t, srv); state != "speaking" {
+				t.Fatalf("state = %q during %s, want speaking", state, during)
+			}
+		}
+	}
+	spk.setAmplitude(0.4)
+	run.text <- agent.ResponseChunk{Text: "A long answer."}
+	waitState(t, srv, "speaking")
+	run.text <- agent.ResponseChunk{TurnBoundary: true}
+	stillSpeaking("playback", voiceQuietAfter+200*time.Millisecond)
+	convs, err := store.ListConversations(context.Background(), 10)
+	if err != nil || len(convs) != 1 {
+		t.Fatalf("%d conversations filed while the answer was still playing, want 1 (error %v)", len(convs), err)
+	}
+	spk.setAmplitude(0)
+	stillSpeaking("a pause", voiceQuietAfter/3)
+	spk.setAmplitude(0.4)
+	stillSpeaking("the rest of the answer", voiceQuietAfter)
+	spk.setAmplitude(0)
+	waitState(t, srv, "listening")
+	voicePost(t, srv, "/voice/stop").Body.Close()
+}
+
+// TestVoiceState_SpeakingWhileHeardDuringATool verifies a tool June calls while her voice is still playing shows as thinking only once she has fallen silent.
+func TestVoiceState_SpeakingWhileHeardDuringATool(t *testing.T) {
+	srv, _, _, spk, run := newVoiceServer(t)
+	voicePost(t, srv, "/voice/start").Body.Close()
+	<-run.running
+
+	spk.setAmplitude(0.4)
+	run.text <- agent.ResponseChunk{Text: "Let me look."}
+	waitState(t, srv, "speaking")
+	run.tools <- agent.ToolActivity{Name: "query_memory", Phase: agent.ToolStarted}
+	for end := time.Now().Add(voiceQuietAfter); time.Now().Before(end); time.Sleep(20 * time.Millisecond) {
+		if _, _, state := voiceStatus(t, srv); state != "speaking" {
+			t.Fatalf("state = %q while June is heard, want speaking", state)
+		}
+	}
+	spk.setAmplitude(0)
+	waitState(t, srv, "thinking")
+	voicePost(t, srv, "/voice/stop").Body.Close()
+}
+
 // TestVoiceHeard_StopEndsTheSession covers the spoken way out: the window can be hidden while a session runs, so "stop" has to end it from the daemon's side rather than from a key the hidden window never sees.
 func TestVoiceHeard_StopEndsTheSession(t *testing.T) {
 	for _, said := range []string{"stop", "Stop.", "June, stop!", "June STOP"} {
@@ -368,19 +508,49 @@ func TestVoiceHeard_StopEndsTheSession(t *testing.T) {
 	}
 }
 
+// TestVoiceDial_JuneEndingTheConversationEndsTheSession verifies a run that returns nil is not redialed: the microphone and the speaker are released and the session goes idle.
+func TestVoiceDial_JuneEndingTheConversationEndsTheSession(t *testing.T) {
+	srv, v, mic, spk, _ := newVoiceServer(t)
+	run := &voiceFailingRunner{}
+	v.open = func() (audio.Microphone, audio.Speaker, voiceRunner, error) { return mic, spk, run, nil }
+
+	events, closeSSE := readSSE(t, srv)
+	defer closeSSE()
+	voicePost(t, srv, "/voice/start").Body.Close()
+	for ev := mustEvent(t, events); ev.Type != "state" || ev.Text != "idle"; ev = mustEvent(t, events) {
+	}
+
+	if active, _, _ := voiceStatus(t, srv); active || !mic.closed.Load() || !spk.closed.Load() {
+		t.Errorf("active = %v, mic closed = %v, speaker closed = %v, want false/true/true", active, mic.closed.Load(), spk.closed.Load())
+	}
+	if n := run.calls.Load(); n != 1 {
+		t.Errorf("Run was called %d times, want once", n)
+	}
+}
+
 // TestVoiceDial_GivesUpAfterConsecutiveFailures covers the other half of the same defect: a run that fails every single time, such as a missing or expired API key, must not be redialed forever. Once it has failed voiceMaxConsecutiveFailures times in a row, dial must stop retrying and tear the session down itself — releasing the microphone and the speaker and going idle — since nobody is going to call stop on a session they don't know is stuck.
 func TestVoiceDial_GivesUpAfterConsecutiveFailures(t *testing.T) {
+	refused := errors.New("dial gemini: 401 Unauthorized")
+	t.Run("key", func(t *testing.T) { givesUp(t, refused, 7, "") })
+	t.Run("limit", func(t *testing.T) {
+		givesUp(t, errors.New("close 1011: You exceeded your current quota"), voiceMaxQuotaFailures, voiceQuotaSentence)
+	})
+}
+
+// givesUp runs a talk whose every connection fails with err, and checks it ends after tries of them and says says.
+func givesUp(t *testing.T, err error, tries int, says string) {
+	t.Helper()
 	origDelay, origMax, origAttempts := voiceReconnectDelay, voiceMaxReconnectDelay, voiceMaxConsecutiveFailures
 	voiceReconnectDelay = time.Millisecond
 	voiceMaxReconnectDelay = 2 * time.Millisecond
-	voiceMaxConsecutiveFailures = 3
+	voiceMaxConsecutiveFailures = 7
 	t.Cleanup(func() {
 		voiceReconnectDelay, voiceMaxReconnectDelay, voiceMaxConsecutiveFailures = origDelay, origMax, origAttempts
 	})
 
 	mic := &voiceFakeMic{ch: make(chan []byte)}
 	spk := &voiceFakeSpeaker{}
-	run := &voiceFailingRunner{err: errors.New("dial gemini: 401 Unauthorized")}
+	run := &voiceFailingRunner{err: err}
 
 	s := New(nil, nil, nil, nil)
 	v := NewVoice(s, nil, "", nil)
@@ -408,12 +578,12 @@ func TestVoiceDial_GivesUpAfterConsecutiveFailures(t *testing.T) {
 	for idle.Type != "state" || idle.Text != "idle" {
 		idle = mustEvent(t, events)
 	}
-	if !strings.Contains(idle.Detail, run.err.Error()) {
-		t.Errorf("idle event detail = %q, want it to carry the failure %q", idle.Detail, run.err)
+	if idle.Detail != says {
+		t.Errorf("idle event detail = %q, want %q", idle.Detail, says)
 	}
 
-	if n := run.calls.Load(); n != int64(voiceMaxConsecutiveFailures) {
-		t.Fatalf("Run was called %d times before giving up, want %d", n, voiceMaxConsecutiveFailures)
+	if n := run.calls.Load(); n != int64(tries) {
+		t.Fatalf("Run was called %d times before giving up, want %d", n, tries)
 	}
 	if !mic.closed.Load() || !spk.closed.Load() {
 		t.Fatalf("mic closed = %v, speaker closed = %v, want both true once the session gives up", mic.closed.Load(), spk.closed.Load())
@@ -431,7 +601,7 @@ type voiceDroppingRunner struct {
 	calls atomic.Int64
 }
 
-func (f *voiceDroppingRunner) Run(ctx context.Context, mic <-chan []byte) error {
+func (f *voiceDroppingRunner) Run(ctx context.Context, mic <-chan []byte, opened func()) error {
 	if f.calls.Add(1) > f.drops {
 		<-ctx.Done()
 		return ctx.Err()
@@ -448,6 +618,7 @@ func (f *voiceDroppingRunner) Text() <-chan agent.ResponseChunk {
 }
 func (f *voiceDroppingRunner) Tools() <-chan agent.ToolActivity { return make(chan agent.ToolActivity) }
 func (f *voiceDroppingRunner) Usage() agent.TokenUsage          { return agent.TokenUsage{} }
+func (f *voiceDroppingRunner) Hushed() bool                     { return false }
 
 // TestVoiceDial_HealthyRunsThatDropAreNotConsecutiveFailures verifies a session whose runs each work for a while before dropping is never given up on, however many times it drops, while a run that dies at once still counts (see TestVoiceDial_GivesUpAfterConsecutiveFailures).
 func TestVoiceDial_HealthyRunsThatDropAreNotConsecutiveFailures(t *testing.T) {
@@ -625,4 +796,153 @@ func TestVoiceDial_AGoAwayRedialsAtOnceAndIsNotAFailure(t *testing.T) {
 	if took := time.Since(started); took > 700*time.Millisecond {
 		t.Errorf("the run took %v, want the GoAway redials not to wait out the backoff", took)
 	}
+}
+
+// voiceDropOnCueRunner is a voiceFakeRunner whose run opens on a value from up and fails on one from drop.
+type voiceDropOnCueRunner struct {
+	*voiceFakeRunner
+	up   chan struct{}
+	drop chan error
+}
+
+func (f voiceDropOnCueRunner) Run(ctx context.Context, mic <-chan []byte, opened func()) error {
+	for {
+		select {
+		case <-f.up:
+			opened()
+		case err := <-f.drop:
+			return err
+		case <-ctx.Done():
+			return ctx.Err()
+		}
+	}
+}
+
+// TestVoiceEvents_SayWhyNothingIsHeard verifies the window is told when the line opens, drops and comes back, when the microphone's state changes, and once when nothing has been heard for a while on an open line only.
+func TestVoiceEvents_SayWhyNothingIsHeard(t *testing.T) {
+	origDelay := voiceReconnectDelay
+	voiceReconnectDelay = time.Millisecond
+	t.Cleanup(func() { voiceReconnectDelay = origDelay })
+
+	srv, v, mic, spk, fake := newVoiceServer(t)
+	run := voiceDropOnCueRunner{fake, make(chan struct{}), make(chan error)}
+	v.quietAfter = 200 * time.Millisecond
+	v.open = func() (audio.Microphone, audio.Speaker, voiceRunner, error) { return mic, spk, run, nil }
+	events, closeSSE := readSSE(t, srv)
+	defer closeSSE()
+	want := func(typ, text string) {
+		t.Helper()
+		for deadline := time.After(3 * time.Second); ; {
+			select {
+			case ev := <-events:
+				if ev.Type != "line" && ev.Type != "mic" && ev.Type != "nothing_heard" {
+					continue
+				}
+				if ev.Type != typ || ev.Text != text {
+					t.Fatalf("event = %s %q, want %s %q", ev.Type, ev.Text, typ, text)
+				}
+				return
+			case <-deadline:
+				t.Fatalf("no %s %q event", typ, text)
+			}
+		}
+	}
+
+	sound := func() {
+		mic.setAmplitude(agent.SpeechLevel * 2)
+		time.Sleep(12 * levelTickInterval)
+		mic.setAmplitude(0)
+	}
+	voicePost(t, srv, "/voice/start").Body.Close()
+	want("line", lineConnecting)
+	time.Sleep(2 * v.quietAfter)
+	run.up <- struct{}{}
+	want("line", lineOpen)
+	sound()
+	want("nothing_heard", "")
+	mic.setState(audio.MicMuted)
+	want("mic", audio.MicMuted)
+	run.drop <- errors.New("connection reset by peer")
+	want("line", lineReconnecting)
+	run.up <- struct{}{}
+	want("line", lineOpen)
+	sound()
+	want("nothing_heard", "")
+	voicePost(t, srv, "/voice/stop").Body.Close()
+}
+
+// TestVoiceHearing_PartialsThenFinalFileOneLine verifies words still being spoken are shown and not stored, never read as sound without words, and cleared when no final sentence comes.
+func TestVoiceHearing_PartialsThenFinalFileOneLine(t *testing.T) {
+	store := dbtest.Open(t)
+	srv, v, mic, _, run := newVoiceServerStore(t, store)
+	v.quietAfter, v.hearingFor = 100*time.Millisecond, 300*time.Millisecond
+	events, closeSSE := readSSE(t, srv)
+	defer closeSSE()
+	next := func() Event {
+		t.Helper()
+		for deadline := time.After(3 * time.Second); ; {
+			select {
+			case ev := <-events:
+				if ev.Type == "hearing" || ev.Type == "heard" || ev.Type == "nothing_heard" {
+					return ev
+				}
+			case <-deadline:
+				t.Fatal("no event")
+			}
+		}
+	}
+	voicePost(t, srv, "/voice/start").Body.Close()
+	<-run.running
+	// Neither silence nor sound still coming in is told as sound without words, so the first event is the first words.
+	time.Sleep(4 * v.quietAfter)
+	mic.setAmplitude(agent.SpeechLevel * 2)
+	time.Sleep(4 * v.quietAfter)
+	words := ""
+	for i := range 12 {
+		words += fmt.Sprintf(" w%d", i)
+		run.text <- agent.ResponseChunk{Text: words, Sender: agent.SenderYou, Partial: true}
+		if ev := next(); ev.Type != "hearing" || ev.Text != words {
+			t.Fatalf("event = %s %q, want hearing %q", ev.Type, ev.Text, words)
+		}
+		time.Sleep(60 * time.Millisecond)
+	}
+	mic.setAmplitude(0)
+	run.text <- agent.ResponseChunk{Text: words, Sender: agent.SenderYou}
+	if ev := next(); ev.Type != "heard" {
+		t.Fatalf("event = %s %q, want heard", ev.Type, ev.Text)
+	}
+	run.text <- agent.ResponseChunk{Text: "lost", Sender: agent.SenderYou, Partial: true}
+	next()
+	if ev := next(); ev.Type != "hearing" || ev.Text != "" {
+		t.Fatalf("event = %s %q, want an empty hearing", ev.Type, ev.Text)
+	}
+	voicePost(t, srv, "/voice/stop").Body.Close()
+	var turns []db.Turn
+	for deadline := time.Now().Add(3 * time.Second); len(turns) == 0 && time.Now().Before(deadline); time.Sleep(10 * time.Millisecond) {
+		if convs, err := store.ListConversations(context.Background(), 10); err == nil && len(convs) == 1 {
+			turns, _ = store.ConversationTurns(context.Background(), convs[0].ID)
+		}
+	}
+	if len(turns) != 1 || turns[0].Text != strings.TrimSpace(words) {
+		t.Fatalf("stored %+v, want one line %q", turns, words)
+	}
+}
+
+// TestVoiceState_SaysHushedWhileJuneIsQuiet verifies the window is told June is hushed, and listening again after.
+func TestVoiceState_SaysHushedWhileJuneIsQuiet(t *testing.T) {
+	srv, _, _, _, run := newVoiceServer(t)
+	events, closeSSE := readSSE(t, srv)
+	defer closeSSE()
+	want := func(state string) {
+		t.Helper()
+		for ev := mustEvent(t, events); ev.Type != "state" || ev.Text != state; ev = mustEvent(t, events) {
+		}
+	}
+	voicePost(t, srv, "/voice/start").Body.Close()
+	want("listening")
+	run.hushed.Store(true)
+	want("hushed")
+	run.hushed.Store(false)
+	want("listening")
+	voicePost(t, srv, "/voice/stop").Body.Close()
 }

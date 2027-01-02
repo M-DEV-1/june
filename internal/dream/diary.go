@@ -229,8 +229,8 @@ func dayKeys(entries []db.DiaryDay) []string {
 }
 
 // finish writes the morning report — the diary kind='dream' row, deliberately FTS-indexed so "what did you dream last night" works — and stamps the run finished with its one-line summary. The diary content is the night's own brain writing its entry in prose, with a compact audit footer of the hard numbers appended; if that call fails or comes back empty, the old fixed-template entry stands in, so a night never ends without a diary entry.
-func (r *Runner) finish(ctx context.Context, night string, took time.Duration, hyp *stageReport, undRan bool, comp *compactReport, replay *replayReport, notes []string) error {
-	entry := r.diaryEntry(ctx, night, took, hyp, undRan, comp, replay, notes)
+func (r *Runner) finish(ctx context.Context, night string, took time.Duration, hyp *stageReport, undRan bool, comp *compactReport, notes []string) error {
+	entry := r.diaryEntry(ctx, night, took, hyp, undRan, comp, notes)
 
 	line := fmt.Sprintf("judge-only in %s", took.Round(time.Second))
 	if hyp != nil {
@@ -240,8 +240,8 @@ func (r *Runner) finish(ctx context.Context, night string, took time.Duration, h
 }
 
 // diaryEntry asks the night's own brain to write the diary entry in prose, appending a compact audit footer so the hard numbers survive regardless of what the model chose to say. A transport error or an empty reply falls back to the old templated entry instead — every number the template names, nothing in the model's own words, but a diary entry all the same.
-func (r *Runner) diaryEntry(ctx context.Context, night string, took time.Duration, hyp *stageReport, undRan bool, comp *compactReport, replay *replayReport, notes []string) string {
-	prose, err := r.ask(ctx, night, "report", diaryPrompt(hyp, undRan, comp, replay, notes))
+func (r *Runner) diaryEntry(ctx context.Context, night string, took time.Duration, hyp *stageReport, undRan bool, comp *compactReport, notes []string) string {
+	prose, err := r.ask(ctx, night, "report", diaryPrompt(hyp, undRan, comp, notes))
 	prose = strings.TrimSpace(prose)
 	switch {
 	case err != nil:
@@ -249,13 +249,13 @@ func (r *Runner) diaryEntry(ctx context.Context, night string, took time.Duratio
 	case prose == "":
 		slog.Warn("dreaming: the diary-writing call returned nothing, falling back to the templated entry", "night", night)
 	default:
-		return prose + "\n\n" + dreamFooter(hyp, undRan, comp, replay, took)
+		return prose + "\n\n" + dreamFooter(hyp, undRan, comp, took)
 	}
-	return templateEntry(night, took, hyp, undRan, comp, replay, notes)
+	return templateEntry(night, took, hyp, undRan, comp, notes)
 }
 
 // dreamFooter renders the always-present one-line audit trail: the hard numbers behind the night, in the same compact shape regardless of whether the entry above it came from the model or the fallback template, so eval and recall code that greps for facts finds them either way.
-func dreamFooter(hyp *stageReport, undRan bool, comp *compactReport, replay *replayReport, took time.Duration) string {
+func dreamFooter(hyp *stageReport, undRan bool, comp *compactReport, took time.Duration) string {
 	tested, promoted, retired, adopted := 0, 0, 0, 0
 	if hyp != nil {
 		tested, promoted, retired, adopted = hyp.tested, hyp.promoted, hyp.retired, hyp.adopted
@@ -264,20 +264,16 @@ func dreamFooter(hyp *stageReport, undRan bool, comp *compactReport, replay *rep
 	if comp != nil {
 		weeks, months = comp.weeks, comp.months
 	}
-	items, piles := 0, 0
-	if replay != nil {
-		items, piles = replay.items, replay.piles
-	}
 	rewritten := "understanding not rewritten"
 	if undRan {
 		rewritten = "understanding rewritten"
 	}
-	return fmt.Sprintf("[tested %d: %d promoted, %d retired, %d adopted; %s; compacted %dw/%dm; replayed %d items into %d piles; %s]",
-		tested, promoted, retired, adopted, rewritten, weeks, months, items, piles, took.Round(time.Second))
+	return fmt.Sprintf("[tested %d: %d promoted, %d retired, %d adopted; %s; compacted %dw/%dm; %s]",
+		tested, promoted, retired, adopted, rewritten, weeks, months, took.Round(time.Second))
 }
 
 // templateEntry is the old fixed-template morning report, kept as the fallback for when the diary-writing call fails or returns nothing.
-func templateEntry(night string, took time.Duration, hyp *stageReport, undRan bool, comp *compactReport, replay *replayReport, notes []string) string {
+func templateEntry(night string, took time.Duration, hyp *stageReport, undRan bool, comp *compactReport, notes []string) string {
 	var b strings.Builder
 	fmt.Fprintf(&b, "I dreamt on the night of %s, judge-only, for %s.\n", night, took.Round(time.Second))
 	if hyp != nil {
@@ -301,11 +297,6 @@ func templateEntry(night string, took time.Duration, hyp *stageReport, undRan bo
 		b.WriteString("Nothing in the diary was old enough to compact.\n")
 	default:
 		fmt.Fprintf(&b, "I compacted the diary: %d weeks folded into week entries, %d months folded into month entries.\n", comp.weeks, comp.months)
-	}
-	if replay == nil {
-		b.WriteString("The replay stage had already run on an earlier wake tonight.\n")
-	} else {
-		b.WriteString(replayLine(*replay))
 	}
 	for _, n := range notes {
 		b.WriteString(n)

@@ -213,3 +213,16 @@ func TestEvidenceCloses(t *testing.T) {
 		})
 	}
 }
+
+// A meeting title may hold commas and brackets, and so may the work.
+func TestParseAction_TitleRoundTrip(t *testing.T) {
+	raised := time.Date(2026, 8, 28, 0, 0, 0, 0, time.UTC)
+	for _, source := range []string{"", "standup", "Parser, release and budget", "Standup (weekly)", "Release (v2), next steps (draft)", "1) plan", "plan, "} {
+		for _, text := range []string{"fix the export", "fix the export (last row, first)", "ask about a) and b)"} {
+			want := ActionItem{Owner: "Me", Text: text, Status: StatusOpen, Priority: PriorityNormal, Source: source, Raised: raised}
+			if got, ok := ParseAction(want.Note()); !ok || got.Text != text || got.Source != source || !got.Raised.Equal(raised) {
+				t.Errorf("%q came back as %+v", want.Note(), got)
+			}
+		}
+	}
+}

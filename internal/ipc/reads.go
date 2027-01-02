@@ -5,6 +5,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"io"
 	"log/slog"
 	"net/http"
@@ -16,6 +17,7 @@ import (
 
 	"june/internal/db"
 	"june/internal/memory"
+	"june/internal/recorder"
 	"june/internal/tracker"
 	"june/internal/util"
 )
@@ -79,14 +81,20 @@ type Attendee struct {
 	HeardOnly bool   `json:"heard_only"`
 }
 
-// Meeting is one recorded meeting on GET /meetings.
+// Meeting is one recorded meeting on GET /meetings. Recording names what is kept of it on disk, "" when nothing is, and is what the /recordings routes take. State says why it has no minutes (see recorder.StateWriting and the ones beside it), "" when it has them; one that never had any has its recording's name for an id and no title.
 type Meeting struct {
-	ID        string     `json:"id"`
-	Title     string     `json:"title"`
-	When      string     `json:"when"`
-	DurationS int        `json:"duration_s"`
-	Minutes   string     `json:"minutes"`
-	Attendees []Attendee `json:"attendees"`
+	ID            string     `json:"id"`
+	Title         string     `json:"title"`
+	When          string     `json:"when"`
+	DurationS     int        `json:"duration_s"`
+	Minutes       string     `json:"minutes"`
+	Attendees     []Attendee `json:"attendees"`
+	Recording     string     `json:"recording"`
+	State         string     `json:"state"`
+	HasTranscript bool       `json:"has_transcript"`
+	HasSound      bool       `json:"has_sound"`
+	CanRetry      bool       `json:"can_retry"`
+	Why           string     `json:"why"` // what went wrong with the minutes in one sentence, "" when nothing did
 }
 
 // Fact is one hit on GET /memory/search. Archived is true for a row consolidation replaced, which is kept out of ordinary search and only ever surfaced here.
@@ -152,145 +160,57 @@ func rfc3339(t time.Time) string {
 	return t.Format(time.RFC3339)
 }
 
-// liveFocusTimeout bounds how long Context waits for a synchronous read of the window in focus right now, so a slow or hung accessibility call never delays the response — it just falls back to the buffer, the same as when no live reader is wired at all.
-const liveFocusTimeout = 300 * time.Millisecond
-
-// readFocused calls focused on its own goroutine and waits at most liveFocusTimeout for it to answer, or until ctx ends, whichever comes first — a request whose context is already done (the caller has moved on) is abandoned immediately rather than held open for the rest of the timeout. Input: the request's context, and the live focused-window reader, which may be nil. Output: the activity and true when focused answered in time and reported one, or the zero value and false when focused is nil, ctx ended, ran out of time, or found nothing. The spawned goroutine itself cannot be interrupted mid-call — the tracker has no cancellable read — so a hung accessibility call still runs to completion in the background; only the wait for it is cut short.
-func readFocused(ctx context.Context, focused func(context.Context) (tracker.Activity, bool)) (tracker.Activity, bool) {
-	if focused == nil {
-		return tracker.Activity{}, false
-	}
-	result := make(chan tracker.Activity, 1)
-	found := make(chan bool, 1)
-	go func() {
-		a, ok := focused(ctx)
-		if ok {
-			result <- a
-		}
-		found <- ok
-	}()
-	select {
-	case ok := <-found:
-		if !ok {
-			return tracker.Activity{}, false
-		}
-		return <-result, true
-	case <-time.After(liveFocusTimeout):
-		return tracker.Activity{}, false
-	case <-ctx.Done():
-		return tracker.Activity{}, false
-	}
-}
-
-// contextViewFrom builds the /context response for one captured activity: its app and title, and its text taken from the screen text, or the visible-text lines when there is no screen text, or the user-activity summary when there is neither, trimmed to 600 runes.
-func contextViewFrom(a tracker.Activity) ContextView {
-	text := a.ScreenText
-	if text == "" {
-		text = strings.Join(a.VisibleText, "\n")
-	}
-	if text == "" {
-		text = a.UserActivity
-	}
-	return ContextView{App: a.App, Title: a.Title, Text: util.Runes(text, maxContextText)}
-}
-
-// Context handles GET /context: the app, window title and text of the window in focus right now. It reads the window in focus synchronously first (see readFocused), so the hotkey never names a stale window; that read applies the same refusals the tracker's own capture loop applies (see usersWindow), so the hotkey cannot hand the model a window the episode store would never have held. When the live read fails, times out, or names a window that is not the user's, it falls back to the last window the tracker saw the user in (see SetLastWindow), then to the tracker's live buffer — the same buffer /buffer serves — and then to the newest stored episode when the buffer has just been flushed or no tracker is wired at all. A window named by the live read or the tracker's last window carries no text of its own, so its text is taken from the newest capture of that same window (see contextViewWithText). Text is trimmed to 600 runes.
+// Context handles GET /context: the app and window title of the window in front right now, with the text read from that same window lately, or empty fields when that cannot be told or may not be (see tracker.Daemon.WindowInFront).
 func (s *Server) Context(w http.ResponseWriter, r *http.Request) {
 	ctx := r.Context()
-	if a, ok := readFocused(ctx, s.focused); ok && usersWindow(a) {
-		util.WriteJSON(w, s.contextViewWithText(ctx, a))
-		return
-	}
-
-	// The hover takes the focus as it shows, so on the hotkey path the live read names June, and the window the user means is the one they were in just before. The tracker's loop records that window the moment the user arrives in it; the buffer below only holds a window once the dwell has passed and its capture has run, so a window the user spent ten seconds in before pressing the hotkey was never there, and an older one was named instead.
-	if s.lastWindow != nil {
-		if a, ok := s.lastWindow(); ok && usersWindow(a) {
-			util.WriteJSON(w, s.contextViewWithText(ctx, a))
-			return
+	view := ContextView{}
+	if s.focused != nil {
+		if a, ok := s.focused(ctx); ok {
+			view = ContextView{App: a.App, Title: a.Title, Text: s.recentText(ctx, a)}
 		}
 	}
-
-	if s.screen != nil {
-		// The newest capture is often the June window itself, since the tracker sees it the moment it takes focus; the context the user means is the newest capture of anything else.
-		if a, ok := newestOtherThanJune(s.screen()); ok {
-			util.WriteJSON(w, contextViewFrom(a))
-			return
-		}
-	}
-
-	// Several episodes back, not one: the tracker no longer files June's own window, but episodes recorded before that change are still in the store and answering with one of them tells the user what June was showing rather than what they were doing.
-	eps, err := s.store.ListEpisodes(ctx, db.EpisodeQuery{Limit: 10, NewestFirst: true})
-	if err != nil {
-		fail(w, err, http.StatusInternalServerError)
-		return
-	}
-	for _, e := range eps {
-		if tracker.IsJuneWindow(e.App, e.Title) {
-			continue
-		}
-		util.WriteJSON(w, ContextView{App: e.App, Title: e.Title, Text: util.Runes(episodeText(e), maxContextText)})
-		return
-	}
-	util.WriteJSON(w, ContextView{})
+	util.WriteJSON(w, view)
 }
 
-// usersWindow reports whether a window read is one the user is working in. Input: the read. Output: false for each window the tracker's own loop skips (skipReason in internal/tracker/daemon.go) — one nothing could name, a surface of the Windows shell, June's own window, and an application on the blocklist — so /context never names a window the episode store would not have held. The shell mattered on its own: with the taskbar, Start or the desktop in front, /context answered app "windows-shell", title "Unknown".
-func usersWindow(a tracker.Activity) bool {
-	switch {
-	case a.App == "Unknown" && a.Title == "Unknown":
-		return false
-	case tracker.IsShell(a.App), tracker.IsJuneWindow(a.App, a.Title), tracker.Blocklisted(a.App):
-		return false
+// Presence handles GET /presence?item=: how long ago the owner last touched the keyboard or the pointer, in milliseconds, whether the window they are in fills the screen, and whether June should not raise the named work item by herself, or 204 where the desktop does not say the first.
+func Presence(idle func() (time.Duration, error), fullScreen func() bool, hush func(ctx context.Context, item string) bool) http.HandlerFunc {
+	return func(w http.ResponseWriter, r *http.Request) {
+		since, err := idle()
+		item := r.URL.Query().Get("item")
+		if err != nil {
+			w.WriteHeader(http.StatusNoContent)
+			return
+		}
+		util.WriteJSON(w, map[string]any{"idle_ms": since.Milliseconds(), "full_screen": fullScreen(), "hush": item != "" && hush(r.Context(), item)})
 	}
-	return true
 }
-
-// contextTextLookback is how old a stored capture of a window may be and still lend its text to that window on /context. An hour is the longest stretch the compiler's buffer holds before it flushes, and past it a title as generic as "Untitled - Notepad" is as likely to be another document as the one on screen now, which is worse than sending no text: the model then reads the screen itself.
-const contextTextLookback = time.Hour
 
 // contextEpisodeScan is how many of an application's newest episodes are searched for one whose title matches the window /context names.
 const contextEpisodeScan = 20
 
-// contextViewWithText is contextViewFrom for a window read that may carry no text of its own. Input: the request's context and the window. Output: its app and title, with its own text when it has some, and otherwise the text of the newest capture of the same app and title — the compiler's buffer first, then the episodes stored in the last contextTextLookback — or no text when nothing has captured that window yet.
-// The live read and the tracker's last window name a window by app and title alone, because neither reads the screen, which is the slow part. Answered as they came, every ask from the hover went out with no screen text, although the buffer and the store held the captured text of that very window.
-func (s *Server) contextViewWithText(ctx context.Context, a tracker.Activity) ContextView {
-	view := contextViewFrom(a)
-	if view.Text != "" {
-		return view
-	}
-	if s.screen != nil {
-		buf := s.screen()
-		for i := len(buf) - 1; i >= 0; i-- {
-			if buf[i].App != a.App || buf[i].Title != a.Title {
-				continue
-			}
-			if captured := contextViewFrom(buf[i]); captured.Text != "" {
-				view.Text = captured.Text
-				return view
-			}
-		}
-	}
-	if s.store == nil {
-		return view
-	}
+// recentText is what the newest episode of a window says, with how long ago it was read, because the window may show something else by now. Input: the request's context and the window. Output: the text, cut to its first maxContextText runes, or to its last when OCR read it, after a line with its age, or "" when no episode of the same app and title is younger than tracker.RecentCapture.
+func (s *Server) recentText(ctx context.Context, a tracker.Activity) string {
 	// The app filter is a substring match, so the exact app and title are checked again here.
-	eps, err := s.store.ListEpisodes(ctx, db.EpisodeQuery{Since: time.Now().Add(-contextTextLookback), App: a.App, Limit: contextEpisodeScan, NewestFirst: true})
+	eps, err := s.store.ListEpisodes(ctx, db.EpisodeQuery{Since: time.Now().Add(-tracker.RecentCapture), App: a.App, Limit: contextEpisodeScan, NewestFirst: true})
 	if err != nil {
-		return view
+		return ""
 	}
 	for _, e := range eps {
 		if e.App != a.App || e.Title != a.Title {
 			continue
 		}
 		if text := episodeText(e); text != "" {
-			view.Text = util.Runes(text, maxContextText)
-			return view
+			shown := util.Runes(text, maxContextText)
+			if a.FromPicture {
+				shown = util.LastRunes(text, maxContextText)
+			}
+			return fmt.Sprintf("(read %d seconds ago)\n%s", int(time.Since(e.CreatedAt).Seconds()), shown)
 		}
 	}
-	return view
+	return ""
 }
 
-// episodeText is the text /context shows for a stored episode: its screen text, or its visible-text lines when there is none, or its user-activity summary when there is neither, the same order contextViewFrom reads a live capture in. The visible text is stored as a JSON array (see memory.VisibleTextJSON), so it is read back into lines rather than shown as JSON.
+// episodeText is the text /context shows for a stored episode: its screen text, or its visible-text lines when there is none, or its user-activity summary when there is neither. The visible text is stored as a JSON array (see memory.VisibleTextJSON), so it is read back into lines rather than shown as JSON.
 func episodeText(e db.Episode) string {
 	if e.ScreenText != "" {
 		return e.ScreenText
@@ -455,29 +375,59 @@ func (s *Server) Today(w http.ResponseWriter, r *http.Request) {
 	util.WriteJSON(w, TodayView{Brief: brief, Timeline: timeline})
 }
 
-// Meetings handles GET /meetings: the last 30 recorded meetings, newest first, each with its minutes verbatim and the attendees read out of them.
+// Meetings handles GET /meetings: the last 30 recorded meetings, newest first, each with its minutes verbatim and the attendees read out of them, and the recordings that have no minutes among them.
 func (s *Server) Meetings(w http.ResponseWriter, r *http.Request) {
 	notes, err := s.store.NotesOfKindSince(r.Context(), meetingNoteKind, time.Time{})
 	if err != nil {
 		fail(w, err, http.StatusInternalServerError)
 		return
 	}
-	// Notes arrive in the order they were filed, which is not the order the meetings ran in: a recording deferred to mains or recovered by the startup sweep is written up long after the call. Sorting before the cap makes this the 30 most recent meetings rather than the 30 most recently written up.
-	sort.SliceStable(notes, func(i, j int) bool { return meetingStart(notes[i]).After(meetingStart(notes[j])) })
-	if len(notes) > meetingsCap {
-		notes = notes[:meetingsCap]
+	type row struct {
+		at      time.Time
+		meeting Meeting
 	}
-	meetings := make([]Meeting, 0, len(notes))
-	for _, n := range notes {
+	rows := make([]row, 0, len(notes))
+	byNote := make(map[int64]int, len(notes))
+	for i, n := range notes {
 		minutes := minutesWithoutDurationMarker(n.Content)
-		meetings = append(meetings, Meeting{
+		at := meetingStart(n)
+		byNote[n.ID] = i
+		rows = append(rows, row{at, Meeting{
 			ID:        strconv.FormatInt(n.ID, 10),
 			Title:     minutesTitle(minutes),
-			When:      rfc3339(meetingStart(n)),
+			When:      rfc3339(at),
 			Minutes:   minutes,
 			DurationS: meetingDurationSeconds(n.Content),
 			Attendees: minutesAttendees(minutes),
-		})
+		}})
+	}
+	if s.Recordings != nil {
+		for _, rec := range s.Recordings() {
+			i, noted := byNote[rec.NoteID]
+			if !noted {
+				// One that was filed and has no note any more is one the owner deleted.
+				if rec.State == "" || rec.NoteID != 0 {
+					continue
+				}
+				i = len(rows)
+				rows = append(rows, row{rec.StartedAt, Meeting{ID: rec.Name, When: rfc3339(rec.StartedAt), DurationS: int(rec.Duration.Seconds())}})
+			}
+			m := &rows[i].meeting
+			m.Recording, m.State, m.HasTranscript, m.HasSound, m.CanRetry = rec.Name, rec.State, rec.HasTranscript, rec.HasSound, rec.CanRetry
+			// A note filed for a recording that has no minutes says only that they failed, which State says already.
+			if rec.State != "" {
+				m.Title, m.Minutes, m.Attendees = "", "", []Attendee{}
+				if rec.State == recorder.StateNoMinutes && rec.Failure != "" {
+					m.Why = errorReason(rec.Failure)
+				}
+			}
+		}
+	}
+	// Notes arrive in the order they were filed, which is not the order the meetings ran in: a recording deferred to mains or recovered by the startup sweep is written up long after the call. Sorting before the cap makes this the 30 most recent meetings rather than the 30 most recently written up.
+	sort.SliceStable(rows, func(i, j int) bool { return rows[i].at.After(rows[j].at) })
+	meetings := make([]Meeting, 0, meetingsCap)
+	for _, row := range rows[:min(len(rows), meetingsCap)] {
+		meetings = append(meetings, row.meeting)
 	}
 	util.WriteJSON(w, map[string]any{"meetings": meetings})
 }
@@ -546,7 +496,7 @@ func (s *Server) MemorySearch(w http.ResponseWriter, r *http.Request) {
 		facts = append(facts, Fact{
 			ID:          h.Source + ":" + strconv.FormatInt(h.RefID, 10),
 			Kind:        h.Source,
-			Text:        util.Runes(h.Content, maxContextText),
+			Text:        h.Excerpt(maxContextText),
 			SourceTitle: title,
 			When:        rfc3339(h.CreatedAt),
 		})
@@ -812,14 +762,4 @@ func attendeeFromBullet(bullet string) (Attendee, bool) {
 		return Attendee{}, false
 	}
 	return Attendee{Name: name}, true
-}
-
-// newestOtherThanJune returns the newest activity in buf whose app is not June's own window, and false when there is none. Input: the tracker buffer, oldest first. Output: the activity and whether one was found.
-func newestOtherThanJune(buf []tracker.Activity) (tracker.Activity, bool) {
-	for i := len(buf) - 1; i >= 0; i-- {
-		if !tracker.IsJuneWindow(buf[i].App, buf[i].Title) {
-			return buf[i], true
-		}
-	}
-	return tracker.Activity{}, false
 }

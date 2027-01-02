@@ -3,28 +3,86 @@
 import { configureStore, createAction, createListenerMiddleware, createSlice, isAnyOf, type PayloadAction } from "@reduxjs/toolkit";
 import { useDispatch, useSelector } from "react-redux";
 
-import { MIC_TEST_ID, events, juneApi, keyRefused } from "./api";
+import { MIC_TEST_ID, events, juneApi, keyRefused, type WorkItem } from "./api";
 import type { DaemonEvent, Evidence, Notice, Spend } from "../shared/wire";
 import { isJobLive, parseActDetail } from "../shared/job";
 import { jobStateWord, noticeActionMessage } from "./format";
 import type { Theme } from "../shared/theme";
+import type { Ready } from "../step";
+import type { Said } from "../box";
+import { HOLD_MS } from "../actions";
 
 export type { Theme };
 
 /** The key a fresh, unsaved chat draft's composer text and job are kept under, before the first message has opened a real conversation and given it a real id. */
 export const DRAFT_CHAT = "__draft__";
 
-/** The screens the window can be showing. Each of Tasks, Meetings and Days is one page whose header carries a picker; none of them holds a list of its own beside the sidebar, because the sidebar is for chats and nothing else. */
-export type Place = "chats" | "tasks" | "days" | "meetings" | "settings" | "routines";
+/** The three pages of the window. */
+export type Place = "work" | "history" | "settings";
 
-/** What each searchable list is being filtered by. Empty strings mean the whole list shows. */
-export type Queries = { chats: string; tasks: string; days: string; meetings: string };
+/** The pages behind the first one of Settings. A notice or the bar may name one as its id. */
+export const SETTINGS_PAGES = ["voice", "own", "models", "local", "use"] as const;
+export type SettingsPage = "" | (typeof SETTINGS_PAGES)[number];
+
+/** What History can have open beside its list. */
+export type HistoryKind = "chats" | "meetings" | "days";
+
+/** Names of pages that are now part of another one. The bar, the daemon's notices and links still use them, and placeShown takes each to where its content is. */
+export type OldPlace = HistoryKind | "tasks" | "routines" | "routine";
+
+/** Whom words on the Work page were for: an item, or June's own step on it, with `lacks` what that step made. `name` is who gets them. */
+export type WorkTo = { name: string; item: WorkItem; lacks?: Ready };
+
+/** The last words typed in the box on the Work page and what came of them: when they were typed, what the box said then, with the item they were typed under and its question, the conversation they went to, the answer June's card tool proposed for the item, her reply, and whether her run failed. Nothing here is sent without a press on the item. */
+export type WorkTalk = { words: string; at: number; said?: Said; chat?: string; text?: string; reply?: string; failed?: boolean };
+
+/** The key in `ask` under which the words are kept: the box's own, or one for June's step on an item, so they never show in a field that does not say who gets them. */
+const wordsFor = (to: WorkTo): string => (to.lacks ? `step:${to.item.id}` : DRAFT_CHAT);
+
+/** What came of something sent: whether it went, the sentence to say, and whether typed words may be sent again. */
+export type Went = { done: boolean; says: string; back?: boolean };
+
+/** Something pressed on the Work page that others would see: it is held for HOLD_MS with Undo, then on its way, and once it went its item stays out of the way until the list has changed. `typed` is the owner's own words. */
+export type WorkOut = { item: WorkItem; words: string; typed?: string; stage: "held" | "going" | "went" };
+
+/** Something that did not go: for whom it was, the sentence that says so, and the words that can be put back in the field, "" when there are none. */
+export type WorkUnsent = { to: WorkTo; says: string; words: string };
+
+/** The localStorage key under which what did not go is kept, for a page that is loaded afresh or ends before the owner has seen it. */
+const UNSENT_KEY = "june-work-unsent";
+
+/** Keeps what did not go, and what had not gone yet in the words the owner reads if the page ends now. */
+function keepUnsent({ workUnsent, workOut }: UiState): void {
+  const ended = workOut
+    .filter((o) => o.stage !== "went")
+    .map((o): WorkUnsent => ({ to: { name: o.item.title, item: o.item }, words: o.typed ?? "", says: `${o.item.title}: ${o.stage === "held" ? "The window closed first, so nothing was sent." : "The window closed before June knew whether it went. Look there before you send it again."}` }));
+  try {
+    localStorage.setItem(UNSENT_KEY, JSON.stringify([...workUnsent, ...ended]));
+  } catch {
+    /* storage blocked */
+  }
+}
+function keptUnsent(): WorkUnsent[] {
+  try {
+    const kept: unknown = JSON.parse(localStorage.getItem(UNSENT_KEY) ?? "[]");
+    return Array.isArray(kept) ? kept.filter((u) => u?.to?.item?.id && typeof u.says === "string" && typeof u.words === "string") : [];
+  } catch {
+    return [];
+  }
+}
 
 /** What is on screen: the place showing, what is selected in each list, what each search field and each composer holds, which replies have their sources unfolded, whether the jump-to palette is up, the one line saying a write did not go through, and the layout flag. */
 type UiState = {
   place: Place;
   /** Where Escape goes back to when Settings is showing. */
   back: Place;
+  /** Whether Work shows its Everything list in place of the one thing in front. */
+  workAll: boolean;
+  /** The page open inside Settings, "" for the first one. */
+  settingsPage: SettingsPage;
+  /** What is open on the right of History, and the one kind its list is narrowed to, if any. */
+  history: HistoryKind;
+  historyOnly?: HistoryKind;
   conversationId?: string;
   /** An unsaved chat draft is open: the composer is ready but nothing is picked, and the conversation last open stays selected underneath rather than being cleared, since App.tsx's own "keep some chat picked whenever any exist" effect would otherwise just reselect it the instant this is set. Every screen that shows this reads chatDraft first and shows the fresh, empty page instead of the conversation still sitting in conversationId. Cleared the moment any real conversation is opened — the draft's own first message included, since that is answered by opening one. */
   chatDraft?: boolean;
@@ -32,74 +90,196 @@ type UiState = {
   meetingId?: string;
   routineId?: string;
   date?: string;
-  query: Queries;
+  /** What History is searched for, "" for all of it. */
+  search: string;
   /** What the composer holds, kept per conversation so switching chats does not lose a half-typed question. */
   ask: Record<string, string>;
   /** What the box under the task list holds. */
   newTask: string;
   /** The ids of the turns whose sources are unfolded; every other reply shows the one closed line. */
   openRails: string[];
+  /** The item picked on the Work page. */
+  workId?: string;
+  /** June's own step that came back lacking something, when the words typed on the Work page are for it. */
+  workTo?: WorkTo & { lacks: Ready };
+  workTalk?: WorkTalk;
+  /** What was sent from the Work page and is not settled yet, oldest first. */
+  workOut: WorkOut[];
+  /** What did not go, oldest first, until the owner takes it back or puts it away. */
+  workUnsent: WorkUnsent[];
+  /** What the Work page says has just happened. */
+  workSaid?: string;
   /** The conversation opened for a task that had none of its own, by task id. A task June noticed in a meeting is a note, not a row the daemon can hang a conversation off, and there is no route that ties the two together, so the window remembers the pairing for as long as it is open and reuses it rather than opening a second conversation on the next question. */
   taskChats: Record<string, string>;
   paletteOpen: boolean;
-  /** What the sidebar's notice line says, and whether it reads as a failure (red, "text-destructive") or as plain status (the normal muted foreground). */
+  /** What the notice line in the top row says, and whether it reads as a failure (red, "text-destructive") or as plain status (the normal muted foreground). */
   notice?: { text: string; kind: "info" | "error" };
-  /** The most recent notice to reach the window with no action yet — the live one the rail line offers Done/1h/Evening/Tomorrow buttons for. Cleared the moment the daemon's answer comes back as the same notice with its action set (see reactToNotice), which is what the buttons are replaced by. */
-  /** at is when the notice reached this window, stamped here because the daemon sends none: the card reads it against the clock to say "now", then "5m ago" (see noticeAge). */
+  /** The newest notice nobody has acted on yet, said in the top row (top-bar.tsx) until it is opened, closed or answered in the bar. */
   liveNotice?: LiveNotice;
 };
 
-/** The notice the sidebar's card is showing. at is when it reached this window, stamped by the window because the daemon sends none: the card reads it against the clock to say "now", then "5m ago" (see noticeAge). */
-export type LiveNotice = Pick<Notice, "kind" | "id" | "title" | "body" | "actions" | "expires"> & { at: number };
+/** The notice the top row says. Its answer buttons are on the bar's card, and `place` and `id` are what a press on it opens here. */
+export type LiveNotice = Pick<Notice, "kind" | "id" | "title" | "body" | "expires"> & { place?: string };
 
 /** What Escape does, dispatched once and answered by whichever slices have something to give up. */
 export const escaped = createAction("escaped");
 
 const initialUi: UiState = {
-  place: "chats",
-  back: "chats",
-  query: { chats: "", tasks: "", days: "", meetings: "" },
+  place: "work",
+  back: "work",
+  workAll: false,
+  settingsPage: "",
+  history: "chats",
+  search: "",
   ask: {},
   newTask: "",
   taskChats: {},
+  workOut: [],
+  workUnsent: [],
   openRails: [],
   paletteOpen: false,
 };
 
+/** Gives the field on the Work page to somebody, with these words before any begun for them since. */
+function fill(s: UiState, to: WorkTo, words: string): void {
+  const key = wordsFor(to);
+  s.workTo = to.lacks ? { ...to, lacks: to.lacks } : undefined;
+  s.ask[key] = [words, s.ask[key]].filter(Boolean).join(" ");
+}
+
+/** Shows a page. Leaving one that is not Settings records it as the one Escape returns to from there. */
+function goTo(s: UiState, place: Place): void {
+  if (place === s.place) return;
+  if (s.place !== "settings") s.back = s.place;
+  s.place = place;
+  s.notice = undefined;
+}
+
+/** Shows History with one kind open, and drops a filter that would hide it from the list. */
+function openHistory(s: UiState, kind: HistoryKind): void {
+  goTo(s, "history");
+  s.history = kind;
+  if (s.historyOnly !== kind) s.historyOnly = undefined;
+}
+
 const uiSlice = createSlice({
   name: "ui",
-  initialState: initialUi,
+  initialState: (): UiState => ({ ...initialUi, workUnsent: keptUnsent() }),
   reducers: {
-    /** Shows one of the places, remembering where to come back to. Leaving a place that is not Settings records it as the one Escape returns to, so Settings never becomes its own back destination. */
-    placeShown(s, a: PayloadAction<Place>) {
-      if (a.payload === s.place) return;
-      if (s.place !== "settings") s.back = s.place;
-      s.place = a.payload;
-      s.notice = undefined;
+    /** Shows one of the pages at its start, or for an old name the part of a page that holds what it named. */
+    placeShown(s, a: PayloadAction<Place | OldPlace>) {
+      switch (a.payload) {
+        case "work":
+        case "tasks":
+          goTo(s, "work");
+          s.workAll = a.payload === "tasks";
+          break;
+        case "settings":
+        case "routines":
+        case "routine":
+          goTo(s, "settings");
+          s.settingsPage = a.payload === "settings" ? "" : "own";
+          break;
+        case "history":
+          goTo(s, "history");
+          break;
+        default:
+          openHistory(s, a.payload);
+      }
     },
-    /** What one of the rows at the foot of the sidebar does: shows its place when it is not showing, and Chats when it is, so the row that is lit is also the way back to the conversation that was open. */
-    footToggled(s, a: PayloadAction<Place>) {
-      uiSlice.caseReducers.placeShown(s, { ...a, payload: s.place === a.payload ? "chats" : a.payload });
+    /** Turns the Work page's Everything list on or off. */
+    workAllShown(s, a: PayloadAction<boolean>) {
+      s.workAll = a.payload;
     },
-    /** Opens a conversation, from whichever place the sidebar was clicked in, and shows Chats, so a chat clicked from Tasks, Days or Settings is a way back. Ends a chat draft, if one was open — a real conversation, the draft's own first message included, is always what a draft was for. */
+    /** Opens one of the pages inside Settings, or its first one with "". */
+    settingsPageShown(s, a: PayloadAction<SettingsPage>) {
+      s.settingsPage = a.payload;
+    },
+    /** Narrows History's list to one kind, or shows all of them. */
+    historyNarrowed(s, a: PayloadAction<HistoryKind | undefined>) {
+      s.historyOnly = a.payload;
+    },
+    /** Opens a conversation in History, from whichever page it was asked on. Ends a chat draft, if one was open: a real conversation, the draft's own first message included, is always what a draft was for. */
     conversationOpened(s, a: PayloadAction<string | undefined>) {
-      uiSlice.caseReducers.placeShown(s, { ...a, payload: "chats" });
-      s.place = "chats";
+      openHistory(s, "chats");
       s.conversationId = a.payload;
       s.chatDraft = false;
       s.paletteOpen = false;
     },
-    /** Opens an unsaved chat draft: nothing is posted and nothing is selected, so nothing appears in the sidebar's own list until the draft's first message opens a real conversation (see conversationOpened, which is what ends the draft). */
+    /** Opens an unsaved chat draft: nothing is posted, so nothing appears in the list until the draft's first message opens a real conversation (see conversationOpened, which is what ends the draft). */
     chatDraftOpened(s) {
-      if (s.place !== "chats") {
-        if (s.place !== "settings") s.back = s.place;
-        s.place = "chats";
-      }
+      openHistory(s, "chats");
       s.chatDraft = true;
       s.paletteOpen = false;
     },
-    /** Selects one task, which is the one the composer at the foot of the page talks to. */
-    taskOpened(s, a: PayloadAction<string>) {
+    /** Puts one item in front on the Work page, or lets go of it. */
+    workPicked(s, a: PayloadAction<string | undefined>) {
+      s.workId = a.payload;
+    },
+    /** The field is for June's step on an item, or is given back to June. */
+    workAimed(s, a: PayloadAction<UiState["workTo"]>) {
+      s.workTo = a.payload;
+    },
+    /** Words were typed in the box on the Work page, or what came of the last ones is put away. */
+    workTalked(s, a: PayloadAction<WorkTalk | undefined>) {
+      s.workTalk = a.payload;
+    },
+    /** Something came of those words: June's reply, the answer her card tool proposed, the conversation they are in, or the failure of her run. */
+    workTalkGot(s, a: PayloadAction<Pick<WorkTalk, "text" | "reply" | "chat" | "failed">>) {
+      if (s.workTalk) Object.assign(s.workTalk, a.payload);
+    },
+    /** Says what has just happened on the Work page, in place of an older notice, which would read as being about it. */
+    workTold(s, a: PayloadAction<string | undefined>) {
+      s.workSaid = a.payload;
+      s.notice = undefined;
+    },
+    /** Something others would see was pressed, so its item is out of the way and an older refusal of it is over. */
+    workHeld(s, a: PayloadAction<WorkOut>) {
+      const { id } = a.payload.item;
+      s.workOut = [...s.workOut.filter((o) => o.item.id !== id), a.payload];
+      s.workUnsent = s.workUnsent.filter((u) => u.words || u.to.item.id !== id);
+      s.workSaid = s.notice = s.workId = undefined;
+    },
+    /** Undo: nothing goes, the item is in front again, and typed words are back in the box. */
+    workTakenBack(s, a: PayloadAction<string>) {
+      const out = s.workOut.find((o) => o.item.id === a.payload && o.stage === "held");
+      if (!out) return;
+      s.workOut = s.workOut.filter((o) => o !== out);
+      s.workId = out.item.id;
+      if (out.typed) fill(s, { name: out.item.title, item: out.item }, out.typed);
+    },
+    /** From here it cannot be taken back. */
+    workGoing: (s, a: PayloadAction<string>) => void s.workOut.forEach((o) => o.item.id === a.payload && (o.stage = "going")),
+    /** What was sent has an answer: it went, or it is in front again with the reason. */
+    workAnswered(s, a: PayloadAction<{ id: string; went: Went }>) {
+      const { id, went } = a.payload;
+      const out = s.workOut.find((o) => o.item.id === id);
+      if (!out) return;
+      if (went.done) {
+        out.stage = "went";
+        s.workSaid = went.says;
+        s.notice = undefined;
+        return;
+      }
+      const { item } = out;
+      const says = `${item.review ? `#${item.review.number} ` : ""}${item.title}: ${went.says}`;
+      s.workOut = s.workOut.filter((o) => o !== out);
+      s.workId = id;
+      s.workUnsent.push({ to: { name: item.title, item }, says, words: went.back ? (out.typed ?? "") : "" });
+      // The Work page has a line for it, and any other page says it as a notice.
+      if (s.place !== "work") s.notice = { text: says, kind: "error" };
+    },
+    /** The list has changed, so it says itself what came of what went. */
+    workSettled: (s) => void (s.workOut = s.workOut.filter((o) => o.stage !== "went")),
+    /** Words for somebody did not go. */
+    workReturned: (s, a: PayloadAction<WorkUnsent>) => void s.workUnsent.push(a.payload),
+    /** The owner is done with one thing that did not go: its words go back in the field, or it is only put away. */
+    workUnsentTaken(s, a: PayloadAction<{ at: number; back: boolean }>) {
+      const [unsent] = s.workUnsent.splice(a.payload.at, 1);
+      if (unsent && a.payload.back) fill(s, unsent.to, unsent.words);
+    },
+    /** Names a task for the Work page to open in its Everything list, which lets go of it once it has. */
+    taskOpened(s, a: PayloadAction<string | undefined>) {
       s.taskId = a.payload;
     },
 
@@ -109,22 +289,23 @@ const uiSlice = createSlice({
     },
     /** Opens one day's page. */
     dayOpened(s, a: PayloadAction<string>) {
+      openHistory(s, "days");
       s.date = a.payload;
-      s.place = "days";
     },
     /** Opens one meeting's minutes. */
     meetingOpened(s, a: PayloadAction<string>) {
+      openHistory(s, "meetings");
       s.meetingId = a.payload;
-      s.place = "meetings";
     },
     /** Opens one routine's row. */
     routineOpened(s, a: PayloadAction<string>) {
+      goTo(s, "settings");
+      s.settingsPage = "own";
       s.routineId = a.payload;
-      s.place = "routines";
     },
-    /** Records what one list's search field holds. */
-    searched(s, a: PayloadAction<{ list: keyof Queries; text: string }>) {
-      s.query[a.payload.list] = a.payload.text;
+    /** Records what History's search field holds. */
+    searched(s, a: PayloadAction<string>) {
+      s.search = a.payload;
     },
     /** Records what the composer holds for one conversation. */
     asked(s, a: PayloadAction<{ conversationId: string; text: string }>) {
@@ -146,20 +327,17 @@ const uiSlice = createSlice({
     noticed(s, a: PayloadAction<UiState["notice"]>) {
       s.notice = a.payload;
     },
-    /** Records, or clears, the live notice the rail line offers buttons for — see reactToNotice, the only dispatcher. */
+    /** Records, or clears, the notice the top row says (see reactToNotice). */
     liveNoticeSet(s, a: PayloadAction<UiState["liveNotice"]>) {
       s.liveNotice = a.payload;
     },
-    /** Puts the layout flag on another of its options, so the alternative can be tried without a rebuild. */
   },
   extraReducers: (build) => {
-    // Escape clears the notice first, and otherwise comes back from Settings to the place it was opened from.
+    // Escape first puts away what the top row says of a press. The next one goes back from a page inside Settings to its first one, and from there to the page Settings was opened from.
     build.addCase(escaped, (s) => {
-      if (s.notice) {
-        s.notice = undefined;
-        return;
-      }
-      if (s.place === "settings") s.place = s.back;
+      if (s.notice) s.notice = undefined;
+      else if (s.place === "settings" && s.settingsPage) s.settingsPage = "";
+      else if (s.place === "settings") s.place = s.back;
     });
   },
 });
@@ -235,6 +413,8 @@ export type Run = {
   answer: string;
   steps: Step[];
   evidence: Evidence[];
+  /** What the card tool proposed for the item the question was typed under: answer, reword or later, with the item and question the daemon had from this ask, and the words. */
+  proposal?: { do: string; item: string; question: string; text: string };
   /** Whether the daemon has already said this question is over. Only ever set for a question whose "done" beat POST /ask's own reply, which is the one case the finish cannot be carried out where it arrives. */
   finished?: boolean;
   /** The "done" and "error" events that arrived before POST /ask had answered, by ask id, true for a done. Until then there is no id to tell this question's end from another client's — the hover window, a curl, a routine all finish on the same stream — so each is kept here and askAccepted settles whether one of them was this question's. */
@@ -265,6 +445,8 @@ export type JobRun = {
   /** How many steps the model guessed the whole job would take, sent alongside the plan. Not a limit: the budget is twice it, and running out asks rather than fails (see actjob.outOfRoomQuestion). */
   estimate?: number;
   steps: JobStepRow[];
+  /** Stop was pressed and has not been refused, so the job is shown as ending before the stream says it has. */
+  stopping?: boolean;
   question?: string;
   say?: string;
   spend?: Spend;
@@ -481,6 +663,12 @@ const progressSlice = createSlice({
           run.steps.push({ n: run.steps.length + 1, name: ev.text ?? "", detail: ev.detail ?? "", failed: ev.failed });
           run.status = ev.detail || ev.text || "";
           break;
+        case "propose": {
+          // Only this window's own ask proposes here. One that comes before the ask's id is known is let go, which loses June's reading and nothing else.
+          const { do: what, item, question } = detailOf(ev.detail);
+          if (run.askId && typeof what === "string" && typeof item === "string") run.proposal = { do: what, item, question: String(question ?? ""), text: ev.text ?? "" };
+          break;
+        }
         case "answer":
           run.status = "";
           run.answer += ev.text ?? "";
@@ -499,6 +687,9 @@ const progressSlice = createSlice({
     build.addCase(uiSlice.actions.chatDraftOpened, (s) => {
       delete s.jobs[DRAFT_CHAT];
     });
+    const stopping = (s: ProgressState, id: string, on: boolean) => Object.values(s.jobs).forEach((j) => j.id === id && (j.stopping = on));
+    build.addMatcher(juneApi.endpoints.stopJob.matchPending, (s, a) => stopping(s, a.meta.arg.originalArgs, true));
+    build.addMatcher(juneApi.endpoints.stopJob.matchRejected, (s, a) => stopping(s, a.meta.arg.originalArgs, false));
   },
 });
 
@@ -525,7 +716,7 @@ type SetupState = {
   unclaimedFailure?: { error: string; at: number };
 };
 
-/** How long a "restart_failed" with no wait to land in is held for one about to begin, and then how long before it is said on the rail's notice line instead. */
+/** How long a "restart_failed" with no wait to land in is held for one about to begin, and then how long before it is said on the top row's notice line instead. */
 const RESTART_FAILED_GRACE_MS = 3000;
 
 /** Reads an event's JSON detail. Input: the detail string, or undefined. Output: the object, or an empty one for anything that does not parse, so a reader only ever has to default missing fields. */
@@ -621,7 +812,7 @@ export const progress = progressSlice.actions;
 export const setupUi = setupSlice.actions;
 
 /** Every tag the window reads, for the moments everything on screen may be stale at once: the stream coming back after a drop, and a restarted daemon. */
-const EVERY_TAG = ["Conversation", "Task", "Day", "Meeting", "Settings", "Brain", "Usage", "Tracker", "Routine", "Job", "Setup", "Component", "Update"] as const;
+const EVERY_TAG = ["Conversation", "Task", "Day", "Meeting", "Settings", "Brain", "Usage", "Tracker", "Routine", "Setup", "Component", "Update", "Work", "Rules"] as const;
 
 /** How often a restart is checked on. */
 const RESTART_POLL_MS = 600;
@@ -630,12 +821,14 @@ const RESTART_SLOW_MS = 45_000;
 /** How long a daemon that never stops answering is waited on before the restart is taken not to be happening. Past the replacement's own wait for its predecessor (predecessorWait in cmd/lifecycle.go, 150 seconds), the daemon still answering is the old one with no restart under way. */
 const RESTART_UNSEEN_MS = 180_000;
 
-/** What a "notice" event does outside the progress slice. One arriving fresh, with no action yet, becomes the sidebar's liveNotice — the rail line's own Done/1h/Evening/Tomorrow buttons, wired through useActOnNoticeMutation in sidebar.tsx. Once its action is set — the daemon's answer to one of those buttons, or to the desktop notification's own — it says so on the rail line instead (the one surface every notice already reaches, alongside the routine run result "Could not add that routine" and the rest of ui.notice's callers), clears liveNotice so the buttons are gone, and, for a task notice pressed Done, tells the Tasks screen's cache to read the list again, since the daemon closed that task through its own task-done path (see internal/proactive/notify.go's markDone) without this window's POST /tasks/{id}/done ever running to invalidate it. */
+/** What a "notice" event does outside the progress slice. One nobody has acted on is said in the top row, and one that comes back with its action set, from the bar or the desktop, is replaced by a line saying what was done. */
 function reactToNotice(n: Notice, api: { dispatch: AppDispatch }): void {
   // A meeting's moments ("Recording saved", "Transcribing meeting", "Meeting summary ready") are the only word this window gets that minutes were filed and their action items lifted, and the meetings list is subscribed for the life of the window, so nothing else would read it again until the window lost and regained focus.
-  if (n.kind === "meeting") api.dispatch(juneApi.util.invalidateTags(["Meeting", "Task", "Day"]));
+  if (n.kind === "meeting" || n.kind === "card") api.dispatch(juneApi.util.invalidateTags(["Meeting", "Task", "Day"]));
+  // An offer to prepare something has its own card on the Work page, so it is read again and not shown a second time as a notice.
+  if (n.kind === "habit") return void api.dispatch(juneApi.util.invalidateTags(["Routine"]));
   if (!n.action) {
-    api.dispatch(uiSlice.actions.liveNoticeSet({ kind: n.kind, id: n.id, title: n.title, body: n.body, actions: n.actions, expires: n.expires, at: Date.now() }));
+    api.dispatch(uiSlice.actions.liveNoticeSet({ kind: n.kind, id: n.id, title: n.title, body: n.body, expires: n.expires, place: n.place }));
     return;
   }
   api.dispatch(uiSlice.actions.liveNoticeSet(undefined));
@@ -671,7 +864,7 @@ export function streamMiddleware(open: typeof events = events) {
       if (stop) return;
       stop = open(
         async (ev) => {
-          // A live voice session sends up to twenty of these a second and nothing in this window draws them; dropping them here keeps them out of both listener matchers and the sidebar patch below. The microphone test's own are the one meter this window does draw.
+          // A live voice session sends up to twenty of these a second and nothing in this window draws them; dropping them here keeps them out of both listener matchers and the list patch below. The microphone test's own are the one meter this window does draw.
           if (ev.type === "level") {
             if (ev.id === MIC_TEST_ID) api.dispatch(setupSlice.actions.micLevelHeard(ev.detail));
             return;
@@ -689,6 +882,15 @@ export function streamMiddleware(open: typeof events = events) {
             if (ev.failed || ev.text === "failed" || ev.text === "available") api.dispatch(juneApi.util.invalidateTags(["Update"]));
             // The installer closes this daemon, and in the desktop app this window with it; in a browser tab the window is still here to wait for the new one.
             else if (ev.text === "installing") api.dispatch(setupSlice.actions.restartBegan("update"));
+            return;
+          }
+          if (ev.type === "work" || ev.type === "code") {
+            api.dispatch(juneApi.util.invalidateTags(["Work"]));
+            return;
+          }
+          // A recording's write-up has started or ended.
+          if (ev.type === "meetings") {
+            api.dispatch(juneApi.util.invalidateTags(["Meeting", "Task"]));
             return;
           }
           if (ev.type === "lifecycle") {
@@ -772,7 +974,7 @@ export function streamMiddleware(open: typeof events = events) {
       api.dispatch(setupSlice.actions.restartEnded());
     },
   });
-  // A failure that no wait took up within the grace — a restart nobody here was waiting on, such as the one setup put off — is said on the rail's notice line, since nothing else would ever say it.
+  // A failure that no wait took up within the grace — a restart nobody here was waiting on, such as the one setup put off — is said on the top row's notice line, since nothing else would ever say it.
   listener.startListening({
     actionCreator: setupSlice.actions.restartFailed,
     effect: async (action, api) => {
@@ -785,7 +987,7 @@ export function streamMiddleware(open: typeof events = events) {
       api.dispatch(uiSlice.actions.noticed({ text: why ? `June couldn't restart: ${why}` : "June couldn't restart", kind: "error" }));
     },
   });
-  // A live job is not a conversation the daemon knows about, so nothing tells the sidebar's own GET /conversations to say what it is doing; this patches the row's subtitle straight into the RTK Query cache instead; every other field is left as the daemon last sent it, and a job with no row to find (a fresh draft, before the first message opened one) patches nothing.
+  // A live job is not a conversation the daemon knows about, so nothing tells GET /conversations to say what it is doing; this patches the row's subtitle straight into the RTK Query cache instead; every other field is left as the daemon last sent it, and a job with no row to find (a fresh draft, before the first message opened one) patches nothing.
   const startTyped = listener.startListening.withTypes<RootState, AppDispatch>();
   // Reacts to eventArrived itself rather than to the open() callback above, so a "notice" event lands the same way whether the real stream carried it or a test (or the ?mock=1 fixture in mock.ts) dispatched progress.eventArrived directly.
   startTyped({
@@ -794,6 +996,10 @@ export function streamMiddleware(open: typeof events = events) {
       const ev = action.payload;
       if (ev.type === "notice" && ev.notice) reactToNotice(ev.notice, api);
     },
+  });
+  startTyped({
+    predicate: (_action, now, was) => now.ui.workOut !== was.ui.workOut || now.ui.workUnsent !== was.ui.workUnsent,
+    effect: (_action, api) => keepUnsent(api.getState().ui),
   });
   // A question whose "done" arrived before POST /ask answered was left running, because there was no conversation to read it back from yet; this is the moment there is one.
   startTyped({
@@ -837,7 +1043,7 @@ export function makeStore(preloaded?: { ui?: Partial<UiState>; settings?: Partia
     },
     preloadedState: preloaded
       ? {
-          ui: { ...initialUi, ...preloaded.ui },
+          ui: { ...uiSlice.getInitialState(), ...preloaded.ui },
           settings: { theme: "system" as Theme, resolved: "light" as const, ...preloaded.settings },
         }
       : undefined,
@@ -850,6 +1056,25 @@ export const store = makeStore();
 export type AppStore = ReturnType<typeof makeStore>;
 export type RootState = ReturnType<AppStore["getState"]>;
 export type AppDispatch = AppStore["dispatch"];
+
+/** The key of the words the field on the Work page holds. */
+export const workField = (s: RootState): string => (s.ui.workTo ? wordsFor(s.ui.workTo) : DRAFT_CHAT);
+
+/** Sends something others would see, HOLD_MS after the press unless it is taken back. Input: the item, the words to say meanwhile, the owner's own words when they were typed, and what sends it. A second press while the first is not settled does nothing. The wait is here and not in a view, so it goes also when its page has been left. */
+export const sendWork =
+  (out: Omit<WorkOut, "stage">, go: () => Promise<Went>) =>
+  (dispatch: AppDispatch, get: () => RootState): void => {
+    const { id } = out.item;
+    if (get().ui.workOut.some((o) => o.item.id === id && o.stage !== "went")) return;
+    const mine: WorkOut = { ...out, stage: "held" };
+    dispatch(uiSlice.actions.workHeld(mine));
+    setTimeout(async () => {
+      // Taken back, or taken back and pressed again, which has a wait of its own.
+      if (!get().ui.workOut.includes(mine)) return;
+      dispatch(uiSlice.actions.workGoing(id));
+      dispatch(uiSlice.actions.workAnswered({ id, went: await go() }));
+    }, HOLD_MS);
+  };
 
 /** The typed dispatch, so a component never has to name the store's type itself. */
 export const useAppDispatch = useDispatch.withTypes<AppDispatch>();

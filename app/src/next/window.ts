@@ -71,13 +71,16 @@ export async function rememberWindow(): Promise<void> {
       /* the compositor refused the placement, which Wayland does; the window keeps whatever it opened at */
     }
   }
+  // The window has been hidden until here, so it is first seen at its own size and place.
+  void import("@tauri-apps/api/core").then(({ invoke }) => invoke("placed", { background: getComputedStyle(document.documentElement).getPropertyValue("--background").trim() })).catch(() => {});
 
   let timer: ReturnType<typeof setTimeout> | undefined;
   const record = () => {
     if (timer) clearTimeout(timer);
     timer = setTimeout(async () => {
       try {
-        const [size, position] = await Promise.all([win!.outerSize(), win!.outerPosition()]);
+        // The size without the title bar, since that is what setSize sets.
+        const [size, position] = await Promise.all([win!.innerSize(), win!.outerPosition()]);
         storeGeometry({ x: position.x, y: position.y, width: size.width, height: size.height });
       } catch {
         /* the window went away */

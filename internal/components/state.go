@@ -12,6 +12,7 @@ import (
 	"time"
 
 	"june/internal/config"
+	"june/internal/hide"
 	"june/internal/recorder"
 	"june/internal/util"
 )
@@ -176,6 +177,8 @@ func (s *Service) usable(id string) bool {
 		return err == nil
 	case "memory":
 		return cfg.Embed.LocalEnabled() && util.Exists(cfg.Embed.LlamaServer) && util.Exists(cfg.Embed.ModelPath)
+	case "private":
+		return hide.Ready(cfg)
 	case "summaries":
 		if !cfg.LocalText.Enabled(cfg) || !util.Exists(cfg.LocalText.ResolvedModelPath(cfg)) {
 			return false

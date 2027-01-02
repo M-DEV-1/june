@@ -3,6 +3,7 @@ package audio
 import (
 	"context"
 	"io"
+	"time"
 )
 
 type Microphone interface {
@@ -13,12 +14,31 @@ type Microphone interface {
 	CurrentAmplitude() float64
 }
 
+// What a MicReporter says about its microphone.
+const (
+	MicOK = "ok"
+	// MicQuiet is a microphone so quiet that June is raising its sound 12 dB or more.
+	MicQuiet = "quiet"
+	// MicSilent is a microphone that has given no sound at all for micSilentAfter.
+	MicSilent = "silent"
+	// MicMuted is a microphone switched off in the computer's sound settings.
+	MicMuted = "muted"
+)
+
+// MicReporter is a Microphone that can say why it may not be hearing the user. Only the Linux one does; the voice session asks for it by type assertion.
+type MicReporter interface {
+	// MicState returns one of the Mic constants above.
+	MicState() string
+}
+
 type Speaker interface {
 	io.Closer
 	// play audio output through speaker
 	Play(pcm []byte) error
 	// clear the current audio buffer immediately (for interrupts)
 	Flush()
+	// Hold goes silent for d and then carries on where it stopped; Flush ends the silence at once.
+	Hold(d time.Duration)
 	// returns peak amp
 	CurrentAmplitude() float64
 }

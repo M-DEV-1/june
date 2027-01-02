@@ -1,0 +1,85 @@
+{
+ "about": "the window asked about is minimised on the other screen",
+ "windows": [
+  {
+   "app": "Text Editor",
+   "class": "org.gnome.TextEditor",
+   "title": "shopping.txt",
+   "x": 0,
+   "y": 32,
+   "w": 1600,
+   "h": 900,
+   "items": [
+    {
+     "label": "oats, lentils, a new sponge",
+     "x": 60,
+     "y": 80,
+     "w": 1200,
+     "h": 34,
+     "role": "text",
+     "draw": "text",
+     "color": "#222222"
+    },
+    {
+     "label": "ask about the blue paint",
+     "x": 60,
+     "y": 140,
+     "w": 1200,
+     "h": 34,
+     "role": "text",
+     "draw": "text",
+     "color": "#222222"
+    }
+   ]
+  },
+  {
+   "app": "LibreOffice Calc",
+   "class": "libreoffice-calc",
+   "title": "Swimming club fees.ods - LibreOffice Calc",
+   "x": 1600,
+   "y": 0,
+   "w": 1600,
+   "h": 900,
+   "items": [
+    {
+     "label": "Paid: 31 members",
+     "x": 60,
+     "y": 80,
+     "w": 1200,
+     "h": 34,
+     "role": "text",
+     "draw": "text",
+     "color": "#222222"
+    },
+    {
+     "label": "Not paid: Lazlo Greengage, Bettina Orme",
+     "x": 60,
+     "y": 140,
+     "w": 1200,
+     "h": 34,
+     "role": "text",
+     "draw": "text",
+     "color": "#222222"
+    },
+    {
+     "label": "Due by 20 January",
+     "x": 60,
+     "y": 200,
+     "w": 1200,
+     "h": 34,
+     "role": "text",
+     "draw": "text",
+     "color": "#222222"
+    }
+   ],
+   "minimised": true
+  }
+ ],
+ "turns": [
+  "I minimised the swimming club sheet on my other screen. Who hasn't paid yet?"
+ ],
+ "sees": "Swimming club fees.ods - LibreOffice Calc",
+ "facts": [
+  "Lazlo Greengage and Bettina Orme have not paid."
+ ]
+}

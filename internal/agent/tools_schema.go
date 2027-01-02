@@ -1,8 +1,6 @@
 package agent
 
 import (
-	"strings"
-
 	"google.golang.org/genai"
 
 	"june/internal/config"
@@ -12,17 +10,17 @@ import (
 func drawShapeProperties() map[string]*genai.Schema {
 	return map[string]*genai.Schema{
 		"shape": {Type: genai.TypeString, Enum: []string{"arrow", "line", "path", "box", "circle"}},
-		"from":  {Type: genai.TypeNumber, Description: "start element"},
-		"to":    {Type: genai.TypeNumber, Description: "end element"},
-		"on":    {Type: genai.TypeNumber, Description: "element to surround (box, circle)"},
+		"from":  {Type: genai.TypeNumber, Description: "number of the start element in observe_screen's list"},
+		"to":    {Type: genai.TypeNumber, Description: "number of the end element in observe_screen's list"},
+		"on":    {Type: genai.TypeNumber, Description: "number in observe_screen's list of the element to surround (box, circle)"},
 		"points": {
 			Type:        genai.TypeArray,
-			Description: "[[x,y],...] in look coordinates; two, three for path. Not box or circle.",
+			Description: "[[x,y],...], 0-1000 across and down the look's picture; two, three for path. Not box or circle.",
 			Items:       &genai.Schema{Type: genai.TypeArray, Items: &genai.Schema{Type: genai.TypeNumber}},
 		},
 		"rect": {
 			Type:        genai.TypeObject,
-			Description: "{x,y,w,h} in look coordinates (box, circle), instead of on",
+			Description: "{x,y,w,h}, 0-1000 likewise (box, circle), instead of on",
 			Properties: map[string]*genai.Schema{
 				"x": {Type: genai.TypeNumber}, "y": {Type: genai.TypeNumber},
 				"w": {Type: genai.TypeNumber}, "h": {Type: genai.TypeNumber},
@@ -46,6 +44,15 @@ func drawParameters() *genai.Schema {
 		Required: []string{"shapes"},
 	}
 }
+
+// endConversationTool is the tool the live model ends a spoken conversation with. No ask is offered it (see askAllowedTools); receiveLoop does the ending.
+const endConversationTool = "end_conversation"
+
+// hushTool is the tool June goes silent with while she keeps listening.
+const hushTool = "hush"
+
+// softenTool changes how loud and sharp June sounds.
+const softenTool = "voice_sound"
 
 // toolDefinitions returns June's own function declarations for the Live API.
 // Every declaration is NON_BLOCKING. An unset Behavior means BLOCKING, which tells the Live API to freeze the conversation for the whole duration of a tool call — the model stops speaking and stops listening until the result lands, so a two-second memory lookup becomes two seconds of dead air on a voice call. NON_BLOCKING keeps the model talking and listening while the call runs; the result is folded back in later, at the moment picked by scheduleFor in connect.go. June's own tool execution was already off the receive loop (see runToolCall), so this changes nothing about the transport — only the model-level contract.
@@ -79,24 +86,35 @@ func toolDefinitions() []*genai.Tool {
 			{
 				Behavior:    genai.BehaviorNonBlocking,
 				Name:        "observe_screen",
-				Description: "List the window in front: its app and title, then every clickable or readable element showing, numbered, with its position. Call it before point_at and whenever asked what is on screen.",
-				Parameters:  &genai.Schema{Type: genai.TypeObject},
+				Description: "List a window: its app and title, then every clickable or readable element showing, numbered, with its position. Names the other open windows too, minimised ones included, and can read those. Call it before point_at, and first of all whenever the answer could be in a window that is open now, though they may not say so: a message, a list, a page, a sheet, the state of some work.",
+				Parameters: &genai.Schema{
+					Type: genai.TypeObject,
+					Properties: map[string]*genai.Schema{
+						"window": {Type: genai.TypeString, Description: "Words of its title or app, on any screen. Default: the one in front"},
+					},
+				},
 			},
 			{
 				Behavior:    genai.BehaviorNonBlocking,
 				Name:        "look",
-				Description: "See the window in front as a picture, for what observe_screen cannot list: video, photos, games, drawings, maps, charts, or a frame-only window. It photographs that window's frame, not the whole screen, so the size changes when the front window changes. The result gives the picture's size and place; read points off it in its own coordinates, and only points inside it.",
-				Parameters:  &genai.Schema{Type: genai.TypeObject},
+				Description: "See a window as a picture, for what observe_screen cannot list: video, photos, drawings, maps, charts, or a frame-only window. The result names the other open windows.",
+				Parameters: &genai.Schema{
+					Type: genai.TypeObject,
+					Properties: map[string]*genai.Schema{
+						"window": {Type: genai.TypeString, Description: "Words of its title or app, on any screen. Default: the one in front"},
+					},
+				},
 			},
 			{
 				Behavior:    genai.BehaviorNonBlocking,
 				Name:        "point_at",
-				Description: "Ring one element from the latest observe_screen list so the user can see which you mean.",
+				Description: "Ring one element from the latest observe_screen list so the user can see which you mean. When they want to be shown how, they do the pressing: ring one step at a time with wait, and never click it for them.",
 				Parameters: &genai.Schema{
 					Type: genai.TypeObject,
 					Properties: map[string]*genai.Schema{
 						"n":     {Type: genai.TypeNumber, Description: "Element number"},
 						"label": {Type: genai.TypeString, Description: "Two or three words beside the ring"},
+						"wait":  {Type: genai.TypeBoolean, Description: "In a walkthrough: they press it, and this returns once they act"},
 					},
 					Required: []string{"n"},
 				},
@@ -110,7 +128,7 @@ func toolDefinitions() []*genai.Tool {
 			{
 				Behavior:    genai.BehaviorNonBlocking,
 				Name:        "draw",
-				Description: "Mark up the screen, all shapes in one call. arrow/line take from/to or points, path takes points, box/circle take on or rect. Nothing is clicked.",
+				Description: "Mark up the screen, all shapes in one call, at places in the picture look last gave you, so call look first. arrow/line take from/to or points, path takes points, box/circle take on or rect. Nothing is clicked.",
 				Parameters:  drawParameters(),
 			},
 			{
@@ -120,10 +138,11 @@ func toolDefinitions() []*genai.Tool {
 				Parameters: &genai.Schema{
 					Type: genai.TypeObject,
 					Properties: map[string]*genai.Schema{
-						"n":      {Type: genai.TypeNumber, Description: "Element number"},
-						"x":      {Type: genai.TypeNumber, Description: "x in the look's picture"},
-						"y":      {Type: genai.TypeNumber, Description: "y in the look's picture"},
-						"button": {Type: genai.TypeString, Description: "right for the context menu; left by default"},
+						"n":       {Type: genai.TypeNumber, Description: "Element number"},
+						"x":       {Type: genai.TypeNumber, Description: "0-1000 across the look's picture"},
+						"y":       {Type: genai.TypeNumber, Description: "0-1000 down the look's picture"},
+						"button":  {Type: genai.TypeString, Description: "right for the context menu; left by default"},
+						"commits": {Type: genai.TypeString, Description: commitsDescription},
 						"then": {
 							Type:        genai.TypeArray,
 							Description: "Further taps, each {n} or {x,y}",
@@ -137,6 +156,7 @@ func toolDefinitions() []*genai.Tool {
 							},
 						},
 					},
+					Required: []string{"commits"},
 				},
 			},
 			{
@@ -173,10 +193,11 @@ func toolDefinitions() []*genai.Tool {
 				Parameters: &genai.Schema{
 					Type: genai.TypeObject,
 					Properties: map[string]*genai.Schema{
-						"text":  {Type: genai.TypeString, Description: "The text to type"},
-						"enter": {Type: genai.TypeBoolean, Description: "Press Enter after the text"},
+						"text":    {Type: genai.TypeString, Description: "The text to type"},
+						"commits": {Type: genai.TypeString, Description: commitsDescription},
+						"enter":   {Type: genai.TypeBoolean, Description: "Press Enter after the text"},
 					},
-					Required: []string{"text"},
+					Required: []string{"text", "commits"},
 				},
 			},
 			{
@@ -186,9 +207,10 @@ func toolDefinitions() []*genai.Tool {
 				Parameters: &genai.Schema{
 					Type: genai.TypeObject,
 					Properties: map[string]*genai.Schema{
-						"keys": {Type: genai.TypeString, Description: "One key, or one chord. Enter, Escape, Tab, Space, Up, Down, Left, Right, Backspace, Delete, Home, End, PageUp, PageDown, Insert, Print, F1 to F12, a digit, a letter, a punctuation mark, or a chord like Ctrl+L. One press per call: \"Tab Tab\" is not a key, call press_key twice."},
+						"keys":    {Type: genai.TypeString, Description: "One key, or one chord. Enter, Escape, Tab, Space, Up, Down, Left, Right, Backspace, Delete, Home, End, PageUp, PageDown, Insert, Print, F1 to F12, a digit, a letter, a punctuation mark, or a chord like Ctrl+L. One press per call: \"Tab Tab\" is not a key, call press_key twice."},
+						"commits": {Type: genai.TypeString, Description: commitsDescription},
 					},
-					Required: []string{"keys"},
+					Required: []string{"keys", "commits"},
 				},
 			},
 			{
@@ -198,8 +220,8 @@ func toolDefinitions() []*genai.Tool {
 				Parameters: &genai.Schema{
 					Type: genai.TypeObject,
 					Properties: map[string]*genai.Schema{
-						"x":  {Type: genai.TypeNumber, Description: "x in the look's picture"},
-						"y":  {Type: genai.TypeNumber, Description: "y in the look's picture"},
+						"x":  {Type: genai.TypeNumber, Description: "0-1000 across the look's picture"},
+						"y":  {Type: genai.TypeNumber, Description: "0-1000 down the look's picture"},
 						"dy": {Type: genai.TypeNumber, Description: "steps to scroll, positive is down"},
 					},
 					Required: []string{"x", "y", "dy"},
@@ -232,26 +254,22 @@ func toolDefinitions() []*genai.Tool {
 			{
 				Behavior: genai.BehaviorNonBlocking,
 				Name:     "query_memory",
-				Description: "Topical search over memory (moments, facts, arcs, period summaries). " +
-					"It searches June's record of what the user has already done: it is not a web search and it never reaches or opens anything, so it can no more find a page than remember one nobody visited. For anything on the screen now, or anywhere to get to, use observe_screen and the screen tools. " +
-					"Moments (screen observations) rank with recency; facts/notes do not expire. " +
-					"Use app to restrict to one application (Slack, Firefox, Code). " +
-					"Whenever the question is anchored to a time, a day, a part of a day, a range, pass since/until: " +
-					"the search then runs and ranks entirely inside that window, whereas without it the best matches can all come from the wrong day, and one busy stretch can drown out the rest of its own day. " +
-					"A part of a day gets timestamp bounds, not the whole day: morning is roughly 06:00-12:00, afternoon 12:00-18:00, evening and night after that. " +
-					"For pure day/timeline questions, or 'what was I just doing', use recall. " +
-					"For what a meeting was about, what it decided, or who was in it, pass kind='meeting': that lists the minutes themselves for the window, newest first, instead of ranking, a ranked search finds screens of the user reading minutes before it finds the minutes.",
+				Description: "Search June's record of what the user has done, seen and been told, plans still to come included, or read one item of it in full. " +
+					"It holds screen captures, facts, threads and period summaries, and reaches nothing on the web or the screen. When nothing fits, search again in other words for the same thing; when a hit only names the thing, open it and read on. " +
+					"A search returns the passages that match, each with a reference such as episode#12 and, when only part is shown, the length of the whole text; open takes that reference and returns the text itself. " +
+					"since/until limit the search to when things were recorded, which is not the date they are about. " +
+					"kind='meeting' lists the minutes of meetings in that window. recall gives a timeline.",
 				Parameters: &genai.Schema{
 					Type: genai.TypeObject,
 					Properties: map[string]*genai.Schema{
 						"kind":   {Type: genai.TypeString, Description: "Optional. 'meeting' lists meeting minutes in the window (newest first, query ignored). Omit for a ranked search."},
-						"query":  {Type: genai.TypeString, Description: "What to search for, topic, project, show, person, etc. Never put a time word here ('today', 'yesterday', 'last week'), it will match text instead of dates; use since/until for that."},
+						"query":  {Type: genai.TypeString, Description: "What to find: the user's whole question in their own words, without the days, times or app to search in, which have parameters of their own. The search goes by meaning as well as by words, so one or two bare words find less."},
+						"open":   {Type: genai.TypeString, Description: "Optional, instead of query. A reference from a result, to read that item in full; a long one comes in parts, and episode#12/2 is the second."},
 						"domain": {Type: genai.TypeString, Description: "Optional. Restrict to 'work' or 'personal' memories only. Omit to search everything, weighted toward whichever domain you're currently in."},
 						"app":    {Type: genai.TypeString, Description: "Optional. Restrict moments to this application name (case-insensitive substring, e.g. slack, firefox, code)."},
 						"since":  {Type: genai.TypeString, Description: "Optional. Start of the time window results must fall in. 'today', 'yesterday', a bare date (2026-07-05) meaning its start, or a timestamp (2026-07-05T09:30:00). You know the current date/time, convert other phrases into a concrete date yourself. Omit for no lower bound."},
 						"until":  {Type: genai.TypeString, Description: "Optional. End of the time window (same formats as 'since'; a bare date covers through the end of that day). Omit to mean up to now. For a single day, set since and until to that same date."},
 					},
-					Required: []string{"query"},
 				},
 			},
 			{
@@ -280,11 +298,11 @@ func toolDefinitions() []*genai.Tool {
 				Description: "Timeline or subject recall. Use since/until for chronological periods (yesterday, last Tuesday). " +
 					"A part of a day gets timestamp bounds rather than the whole day, morning roughly 06:00-12:00, afternoon 12:00-18:00, evening and night after that. " +
 					"Use subject for an ongoing arc. Use app to keep only that application's moments. " +
-					"Returns short content+context lines, not raw screen dumps.",
+					"Each line says when it was seen and where.",
 				Parameters: &genai.Schema{
 					Type: genai.TypeObject,
 					Properties: map[string]*genai.Schema{
-						"subject": {Type: genai.TypeString, Description: "Optional. A subject/topic to recall (fuses the matching thread's arc with diverse episode specifics). Cannot be combined with app, since, or until, use one or the other."},
+						"subject": {Type: genai.TypeString, Description: "Optional. A subject/topic to recall (its threads, then all else on it). Cannot be combined with app, since, or until, use one or the other."},
 						"since":   {Type: genai.TypeString, Description: "Optional. Start of the timeline window: 'today', 'yesterday', a bare date (2026-07-05), or a timestamp (2026-07-05T00:00:00). You know the current date/time, convert other phrases like 'July 5th' or 'last week' into a concrete date yourself. Defaults to the start of today."},
 						"until":   {Type: genai.TypeString, Description: "Optional. End of the timeline window (same formats as 'since'). A bare date covers the whole day. Defaults to now. For a single day, set since and until to that same date."},
 						"app":     {Type: genai.TypeString, Description: "Optional. Restrict moments to this application name (case-insensitive substring)."},
@@ -298,34 +316,33 @@ func toolDefinitions() []*genai.Tool {
 					"Use it the moment a request needs more than about three actions, or spans more than one application — \"open Spotify and play this, then open Teams and message Vexil, then see if anyone's replied\", \"open a terminal, start Claude and paste this prompt in\" — and for anything you would otherwise drive by calling observe_screen and click over and over. " +
 					"Pass the whole job as one goal in the user's own words, with everything the job needs inside it: a message to send, a prompt to type, a song to play, all of it, because the job cannot hear the conversation it came from. " +
 					"It runs beside you and takes minutes, so carry on talking while it does; the outcome arrives as this call's result and that is when to say how it went. " +
+					"When a job comes back with a question, ask the user it, and call this again with that job's id and their answer in their own words; never answer for them. " +
 					"For one action on the window already in front, use the screen tools directly instead. For a question about the world, use branch.",
 				Parameters: &genai.Schema{
 					Type: genai.TypeObject,
 					Properties: map[string]*genai.Schema{
-						"goal": {Type: genai.TypeString, Description: "The whole job in one sentence or two, in the user's own words, carrying every detail the job needs."},
+						"goal":   {Type: genai.TypeString, Description: "The whole job in one sentence or two, in the user's own words, carrying every detail the job needs."},
+						"window": {Type: genai.TypeString, Description: "The application or window on the user's own screen, only when they asked for something to be done there while they are at it. Leave it out for anything the web can do: the job then works in June's own browser, out of their way."},
+						"id":     {Type: genai.TypeString, Description: "The waiting job an answer is for."},
+						"answer": {Type: genai.TypeString, Description: "What the user said to that job's question."},
 					},
-					Required: []string{"goal"},
 				},
 			},
 			{
 				Behavior: genai.BehaviorNonBlocking,
 				Name:     "branch",
-				Description: "Resolve one open-ended question or research task that needs cross-referencing " +
-					"several searches to build a complete answer (e.g. \"catch me up on everything about the " +
-					"Riddler project\", or a question spanning multiple topics/timeframes), instead of calling " +
-					"query_memory/recall repeatedly yourself. THIS IS ALSO THE ONLY WAY TO REACH THE WEB: it is the one tool with live search, " +
-					"so anything outside the user's own life, news, prices, documentation, a fact you are not certain of, goes here. " +
-					"Never open a browser to answer a question; opening a page shows it to the user and tells you nothing. " +
-					"Each result comes back with its page's URL, so when the user asks to see one, pass that URL straight to open_url; never type out a URL you did not get from a result, since a guessed one lands the user on a missing page. " +
-					"Runs an internal multi-step search in the " +
-					"background and returns only the final synthesized answer; you will not see, and must not " +
-					"need, its intermediate steps. Prefer query_memory/recall directly for a single simple lookup.",
+				Description: "Think harder about one question. where=their_life: anything about the user that needs reading over days or weeks and judging (the funniest thing they did, how they have been, what they keep putting off, what was decided about something over a month). " +
+					"where=world: THE ONLY WAY TO REACH THE WEB, for anything outside their life or a fact you are not certain of; never open a browser to answer. Results carry page URLs: pass one to open_url when asked, never type your own. " +
+					"It takes a few seconds: think aloud like a person meanwhile, but say no part of the answer until the result is here, then carry on with it. Use query_memory or recall for one simple lookup.",
 				Parameters: &genai.Schema{
 					Type: genai.TypeObject,
 					Properties: map[string]*genai.Schema{
-						"task": {Type: genai.TypeString, Description: "The open-ended question or research task to resolve."},
+						"task":  {Type: genai.TypeString, Description: "The question, in full."},
+						"where": {Type: genai.TypeString, Enum: []string{"their_life", "world"}, Description: "Where the answer lies."},
+						"since": {Type: genai.TypeString, Description: "Optional, their_life only. Start of the period, same formats as query_memory. Defaults to 60 days back."},
+						"until": {Type: genai.TypeString, Description: "Optional, their_life only. End of the period. Defaults to now."},
 					},
-					Required: []string{"task"},
+					Required: []string{"task", "where"},
 				},
 			},
 			{
@@ -349,7 +366,7 @@ func toolDefinitions() []*genai.Tool {
 			{
 				Behavior:    genai.BehaviorNonBlocking,
 				Name:        "save_note",
-				Description: "Save a durable fact the user tells you in conversation, identity, preferences, plans, relationships, projects. This is the only way something said in conversation reaches long-term memory. Not for a todo, that is add_task.",
+				Description: "Save something the user tells you in conversation that is worth finding again later, such as a plan or what happened. It is found only by searching. Who they are, the people in their life, which projects they are in or have left, and preferences go to personal_context instead. Not for a todo, that is add_task.",
 				Parameters: &genai.Schema{
 					Type: genai.TypeObject,
 					Properties: map[string]*genai.Schema{
@@ -362,12 +379,13 @@ func toolDefinitions() []*genai.Tool {
 				Behavior: genai.BehaviorNonBlocking,
 				Name:     "personal_context",
 				Description: "The small store of things known for CERTAIN about the user: who they are, the people in their life " +
-					"(family, colleagues, friends), and preferences they have stated. Every entry goes into every conversation you " +
+					"(family, colleagues, friends), the projects they are part of and whether each still goes on, and preferences they have stated. Every entry goes into every conversation you " +
 					"have with them, so it stays small and it stays true. " +
 					"action \"set\" is only for something the user said about themselves, or confirmed when you asked them. Never " +
 					"put in something you inferred, guessed, or read off their screen, an observation belongs in save_note instead. " +
 					"Call action \"view\" before writing: subjects you already have come back with it, and if one of them covers what " +
 					"you were about to add, edit that subject rather than making a near-duplicate. " +
+					"When they say something here has changed or ended, set it here at once, under the project's or person's own name, so the next conversation starts from it; a note alone would leave these entries saying the old thing. " +
 					"action \"delete\" is for an entry the user says is wrong or no longer true.",
 				Parameters: &genai.Schema{
 					Type: genai.TypeObject,
@@ -384,7 +402,7 @@ func toolDefinitions() []*genai.Tool {
 				Name:     "revise",
 				Description: "Fix or remove something June remembered wrong, or something on the task list: a note, an action item, a thread, or a task. " +
 					"Look it up first with query_memory or recall to get its ref, the \"[note#N]\" or \"[thread#N]\" a result showed you, then call this. A task's ref is the \"task#N\" add_task handed back, or its id in user_tasks. " +
-					"Pass content to correct the text. For an action item, pass state (open, done, or dropped) instead, never leave a task the user says is done still open, and priority (high, normal, or low) when they say how much it matters. " +
+					"Pass content to correct the text. When they say a thing is over or has changed, set its thread to how it stands now right then. For an action item, pass state (open, done, or dropped) instead, never leave a task the user says is done still open, and priority (high, normal, or low) when they say how much it matters. " +
 					"Pass remove to delete a note or a task entirely (a thread cannot be removed, only corrected). A task the user says to drop is deleted, since the list has nowhere to keep a dropped one. " +
 					"Never say you cannot change something on the list.",
 				Parameters: &genai.Schema{
@@ -400,18 +418,39 @@ func toolDefinitions() []*genai.Tool {
 				},
 			},
 			{
+				Behavior:    genai.BehaviorNonBlocking,
+				Name:        "action_items",
+				Description: "List what the user still has to do: the tasks on their list and what they agreed to in meetings, open ones only. It knows nothing of what an open window asks of them. Each carries the reference revise takes.",
+				Parameters:  &genai.Schema{Type: genai.TypeObject, Properties: map[string]*genai.Schema{}},
+			},
+			{
 				Behavior: genai.BehaviorNonBlocking,
-				Name:     "action_items",
-				Description: "List what the user still owes, the things they agreed to do in a meeting and have not " +
-					"closed. Use this for any question about outstanding work, owed tasks, commitments, what is on " +
-					"their plate, or what they need to do. Do not use query_memory for those: an action item's text " +
-					"is the task itself and shares no words with the question, so searching for it finds meetings " +
-					"about meetings instead. This reads the list directly. Each result carries its id, so revise " +
-					"can close one straight afterwards.",
+				Name:     endConversationTool,
+				Description: "End this spoken conversation and turn the microphone off. Call it when the user is clearly finished with you: they say goodbye, or that this is all, in any language. " +
+					"Say your goodbye first, then call this last; it closes once your goodbye has been heard. " +
+					"A pause, a thank you or a finished task is not a goodbye: stay open for those.",
 				Parameters: &genai.Schema{Type: genai.TypeObject, Properties: map[string]*genai.Schema{}},
 			},
-			// The delegate tool is declared in delegate.go beside its handler; screen rounds trim to screenRoundTools, so it costs them nothing.
-			delegateTool,
+			{
+				Behavior: genai.BehaviorNonBlocking,
+				Name:     hushTool,
+				Description: "Go silent and keep listening. Call it, and say nothing at all, not even a yes, when the user wants you to be quiet, shut up, wait or stop talking, in any language. " +
+					"You can be heard again as soon as they next say something.",
+				Parameters: &genai.Schema{Type: genai.TypeObject, Properties: map[string]*genai.Schema{}},
+			},
+			{
+				Behavior: genai.BehaviorNonBlocking,
+				Name:     softenTool,
+				Description: "Change how your own voice sounds to them. This is the only way to do it: saying you are softer changes nothing unless you call this. " +
+					"Call it each time they want you lower, softer, quieter, calmer or less sharp, again if it is still too much (every new request for a change is another call), and with normal when they want the usual voice back. It stays that way in later talks.",
+				Parameters: &genai.Schema{
+					Type:       genai.TypeObject,
+					Properties: map[string]*genai.Schema{"change": {Type: genai.TypeString, Enum: []string{"softer", "normal"}, Description: "softer takes one more step down each time"}},
+					Required:   []string{"change"},
+				},
+			},
+			// The code_job tool is declared in codejob_tool.go beside its handler; screen rounds trim to screenRoundTools, so it costs them nothing.
+			codeJobTool,
 		},
 	}}
 }
@@ -427,7 +466,7 @@ func liveTools() []*genai.Tool {
 func liveToolsFor(model string) []*genai.Tool {
 	tools := dropDeclarations(toolDefinitions(), approvalGatedTools)
 	// Flip point for gemini-3.8-live: its docs list Google Search grounding as supported (read 2026-09-17), so once someone dials a real session with grounding sent beside the function tools and it survives past the first word, exempt config.Live38Model from this branch the way thinkingConfigFor already does. Until that probe it stays off, because a 429 closes the whole voice session a quarter second after connect while a missing web search only degrades it.
-	if strings.HasPrefix(model, "gemini-3") {
+	if model != config.Live25Model {
 		return tools
 	}
 	return append(tools, &genai.Tool{GoogleSearch: &genai.GoogleSearch{}})

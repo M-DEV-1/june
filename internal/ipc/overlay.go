@@ -138,6 +138,14 @@ func (s *Server) Ring(askID string, x, y, w, h int, label string) error {
 	return s.drew(askID, OverlayRequest{Kind: "ring", Label: label, Rects: []OverlayRect{{X: x, Y: y, W: w, H: h}}, TTLMs: defaultOverlayTTLMs})
 }
 
+// Hold draws Ring's ring for the longest the overlay allows, or takes the drawing down when w is 0, for a walk that waits on the owner.
+func (s *Server) Hold(askID string, x, y, w, h int, label string) error {
+	if w <= 0 {
+		return s.drew(askID, OverlayRequest{Kind: "clear"})
+	}
+	return s.drew(askID, OverlayRequest{Kind: "ring", Label: label, Rects: []OverlayRect{{X: x, Y: y, W: w, H: h}}, TTLMs: maxOverlayTTLMs})
+}
+
 // Tap shows a press about to land at one screen point: the overlay's pointer flies there and ripples, with no ink left behind. It is what click, click_at and scroll_at send just before they drive the real pointer, so the user sees where the press is going. Input: the id of the ask acting (empty, or overlayNoAsk, when none is), the point in screen pixels, and the label of what is there when known. Output: nil once broadcast, or ErrNoOverlayWindow when nothing was listening.
 func (s *Server) Tap(askID string, x, y int, label string) error {
 	return s.drew(askID, OverlayRequest{Kind: "tap", Label: label, Points: [][2]int{{x, y}}, TTLMs: defaultOverlayTTLMs})

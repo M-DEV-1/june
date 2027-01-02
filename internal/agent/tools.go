@@ -99,6 +99,36 @@ func parseRef(ref string) (string, int64, error) {
 	return kind, id, nil
 }
 
+// openMemory is query_memory's "open". Input: a reference as a result showed it, with "/2" on the end for its second part. Output: that part of the text, and the reference of the part after it.
+func (a *Agent) openMemory(ctx context.Context, open any) string {
+	text, _ := open.(string)
+	ref, partText, more := strings.Cut(strings.Trim(strings.TrimSpace(text), "[]"), "/")
+	kind, id, err := parseRef(ref)
+	part := 1
+	if more && err == nil {
+		part, err = strconv.Atoi(partText)
+	}
+	if err != nil {
+		return toolError(`open takes a reference from a result, like "episode#12", or "episode#12/2" for its second part`)
+	}
+	hit, parts, err := a.brain.ReadMemory(ctx, kind, id, part)
+	if err != nil {
+		slog.Error("query_memory: open failed", "ref", text, "error", err)
+		return toolError(storeUnavailable)
+	}
+	if parts == 0 {
+		return toolError("nothing is stored under " + ref)
+	}
+	if part < 1 || part > parts {
+		return toolError(fmt.Sprintf("%s has %d parts", ref, parts))
+	}
+	out := db.FormatHits([]db.MemoryHit{hit}, db.MemoryPart)[0]
+	if part < parts {
+		out += fmt.Sprintf("\n(part %d of %d, the next is %s/%d)", part, parts, ref, part+1)
+	}
+	return withReviseHint(out)
+}
+
 // optionalWindow parses since/until when either is given, for tools where no dates means no time filter at all (unlike recall, whose timeline branch defaults to today — see recallBounds).
 // Output: the bounds, whether any filtering should happen, and a parse error. A zero bound means unbounded on that side.
 func optionalWindow(args map[string]any, now time.Time) (time.Time, time.Time, bool, error) {
@@ -128,12 +158,15 @@ func optionalWindow(args map[string]any, now time.Time) (time.Time, time.Time, b
 // queryMemoryHits is how many hits query_memory shows the model. The since/until window is enforced inside HybridSearchWindow (SQL-side, before top-k), so a windowed call asks for the same limit as a plain one.
 const queryMemoryHits = 10
 
+// queryMemoryRunes is how much stored text one query_memory or recall-by-subject result shows, shared by its hits.
+const queryMemoryRunes = 16000
+
 // sensitivePathSubstrings/sensitivePathSuffixes are the paths read_file refuses — credentials, SSH/GPG/cloud keys, and june's own IPC token, all of which the model could otherwise read and ship to the Gemini API with zero user involvement. Matched against the path as given plus its absolute form, so both a relative "id_rsa" and "~/.ssh/id_rsa" (which filepath.Abs can't expand "~" in, but still contains the ".ssh/" substring literally) get caught.
 // The token is matched by its file name alone: it lives at ipc-token in the data directory (ipctoken.DefaultPath), which is %LOCALAPPDATA%\june on Windows, ~/.local/share/june on Linux and wherever JUNE_DATA_DIR says, and the old "june-db/ipc-token" pattern matched none of them, only the relative fallback for a machine with no home directory.
 var sensitivePathSubstrings = []string{".ssh/", ".gnupg/", ".aws/", ".env", "id_rsa", "id_ed25519", "credentials", "shadow", "ipc-token"}
 var sensitivePathSuffixes = []string{".pem", ".key"}
 
-// isSensitivePath reports whether path matches one of the patterns above. It only looks at the string and never touches the filesystem, since redactLine runs it on every line of free text that goes into a delegate brief; isSensitiveFile is the version that also resolves the path.
+// isSensitivePath reports whether path matches one of the patterns above. It only looks at the string and never touches the filesystem, since RedactBlock runs it on every line of free text that goes into a delegate brief; isSensitiveFile is the version that also resolves the path.
 func isSensitivePath(path string) bool {
 	candidates := []string{path}
 	if abs, err := filepath.Abs(path); err == nil {
@@ -159,7 +192,13 @@ func isSensitivePath(path string) bool {
 	return false
 }
 
-// isSensitiveFile is isSensitivePath for a path read_file is about to open, and also checks the file the path really is: a path can reach a key through a symbolic link, or on Windows through an 8.3 short name (C:\Users\me\AWS~1\CREDEN~1), and neither spells out a pattern. Resolving a path does filesystem I/O, and on Windows a //host/share path opens an SMB connection to that host, which is why only read_file does it, on a path it is about to open anyway, and not redactLine on every line of a brief. Only an existing path resolves, and read_file can only read one of those.
+// RedactBlock drops every line of s that names a secret, by the field words of secretPattern or a credential path, before s goes out unattended.
+func RedactBlock(s string) string {
+	kept := slices.DeleteFunc(strings.Split(s, "\n"), func(line string) bool { return secretPattern.MatchString(line) || isSensitivePath(line) })
+	return strings.Join(kept, "\n")
+}
+
+// isSensitiveFile is isSensitivePath for a path read_file is about to open, and also checks the file the path really is: a path can reach a key through a symbolic link, or on Windows through an 8.3 short name (C:\Users\me\AWS~1\CREDEN~1), and neither spells out a pattern. Resolving a path does filesystem I/O, and on Windows a //host/share path opens an SMB connection to that host, which is why only read_file does it, on a path it is about to open anyway, and not RedactBlock on every line of a brief. Only an existing path resolves, and read_file can only read one of those.
 func isSensitiveFile(path string) bool {
 	if isSensitivePath(path) {
 		return true
@@ -210,15 +249,29 @@ var brainRequiredTools = map[string]bool{
 // Every path that runs a tool comes through here — the ask loop, the sub-task loop, the computer-use job and the live voice session — which is why the record is written at this one point rather than at each of them. Before this the live session recorded nothing at all, so the tools it used most were invisible to anything reading the store.
 func (a *Agent) executeTool(ctx context.Context, name string, args map[string]any) string {
 	start := time.Now()
+	// Any other tool call means the owner or the model has moved on from a walk's wait.
+	if !inJob(ctx) {
+		a.stopWalk()
+	}
+	if tab := a.webTab(ctx); tab != nil && name == "open_app" && ownerNamed(tab, args) {
+		a.leaveWeb(ctx, tab)
+	}
 	var result string
-	if busy := a.screenBusy(ctx, name); busy != "" {
-		result = toolError(busy)
+	if refusal := a.screenRefused(ctx, name); refusal != "" {
+		result = toolError(refusal)
 	} else {
 		result = a.runTool(ctx, name, args)
+		// The model can answer this itself, so it does not reach the owner as a stop.
+		if strings.Contains(result, sayWhat) {
+			result = toolError(sayWhat)
+		}
 	}
 	outcome := toolOutcome(result)
 	if outcome == OutcomeOK {
 		a.holdScreen(ctx, name)
+	}
+	if brainRequiredTools[name] {
+		a.notePrivate(ctx, memorySource)
 	}
 	if rec := recorderFrom(ctx); rec != nil {
 		rec(ToolRecord{
@@ -235,10 +288,22 @@ func (a *Agent) executeTool(ctx context.Context, name string, args map[string]an
 	return result
 }
 
+// actingTools are the tools that press or type, and so must say what they commit.
+var actingTools = map[string]bool{"click": true, "click_at": true, "type_text": true, "press_key": true}
+
 // runTool is the tool switch itself: what each tool name does, with no recording or timing around it.
 func (a *Agent) runTool(ctx context.Context, name string, args map[string]any) string {
 	if a.brain == nil && brainRequiredTools[name] {
 		return toolError(storeUnavailable)
+	}
+	commits, _ := args["commits"].(string)
+	if actingTools[name] && strings.TrimSpace(commits) == "" {
+		return toolError(`nothing was done: call ` + name + ` again with commits set. ` + commitsDescription)
+	}
+	if tab := a.webTab(ctx); tab != nil {
+		if result, handled := a.runWeb(ctx, tab, name, args); handled {
+			return result
+		}
 	}
 	switch name {
 	case "read_file":
@@ -281,9 +346,20 @@ func (a *Agent) runTool(ctx context.Context, name string, args map[string]any) s
 		return strings.Join(lines, "\n")
 
 	case "observe_screen":
-		app, title, nodes, err := a.observe(ctx)
+		other, note, errText := a.askedWindow(ctx, args)
+		if errText != "" {
+			return errText
+		}
+		observe := a.observe
+		if other != nil {
+			observe = func(ctx context.Context) (string, string, []act.Node, error) { return a.observeWindow(ctx, *other) }
+		}
+		app, title, nodes, err := observe(ctx)
 		if err != nil {
 			slog.Warn("observe_screen failed", "error", err)
+			if !inJob(ctx) && !errors.Is(err, tracker.ErrPaused) {
+				return toolError("could not list the screen: "+err.Error()+"; call look to see it as a picture") + note
+			}
 			return toolError("could not look at the screen: " + err.Error())
 		}
 		items := act.Filter(nodes)
@@ -291,11 +367,11 @@ func (a *Agent) runTool(ctx context.Context, name string, args map[string]any) s
 		previous := a.lastScreen(ctx)
 		if len(items) == 0 {
 			a.rememberScreen(ctx, items, screenSnapshot{app: app, title: title})
-			return app + " · " + title + "\n(nothing actionable is showing)" + frameOnlyNote(inJob(ctx))
+			return app + " · " + title + "\n(nothing actionable is showing)" + frameOnlyNote(inJob(ctx)) + note
 		}
 		lines := strings.Split(act.Format(items), "\n")
 		a.rememberScreen(ctx, items, screenSnapshot{app: app, title: title, lines: lines})
-		return observeResult(app, title, lines, previous, inJob(ctx))
+		return observeResult(app, title, lines, previous, inJob(ctx)) + note
 
 	case "look":
 		if inJob(ctx) {
@@ -304,18 +380,24 @@ func (a *Agent) runTool(ctx context.Context, name string, args map[string]any) s
 		if a.capture == nil {
 			return toolError("this session cannot see the screen")
 		}
-		shot, err := a.capture(ctx)
+		other, note, errText := a.askedWindow(ctx, args)
+		if errText != "" {
+			return errText
+		}
+		capture := a.capture
+		if other != nil {
+			capture = func(ctx context.Context) (tracker.Capture, error) { return a.captureWindow(ctx, *other) }
+		}
+		shot, err := capture(ctx)
 		if err != nil {
 			slog.Warn("look failed", "error", err)
-			return toolError("could not take a picture of the screen: " + err.Error())
+			return toolError("could not take a picture of the screen: "+err.Error()) + note
 		}
 		// There is no count of looks: a video, a loading page or a window redrawing itself changes with nothing done in between, and a screen nobody touched does not, so the only look turned away is one at the very picture the model already has.
 		if !recordLook(ctx, shot) {
-			return unchangedLookMarker + ", so the picture you already have is what is showing; act on it, or wait_for a change"
+			return unchangedLookMarker + ", so the picture you already have is what is showing; act on it, or wait_for a change" + note
 		}
-		// A channel that cannot be handed a picture with the tool result is given a road of its own here: the Live voice session takes its tool results as text, so without this it took a picture it was never shown and every coordinate it named afterwards was refused. Nothing changes for a text ask, which has no sender and collects the picture through takeLook instead.
-		deliverPicture(ctx, shot)
-		return fmt.Sprintf("here is the picture, %d wide and %d high. Its top-left corner is %d,%d on the screen and one of its pixels is %.2f screen pixels, so point at things in it with its own coordinates and draw will put them back on the screen for you.", shot.W, shot.H, shot.X, shot.Y, shot.Scale)
+		return fmt.Sprintf("here is the picture, %d wide and %d high. Places in it run from 0 to %d across and from 0 to %d down, whatever its shape.", shot.W, shot.H, tracker.PlaceScale, tracker.PlaceScale) + note
 
 	case "point_at":
 		it, errText := a.seenItem(ctx, args)
@@ -342,6 +424,9 @@ func (a *Agent) runTool(ctx context.Context, name string, args map[string]any) s
 		note := ""
 		if hadRemembered {
 			note = targetMismatchNote(questionFrom(ctx), &remembered, it.Label)
+		}
+		if waitingCall(name, args) && a.Hold != nil && !inJob(ctx) {
+			return a.awaitPress(ctx, it, label) + note
 		}
 		return fmt.Sprintf("ringed [%d] %s %q", it.N, it.Role, it.Label) + note
 
@@ -488,15 +573,15 @@ func (a *Agent) runTool(ctx context.Context, name string, args map[string]any) s
 			return errText
 		}
 		focused, known, window := target.field, target.known, target.window
-		if !known && !blindConsent(questionFrom(ctx)) && !goAllowed(ctx) {
+		if !known && !goAhead(questionFrom(ctx), "") && !goAllowed(ctx) {
 			// press_key is named because it is the only way in that the model itself can take. The other two ways past this line — the phrase in the question and the go field on the request — are both the user's, and a model that has hit this mid-task cannot reach either. On 2026-09-20 a GNOME Clocks run was refused here twice, told to ask for something it could not ask for, and found press_key on its own eighty seconds later.
 			return fmt.Sprintf("Stopped before typing: the keyboard is held by %s %q in %q, which is no place to type. Click the field first. If this window draws its own fields and publishes none of them, send the characters one at a time with press_key instead.", focused.Role, focused.Label, window)
 		}
 		if secretField(focused, window) {
 			return fmt.Sprintf("Stopped before typing into %s %q in %q, I never type passwords, card numbers or other secrets, so say it yourself once the field is focused.", focused.Role, focused.Label, window)
 		}
-		if irreversible(focused, window, true) && !consented(questionFrom(ctx), matchedVerb(focused, window)) && !goAllowed(ctx) {
-			return fmt.Sprintf("Stopped before typing into %s %q in %q. %s", focused.Role, focused.Label, window, consentPrompt(matchedVerb(focused, window)))
+		if stop := a.mayAct(ctx, step{how: "type", keys: text, enter: enter, addressBar: a.inAddressBar(ctx), commits: commits, item: focused, window: window}); stop != "" {
+			return fmt.Sprintf("Stopped before typing into %s %q in %q, %s", focused.Role, focused.Label, window, stop)
 		}
 		if enter {
 			text += "\n"
@@ -525,12 +610,12 @@ func (a *Agent) runTool(ctx context.Context, name string, args map[string]any) s
 		if errText != "" {
 			return errText
 		}
-		if pressesFocused(keys) {
-			// Enter, Space and the Send chords press whatever has keyboard focus, which is a click by another name, so they go through the same stop line the click tool does — against the control the keys will reach (see keysGoTo), checked against the window's own title as well when nothing readable holds the keyboard.
-			focused, window := target.field, target.window
-			if irreversible(focused, window, false) && !consented(questionFrom(ctx), matchedVerb(focused, window)) && !goAllowed(ctx) {
-				return fmt.Sprintf("Stopped before pressing %s on %s %q in %q. %s", keys, focused.Role, focused.Label, window, consentPrompt(matchedVerb(focused, window)))
-			}
+		if secretKey(keys, target.field, target.window) {
+			return fmt.Sprintf("Stopped before pressing %s on %s %q in %q, I never type passwords, card numbers or other secrets, so say it yourself.", keys, target.field.Role, target.field.Label, target.window)
+		}
+		// Every key passes the gate against the control the keys will reach (see keysGoTo).
+		if stop := a.mayAct(ctx, step{how: "key", keys: keys, addressBar: a.inAddressBar(ctx), commits: commits, item: target.field, window: target.window}); stop != "" {
+			return fmt.Sprintf("Stopped before pressing %s on %s %q in %q, %s", keys, target.field.Role, target.field.Label, target.window, stop)
 		}
 		dev, errText := a.inputDevice(ctx)
 		if errText != "" {
@@ -542,6 +627,8 @@ func (a *Agent) runTool(ctx context.Context, name string, args map[string]any) s
 			}
 			return toolError(fmt.Sprintf("could not press %s: %v", keys, err))
 		}
+		// Ctrl+L in a browser puts the keyboard in the address bar, where Enter only opens a page.
+		a.askState(ctx).addressBar = strings.EqualFold(keys, "ctrl+l") && isBrowser(frontApp(target.window))
 		// Tab, Shift+Tab and the arrows move the keyboard off whatever the last click focused, and nothing here can say where to, so the next Enter or Space has to be refused rather than checked against a control this session can no longer vouch for.
 		if movesFocus(keys) {
 			a.focusLost(ctx)
@@ -601,8 +688,11 @@ func (a *Agent) runTool(ctx context.Context, name string, args map[string]any) s
 		return fmt.Sprintf("opened %s in browser; the browser window was not brought to the front, so it may be behind the window that was in front; bring the browser forward with open_app before reading the page", raw)
 
 	case "query_memory":
-		if msg := checkArgs(args, "query", "domain", "app", "since", "until", "kind"); msg != "" {
+		if msg := checkArgs(args, "query", "open", "domain", "app", "since", "until", "kind"); msg != "" {
 			return toolError(msg)
+		}
+		if hasArg(args, "open") {
+			return a.openMemory(ctx, args["open"])
 		}
 		query, ok := args["query"].(string)
 		if !ok {
@@ -642,7 +732,7 @@ func (a *Agent) runTool(ctx context.Context, name string, args map[string]any) s
 			// "Nothing exists" and "the filters removed everything" are different answers and the model has to be able to tell them apart — answering the second as the first is how a question about episodes watched today got a flat no while the rows sat in the store.
 			desc := filterDescription(app, since, until)
 			if desc == "" {
-				return "no memory matches"
+				return "no memory matches" + openWindowNote
 			}
 			total := found
 			if total == 0 && timed {
@@ -654,28 +744,9 @@ func (a *Agent) runTool(ctx context.Context, name string, args map[string]any) s
 			if total > 0 {
 				return fmt.Sprintf("%d matches, none %s", total, desc)
 			}
-			return "no memory matches"
+			return "no memory matches" + openWindowNote
 		}
-		lines := make([]string, 0, len(hits))
-		// A minute-sampled screen produces runs of byte-identical captures, and ten copies of one row crowd nine real answers out of the result. Dedupe on the content itself (not the whole line — the same text five minutes apart is still the same information).
-		seen := make(map[string]bool, len(hits))
-		for _, h := range hits {
-			if key := strings.TrimSpace(h.Content); key != "" {
-				if seen[key] {
-					continue
-				}
-				seen[key] = true
-			}
-			// Content is excerpted via db.FormatHit/FormatNoteHit like every other read path — an unformatted hit can inject tens of KB from a single oversized row (see RetrieveRelevant/RecallSubject, which already do this).
-			// Notes are the only source revise can follow up on, so they're the only hits that carry their ref_id in the surfaced line — the model needs it in hand to act on a correction.
-			// The *WithSource variants append a {"source":{...}} tag ask.go's Evidence extraction reads back out — a caller can then show which stored row an answer leaned on, instead of a paraphrase nobody can trace.
-			if h.Source == "note" {
-				lines = append(lines, db.FormatNoteHitWithSource(h, 0))
-			} else {
-				lines = append(lines, db.FormatHitWithSource(h, 0))
-			}
-		}
-		return withReviseHint(strings.Join(lines, "\n"))
+		return withReviseHint(strings.Join(db.FormatHits(hits, queryMemoryRunes), "\n")) + seenNote(hits)
 
 	case "query_store":
 		if msg := checkArgs(args, "query"); msg != "" {
@@ -700,14 +771,15 @@ func (a *Agent) runTool(ctx context.Context, name string, args map[string]any) s
 		}
 		if subject, ok := args["subject"].(string); ok && strings.TrimSpace(subject) != "" {
 			slog.Info("recalling subject", "subject", subject)
-			lines, err := a.brain.RecallSubject(ctx, subject, recallSubjectLimit)
+			hits, err := a.brain.RecallSubject(ctx, subject, recallSubjectLimit)
 			if err != nil {
 				slog.Error("recall: subject lookup failed", "subject", subject, "error", err)
 				return toolError(storeUnavailable)
 			}
-			if len(lines) == 0 {
+			if len(hits) == 0 {
 				return "no memory of that subject"
 			}
+			lines := db.FormatHits(hits, queryMemoryRunes)
 			// RecallSubject takes only a subject and a limit — it has no app filter and no date window — so combining subject with either can't be honored. Erroring taught the model nothing (it made the same call twice in one session) and cost the turn; the answer plus a line saying which filter was dropped is what it was after.
 			var ignored []string
 			if hasArg(args, "since") || hasArg(args, "until") {
@@ -766,8 +838,15 @@ func (a *Agent) runTool(ctx context.Context, name string, args map[string]any) s
 		if !ok || strings.TrimSpace(task) == "" {
 			return toolError("branch needs the question to work on")
 		}
+		where, _ := args["where"].(string)
+		if where != "their_life" && where != "world" {
+			return toolError(`branch needs where to be "their_life" or "world"`)
+		}
 		if !takeBranch(ctx) {
 			return toolError(fmt.Sprintf("I have already run %d background searches for this; answer from what they found, or use query_memory or recall", maxBranchesPerAsk))
+		}
+		if where == "their_life" {
+			return a.askLife(ctx, task, args)
 		}
 		// webSearch calls a real search engine directly (Exa, falling back to Tavily) — the cheapest and fastest path. When neither is configured or both fail, the task goes to whichever brain the router says has a web search of its own, the same way a typed ask does, instead of telling the model the web is out of reach.
 		result, err := a.webSearch(ctx, task)
@@ -782,18 +861,21 @@ func (a *Agent) runTool(ctx context.Context, name string, args map[string]any) s
 		return result
 
 	case "do":
-		goal, _ := args["goal"].(string)
-		goal = strings.TrimSpace(goal)
-		if goal == "" {
+		arg := func(name string) string { s, _ := args[name].(string); return strings.TrimSpace(s) }
+		job := JobRequest{Goal: arg("goal"), Window: arg("window"), ID: arg("id"), Answer: arg("answer")}
+		if job.Goal == "" && (job.ID == "" || job.Answer == "") {
 			return toolError("do needs the whole job in one goal, in the user's own words")
+		}
+		if _, owner := ctx.Value(shownItemKey{}).([2]string); job.Answer != "" && !owner {
+			return toolError("a job is answered only when they have just asked for it")
 		}
 		if a.RunJob == nil {
 			return toolError("this session cannot start a job, so work the screen a step at a time instead")
 		}
-		slog.Info("do: handing a chain of work to the job runner", "goal", goal)
-		said, err := a.RunJob(ctx, goal)
+		slog.Info("do: handing a chain of work to the job runner", "goal", job.Goal, "answers", job.ID)
+		said, err := a.RunJob(ctx, job)
 		if err != nil {
-			slog.Warn("do: the job runner would not take it", "goal", goal, "error", err)
+			slog.Warn("do: the job runner would not take it", "goal", job.Goal, "error", err)
 			return toolError(fmt.Sprintf("that job did not start: %v", err))
 		}
 		return said
@@ -995,22 +1077,57 @@ func (a *Agent) runTool(ctx context.Context, name string, args map[string]any) s
 			slog.Error("action_items: read failed", "error", err)
 			return toolError("could not read the action items")
 		}
-		if len(items) == 0 {
-			return "nothing outstanding, no open action items"
+		tasks, err := a.brain.UserTasks(ctx)
+		if err != nil {
+			slog.Error("action_items: read failed", "error", err)
+			return toolError("could not read the tasks")
 		}
-		var b strings.Builder
-		// Open items never expire by design — "an owed task does not stop being owed" — so the list only grows, and it is prompt text like any other tool result.
-		if len(items) > maxToolRows {
-			items = items[:maxToolRows]
+		type owed struct {
+			line string
+			at   time.Time
+		}
+		var open []owed
+		for _, t := range tasks {
+			if !t.Done {
+				open = append(open, owed{fmt.Sprintf("[task#%d] %s", t.ID, t.Title), t.Created})
+			}
 		}
 		for _, it := range items {
-			// The id leads so revise can close one without a second lookup, and the source meeting trails so the model can say where a task came from.
-			fmt.Fprintf(&b, "[note#%d] %s\n", it.NoteID, it.Note())
+			open = append(open, owed{fmt.Sprintf("[note#%d] %s", it.NoteID, it.Note()), it.Created})
 		}
-		return strings.TrimRight(b.String(), "\n")
+		if len(open) == 0 {
+			return "nothing outstanding"
+		}
+		// Open items never expire by design, so the list only grows and the newest of both kinds are shown.
+		slices.SortStableFunc(open, func(a, b owed) int { return b.at.Compare(a.at) })
+		var lines []string
+		for _, o := range open[:min(len(open), maxToolRows)] {
+			lines = append(lines, o.line)
+		}
+		if more := len(open) - maxToolRows; more > 0 {
+			lines = append(lines, fmt.Sprintf("(%d older ones are not shown)", more))
+		}
+		return strings.Join(lines, "\n")
 
-	case "delegate":
-		return delegateHandler(ctx, a, args)
+	case "code_job":
+		return a.codeJob(ctx, args)
+
+	case "card":
+		return a.card(ctx, args)
+
+	case endConversationTool:
+		if !a.ending.Load() {
+			return toolError("the conversation stays open: only something the user has just said can end it")
+		}
+		return "the conversation is closing"
+
+	case hushTool:
+		// receiveLoop has already silenced her.
+		return "you are silent now: say nothing until they next speak to you"
+
+	case softenTool:
+		change, _ := args["change"].(string)
+		return a.soft.step(change)
 
 	default:
 		slog.Warn("unknown tool called", "tool", name)
@@ -1040,6 +1157,9 @@ func recordedArgs(name string, args map[string]any) string {
 func toolActivitySummary(name string, args map[string]any) string {
 	switch name {
 	case "query_memory":
+		if ref, ok := args["open"].(string); ok && ref != "" {
+			return quoteArg(ref)
+		}
 		if q, ok := args["query"].(string); ok {
 			return quoteArg(q)
 		}
@@ -1132,7 +1252,7 @@ func resultSummary(name, result string) string {
 	if strings.HasPrefix(result, "Stopped before ") {
 		return "stopped"
 	}
-	switch result {
+	switch strings.TrimSuffix(result, openWindowNote) {
 	case "no memory matches", "no memory of that subject", "no episodes in that window", "no rows matched":
 		return "0 hits"
 	case "saved":
@@ -1145,7 +1265,7 @@ func resultSummary(name, result string) string {
 		return "fixed"
 	}
 	if name == "query_memory" || name == "recall" {
-		return fmt.Sprintf("%d hits", strings.Count(result, "\n")+1)
+		return fmt.Sprintf("%d hits", db.CountHits(result))
 	}
 	if name == "observe_screen" {
 		line, _, _ := strings.Cut(result, "\n")
@@ -1245,7 +1365,7 @@ func (a *Agent) listMeetingNotes(ctx context.Context, since, until time.Time) st
 			left++
 			continue
 		}
-		lines = append(lines, fmt.Sprintf("[note#%d] %s: %s", n.ID, n.CreatedAt.Format("Mon Jan 2 15:04"), db.FormatNoteHitWithSource(db.MemoryHit{Source: "note", RefID: n.ID, Content: n.Content, CreatedAt: n.CreatedAt}, 0)))
+		lines = append(lines, fmt.Sprintf("[note#%d] %s: %s", n.ID, n.CreatedAt.Local().Format(db.SeenLayout), db.FormatNoteHitWithSource(db.MemoryHit{Source: "note", RefID: n.ID, Content: n.Content, CreatedAt: n.CreatedAt}, 0)))
 	}
 	if len(lines) == 0 {
 		if desc := filterDescription("", since, until); desc != "" {
@@ -1265,13 +1385,16 @@ var typingPlaces = map[string]bool{"entry": true, "text": true, "password text":
 // keyboardHolder reads which element of the window in front holds the keyboard. The tracker's read in production, a stand-in in the tests; it is a package variable rather than a field on Agent because the stop lines it serves are the package's, not one session's.
 var keyboardHolder = tracker.FocusedElement
 
+// inAddressBar reports whether the last thing that moved the keyboard was Ctrl+L in a browser.
+func (a *Agent) inAddressBar(ctx context.Context) bool { return a.askState(ctx).addressBar }
+
 // holderItem is the element keyboardHolder read, as the item the stop lines and the result line are put against. A label that is only the box's own contents is dropped: UI Automation names a box that has no name by its value, so that label is what is in the box, up to an observe line's 500 characters, which the stop lines would quote back and a job's result would keep. Input: the element read. Output: the item.
 func holderItem(n act.Node) act.Item {
 	label := n.Label
 	if v := strings.TrimSpace(n.Value); v != "" && label == v {
 		label = ""
 	}
-	return act.Item{Role: n.Role, Label: label, Ref: n.Ref}
+	return act.Item{Role: n.Role, Label: label, Ref: n.Ref, Search: n.Search, Default: n.Default}
 }
 
 // keyboardField says which control the keys are about to reach and whether this session can vouch for the answer. Input: the call's context and the item the last numbered click acted on. Output: the control to put the stop lines against, false when the keyboard is provably somewhere the keys have no place to land, a note naming where they are going when that is not the clicked control, and whether that control was read as holding the keyboard rather than assumed to.
@@ -1308,6 +1431,10 @@ type keysTarget struct {
 // keysGoTo works out where the keys of a type_text or press_key will land, and refuses to send them anywhere but the window this session last looked at. Input: the call's context, and whether text is about to be typed rather than a key pressed. Output: the target, or a tool error naming the window in front and the one observe_screen listed.
 // The field the last numbered click acted on stands in for the one the keyboard is in — "click the field first" is the documented way to reach type_text — and keyboardField reads who really holds the keys. With no such click, the tree is asked who holds the keyboard now. That used to be done only after a click at a point: with nothing clicked at all the checks were put against an empty item and the last listing's title, so a password box or a Send box in a window that had just come forward was checked against neither, and the keys went into it.
 func (a *Agent) keysGoTo(ctx context.Context, typing bool) (keysTarget, string) {
+	// While paused nothing may read who holds the keyboard, and keys sent without that read could land in a password box unchecked.
+	if tracker.Paused() {
+		return keysTarget{}, toolError(tracker.ErrPaused.Error())
+	}
 	t := keysTarget{known: true}
 	// held is the ref of the control read as holding the keyboard, "" when none was: a click remembered but not read back (no focus reader, a failed read, nothing readable holding the keys) is only assumed to still have them, and the window is then read fresh rather than taken on its word.
 	held := ""

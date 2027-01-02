@@ -60,21 +60,20 @@ func TestPageURL(t *testing.T) {
 // The address travels with the capture to the episode, and it is kept when the page's text has not changed since the last capture, because the user can move between two pages that read the same.
 func TestTieredCapture_CarriesThePageAddress(t *testing.T) {
 	d := NewDaemon(nil, time.Second, time.Second, nil, nil)
-	d.media = func(context.Context) bool { return false }
+	d.media = func(context.Context, Activity) bool { return false }
 	page := screenRead{text: "a long enough body of text", url: "https://example.org/docs"}
 	d.text = func() (screenRead, error) { return page, nil }
 
-	var lastA11y, lastVision string
-	var lastVisionTime time.Time
+	var lastA11y, lastOCR string
 	act := Activity{App: "Brave", Title: "Docs"}
 
-	first := d.tieredCapture(context.Background(), act, &lastA11y, &lastVision, &lastVisionTime)
+	first := d.tieredCapture(context.Background(), act, &lastA11y, &lastOCR)
 	if first.url != page.url || first.text != page.text {
 		t.Fatalf("first capture = %+v, want the page's text and address", first)
 	}
 
 	page.url = "https://example.org/other"
-	second := d.tieredCapture(context.Background(), act, &lastA11y, &lastVision, &lastVisionTime)
+	second := d.tieredCapture(context.Background(), act, &lastA11y, &lastOCR)
 	if second.text != "" {
 		t.Fatalf("second capture text = %q, want nothing for an unchanged page", second.text)
 	}

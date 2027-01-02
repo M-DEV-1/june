@@ -81,15 +81,7 @@ fi
 
 # A Wayland session never hands a global key grab to June's hidden window, so the shortcut that shows June (Ctrl+Alt+Space, as on Windows) is a GNOME custom keybinding that runs june-window-toggle, which signals the window the way the Tauri window's listen_for_toggle_signal expects. internal/ipc/settings.go finds the binding by that command name to show the shortcut in setup.
 if [ "$is_gnome" = true ] && command -v gsettings >/dev/null 2>&1; then
-	cat > "$bin/june-window-toggle" <<'EOF'
-#!/bin/sh
-# Shows or hides June's window: signals the window process named in window.pid in June's data directory. The pid is checked against /proc first, because a window that died without removing its pid file leaves a number the system may have given to an unrelated program, and SIGHUP ends most programs.
-pid="$(cat "${JUNE_DATA_DIR:-${XDG_DATA_HOME:-$HOME/.local/share}/june}/window.pid" 2>/dev/null)" || exit 0
-case "$pid" in '' | *[!0-9]*) exit 0 ;; esac
-grep -aq june-window "/proc/$pid/cmdline" 2>/dev/null && kill -HUP "$pid"
-exit 0
-EOF
-	chmod 0755 "$bin/june-window-toggle"
+	install -m 0755 "$here/june-window-toggle" "$bin/june-window-toggle"
 
 	media_keys=org.gnome.settings-daemon.plugins.media-keys
 	# ponytail: a home directory path with a space or a quote in it would be split by GNOME's command parsing; add quoting to the command if that is ever seen.

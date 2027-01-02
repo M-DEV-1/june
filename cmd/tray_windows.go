@@ -28,6 +28,9 @@ const trayQuitWait = time.Second
 // The services start before the tray so a tray that cannot be created leaves the daemon running headless: systray only logs a failed setup and never calls onReady.
 // It returns when ctx is cancelled, when Quit June is clicked, or when Windows ends the session.
 func runDaemonSupervisor(ctx context.Context, listener net.Listener) {
+	// A quit from the tray ends the background work before the services stop, as a quit from the window does.
+	ctx, cancel := context.WithCancel(ctx)
+	defer cancel()
 	stop, tracking, err := startDaemonServices(ctx, listener)
 	if err != nil {
 		slog.Error("failed to start daemon services", "error", err)
@@ -37,6 +40,7 @@ func runDaemonSupervisor(ctx context.Context, listener net.Listener) {
 	if !trayWanted() {
 		slog.Info("Daemon running in background (no tray icon: JUNE_NO_TRAY is set).")
 		<-ctx.Done()
+		cancel()
 		stop()
 		return
 	}
@@ -80,6 +84,7 @@ func runDaemonSupervisor(ctx context.Context, listener net.Listener) {
 	case <-quitCh:
 		slog.Info("Quit requested via System Tray")
 	}
+	cancel()
 	stop()
 	close(stopped)
 	systray.Quit()

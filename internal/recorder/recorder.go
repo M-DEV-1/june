@@ -22,6 +22,7 @@ import (
 	"june/internal/db"
 	"june/internal/memory"
 	"june/internal/obs"
+	"june/internal/proactive"
 	"june/internal/util"
 )
 
@@ -47,6 +48,7 @@ type Store interface {
 	SetPersonalContext(ctx context.Context, subject, content string) error
 	LogNote(ctx context.Context, content, kind string) (int64, error)
 	UpdateNote(ctx context.Context, id int64, content string) error
+	SetNoteTime(ctx context.Context, id int64, when time.Time) error
 	GetNotes(ctx context.Context) ([]db.Note, error)
 	// AddActionItems files the things people agreed to do in this meeting as their own rows, skipping any already on file.
 	AddActionItems(ctx context.Context, items []memory.ActionItem) (int, error)
@@ -65,6 +67,8 @@ type Recorder struct {
 	mainBrainMu sync.RWMutex
 	// stateObservers are called after a recording starts or stops. The tray menu registers its redraw here, because the label reading "Start meeting recording" is wrong the moment anything other than the tray itself starts one — and since June began offering to record when it notices a call, that is the common case rather than a corner of it. The daemon registers the "recording" announce the window draws from here too, which is why it is a list: a single slot let the tray's registration replace the daemon's, and the window never heard a recording start.
 	stateObservers []func()
+	// writeUpObservers are called when a recording's write-up starts and when it ends, however it ended. The daemon tells the window with one. observersMu guards them too.
+	writeUpObservers []func()
 	// observersMu guards stateObservers, which the tray adds to from its own goroutine while the meeting watcher may already be starting a recording. It is not mu, because the observers themselves call Active, which takes mu.
 	observersMu sync.Mutex
 
@@ -74,6 +78,8 @@ type Recorder struct {
 
 	mu   sync.Mutex
 	live *session
+	// call is the name of the call that is on now, "" when none is or its window gave no name.
+	call string
 
 	// inFlight holds the recording directories being processed right now, so the stop path and the retry loop can never transcribe the same recording twice.
 	inFlight map[string]bool
@@ -92,7 +98,7 @@ type Recorder struct {
 
 	// Seams, all set by New and replaced in tests: opening the sound streams, running whisper, finding the whisper binary, calling Gemini, posting a desktop notification, and asking whether the machine is plugged in.
 	capture     func(mic, system io.Writer) (capturer, time.Time, time.Time, error)
-	whisper     func(ctx context.Context, bin, path, speaker, prompt string, offset time.Duration) ([]Segment, error)
+	whisper     func(ctx context.Context, bin, path, speaker string, offset time.Duration) ([]Segment, error)
 	findWhisper func(dataDir string) (string, error)
 	diarize     func(ctx context.Context, bin, path string, speakers int, offset time.Duration) ([]diarTurn, error)
 	findSherpa  func(dataDir string) (string, error)
@@ -100,7 +106,9 @@ type Recorder struct {
 	notify      func(title, body string)
 	// notifyAt posts a notice that opens somewhere in the window: the meeting prep, which opens the conversation it was filed as, and the "Meeting summary ready" notice, which opens the meeting in Meetings by the id its minutes were filed under. Input: title, body, and the place and row id the card's Open goes to, both "" for a notice that opens nothing in particular.
 	notifyAt func(title, body, place, id string)
-	onAC     func() bool
+	// card posts the after-call card and reports false when the call left nothing owed by or to the user.
+	card func(ctx context.Context, noteID int64, name string) bool
+	onAC func() bool
 }
 
 // New returns a Recorder that writes under dataDir/recordings, reads desktop context from and files minutes into store, and summarises with the Gemini API key apiKey.
@@ -121,6 +129,7 @@ func New(ctx context.Context, dataDir string, store Store, apiKey string) *Recor
 	r.minutes = r.defaultBrain
 	r.notify = notifySend
 	r.notifyAt = notifySendAt
+	r.card = proactive.PostCard
 	r.onAC = OnACPower
 	r.silenceAfter = defaultSilenceAfter
 	r.retryEvery = defaultRetryEvery
@@ -128,6 +137,13 @@ func New(ctx context.Context, dataDir string, store Store, apiKey string) *Recor
 	r.swept = make(chan struct{})
 	go func() {
 		defer close(r.swept)
+		// A daemon killed while transcribing leaves its separated copies behind, at about 230 MB an hour of meeting.
+		left, _ := filepath.Glob(filepath.Join(r.dataDir, "recordings", "*", "separated-*"))
+		for _, dir := range left {
+			if err := os.RemoveAll(dir); err != nil {
+				slog.Warn("could not remove a leftover copy of a recording", "dir", dir, "error", err)
+			}
+		}
 		r.pickup(ctx)
 		// The duration backfill corrects notes filed before the duration marker existed, so it has nothing to find once it has been through them: it runs here, at startup, rather than on every sweep.
 		r.backfillOnce(ctx)
@@ -230,6 +246,7 @@ func (r *Recorder) backfillDurations(ctx context.Context, root string, entries [
 			slog.Warn("could not backfill a meeting note's duration", "dir", dir, "note_id", id, "error", err)
 			continue
 		}
+		r.dateNote(ctx, id, started)
 		slog.Info("backfilled a meeting note's duration from its recording's audio", "dir", dir, "note_id", id, "duration", d)
 	}
 }
@@ -321,9 +338,19 @@ func (r *Recorder) AddStateObserver(fn func()) {
 }
 
 // stateChanged tells every observer that a recording started or stopped.
-func (r *Recorder) stateChanged() {
+func (r *Recorder) stateChanged() { r.tell(&r.stateObservers) }
+
+// AddWriteUpObserver registers a function to call whenever a recording's write-up starts or ends.
+func (r *Recorder) AddWriteUpObserver(fn func()) {
 	r.observersMu.Lock()
-	observers := slices.Clone(r.stateObservers)
+	defer r.observersMu.Unlock()
+	r.writeUpObservers = append(r.writeUpObservers, fn)
+}
+
+// tell calls every observer in one of the lists above, outside the lock.
+func (r *Recorder) tell(list *[]func()) {
+	r.observersMu.Lock()
+	observers := slices.Clone(*list)
 	r.observersMu.Unlock()
 	for _, fn := range observers {
 		fn()
@@ -334,6 +361,16 @@ func (r *Recorder) Active() bool {
 	r.mu.Lock()
 	defer r.mu.Unlock()
 	return r.live != nil
+}
+
+// Levels is how loud the user's side and the call's side are right now, 0 to 1. ok is false when nothing is recording.
+func (r *Recorder) Levels() (mic, call float64, ok bool) {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	if r.live == nil {
+		return 0, 0, false
+	}
+	return r.live.micWatch.loudness(), r.live.sysWatch.loudness(), true
 }
 
 // LiveSegment is one line of transcript already known while a meeting is still being recorded. Nothing in this package produces one today — see the doc comment on LiveSnapshot.
@@ -383,7 +420,7 @@ func (r *Recorder) LiveSnapshot(ctx context.Context) (LiveSnapshot, bool) {
 	}
 	var known []string
 	if entries, err := r.store.PersonalContext(ctx); err == nil {
-		known = personNamesFromContext(entries)
+		known = PersonNames(entries)
 	}
 	snap.Window = meetingTitle(eps)
 	snap.Participants = meetingParticipants(eps, known)
@@ -391,6 +428,33 @@ func (r *Recorder) LiveSnapshot(ctx context.Context) (LiveSnapshot, bool) {
 		snap.Participants = []string{}
 	}
 	return snap, true
+}
+
+// setCall records the name of the call that is on now, which the next recording takes. The watcher sets it when it names the call and clears it when the microphone is free.
+func (r *Recorder) setCall(name string) {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	r.call = name
+}
+
+// liveCall is the name of the call being recorded. A recording started from the tray has none from the watcher, so it is named here and kept for the minutes.
+func (r *Recorder) liveCall() string {
+	r.mu.Lock()
+	s, name := r.live, r.call
+	r.mu.Unlock()
+	if name != "" || s == nil {
+		return name
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), r.prepTimeout)
+	defer cancel()
+	name = firstCallName(r.callsSeen(ctx, readMicUsers(ctx)))
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	// Once stopped, the session belongs to the goroutine processing it.
+	if r.live == s {
+		s.call = name
+	}
+	return name
 }
 
 // Start opens both audio streams and begins writing mic.wav and system.wav under a fresh timestamped directory.
@@ -401,13 +465,12 @@ func (r *Recorder) Start() error {
 		return ErrTranscriptionMissing
 	}
 	if err := r.open(); err != nil {
+		r.notify("Recording did not start", startFailureText(err))
 		return err
 	}
 	r.stateChanged()
-	// Notifying happens outside the lock, as it does on the stop path: notify shells out to notify-send, and holding the recorder's lock across a process spawn stalls anything asking whether a recording is running.
-	r.notify("Recording meeting", "June is recording. Stop it from the tray when the call ends.")
-	// The moment recording starts is the moment June knows a call is happening, so it is also the moment to look for what matters from the last time these people met. It runs in its own goroutine and is best-effort throughout: Start must return the instant capture is open, and a slow or empty prep must never hold that up. r.live already guards against Start running twice for one meeting, so this fires at most once per recording the same way the "Recording meeting" notice does.
-	go r.prepMeeting()
+	// Naming the call and preparing for it run in the background, so Start returns as soon as capture is open.
+	go func() { r.prepMeeting(r.liveCall()) }()
 	return nil
 }
 
@@ -416,7 +479,7 @@ func (r *Recorder) open() (err error) {
 	r.mu.Lock()
 	defer r.mu.Unlock()
 	if r.live != nil {
-		return errors.New("a meeting recording is already running")
+		return errAlreadyRecording
 	}
 
 	dir, err := makeRecordingDir(filepath.Join(r.dataDir, "recordings"))
@@ -447,7 +510,7 @@ func (r *Recorder) open() (err error) {
 	if err != nil {
 		mic.Close()
 		sys.Close()
-		return fmt.Errorf("start capture: %w", err)
+		return fmt.Errorf("%w: %w", errCapture, err)
 	}
 
 	// The earlier of the two stream starts is the recording's zero, so segments from the two transcripts land on one clock.
@@ -457,10 +520,13 @@ func (r *Recorder) open() (err error) {
 	}
 	r.live = &session{
 		dir:       dir,
+		call:      r.call,
 		startedAt: zero,
 		cap:       cap,
 		mic:       mic,
 		sys:       sys,
+		micWatch:  micWatch,
+		sysWatch:  sysWatch,
 		micOffset: micStart.Sub(zero),
 		sysOffset: sysStart.Sub(zero),
 		done:      make(chan struct{}),
@@ -511,12 +577,12 @@ var (
 	errSummarise = errors.New("summarise meeting")
 )
 
-// The notice that sends the user to set meeting transcripts up opens Settings at the Local features card, where the transcribe feature is installed.
+// The notice that sends the user to set meeting transcripts up opens the page "local" inside Settings, where the transcribe feature is installed.
 const (
 	setupTitle = "Set up meeting transcripts"
-	setupHint  = "Open Settings → Local features to add meeting transcripts."
+	setupHint  = "Open Settings → What runs on this computer to add meeting transcripts."
 	setupPlace = "settings"
-	setupID    = "features"
+	setupID    = "local"
 )
 
 // TranscriptionReady reports whether a recording made now could be transcribed: the whisper.cpp build and its model are where WhisperCPPBinary looks. The tray and the meeting watcher offer to record only when it is true.
@@ -532,6 +598,23 @@ func (r *Recorder) notifyFailure(err error) {
 		return
 	}
 	r.notify("Meeting not written up", failureText(err))
+}
+
+// errAlreadyRecording and errCapture mark the ways a recording fails to start that startFailureText has words for.
+var (
+	errAlreadyRecording = errors.New("a meeting recording is already running")
+	errCapture          = errors.New("start capture")
+)
+
+// startFailureText says in one sentence why a recording did not start. Input: the error open returned.
+func startFailureText(err error) string {
+	switch {
+	case errors.Is(err, errAlreadyRecording):
+		return "June is already recording a meeting."
+	case errors.Is(err, errCapture):
+		return "June could not listen to the microphone and the sound of this computer, so nothing is being recorded."
+	}
+	return "June could not save a recording on this computer's disk, so nothing is being recorded."
 }
 
 // failureText is the one sentence a failed meeting write-up is reported in. Input: the error processing returned. Output: a sentence with no paths and no provider output in it.
@@ -577,17 +660,14 @@ func (r *Recorder) process(ctx context.Context, s *session) (err error) {
 	if !r.claim(s.dir) {
 		return nil
 	}
+	defer r.tell(&r.writeUpObservers)
 	defer r.release(s.dir)
-	// How this attempt ended is recorded next to the recording, because on disk a recording that failed to summarise looks exactly like one that was never summarised at all. The attempt that reaches the cap also files a note, so a recording nobody is going to retry says so in the meetings list rather than only in the log.
-	// The context is captured here because the timeout one below replaces it, and by the time this runs that one is cancelled.
-	outer := ctx
+	r.tell(&r.writeUpObservers)
+	// How this attempt ended is recorded next to the recording, which is where the sweep and the meetings list read it.
 	defer func() {
 		// Transcripts not being installed is not this recording failing, and counting it would spend the recording's retries while the user has not yet installed them; the sweep waits for the install instead (see pickup).
-		if errors.Is(err, ErrTranscriptionMissing) {
-			return
-		}
-		if attempts := markOutcome(s.dir, err); err != nil && attempts >= maxProcessAttempts {
-			r.fileGivenUp(outer, s, err)
+		if !errors.Is(err, ErrTranscriptionMissing) {
+			markOutcome(s.dir, err)
 		}
 	}()
 
@@ -599,15 +679,19 @@ func (r *Recorder) process(ctx context.Context, s *session) (err error) {
 		return err
 	}
 
-	text, err := r.minutes(ctx, r.buildPrompt(ctx, transcript, s.startedAt, s.stoppedAt))
+	text, err := r.minutes(ctx, r.buildPrompt(ctx, s.call, transcript, s.startedAt, s.stoppedAt))
 	if err != nil {
 		return fmt.Errorf("%w: %w", errSummarise, err)
 	}
 	text = trimPreamble(text)
+	if hasLine(transcript, speakerRoom) && !hasLine(transcript, speakerMe) {
+		text = disownActions(text)
+	}
 	// A blank reply is not a summary of anything: writing it as minutes.md would mark the meeting done and lose it silently. Treating it as an error instead sends it through the same failure marker and hour-long backoff as a summariser that returned an error outright.
 	if strings.TrimSpace(text) == "" {
 		return fmt.Errorf("%w: the brain returned empty minutes", errSummarise)
 	}
+	text += unheardNote(transcript)
 	if err := os.WriteFile(filepath.Join(s.dir, "minutes.md"), []byte(text), 0o644); err != nil {
 		return fmt.Errorf("write minutes: %w", err)
 	}
@@ -624,6 +708,9 @@ func (r *Recorder) process(ctx context.Context, s *session) (err error) {
 	// The card opens the meeting in the window's Meetings screen, whose rows are the minutes' note ids, and its body is the title that list shows it under. It used to be the plain notice with minutes.md's path as its body: a path nobody can click, on a card whose Open went nowhere. When memory refused the minutes there is no row to open and minutes.md is the only copy, so that notice still says where the file is rather than sending the user to a list the meeting is not in.
 	title := minutesTitle(text)
 	if noteID > 0 {
+		if r.card != nil && r.card(ctx, noteID, title) {
+			return nil
+		}
 		r.notifyAt("Meeting summary ready", title, "meetings", strconv.FormatInt(noteID, 10))
 	} else {
 		r.notify("Meeting summary ready", fmt.Sprintf("%s. June could not file it in Meetings; the minutes are in %s", title, filepath.Join(s.dir, "minutes.md")))
@@ -655,13 +742,6 @@ func trimPreamble(text string) string {
 	return text[i+1:]
 }
 
-// fileGivenUp files the note that puts a recording the sweep has stopped retrying into the meetings list, where GET /meetings reads notes of this kind. Without it the only trace of a recording that never became minutes is an hourly error line in the log. Input: the store's own context, the recording's session and the error its last attempt returned. Output: none — the note is best effort, like every other write in this sweep, and filing it through fileMinutes means a later retry that succeeds replaces it in place rather than adding a second note for the same meeting.
-func (r *Recorder) fileGivenUp(ctx context.Context, s *session, cause error) {
-	text := fmt.Sprintf("# Meeting\n\n**Could not be summarised**\n\nJune tried %d times to turn this recording into minutes and has stopped. The audio is still in %s — delete %s in there to have it try again.\n\nLast error: %v\n", maxProcessAttempts, s.dir, failedMarker, cause)
-	slog.Warn("giving up on a meeting recording after too many failed attempts", "dir", s.dir, "attempts", maxProcessAttempts, "error", cause)
-	r.fileMinutes(ctx, s.dir, text, s.startedAt, s.stoppedAt)
-}
-
 // fileMinutes puts a recording's minutes into memory. If the recording was filed before, the note it was filed under is corrected in place; otherwise the minutes are filed as a new note and its id written to noteIDFile so the next run corrects this one. The minutes' action items are also lifted into their own tracked rows, which is what lets a thing somebody agreed to do outlive the few days the minutes themselves are read in. Input: the recording directory, the minutes text, and when the meeting started and stopped. Output: the id of the note the minutes are filed under, which is the meeting's id in the window's Meetings screen, or 0 when memory refused them — that is logged and shrugged off, because minutes.md on disk is the copy that matters.
 func (r *Recorder) fileMinutes(ctx context.Context, dir, text string, startedAt, stoppedAt time.Time) int64 {
 	defer r.liftActionItems(ctx, text, startedAt)
@@ -671,6 +751,7 @@ func (r *Recorder) fileMinutes(ctx context.Context, dir, text string, startedAt,
 		if id, perr := strconv.ParseInt(strings.TrimSpace(string(b)), 10, 64); perr == nil {
 			// UpdateNote reports a missing row rather than silently doing nothing, so a note the user has since deleted falls through to being filed afresh.
 			if uerr := r.store.UpdateNote(ctx, id, stored); uerr == nil {
+				r.dateNote(ctx, id, startedAt)
 				return id
 			} else {
 				slog.Warn("could not correct the note this recording was filed under, filing fresh minutes instead", "dir", dir, "note_id", id, "error", uerr)
@@ -682,10 +763,18 @@ func (r *Recorder) fileMinutes(ctx context.Context, dir, text string, startedAt,
 		slog.Warn("could not file meeting minutes as a note", "error", err)
 		return 0
 	}
+	r.dateNote(ctx, id, startedAt)
 	if err := os.WriteFile(path, []byte(strconv.FormatInt(id, 10)), 0o644); err != nil {
 		slog.Warn("could not record which note the meeting minutes were filed under", "dir", dir, "error", err)
 	}
 	return id
+}
+
+// dateNote dates a meeting's note to when the meeting started; a failure only costs the date.
+func (r *Recorder) dateNote(ctx context.Context, id int64, startedAt time.Time) {
+	if err := r.store.SetNoteTime(ctx, id, startedAt); err != nil {
+		slog.Warn("could not date the meeting note", "note_id", id, "error", err)
+	}
 }
 
 // liftActionItems files the minutes' action items as their own rows, every one of them, and then closes any open task these minutes say is finished. The minutes are left exactly as written — they are the record of what was said, and nothing may edit them to claim a task is finished; the lifted items are the live copy, the one the user closes or re-prioritises. Re-filing the same meeting adds nothing, because the store matches on the work itself rather than on the line it is rendered as.
@@ -728,38 +817,43 @@ func (r *Recorder) transcriptFor(ctx context.Context, s *session) (string, error
 		return "", fmt.Errorf("%w: %w", ErrTranscriptionMissing, err)
 	}
 
-	// Whisper is primed with the words June already watched go past on screen during the meeting, which is what gets the domain's own acronyms and the participants' names spelled right instead of guessed at phonetically.
-	prompt := r.primingPrompt(ctx, s.startedAt, s.stoppedAt)
-	if prompt != "" {
-		slog.Info("priming whisper with the meeting's screen context", "dir", s.dir, "prompt", prompt)
+	// Whisper reads the recordings as they are, so no words are cut; copies in which each voice is heard in one file only serve to split the voices and to tell which lines are echoes.
+	sides, err := os.MkdirTemp(s.dir, "separated-")
+	if err != nil {
+		return "", fmt.Errorf("separate the two sides: %w", err)
+	}
+	defer os.RemoveAll(sides)
+	micPath, callPath := filepath.Join(sides, "mic.wav"), filepath.Join(sides, "system.wav")
+	levels, err := separateSides(filepath.Join(s.dir, "mic.wav"), filepath.Join(s.dir, "system.wav"), micPath, callPath)
+	if err != nil {
+		return "", fmt.Errorf("separate the two sides: %w", err)
 	}
 
-	// The two streams are separate files that share nothing, so they are transcribed at the same time rather than one after the other — which halves the wall time of every meeting. transcribeThreads gives each run half the machine so the two are not simply fighting over the same cores.
 	var wg sync.WaitGroup
 	var mine, theirs []Segment
-	var turns []diarTurn
+	var micTurns, callTurns []diarTurn
 	var micErr, sysErr error
 
-	// Diarization runs alongside the two transcriptions rather than after them: it is CPU work while whisper decodes on the GPU, so it costs no wall time at all. It only ever reads the system audio — the microphone is one known person and there is nothing there to cluster.
-	// Its context is cancelled the moment either transcription fails, because there is no transcript left to label. Without that it runs to completion on a recording already known to be lost, which measured at about ten minutes of CPU for a thirty-nine minute meeting, repeated on every retry.
+	// The voices are split while whisper runs, one file after the other to hold one diarizer in memory, and stopped as soon as a transcription fails because nothing is left to label.
 	diarCtx, stopDiar := context.WithCancel(ctx)
 	defer stopDiar()
 
 	wg.Add(3)
 	go func() {
 		defer wg.Done()
-		turns = r.diarizeCall(diarCtx, filepath.Join(s.dir, "system.wav"), s.sysOffset, s.startedAt, s.stoppedAt)
+		callTurns = r.splitVoices(diarCtx, callPath, r.remoteVoices(ctx, s.startedAt, s.stoppedAt), s.sysOffset)
+		micTurns = r.splitVoices(diarCtx, micPath, 0, s.micOffset)
 	}()
 	go func() {
 		defer wg.Done()
-		mine, micErr = r.whisper(ctx, bin, filepath.Join(s.dir, "mic.wav"), speakerMe, prompt, s.micOffset)
+		mine, micErr = r.whisper(ctx, bin, filepath.Join(s.dir, "mic.wav"), speakerMe, s.micOffset)
 		if micErr != nil {
 			stopDiar()
 		}
 	}()
 	go func() {
 		defer wg.Done()
-		theirs, sysErr = r.whisper(ctx, bin, filepath.Join(s.dir, "system.wav"), speakerCall, prompt, s.sysOffset)
+		theirs, sysErr = r.whisper(ctx, bin, filepath.Join(s.dir, "system.wav"), speakerCall, s.sysOffset)
 		if sysErr != nil {
 			stopDiar()
 		}
@@ -772,8 +866,10 @@ func (r *Recorder) transcriptFor(ctx context.Context, s *session) (string, error
 		return "", fmt.Errorf("transcribe system audio: %w", sysErr)
 	}
 
-	// Every remote voice arrived under one pooled label; the diarizer's clusters split it back into people, which is what lets the minutes attribute a line rather than hedge about it.
-	theirs = assignSpeakers(theirs, turns)
+	// Each side is checked against the other as whisper wrote it, before either loses a line.
+	mine, theirs = dropDoubles(markRoom(mine, micTurns, len(theirs) > 0), theirs, levels[0], levels[1], s.micOffset, speakerRoom), dropDoubles(theirs, mine, levels[2], levels[3], s.sysOffset, speakerCall)
+	mine = assignSpeakers(mine, micTurns)
+	theirs = assignSpeakers(theirs, callTurns)
 
 	// Every line is written in Latin letters whatever language it was spoken in, and the lines nobody in the meeting said are dropped before anything counts them as speech.
 	var segs []Segment
@@ -786,7 +882,7 @@ func (r *Recorder) transcriptFor(ctx context.Context, s *session) (string, error
 	}
 
 	// Whisper exiting 0 with nothing to show for it is not a success: the meeting may have been silent, or this whisper build may print segments in a shape parseSegments does not recognise. Either way the WAVs are still the only copy of the meeting, so they stay put and the marker records why.
-	if len(segs) == 0 {
+	if !slices.ContainsFunc(segs, func(s Segment) bool { return s.Speaker != speakerUnheard }) {
 		note := fmt.Sprintf("Transcription ran without error but found no speech in this recording, so the audio has been kept instead of deleted. Written %s.\n", time.Now().Format(time.RFC3339))
 		if err := os.WriteFile(filepath.Join(s.dir, noSpeechMarker), []byte(note), 0o644); err != nil {
 			slog.Warn("could not write the no-speech marker", "dir", s.dir, "error", err)
@@ -811,30 +907,29 @@ func (r *Recorder) transcriptFor(ctx context.Context, s *session) (string, error
 	return transcript, nil
 }
 
-// diarizeCall splits the call side into voices, best-effort. Every failure — no diarizer installed, a model missing, the run erroring — returns no turns and leaves the transcript exactly as it was, with every remote voice pooled under one label. A meeting is worth having with unattributed speech and worthless without a transcript, so nothing here is allowed to fail a recording.
-func (r *Recorder) diarizeCall(ctx context.Context, path string, offset time.Duration, since, until time.Time) []diarTurn {
+// splitVoices finds who speaks when in one side of a recording, best-effort. Input: the WAV, how many voices it is known to hold (0 when unknown) and how far its clock is from the recording's. Output: the turns, none when the diarizer is missing or fails, which must not cost the meeting its transcript.
+func (r *Recorder) splitVoices(ctx context.Context, path string, speakers int, offset time.Duration) []diarTurn {
 	bin, err := r.findSherpa(r.dataDir)
 	if err != nil {
-		slog.Debug("not splitting the call into voices", "reason", err)
+		slog.Debug("not splitting the recording into voices", "reason", err)
 		return nil
 	}
-	speakers := r.remoteVoices(ctx, since, until)
 	started := time.Now()
 	turns, err := r.diarize(ctx, bin, path, speakers, offset)
 	if err != nil {
 		// A cancelled context here is the transcription having failed and this run being stopped on purpose, not the diarizer going wrong. Reporting that as a warning would put an alarming line in the log for something the code just did deliberately.
 		if ctx.Err() != nil {
-			slog.Debug("stopped splitting the call into voices, the transcription it belongs to failed", "error", err)
+			slog.Debug("stopped splitting the recording into voices, the transcription it belongs to failed", "error", err)
 			return nil
 		}
-		slog.Warn("could not split the call into voices, so every remote speaker stays pooled", "error", err)
+		slog.Warn("could not split the recording into voices", "file", filepath.Base(path), "error", err)
 		return nil
 	}
 	found := map[int]bool{}
 	for _, t := range turns {
 		found[t.Speaker] = true
 	}
-	slog.Info("split the call into voices", "turns", len(turns), "expected", speakers, "found", len(found), "took", time.Since(started))
+	slog.Info("split the recording into voices", "file", filepath.Base(path), "turns", len(turns), "expected", speakers, "found", len(found), "took", time.Since(started))
 	return turns
 }
 

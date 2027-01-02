@@ -210,7 +210,7 @@ func (a *Agent) startClaudeToolServer(ctx context.Context) (*claudeToolServer, e
 	s := &claudeToolServer{
 		agent:    a,
 		askCtx:   ctx,
-		decls:    a.askToolDeclarations(),
+		decls:    a.offered(ctx),
 		path:     "/" + hex.EncodeToString(buf[:]),
 		listener: listener,
 	}
@@ -391,12 +391,15 @@ func writeClaudeAskFiles(mcpURL, instruction string) (dir, mcpConfigPath, system
 // Input: the model to ask for, the files writeClaudeAskFiles wrote (the MCP config and the system prompt — the CLI reads both from disk, keeping the tool server's URL and the user's personal context off argv), and the tools to allow. Output: the arguments.
 // The user's own settings, hooks, skills, plugins and MCP servers are all shut out, because the prompt carries text nobody vetted — a meeting transcript, whatever was on the user's screens — and because a hook or a skill of the user's own would change what June's answers are made of without June knowing. --restricted drops the built-in command-running tools, WebFetch, and the settings files; --tools names the only built-in kept, leaving the model with June's tools and that one.
 // WebSearch is the exception, and it is the whole reason an ask that falls back to Claude can look something up: Gemini's grounding is the only web access June otherwise has, and on 2026-09-07 its free-tier allowance was spent while the models themselves still answered, so every fallback answered from memory and said it had no web access. This is a deliberate widening — a prompt carrying text nobody vetted can shape a search query, and a query goes to a search engine — accepted because the alternative is an assistant that cannot look anything up whenever one provider's allowance runs out.
-func claudeArgs(model, mcpConfigPath, systemPromptPath string, toolNames []string) []string {
-	allowed := make([]string, 0, len(toolNames)+1)
+// web is false for an ask that carries other people's words, which could otherwise put the owner's memory into a search.
+func claudeArgs(model, mcpConfigPath, systemPromptPath string, toolNames []string, web bool) []string {
+	allowed, own := make([]string, 0, len(toolNames)+1), ""
 	for _, name := range toolNames {
 		allowed = append(allowed, "mcp__"+claudeMCPServerName+"__"+name)
 	}
-	allowed = append(allowed, claudeWebTool)
+	if web {
+		allowed, own = append(allowed, claudeWebTool), claudeWebTool
+	}
 	return []string{
 		"-p",
 		"--output-format", "json",
@@ -404,7 +407,7 @@ func claudeArgs(model, mcpConfigPath, systemPromptPath string, toolNames []strin
 		"--mcp-config", mcpConfigPath,
 		"--strict-mcp-config",
 		"--restricted",
-		"--tools", claudeWebTool,
+		"--tools", own,
 		"--allowed-tools", strings.Join(allowed, ","),
 		"--permission-prompts", "none",
 		"--disable-slash-commands",
@@ -435,6 +438,7 @@ type claudeRunner func(ctx context.Context, args []string, stdin string) ([]byte
 func runClaudeCLI(binary string) claudeRunner {
 	return func(ctx context.Context, args []string, stdin string) ([]byte, error) {
 		cmd := exec.CommandContext(ctx, binary, args...)
+		cmd.Env = util.ToolEnviron(binary)
 		// The arguments are June's own, but through a claude.cmd shim a temp path under a user name holding % or & would reach node as something else.
 		if err := util.CheckCommandLine(cmd); err != nil {
 			return nil, fmt.Errorf("claude: %w", err)
@@ -553,26 +557,20 @@ func (a *Agent) askClaude(ctx context.Context, run claudeRunner, model string, h
 	defer span.End()
 	// The question, the look allowance, the picture draw maps coordinates against, and what the pictures cost all belong to one ask, carried on ctx from here on so the tool server runs each call under them and a concurrent ask never shares this one's screenshot.
 	ctx = withAsk(ctx, question)
-	instruction := a.LeanPrompt(ctx, start)
+	instruction := a.LeanPrompt(ctx)
 	var handshake []string
 	// A screen task (see isScreenTask in ask.go) gets the short screen prompt instead of the full handshake, and later, once the tool server exists, the short screen tool set instead of every tool the ask gate allows.
-	screenTask := isScreenTask(question, nil)
+	screenTask := !preparing(ctx) && isScreenTask(questionFrom(ctx), nil)
 	if screenTask {
 		instruction = screenTaskInstruction()
 	}
 
-	recallCtx, cancelRecall := context.WithTimeout(ctx, recallTimeout)
-	injected, err := a.brain.RetrieveRelevant(recallCtx, question, 2)
-	cancelRecall()
-	if err != nil {
-		slog.Warn("AskClaude retrieve relevant failed, continuing without inject", "error", err)
-		injected = nil
-	}
+	injected := a.recalled(ctx)
 
 	tr := TurnTrace{
 		Channel:   ChannelText,
 		Model:     "claude/" + model,
-		Question:  question,
+		Question:  ownWords(ctx),
 		Handshake: handshake,
 		Injected:  injected,
 		Usage:     TokenUsage{Provider: ProviderClaude},
@@ -594,7 +592,7 @@ func (a *Agent) askClaude(ctx context.Context, run claudeRunner, model string, h
 		prompt.WriteString(thread + "\n")
 	}
 	prompt.WriteString(turnContext(start, injected) + "\n\n")
-	reference, shownLessons := a.actReference(ctx, question, start)
+	reference, shownLessons := a.actReference(ctx, questionFrom(ctx), start)
 	tr.LessonsShown = shownLessons
 	if reference != "" {
 		prompt.WriteString(reference + "\n\n")
@@ -613,7 +611,7 @@ func (a *Agent) askClaude(ctx context.Context, run claudeRunner, model string, h
 		names = append(names, d.Name)
 	}
 	runCtx, runSpan := obs.StartSpan(ctx, "Ask.Run", attribute.String("ask.brain", ProviderClaude))
-	out, err := run(runCtx, claudeArgs(model, mcpConfigPath, systemPromptPath, names), prompt.String())
+	out, err := run(runCtx, claudeArgs(model, mcpConfigPath, systemPromptPath, names, !preparing(ctx)), prompt.String())
 	runSpan.End()
 	tr.ToolHops = server.Hops()
 	tr.Evidence = evidenceFromToolHops(tr.ToolHops)
@@ -669,35 +667,6 @@ func (b ClaudeBrain) AskText(ctx context.Context, question string) (TurnTrace, e
 func (b ClaudeBrain) AskTextWith(ctx context.Context, history History, question string) (TurnTrace, error) {
 	return b.Agent.AskClaudeWith(ctx, history, question)
 }
-
-// CodexThenClaude asks Codex first and hands the question to Claude when Codex's allowance is spent, so the unattended jobs and the /ask fallback chain do not stop at the smaller of the two subscriptions. It is the asker shape the ipc server and internal/brain both take.
-type CodexThenClaude struct {
-	Agent *Agent
-}
-
-// AskText answers through Codex, or through Claude when Codex refused because its allowance is spent. Input: the question. Output: whichever turn trace answered, or Codex's own error when Claude is not a way out of it.
-// The daemon hands the memory summarizer's background prompts here when Gemini refuses one, so with fallback turned off (DutyFallbackAllowed) only the brain the user picked may take it: Codex or Claude when that is the pick, and otherwise neither, and the prompt fails with ErrFallbackOff rather than spending a ChatGPT or Claude plan the user did not choose for background work.
-func (b CodexThenClaude) AskText(ctx context.Context, question string) (TurnTrace, error) {
-	fallback := DutyFallbackAllowed()
-	picked := PreferredProvider()
-	mayUse := func(id string) bool { return fallback || picked == id }
-	if !mayUse(ProviderCodex) {
-		if mayUse(ProviderClaude) {
-			return b.Agent.AskClaude(ctx, question)
-		}
-		return TurnTrace{Channel: ChannelText, Question: question}, ErrFallbackOff
-	}
-	tr, err := b.Agent.AskCodex(ctx, question)
-	// The same rule the router applies: hand on only when the failure is a spent allowance another provider does not share, only while no action has run so a click is never taken twice, and only when this machine has a Claude login.
-	if ProviderSpent(err) && actionHops(tr.ToolHops) == 0 && claudeLoggedIn() && mayUse(ProviderClaude) {
-		slog.Warn("ask: the Codex allowance is spent, asking Claude", "error", err)
-		return b.Agent.AskClaude(ctx, question)
-	}
-	return tr, err
-}
-
-// ErrFallbackOff is what background work fails with when the brain it would hand on to is not the one the user picked and they have turned fallback off.
-var ErrFallbackOff = errors.New("background work may only use the brain you picked, and that brain could not answer")
 
 // DutyFallbackAllowed reports whether background work may go to a brain the user did not pick when its own cannot answer: config.BrainConfig.AllowFallback, the "allow_fallback" setting, allowed unless turned off. It is read from the config on every call, so turning it off in Settings holds from the next duty on; a config that cannot be read is the default, which allows it.
 func DutyFallbackAllowed() bool {

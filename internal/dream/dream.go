@@ -1,4 +1,4 @@
-// Package dream is the daemon's overnight loop: whenever the machine sits idle on mains after the dream hour, that same night or, if the machine was off, any time the next day, it tests the hypotheses June's diary has accumulated against the week's evidence, adopts new ones, rewrites the standing understanding of the user, and leaves a morning report in the diary. Every model call goes to the configured dream brain, with the local shadow model standing in whenever that brain fails.
+// Package dream is the daemon's overnight loop: whenever the machine sits idle on mains after the dream hour, that same night or, if the machine was off, any time the next day, it tests the hypotheses June's diary has accumulated against the week's evidence, adopts new ones, rewrites the standing understanding of the user, and leaves a morning report in the diary. Every model call goes to the configured dream brain.
 package dream
 
 import (
@@ -87,7 +87,6 @@ type Store interface {
 	CommitHypothesisStage(ctx context.Context, night string, verdicts []db.HypothesisVerdict, adopted []db.NewHypothesis) error
 	CommitUnderstandingStage(ctx context.Context, night, understanding string) error
 	CommitCompactStage(ctx context.Context, night string, comps []db.DiaryCompaction, done bool) error
-	CommitReplayStage(ctx context.Context, night string) error
 	CommitProceduresStage(ctx context.Context, night string) error
 	CommitPruneStage(ctx context.Context, night string) error
 
@@ -99,6 +98,7 @@ type Store interface {
 	DiaryEntry(ctx context.Context, day, kind string) (string, error)
 	DiaryDays(ctx context.Context, from, to string) ([]db.DiaryDay, error)
 	DiaryEntriesThrough(ctx context.Context, kind, through string) ([]db.DiaryDay, error)
+	SetDiaryEntry(ctx context.Context, day, kind, content string) error
 
 	// The screen-tool runs the procedures stage reads back, and the note path it writes each goal's procedure through.
 	ActRuns(ctx context.Context, limit int) ([]db.ActRun, error)
@@ -116,6 +116,11 @@ type Store interface {
 	OpenActionItems(ctx context.Context) ([]memory.ActionItem, error)
 	SearchEpisodesSince(ctx context.Context, query string, since time.Time) ([]db.MemoryHit, error)
 	SetActionDone(ctx context.Context, noteID int64, doneSource string) error
+
+	// The places the owner goes to on many days, and the one offer to prepare for one of them.
+	Places(ctx context.Context, now time.Time, leaveOut func(string) bool) ([]db.Place, error)
+	OfferStands(ctx context.Context, now time.Time) (bool, error)
+	OfferHabit(ctx context.Context, h db.Habit) error
 
 	// The two retention passes the pruning stage runs, and the counts of what each one's policy held back, so the night can log what it kept as well as what it took.
 	ProtectedConversations(ctx context.Context, olderThan time.Duration) (int64, error)
@@ -135,6 +140,8 @@ type Store interface {
 type Runner struct {
 	// OnNight, when set, is told when a night's run begins (true) and when it ends however it ends (false), so a window can show that June is dreaming.
 	OnNight func(running bool)
+	// Blocked says which app or web address the owner keeps June out of. No habit is made of one.
+	Blocked func(name string) bool
 	store   Store
 	brain   brain.Brain
 	probes  Probes
@@ -157,26 +164,16 @@ type Runner struct {
 	// DataDir, when set, is where night traces land: every brain call's kind and raw reply appended to <DataDir>/dreams/<night>.jsonl as distillation raw material for a later weekly study pass. Empty disables tracing.
 	DataDir string
 
-	// Shadow is an optional second brain fired with the same prompt as every primary brain call, purely for offline comparison: its reply is traced under the primary call's kind with "-shadow" appended and never parsed, stored, or allowed to affect a verdict. Nil disables shadowing.
-	Shadow brain.Brain
-
-	// ShadowLifecycle optionally starts the server Shadow talks to before the night's stages and stops it after. Zero value (both funcs nil) means the shadow's backend is already reachable, or there is none to manage.
-	ShadowLifecycle ShadowLifecycle
-
 	// failNight and failCount bound how often one night retries after a stage error — see failedAttemptCap. In memory only: a daemon restart gives the night a fresh budget, which is the right call, since a restart is often the fix.
 	failNight string
 	failCount int
-
-	// activeShadow is what ask() actually fires this run: a copy of Shadow, cleared for the run alone when ShadowLifecycle.Start fails, so a bad night never mutates the Shadow the next night would otherwise get.
-	activeShadow brain.Brain
-
-	// GPUReleaser asks the GPU's other tenant to leave before the shadow lifecycle starts — the daemon points it at the embedding server's StopIfIdle. Best-effort and nil-safe: its bool return is ignored, since a shadow that fails to start already runs the night shadowless. Nil means there is nothing sharing the card.
-	GPUReleaser func() bool
+	// momentsTried is the last night the moments call was looked at, so it is made once a night at most.
+	momentsTried string
 }
 
 // New builds a Runner from the store, a one-shot brain, the machine probes, and the two local hours that bound the window.
 func New(store Store, b brain.Brain, probes Probes, dreamHour, briefHour int) *Runner {
-	return &Runner{store: store, brain: b, probes: probes, dreamHour: dreamHour, briefHour: briefHour, now: time.Now, watchEvery: defaultWatchEvery, retention: configRetention}
+	return &Runner{store: store, brain: b, probes: probes, dreamHour: dreamHour, briefHour: briefHour, now: time.Now, watchEvery: defaultWatchEvery, retention: configRetention, Blocked: func(string) bool { return false }}
 }
 
 // nightKey returns the night a moment belongs to: the current local day once the dream hour has passed, otherwise the day before — so 23:30 and 02:00 the next morning are the same night.
@@ -267,7 +264,8 @@ func (r *Runner) Tick(ctx context.Context) {
 		slog.Warn("dreaming: reading the run row failed", "night", night, "error", err)
 		return
 	}
-	if exists && run.Finished {
+	finished := exists && run.Finished
+	if finished && r.momentsTried == night {
 		return
 	}
 	locked := r.probes.SessionLocked()
@@ -286,6 +284,10 @@ func (r *Runner) Tick(ctx context.Context) {
 		if !r.probes.RecorderQuiescent() {
 			return
 		}
+	}
+	if finished {
+		r.firstMoments(ctx, night)
+		return
 	}
 	dayEntry, err := r.store.DiaryEntry(ctx, night, "day")
 	if err != nil {
@@ -353,19 +355,6 @@ func (r *Runner) dream(ctx context.Context, night string, run db.DreamRun, exist
 		go r.watchForUser(ctx, cancel, lockedAtStart, baseline)
 	}
 
-	r.activeShadow = r.Shadow
-	if r.activeShadow != nil && r.ShadowLifecycle.Start != nil {
-		if r.GPUReleaser != nil {
-			r.GPUReleaser()
-		}
-		if err := r.ShadowLifecycle.Start(ctx); err != nil {
-			slog.Warn("dreaming: shadow lifecycle failed to start, running the night without a shadow", "night", night, "error", err)
-			r.activeShadow = nil
-		} else if r.ShadowLifecycle.Stop != nil {
-			defer r.ShadowLifecycle.Stop()
-		}
-	}
-
 	started := r.now()
 	done := strings.Fields(run.StagesDone)
 	var notes []string
@@ -409,17 +398,6 @@ func (r *Runner) dream(ctx context.Context, night string, run db.DreamRun, exist
 		}
 		comp = &rep
 		slog.Info("dreaming: compaction stage committed", "night", night, "weeks", rep.weeks, "months", rep.months, "years", rep.years)
-	}
-
-	var replay *replayReport
-	if !slices.Contains(done, db.StageReplay) {
-		rep, err := r.replayStage(ctx, night)
-		if err != nil {
-			slog.Warn("dreaming: replay stage did not commit", "night", night, "error", err)
-			return stageFailure(ctx, err)
-		}
-		replay = &rep
-		slog.Info("dreaming: replay stage finished", "night", night, "skipped", rep.skipped, "partial", rep.partial, "items", rep.items, "piles", rep.piles)
 	}
 
 	// The procedures stage now carries a stages_done token like the other stages, so a night that already ran it does not re-read the act runs on a later wake. Its error handling stays soft, though: a stage failure (or a failed commit) is only logged and the night carries on — a missing procedure note must not cost the night its morning report the way a failed hypothesis or understanding stage does.
@@ -481,7 +459,14 @@ func (r *Runner) dream(ctx context.Context, night string, run db.DreamRun, exist
 	if hypErr != nil {
 		return hypErr
 	}
-	if err := r.finish(ctx, night, r.now().Sub(started), hyp, undRan, comp, replay, notes); err != nil {
+	// Last before the report and with no token of its own, because it does nothing while an offer stands. A failure costs the night nothing.
+	if err := r.habitsStage(ctx, night); err != nil {
+		slog.Warn("dreaming: could not look for a habit", "night", night, "error", err)
+	}
+	if err := r.momentsStage(ctx, night); err != nil {
+		slog.Warn("dreaming: could not write the moments", "night", night, "error", err)
+	}
+	if err := r.finish(ctx, night, r.now().Sub(started), hyp, undRan, comp, notes); err != nil {
 		slog.Warn("dreaming: finishing the night failed", "night", night, "error", err)
 		return stageFailure(ctx, err)
 	}
@@ -530,33 +515,10 @@ func (r *Runner) watchForUser(ctx context.Context, cancel context.CancelFunc, lo
 	}
 }
 
-// ask runs one traced brain call: the raw reply — any thinking text a model emits included — lands in the night's trace file before anything parses it. When a shadow is active, the same prompt is then fired at it too. Normally the shadow is a spectator and only its trace line survives, but when the primary call failed the shadow's reply becomes the night's answer: a dream brain that is unreachable or out of credit used to end the night with nothing committed, while the local model answered the same prompt seconds later and was thrown away.
+// ask runs one traced brain call: the raw reply, including any thinking text the model emits, lands in the night's trace file before anything parses it.
 func (r *Runner) ask(ctx context.Context, night, kind, prompt string) (string, error) {
 	reply, err := r.brain(ctx, prompt)
 	r.traceCall(night, kind, reply, err)
-	if r.activeShadow == nil {
-		return reply, err
-	}
-	shadowReply, shadowErr := r.shadowAsk(ctx, night, kind, prompt)
-	if err == nil {
-		return reply, nil
-	}
-	if shadowErr != nil || strings.TrimSpace(shadowReply) == "" {
-		return reply, err
-	}
-	slog.Info("dreaming: the dream brain failed, the night carries on with the local model's answer", "night", night, "kind", kind, "error", err)
-	return shadowReply, nil
-}
-
-// shadowAsk fires prompt at the active shadow brain under its own generous timeout (a local Q2 model can take minutes on a long prompt), tracing the reply under kind+"-shadow" into the same night's JSONL. It still respects the parent ctx: a preempted night (the user came back) cuts the shadow call short exactly like the primary one. Input: the night key, the call kind and the prompt. Output: the shadow's reply and its error, both of which ask ignores unless the primary call already failed. A shadow failure is only logged — on its own it never fails a stage.
-func (r *Runner) shadowAsk(ctx context.Context, night, kind, prompt string) (string, error) {
-	shadowCtx, cancel := context.WithTimeout(ctx, shadowTimeout)
-	defer cancel()
-	reply, err := r.activeShadow(shadowCtx, prompt)
-	r.traceCall(night, kind+"-shadow", reply, err)
-	if err != nil {
-		slog.Warn("dreaming: shadow brain call failed", "night", night, "kind", kind, "error", err)
-	}
 	return reply, err
 }
 

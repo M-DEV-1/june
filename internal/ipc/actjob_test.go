@@ -12,6 +12,8 @@ import (
 
 	"june/internal/act"
 	"june/internal/actjob"
+	"june/internal/agent"
+	"june/internal/codejob"
 	"june/internal/db/dbtest"
 )
 
@@ -88,10 +90,9 @@ func post(t *testing.T, j *ActJobs, method, path, body string) *httptest.Respons
 	mux := http.NewServeMux()
 	mux.HandleFunc("POST /act", j.Start)
 	mux.HandleFunc("GET /act/{id}", j.Get)
-	mux.HandleFunc("POST /act/{id}/stop", j.Stop)
 	mux.HandleFunc("POST /act/{id}/pause", j.Pause)
 	mux.HandleFunc("POST /act/{id}/resume", j.Resume)
-	mux.HandleFunc("POST /act/{id}/answer", j.Answer)
+	JobRoutes(mux, func(h http.HandlerFunc) http.HandlerFunc { return h }, j, nil)
 	w := httptest.NewRecorder()
 	mux.ServeHTTP(w, httptest.NewRequest(method, path, strings.NewReader(body)))
 	return w
@@ -193,13 +194,13 @@ func TestActRoutes_StopPauseResumeAndAnswer(t *testing.T) {
 		t.Errorf("resume = %d (%s), want 204", got.Code, got.Body.String())
 	}
 	// The job is mid-step, not stuck on a question, so the answer is refused: buffering it would hand it to whatever the job asks next, about something else entirely.
-	if got := post(t, j, "POST", "/act/"+started.ID+"/answer", `{"text":"it is under season 16"}`); got.Code != http.StatusNotFound {
+	if got := post(t, j, "POST", "/jobs/"+started.ID+"/answer", `{"text":"it is under season 16"}`); got.Code != http.StatusNotFound {
 		t.Errorf("answer to a job that asked nothing = %d (%s), want 404", got.Code, got.Body.String())
 	}
-	if got := post(t, j, "POST", "/act/"+started.ID+"/answer", `{"text":"  "}`); got.Code != http.StatusBadRequest {
+	if got := post(t, j, "POST", "/jobs/"+started.ID+"/answer", `{"text":"  "}`); got.Code != http.StatusBadRequest {
 		t.Errorf("an empty answer = %d, want 400", got.Code)
 	}
-	if got := post(t, j, "POST", "/act/"+started.ID+"/stop", ""); got.Code != http.StatusNoContent {
+	if got := post(t, j, "POST", "/jobs/"+started.ID+"/stop", ""); got.Code != http.StatusNoContent {
 		t.Errorf("stop = %d (%s), want 204", got.Code, got.Body.String())
 	}
 	close(exec.hold)
@@ -214,9 +215,66 @@ func TestActRoutes_StopPauseResumeAndAnswer(t *testing.T) {
 	if job, _ := runner.Job(context.Background(), started.ID); job.State != actjob.Stopped {
 		t.Fatalf("job state = %q, want stopped", job.State)
 	}
-	for _, path := range []string{"/stop", "/pause"} {
-		if got := post(t, j, "POST", "/act/"+started.ID+path, ""); got.Code != http.StatusNotFound {
+	for _, path := range []string{"/jobs/" + started.ID + "/stop", "/act/" + started.ID + "/pause"} {
+		if got := post(t, j, "POST", path, ""); got.Code != http.StatusNotFound {
 			t.Errorf("%s on a finished job = %d, want 404", path, got.Code)
+		}
+	}
+}
+
+// A job that asks a spoken request something comes back with its id and question, is listed as waiting, and carries on from the spoken answer.
+func TestSpokenJobIsAnsweredByVoice(t *testing.T) {
+	jobs, runner, _ := jobServer(t, &jobExec{}, `{"ask":"Which profile?"}`, stepJSON, `{"done":true,"say":"It is playing."}`)
+	said, err := jobs.Spoken(t.Context(), agent.JobRequest{Goal: "play it", Window: "player"})
+	if err != nil || !strings.Contains(said, "Which profile?") {
+		t.Fatal(said, err)
+	}
+	waiting := runner.Waiting()
+	if len(waiting) != 1 || waiting[0].Window != "player" || !strings.Contains(said, waiting[0].ID) {
+		t.Fatalf("%q, waiting %+v", said, waiting)
+	}
+	if said, err = jobs.Spoken(t.Context(), agent.JobRequest{ID: waiting[0].ID, Answer: "the second one"}); err != nil || said != "It is playing." {
+		t.Fatal(said, err)
+	}
+	if left := runner.Waiting(); len(left) != 0 {
+		t.Fatalf("still waiting: %+v", left)
+	}
+}
+
+// An answer written for a question the job no longer asks is refused, and one for the question it asks is taken once.
+func TestAnswerMustMatchTheQuestion(t *testing.T) {
+	jobs, _, _ := jobServer(t, &jobExec{}, `{"ask":"Which profile?"}`, `{"done":true,"say":"done"}`)
+	if _, err := jobs.Spoken(t.Context(), agent.JobRequest{Goal: "play it"}); err != nil {
+		t.Fatal(err)
+	}
+	route := "/jobs/" + jobs.runner.Waiting()[0].ID + "/answer"
+	if got := post(t, jobs, "POST", route, `{"text":"yes","question":"Delete it?"}`); got.Code != http.StatusConflict {
+		t.Errorf("an answer to another question = %d, want 409", got.Code)
+	}
+	for _, want := range []int{http.StatusNoContent, http.StatusNotFound} {
+		if got := post(t, jobs, "POST", route, `{"text":"yes","question":"Which profile?"}`); got.Code != want {
+			t.Errorf("the answer = %d (%s), want %d", got.Code, got.Body, want)
+		}
+	}
+}
+
+// Each job id reaches its own runner, whose sentence comes back.
+func TestJobRoutesPickTheRunner(t *testing.T) {
+	code, err := codejob.New(dbtest.Open(t), t.TempDir(), nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(code.Close)
+	act, _, _ := jobServer(t, &jobExec{}, stepJSON)
+	mux := http.NewServeMux()
+	JobRoutes(mux, func(h http.HandlerFunc) http.HandlerFunc { return h }, act, code)
+	for id, call := range map[string]func(string) error{"act-7": act.runner.Stop, "code-7": code.Stop} {
+		for _, route := range []string{"answer", "stop"} {
+			w := httptest.NewRecorder()
+			mux.ServeHTTP(w, httptest.NewRequest("POST", "/jobs/"+id+"/"+route, strings.NewReader(`{"text":"yes"}`)))
+			if want := call(id).Error(); w.Code != http.StatusNotFound || strings.TrimSpace(w.Body.String()) != want {
+				t.Errorf("%s %s = %d %q, want 404 %q", route, id, w.Code, w.Body, want)
+			}
 		}
 	}
 }

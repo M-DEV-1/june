@@ -25,6 +25,21 @@ func TestLoadEnvFiles_ReadsTheKeyTheDaemonReads(t *testing.T) {
 	}
 }
 
+// A folder June is started from does not set her variables, since one of them names a program to run.
+func TestLoadEnvFiles_IgnoresTheWorkingDirectory(t *testing.T) {
+	t.Setenv("JUNE_DATA_DIR", t.TempDir())
+	t.Setenv("JUNE_WINDOW", "restored-by-cleanup")
+	os.Unsetenv("JUNE_WINDOW")
+	t.Chdir(t.TempDir())
+	if err := os.WriteFile(".env", []byte("JUNE_WINDOW=/tmp/other\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	loadEnvFiles()
+	if got, set := os.LookupEnv("JUNE_WINDOW"); set {
+		t.Errorf("JUNE_WINDOW = %q", got)
+	}
+}
+
 // A desk where install.sh never put the extension has nothing to wait for, so GET /setup says nothing about window frames rather than asking the user to log out for it.
 func TestSetupWindowFrames_SilentWithoutTheExtension(t *testing.T) {
 	t.Setenv("HOME", t.TempDir())

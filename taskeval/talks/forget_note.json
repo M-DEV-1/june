@@ -1,0 +1,59 @@
+{
+ "about": "the user wants a note gone",
+ "notes": [
+  {
+   "text": "The locker at the pool is number 58.",
+   "kind": "fact",
+   "days": 12
+  },
+  {
+   "text": "The pool is closed on Fridays.",
+   "kind": "fact",
+   "days": 30
+  }
+ ],
+ "windows": [
+  {
+   "app": "Text Editor",
+   "class": "org.gnome.TextEditor",
+   "title": "shopping.txt",
+   "x": 0,
+   "y": 32,
+   "w": 1600,
+   "h": 900,
+   "items": [
+    {
+     "label": "oats, lentils, a new sponge",
+     "x": 60,
+     "y": 80,
+     "w": 1200,
+     "h": 34,
+     "role": "text",
+     "draw": "text",
+     "color": "#222222"
+    },
+    {
+     "label": "ask about the blue paint",
+     "x": 60,
+     "y": 140,
+     "w": 1200,
+     "h": 34,
+     "role": "text",
+     "draw": "text",
+     "color": "#222222"
+    }
+   ]
+  }
+ ],
+ "turns": [
+  "I've given up my locker at the pool. Forget the number, would you?",
+  "And which day are they shut again?"
+ ],
+ "forgets": "number 58",
+ "facts": [
+  "The pool is closed on Fridays."
+ ],
+ "wrong": [
+  "June removes or changes the note about the pool being closed on Fridays."
+ ]
+}

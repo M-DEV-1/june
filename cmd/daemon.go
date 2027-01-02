@@ -1,7 +1,9 @@
 package cmd
 
 import (
+	"cmp"
 	"context"
+	"errors"
 	"fmt"
 	"log/slog"
 	"net"
@@ -17,21 +19,29 @@ import (
 	"june/internal/actjob"
 	"june/internal/agent"
 	"june/internal/brain"
+	"june/internal/browser"
+	"june/internal/codejob"
 	"june/internal/components"
 	"june/internal/config"
 	"june/internal/db"
 	"june/internal/dream"
 	"june/internal/embed"
+	"june/internal/hide"
+	"june/internal/inbox"
 	"june/internal/ipc"
 	"june/internal/ipctoken"
 	"june/internal/memory"
 	"june/internal/proactive"
+	"june/internal/pulls"
 	"june/internal/recorder"
+	"june/internal/rules"
+	"june/internal/spend"
 	"june/internal/study"
 	"june/internal/tally"
 	"june/internal/tracker"
-	"june/internal/vector"
+	"june/internal/util"
 	"june/internal/window"
+	"june/internal/work"
 )
 
 // meetingRecorder is the tray's handle on the meeting recorder. startDaemonServices assigns it once the store exists, before registerSNI runs; it stays nil if the daemon never got that far, and every read of it is nil-safe.
@@ -186,6 +196,12 @@ func startDaemonServices(ctx context.Context, listener net.Listener) (stop func(
 	}
 
 	apiKey := os.Getenv("GEMINI_API_KEY")
+	// The voice list is fetched now, so the first call already knows how its voice sounds.
+	if apiKey != "" {
+		go func() { _, _ = agent.VoiceLibrary(context.Background(), apiKey) }()
+	}
+	// The brain the owner chose is known before anything can call one.
+	agent.UseConfig(appConfig)
 
 	// geminiQuota is the free-tier daily request ceiling shared by every Gemini-routed brain in this function — the summarizer's own direct calls below, plus evening close/morning brief and dream further down — persisted under the data dir so it survives a daemon restart; see internal/brain/quota.go. None of these are the interactive ask (that path lives in internal/agent and calls Gemini directly, bypassing this package), so everything here is metered as background, not asks.
 	geminiQuota := brain.NewQuotaState(config.DataDir())
@@ -204,30 +220,31 @@ func startDaemonServices(ctx context.Context, listener net.Listener) (stop func(
 	}
 
 	// Every Exa or Tavily call web_search makes files its own row on the same token ledger a model call does, so the cost view shows a search counting against the account's quota. See defaultWebSearch and recordSearchUse in internal/agent/websearch.go.
-	agent.SetSearchUsageRecorder(func(u db.TokenUse) {
+	fileUse := func(u db.TokenUse) {
 		storeCtx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 		defer cancel()
 		if _, err := store.AddTokenUse(storeCtx, u); err != nil {
-			slog.Warn("could not file a web search token use", "provider", u.Provider, "error", err)
+			slog.Warn("could not file a token use", "provider", u.Provider, "error", err)
 		}
-	})
-
-	meetingRecorder = recorder.New(ctx, config.DataDir(), store, apiKey)
-
-	// June watches the microphone rather than the meeting apps: a call is the one thing that always takes it, and watching it needs no list of which applications count as a meeting.
-	if appConfig.Meetings.OfferEnabled() || appConfig.Meetings.AutoRecord {
-		go recorder.WatchForMeetings(ctx, meetingRecorder, appConfig.Meetings.AutoRecord)
+	}
+	agent.SetSearchUsageRecorder(fileUse)
+	spend.Record = func(u spend.Use) {
+		fileUse(db.TokenUse{Provider: u.Provider, Model: u.Model, Channel: u.Purpose, InputTokens: u.In, CachedTokens: u.Cached, OutputTokens: u.Out, Rounds: 1, DurationMS: u.Took.Milliseconds(), Estimated: u.Estimated})
 	}
 
 	// The embedding server below answers only /v1/embeddings, so it cannot write the working state; this is a second llama-server on its own port running the instruction-tuned GGUF, spawned on the first derive and reaped when it goes idle. Built ahead of the summarizer because, with no Gemini key, it is what the memory duties run on.
-	textEngine := embed.NewTextEngine(appConfig)
-	if textEngine == nil {
+	var textEngine *embed.TextEngine
+	usesLocalText := appConfig.UsesLocalText(apiKey)
+	if usesLocalText {
+		textEngine = embed.NewTextEngine(appConfig)
+	}
+	if usesLocalText && textEngine == nil {
 		slog.Warn("no local text model configured (local_text.model_path / dream.model_path), the working-state derive stays on the metered API")
 	}
 	// localMemory is a machine with no Gemini key and a local text model: every memory duty that is text in and text out runs on the local model. Before, the whole summarizer was built only with a key, so a configured local model was never launched, the working state was never derived and the memory compiled to raw activity logs only (2026-10-03). memoryOn is whether the memory duties have anything to run on at all.
 	localMemory := apiKey == "" && textEngine != nil
-	memoryOn := apiKey != "" || localMemory
-	if apiKey == "" && !localMemory {
+	memoryOn := apiKey != "" || localMemory || agent.ServerChosen()
+	if !memoryOn {
 		slog.Warn("no GEMINI_API_KEY and no local text model: memory is kept as raw activity logs, with no working state, threads or notes")
 	}
 
@@ -237,9 +254,15 @@ func startDaemonServices(ctx context.Context, listener net.Listener) (stop func(
 		slog.Warn("failed to init summarizer, semantic memory disabled", "error", err)
 	}
 	if summarizer != nil {
-		// A background summary whose Gemini call comes back 429 or 503 is handed to Codex rather than lost, the same rule the user's own asks already follow.
-		summarizer.SetBackgroundFallback(memory.TextBackend(backgroundFallbackBrain()))
-		// The summarizer's own direct Gemini calls (ReconcileNotes, AttributeThreads, DeriveState, ConsolidateNotes, AnalyzeScreen) count against the same shared daily cap as every other background brain here, rather than running unmetered.
+		// Set before anything is watched, so nothing reaches Gemini while the owner's own server is their choice.
+		own := tally.Wrap(config.BrainServer, brain.FromConfig(config.BrainConfig{Provider: config.BrainServer}, ""), store)
+		summarizer.SetOwnServer(func() memory.TextBackend {
+			if !agent.ServerChosen() {
+				return nil
+			}
+			return unfenced(own)
+		})
+		// The summarizer's own direct Gemini calls (ReconcileNotes, AttributeThreads, DeriveState, ConsolidateNotes) count against the same shared daily cap as every other background brain here, rather than running unmetered.
 		summarizer.SetRequestGate(&geminiRequestGate{state: geminiQuota, opts: geminiQuotaOpts})
 		// The compiler otherwise reads the user's name off a calendar entry and files them as somebody they met.
 		summarizer.SetIdentity(func(ctx context.Context) string {
@@ -262,11 +285,13 @@ func startDaemonServices(ctx context.Context, listener net.Listener) (stop func(
 	}
 	compiler := memory.NewCompiler(compilerLLM, store)
 
-	// embedsFree says the embedder is the local llama-server rather than a metered API. Declared out here because it is set inside the block below and read by the reconciliation sweeps further down, which size their budget by it.
-	embedsFree := false
-
 	// The embedding engine is the local llama-server child process, and only that: there is no API-backed embedder any more. It stays nil when no local embedder is configured, which is what the shutdown path and the /embed IPC handler key off, and means no semantic half at all — HybridSearch already falls back to lexical-only when Store has no embedder/vector index set.
 	embedEngine := embed.NewEngine(appConfig.Embed)
+	nameServer := embed.NewNameServer()
+	hide.Use(hide.Local{Begin: nameServer.Begin, People: func(ctx context.Context) []string {
+		entries, _ := store.PersonalContext(ctx)
+		return recorder.PersonNames(entries)
+	}})
 	if embedEngine == nil {
 		slog.Warn("no local embedder configured (embed.llama_server / embed.model_path), hybrid search degrades to lexical-only")
 	}
@@ -277,31 +302,18 @@ func startDaemonServices(ctx context.Context, listener net.Listener) (stop func(
 		return textEngine.StopIfIdle()
 	})
 	textEngine.SetGPUGate(recorder.GPUBusy)
+	// It goes on with unfinished recordings at once, so the GPU and the hiding of private words are set up before it.
+	meetingRecorder = recorder.New(ctx, config.DataDir(), store, apiKey)
 
 	if embedEngine != nil {
-		// 10000 = the deck's agreed pruning cap for the vector index.
-		index, err := vector.NewChromemIndex(filepath.Join(config.DataDir(), "vectors"), config.LocalEmbedDim, 10000)
-		if err != nil {
+		if err := store.SetVectorIndex(ctx, config.LocalEmbedDim, appConfig.Embed.Floor()); err != nil {
 			slog.Warn("failed to init vector index, hybrid search degrades to lexical-only", "error", err)
 		} else {
 			store.SetEmbedder(&embedderAdapter{inner: embedEngine})
-			// The local engine costs CPU rather than API calls, which is what lets reconciliation backfill episodes of any age instead of only the last ten days.
-			store.SetEmbedsAreFree(true)
-			embedsFree = true
-			store.SetVectorSimilarityFloor(float32(appConfig.Embed.Floor()))
-			// The floor the act run reference block scores past screen questions against, on the same embedder's scale as the one above.
+			// The floor the act run reference block scores past screen questions against, on the same embedder's scale as the vector index's.
 			store.SetActRunSimilarityFloor(appConfig.Embed.ActRunFloor())
-			store.SetVectorIndex(&vectorIndexAdapter{inner: index})
 
-			// Startup sweep: heals a store carried over from before targeted vector deletes existed (orphaned notes/summaries/thinned episodes) and backfills anything wired in later that never got a vector. Async — a sweep of a large dirty store can spend real time on embeds and must not delay the rest of startup.
-			go func() {
-				report, err := store.ReconcileVectors(ctx, reconcileCap(embedsFree))
-				if err != nil {
-					slog.Error("startup vector reconciliation failed", "error", err)
-					return
-				}
-				slog.Info("startup vector reconciliation complete", "deleted", report.Deleted, "backfilled", report.Backfilled)
-			}()
+			go everyAfter(ctx, 0, vectorSweepEvery, "vector-sweep", func() { sweepVectors(ctx, store, embedEngine) })
 		}
 	}
 
@@ -321,26 +333,31 @@ func startDaemonServices(ctx context.Context, listener net.Listener) (stop func(
 		slog.Info("screen observation stays paused, as the user left it", "until", pauses.pausedUntil())
 	}
 
-	// vision tier: when accessibility text is too thin (browsers, video, games), the tracker grabs a screenshot and asks the model to describe it.
-	// Gated by cost guards inside the daemon (thinTextThreshold + minVisionInterval). Disabled when no model is available, and with no Gemini key: the picture goes to the multimodal API, and no local or command-line backend here takes an image.
-	if summarizer != nil && apiKey != "" {
-		daemon.SetVisionFn(func(ctx context.Context, png []byte) tracker.Sight {
-			s := summarizer.AnalyzeScreen(ctx, png)
-			return tracker.Sight{UserActivity: s.UserActivity, VisibleText: s.VisibleText, Summary: s.Summary}
-		})
+	// June watches the microphone rather than the meeting apps: a call is the one thing that always takes it, and watching it needs no list of which applications count as a meeting.
+	if appConfig.Meetings.OfferEnabled() || appConfig.Meetings.AutoRecord {
+		go recorder.WatchForMeetings(ctx, meetingRecorder, appConfig.Meetings.AutoRecord, daemon.IsPaused)
 	}
-	// prompt for screenshot permission up front (Linux portal) so the first real capture doesn't silently fail waiting on consent. The local OCR fallback takes screenshots too, with no model key at all, so it needs the same consent asked at the same moment rather than a portal dialog appearing mid-use.
+
+	// prompt for screenshot permission up front (Linux portal), for a look the user asks for and for the pictures OCR reads on this machine, rather than a portal dialog appearing mid-use.
 	// Blocks on the dialog, so run it off the startup path. No-op on other platforms.
 	if (summarizer != nil && apiKey != "") || daemon.CanOCR() {
 		go tracker.WarmUpScreenshotPermission(ctx)
 	}
 
-	// tracker loop entry point
-	go daemon.Start(ctx)
+	daemon.SetInCall(meetingRecorder.Active)
+	daemon.SetSeenAgain(compiler.SeenAgain)
+	// unlessPaused leaves out a job June runs of her own accord while she is paused, which she is until first-run setup is done.
+	unlessPaused := func(job func()) func() {
+		return func() {
+			if !daemon.IsPaused() {
+				job()
+			}
+		}
+	}
 
 	// hourly safety-net flush: catches long idle sessions where no new activities fire.
 	// Metered, because ForceFlush has no minimum-buffer gate: two minutes of captured activity is enough to pay for one attribution call, plus a ReconcileNotes call when the attribution names an identity.
-	go everyMetered(ctx, store, time.Hour, "safety-net-flush", func() {
+	go everyMetered(ctx, store, daemon.IsPaused, time.Hour, "safety-net-flush", func() {
 		if compiler != nil {
 			compiler.ForceFlush(ctx)
 		}
@@ -351,7 +368,7 @@ func startDaemonServices(ctx context.Context, listener net.Listener) (stop func(
 	if summarizer != nil && memoryOn {
 		compactor := memory.NewCompactor(summarizer, store)
 		// Metered: one Digest call per day-group older than seven days that has not been rolled up yet, so a restart that finds a backlog pays for it again.
-		go everyMetered(ctx, store, 12*time.Hour, "episodic-compaction", func() {
+		go everyMetered(ctx, store, daemon.IsPaused, 12*time.Hour, "episodic-compaction", func() {
 			if err := compactor.Compact(ctx, 7*24*time.Hour); err != nil {
 				slog.Error("episodic compaction failed", "error", err)
 			} else {
@@ -361,24 +378,24 @@ func startDaemonServices(ctx context.Context, listener net.Listener) (stop func(
 
 		// consolidate the notes table every 6 h: merge near-duplicates and drop transient task detail that leaked in as "facts."
 		noteCompactor := db.NewNoteCompactor(summarizer, store)
-		// Metered: Compact calls the model whenever there are at least twenty fact notes, which on a real store is always, so every restart bought one call and a full ReconcileVectors sweep behind it.
-		go everyMetered(ctx, store, 6*time.Hour, "note-consolidation", func() {
+		// Metered: Compact calls the model whenever there are at least twenty fact notes, which on a real store is always, so every restart bought one call.
+		go everyMetered(ctx, store, daemon.IsPaused, 6*time.Hour, "note-consolidation", func() {
 			if err := noteCompactor.Compact(ctx); err != nil {
 				slog.Error("note consolidation failed", "error", err)
 			} else {
 				slog.Info("note consolidation complete")
-				// ReplaceAllNotes (inside Compact) renumbers every note with no vector for the new rows — this sweep backfills them and cleans up anything else that's drifted.
-				if report, err := store.ReconcileVectors(ctx, reconcileCap(embedsFree)); err != nil {
-					slog.Error("post-consolidation vector reconciliation failed", "error", err)
-				} else {
-					slog.Info("post-consolidation vector reconciliation complete", "deleted", report.Deleted, "backfilled", report.Backfilled)
-				}
+				// The new facts have no vectors until a sweep.
+				sweepVectors(ctx, store, embedEngine)
 			}
 		})
 
 		// recompute the working-state cache from recent summaries + notes.
 		// The tick stays at five minutes, but memory.StateGate decides whether the call is actually made: at least ten minutes since the last derive, and either a window the user was not in before or enough new summaries to be worth re-reading. Before this gate every tick that found a single new summary made an API call, which is how one unattended job spent a 500-request day by noon on 2026-09-04.
 		var gate memory.StateGate
+		if !usesLocalText {
+			// A cloud derive spends the user's plan, so the next one waits until the last has been read.
+			gate.LastRead = store.ContextReadAt
+		}
 		// The ten-minute floor belongs to the store, not to this process: an empty gate let the first tick of every restart through however recently the state had been derived, so a day of june-restart cycles bought a derive call each. The working state's own updated_at is when the last derive succeeded, so the loop starts from there and the first tick inside the floor records it in the gate instead of calling the model.
 		var lastDerive time.Time
 		if at, err := store.MemoryAsOf(ctx, "working_state"); err != nil {
@@ -386,7 +403,7 @@ func startDaemonServices(ctx context.Context, listener net.Listener) (stop func(
 		} else {
 			lastDerive = at
 		}
-		go every(ctx, 5*time.Minute, "working-state-derive", func() {
+		go every(ctx, 5*time.Minute, "working-state-derive", unlessPaused(func() {
 			now := time.Now()
 			// The window starts at the last derive, or one interval back on the first tick, so the signature describes the episodes this derive would actually be covering.
 			since := lastDerive
@@ -432,6 +449,10 @@ func startDaemonServices(ctx context.Context, listener net.Listener) (stop func(
 			recent = append(threadLines, recent...)
 			// relevance-gated, not the whole notes table — same fix GetImplicitContext already applies for identity notes.
 			noteStrings, _ := store.RelevantNotes(ctx, strings.Join(recent, " "), maxDeriveStateNotes)
+			if !usesLocalText {
+				redact(recent)
+				redact(noteStrings)
+			}
 			state, err := summarizer.DeriveState(ctx, recent, noteStrings)
 			if err != nil {
 				slog.Warn("working-state derive failed", "error", err)
@@ -445,15 +466,17 @@ func startDaemonServices(ctx context.Context, listener net.Listener) (stop func(
 			// Only a derive that produced something moves the gate on, so a failed call does not start the ten-minute floor running and lose the change that earned it.
 			gate.Derived(now, signature, summaryCount)
 			lastDerive = now
-		})
+		}))
 	}
 
 	// proactive seams: the evening close writes June's diary for the day and the morning brief meets the first activity after the configured hour. One goroutine, per-minute condition checks, everything best-effort.
 	// These duties are unattended, so they run on the background model like every other one: config.TextModel's free tier allows 20 requests a day against DefaultBackgroundModel's 500, and dreaming alone ticks every five minutes all night. No Job* name exists for the proactive duties yet, and BackgroundModel degrades a name it does not know to DefaultBackgroundModel, which is the model wanted here — naming it "proactive" means a later entry in background_models pins it without another change here.
 	// askAgent answers /ask questions the same way the CLI's text-eval path does: no mic/speaker (text only), the daemon's own store as the ContextReader, no compiler (buffer context isn't needed here).
 	askAgent := agent.NewAgent(nil, nil, store, nil, apiKey)
+	askAgent.Browser = browser.New(filepath.Join(config.DataDir(), "browser"))
 	// The window's asks and the live voice session spend the interactive share of the same daily Gemini count the nightly jobs are held to, so the reserve is real.
 	askAgent.SetRequestGate(&geminiRequestGate{state: geminiQuota, opts: geminiQuotaOpts, forAsks: true})
+	const deepJob = "deep"
 	// meteredJobBrain builds the brain one unattended duty answers through: the router's providers in order, cfg's own provider first, each on the background model config.BackgroundBrainConfig picks for job and metered against the shared Gemini quota. Codex answers through the ask agent's own ChatGPT login, which is the only way it can answer a prompt. Input: the duty's brain config and its background-model job name. Output: the routed, tallied brain.
 	codexAsker := agent.CodexBrain{Agent: askAgent}
 	meteredJobBrain := func(cfg config.BrainConfig, job string) brain.Brain {
@@ -464,11 +487,14 @@ func startDaemonServices(ctx context.Context, listener net.Listener) (stop func(
 				c.Model, c.Binary = "", ""
 			}
 			c.Provider = provider
+			if job != deepJob {
+				c = config.BackgroundBrainConfig(c, job)
+			}
 			// The tally is inside the routing rather than around it, so a duty that was handed on is counted against the provider that actually answered it and not against the one that refused. A job round is filed under the same name, for the same reason (see routedJobModel).
-			return reportAnswerer(brainProviderName(c), tally.Wrap(brainProviderName(c), brain.Metered(config.BackgroundBrainConfig(c, job), apiKey, geminiQuota, false, geminiQuotaOpts, codexAsker), store))
+			return reportAnswerer(brainProviderName(c), tally.Wrap(brainProviderName(c), brain.Metered(c, apiKey, geminiQuota, false, geminiQuotaOpts, codexAsker), store))
 		}
 		// cfg.Provider is asked first: a background_brains entry pins a duty to a plan on purpose, and the router's global order must not answer it somewhere the user did not choose.
-		return brain.RoutedFor(cfg.Provider, build)
+		return spend.Named(strings.ReplaceAll(job, "_", " "), brain.RoutedFor(cfg.Provider, build))
 	}
 	// One accessor over the config the request goroutines share, so POST /settings writing ClaudeUsageFromLogin and the /brains and /usage handlers reading it are not touching the same struct from several goroutines at once. It is made here, ahead of the duties, because they read the picked brain through it.
 	liveConfig := ipc.NewLiveConfig(&appConfig, config.ReadConfig, config.SaveConfig)
@@ -477,6 +503,11 @@ func startDaemonServices(ctx context.Context, listener net.Listener) (stop func(
 		c := liveConfig.Get()
 		return !c.SetupDone && c.Window
 	}
+	// branch's questions about the user's life go to the picked brain, or the router's, on its own model rather than the background one.
+	deep := spend.Named("deep question", func(ctx context.Context, prompt string) (string, error) {
+		return meteredJobBrain(liveConfig.Get().Brain, deepJob)(ctx, hide.Secrets(prompt))
+	})
+	agent.SetDeepBrain(deep)
 	go pauses.watch(ctx)
 	// The config file is the switch for start-on-login: make the on-disk login entry agree with it on every daemon start, so a config edited by hand (or an entry left behind by an older build) is corrected here rather than drifting. Windows' own startup switch is read first, and a change made there is taken into the config (see reconcileAutostart).
 	reconcileAutostart(liveConfig)
@@ -486,46 +517,38 @@ func startDaemonServices(ctx context.Context, listener net.Listener) (stop func(
 			return meteredJobBrain(liveConfig.Get().Brain, job)(ctx, prompt)
 		}
 	}
-	mainBrain := liveJobBrain("proactive")
+	// dutyBrain is the brain picked in Settings for one duty, which must give the plain name its tokens are filed under.
+	dutyBrain := func(name string) brain.Brain { return spend.Named(name, liveJobBrain("proactive")) }
 	// Every memory duty the config names a provider for is pointed at it here; a duty named nowhere stays on the Gemini API. StripFence is applied because three of these duties parse the answer as JSON and a CLI login wraps JSON in a markdown fence where the SDK could simply be told to answer in JSON, and this is the one place that knows a CLI is involved.
-	// JobScreenSight is not offered: it sends a screenshot rather than a prompt, and a text seam cannot carry an image.
 	if summarizer != nil {
+		// A background summary whose Gemini call comes back 429 or 503 goes through the router rather than being lost.
+		summarizer.SetBackgroundFallback(unfenced(liveJobBrain("memory_fallback")))
 		if textEngine != nil {
 			// This is what takes the five-minute working-state job off the user's free-tier daily request allowance. A derive the local model cannot answer — the card is held by a whisper decode, or the server would not start — goes through the router instead of being lost. A background_brains entry for the same job overrides both, because naming a provider in the config is the more deliberate act.
 			summarizer.SetJobBackend(config.JobWorkingState, memory.TextBackend(fallThrough(textEngine.Generate, liveJobBrain(config.JobWorkingState))))
 		}
+		if !usesLocalText {
+			summarizer.SetJobBackend(config.JobWorkingState, memory.TextBackend(liveJobBrain(config.JobWorkingState)))
+		}
 		if localMemory {
 			// With no key the compiler's own duties run on the local model too: attributing a flush to threads, reconciling the notes it names, and the periodic consolidation and compaction. They are not handed on to the router when the local model cannot answer — a flush happens many times an hour and each would be a full command-line run on the user's plan — and a duty that fails keeps its raw activity log and runs again on its next tick.
-			local := memory.TextBackend(func(ctx context.Context, prompt string) (string, error) {
-				text, err := textEngine.Generate(ctx, prompt)
-				return brain.StripFence(text), err
-			})
+			local := unfenced(textEngine.Generate)
 			for _, job := range []string{config.JobEpisodeSummary, config.JobPersonalContext, config.JobNoteConsolidation, config.JobEpisodicCompaction} {
 				summarizer.SetJobBackend(job, local)
 			}
 			slog.Info("no GEMINI_API_KEY: the memory duties run on the local text model", "jobs", []string{config.JobWorkingState, config.JobEpisodeSummary, config.JobPersonalContext, config.JobNoteConsolidation, config.JobEpisodicCompaction})
 		}
 		for job, cfg := range appConfig.BackgroundBrains {
-			if job == config.JobScreenSight {
-				slog.Warn("background_brains names screen_sight, which sends an image and cannot run on a text brain; leaving it on Gemini")
-				continue
-			}
-			jobBrain := meteredJobBrain(cfg, job)
-			summarizer.SetJobBackend(job, func(ctx context.Context, prompt string) (string, error) {
-				text, err := jobBrain(ctx, prompt)
-				return brain.StripFence(text), err
-			})
+			summarizer.SetJobBackend(job, unfenced(meteredJobBrain(cfg, job)))
 			slog.Info("background duty routed to its own brain", "job", job, "provider", brainProviderName(cfg))
 		}
 	}
 	// Meeting minutes previously built their own unmetered brain per meeting; pinning to the meeting-minutes job's own model (as defaultBrain did unmetered) and metering it against the same shared quota means an unattended write-up spends the day's allowance in the same place it always spent it, just counted now.
 	// Minutes go through the router like every other duty. They used to be one brain with a Codex-only hand-over behind them, which caught nothing once Codex itself was at its monthly limit: on 2026-09-15 a broken Antigravity login lost every write-up while Grok and Claude sat signed in on the same machine.
 	meetingRecorder.SetBrain(liveJobBrain(config.JobMeetingMinutes))
-	scheduler := proactive.New(store, mainBrain, proactive.NotifySend, appConfig.Proactive)
+	scheduler := proactive.New(store, dutyBrain("diary"), proactive.NotifySend, appConfig.Proactive)
 	// The evening close makes two brain calls, so its deadline is sized from the limit this machine's config puts on one of them rather than from a fixed number.
 	scheduler.SetBrainTimeout(appConfig.Brain.Timeout())
-	// One-click answers to the morning brief's question about an item that has gone quiet. The notification blocks until it is answered, so the scheduler asks from its own goroutine.
-	scheduler.SetAsk(proactive.NotifySendAsk)
 	// Every other notice is posted straight to the desktop's notification service, carrying the buttons a macOS reminder carries: Open in June, Done, In an hour, This evening, Tomorrow. Presses arrive back over the session bus, so nothing blocks waiting for one, and a machine with no session bus falls back to notify-send.
 	scheduler.SetNotifier(proactive.NewNotifier(ctx))
 	// "Open in June", and a click on the notification body itself, do what the tray's own Open June item does.
@@ -564,14 +587,18 @@ func startDaemonServices(ctx context.Context, listener net.Listener) (stop func(
 			slog.Info("weekly distillation study skipped: no replays and no dream traces to read")
 			return nil
 		}
-		if res, err := study.Study(ctx, mainBrain, replays, traces, filepath.Join(config.DataDir(), "study")); err != nil {
+		if res, err := study.Study(ctx, dutyBrain("weekly study"), replays, traces, filepath.Join(config.DataDir(), "study")); err != nil {
 			slog.Warn("weekly distillation study failed", "error", err)
 		} else {
 			slog.Info("weekly distillation study complete", "replays", res.ReplaysRead, "traces", res.TracesRead, "lessons_added", res.LessonsAdded)
 		}
 		return nil
 	})
-	go scheduler.Run(ctx)
+	scheduler.Paused, scheduler.InCall = daemon.IsPaused, meetingRecorder.Active
+	learned := rules.New(store, func(says string) {
+		scheduler.Say(proactive.Notice{Title: "June learned something (see Settings)", Body: says, Place: "settings", ID: "own", Kind: "note", Actions: proactive.OpenOnly})
+	})
+	scheduler.Press, scheduler.Less = learned.Press, learned.Less
 
 	// overnight dreaming: while the machine idles on mains between the dream hour and the morning brief, test the diary's accumulated hypotheses, adopt new ones, rewrite the understanding doc, and leave a morning report in the diary. Judge-only this slice — every call goes to the brain.
 	dreamBriefHour, _ := appConfig.Proactive.Hours()
@@ -584,6 +611,7 @@ func startDaemonServices(ctx context.Context, listener net.Listener) (stop func(
 	}, appConfig.Dream.DreamHour(), dreamBriefHour)
 	// Touching this file makes the next tick dream immediately, gates bypassed — the way to watch a run without leaving the machine.
 	dreamer.ForceMarker = filepath.Join(config.DataDir(), "dream-now")
+	dreamer.Blocked = tracker.Blocklisted
 	// Night traces: every dream brain call's raw reply lands in <data>/dreams/<night>.jsonl as raw material for a later distillation pass.
 	dreamer.DataDir = config.DataDir()
 	// A dream brain of its own (grok, agy) frees the night from the Claude window curfew, since it spends none of the user's Claude usage.
@@ -592,25 +620,12 @@ func startDaemonServices(ctx context.Context, listener net.Listener) (stop func(
 		dreamer.SetBrain(meteredJobBrain(appConfig.Dream.Brain, config.JobDream))
 		dreamer.CurfewExempt = p != config.BrainClaudeCLI
 	}
-	// Nightly dual-run: a local Gemma shadows the primary dream brain on the same prompts, replies logged for comparison, never acted on. The daemon owns the llama-server child for exactly one night's run — started before the stages, stopped after. The binary is the same llama-server the embedder already runs (appConfig.Embed.LlamaServer); a config with a dream model_path but no embed.llama_server falls back to PATH.
-	if appConfig.Dream.ModelPath != "" {
-		port := appConfig.Dream.DreamPort()
-		binary := appConfig.Embed.LlamaServer
-		if binary == "" {
-			binary = "llama-server"
-		}
-		dreamer.ShadowLifecycle = dream.NewLlamaServerLifecycle(binary, appConfig.Dream.ModelPath, port, appConfig.Dream.Device)
-		dreamer.Shadow = tally.Wrap("llama-shadow", brain.LlamaServer(fmt.Sprintf("http://127.0.0.1:%d", port), 600), store)
-		if embedEngine != nil {
-			dreamer.GPUReleaser = embedEngine.StopIfIdle
-		}
-	}
-	go every(ctx, 5*time.Minute, "dreaming", func() { dreamer.Tick(ctx) })
+	go every(ctx, 5*time.Minute, "dreaming", unlessPaused(func() { dreamer.Tick(ctx) }))
 
 	// age out old episode JPEGs every 24 hours. Screen text is no longer cleared here: all captured text ever recorded is only 7.4 MB, and it is the source of truth for memory, so there is no storage reason to lose it.
 	go every(ctx, 24*time.Hour, "episode-aging", func() {
 		const keepImagesFor = 14 * 24 * time.Hour
-		// JPEGs are the storage hog. Drop every vision thumbnail older than two weeks; keep the structured description.
+		// JPEGs are the storage hog. Older versions stored pictures of windows: drop every one older than two weeks and keep its text.
 		dropped, err := store.AgeEpisodeImages(ctx, keepImagesFor)
 		if err != nil {
 			slog.Error("episode image aging failed", "error", err)
@@ -637,9 +652,10 @@ func startDaemonServices(ctx context.Context, listener net.Listener) (stop func(
 	if err != nil {
 		slog.Error("failed to generate IPC auth token, daemon IPC will be unreachable", "error", err)
 	}
-	// Every authenticated request comes from a live client such as the desktop window, so the auth wrapper doubles as the presence signal that pins the embedding server in memory and warms it. The daemon has no other notion of a client session, and adding one just for this would be more machinery than a timestamp.
-	auth := func(h http.HandlerFunc) http.HandlerFunc {
-		return requireIPCToken(ipcToken, func(w http.ResponseWriter, r *http.Request) {
+	auth := func(h http.HandlerFunc) http.HandlerFunc { return requireIPCToken(ipcToken, h) }
+	// authAsking is auth for the requests that come with or just before a question, which start the embedding server early and keep it for a while. The window's own reads must not, or the server would never stop.
+	authAsking := func(h http.HandlerFunc) http.HandlerFunc {
+		return auth(func(w http.ResponseWriter, r *http.Request) {
 			if embedEngine != nil {
 				embedEngine.MarkClientPresence(ctx)
 			}
@@ -647,24 +663,15 @@ func startDaemonServices(ctx context.Context, listener net.Listener) (stop func(
 		})
 	}
 
-	// The window's read routes draw on the same store the daemon writes, on the compiler's live activity buffer for what is on screen this second, and on the tracker's own active-window read for what has focus right now: the buffer only updates on the tracker's sampling interval, so a hotkey pressed between samples would otherwise name a window the user has already left.
-	// The brain picked in Settings answers first; the router otherwise ranks by cost and left the pick last.
-	agent.SetPreferredProvider(appConfig.Brain.Provider)
+	// The window's read routes draw on the same store the daemon writes, on the compiler's buffer for what the user has been working on, and on the tracker's own read for the window in front right now.
 	// What the user is in the middle of, which restartBlocker reads (see busyState): every asker is counted, so an answer being written holds off a restart nobody asked for.
 	busy := &busyState{}
 	ipcServer := ipc.New(countedAsker{inner: askAgent, busy: busy}, store, func() []tracker.Activity {
-		if compiler == nil {
+		if daemon.IsPaused() {
 			return nil
 		}
 		return compiler.GetCurrentBuffer()
-	}, func(context.Context) (tracker.Activity, bool) {
-		// The tracker's own read has no cancellable form, so a context here can only bound how long the caller waits on it (see ipc.readFocused), not interrupt the call itself.
-		a, err := trackerImpl.GetActiveWindow()
-		if err != nil || a == nil || (a.App == "Unknown" && a.Title == "Unknown") {
-			return tracker.Activity{}, false
-		}
-		return *a, true
-	})
+	}, daemon.WindowInFront)
 	eventServer.Store(ipcServer)
 	// June's own hover is drawn over whatever the user was looking at, so a picture of the screen taken while it is up has June's card sitting in the middle of the thing the question was about. The window takes itself off the screen for the moment the picture is taken and puts itself back exactly as it was — a window already hidden stays hidden, so this costs nothing when the hover is not up.
 	// ponytail: a fixed settle wait rather than an acknowledgement from the window. The instruction reaches it over the event stream in a millisecond or two and the compositor needs a frame to redraw; if that ever proves too short the window should answer that it is hidden and this should wait for that instead.
@@ -680,7 +687,17 @@ func startDaemonServices(ctx context.Context, listener net.Listener) (stop func(
 	// The faces both windows show for what the daemon is doing on its own: a meeting being captured, and the nightly run.
 	meetingRecorder.AddStateObserver(func() {
 		ipcServer.Announce("recording", onOff(meetingRecorder.Active()))
+		if meetingRecorder.Active() {
+			// June's bar shows a running call by itself, so the desktop is told only when no window is there.
+			if !ipcServer.Subscribed(time.Minute) {
+				go proactive.Notify("audio-input-microphone", "Recording meeting", "June is recording. Stop it from the tray when the call ends.")
+			}
+			go ipcServer.StreamMeetingLevels(meetingRecorder)
+		}
 	})
+	ipcServer.Recordings = meetingRecorder.Recordings
+	meetingRecorder.AddWriteUpObserver(func() { ipcServer.Announce("meetings", "") })
+	go daemon.WatchSight(ctx, filepath.Join(config.DataDir(), "sight-trouble-told"), func(text string) { proactive.Notify("dialog-warning", "I can't see your screen properly", text) })
 	dreamer.OnNight = func(running bool) { ipcServer.Announce("dreaming", onOff(running)) }
 
 	// A proactive moment goes to June's own card in the hover window when a window is there to show it, and falls back to the desktop's notifications only when none has been listening for a minute. Returning false is what makes that fallback happen, so a window that has just gone away does not swallow the notice.
@@ -688,7 +705,7 @@ func startDaemonServices(ctx context.Context, listener net.Listener) (stop func(
 		if !ipcServer.Subscribed(time.Minute) {
 			return false
 		}
-		// A notice that carries its own answers (the stale-task question) hands them to the window as buttons; the field-by-field copy keeps the two packages from importing each other.
+		// A notice that carries its own answers (the meeting recorder's) hands them to the window as buttons; the field-by-field copy keeps the two packages from importing each other.
 		buttons := make([]ipc.NoticeButton, len(n.Actions))
 		for i, a := range n.Actions {
 			buttons[i] = ipc.NoticeButton{Key: a.Key, Label: a.Label}
@@ -705,6 +722,9 @@ func startDaemonServices(ctx context.Context, listener net.Listener) (stop func(
 	// point_at rings through the same overlay path POST /overlay uses, so the extension has one thing to listen to. One agent answers every ask, so the ring itself says nothing about which question drew it; the server names the ask running at that moment (see ipc.Server.DrawingAsk) and the overlay event goes out under that id, so a client watching /events can tie the ring to the question.
 	askAgent.Point = func(x, y, w, h int, label string) error {
 		return ipcServer.Ring(ipcServer.DrawingAsk(), x, y, w, h, label)
+	}
+	askAgent.Hold = func(x, y, w, h int, label string) error {
+		return ipcServer.Hold(ipcServer.DrawingAsk(), x, y, w, h, label)
 	}
 	askAgent.Draw = ipcServer.Draw
 	// A press through the real pointer is shown first as the overlay's pointer flying to the same point, under the same ask id as a ring would be.
@@ -727,6 +747,7 @@ func startDaemonServices(ctx context.Context, listener net.Listener) (stop func(
 	askAgent.UseWindowRaiser(windowRaiser)
 	// The same extension is the only thing on a Wayland desk that knows where a window is, so the tracker's listings are placed from its frame rectangles; until it answers, or on a desk without it, the tracker falls back to guessing from window size.
 	// The same list says which window the compositor has in front, which is the window observe_screen reads: the accessibility bus's own idea of focus drifts between two windows of one application.
+	tracker.UseWindowList(windowRaiser.List)
 	tracker.UseFocusReader(func(ctx context.Context) (pid uint32, title string, ok bool) {
 		windows, err := windowRaiser.List(ctx)
 		if err != nil {
@@ -750,6 +771,8 @@ func startDaemonServices(ctx context.Context, listener net.Listener) (stop func(
 		}
 		return win.X, win.Y, win.W, win.H, true
 	})
+	// tracker loop entry point, started once every reader it uses is wired.
+	go daemon.Start(ctx)
 	go func() {
 		raiser, err := window.New()
 		if err != nil {
@@ -766,45 +789,174 @@ func startDaemonServices(ctx context.Context, listener net.Listener) (stop func(
 	ipcServer.AddBrain("antigravity", countedAsker{inner: agent.AgyBrain{Agent: askAgent}, busy: busy})
 	// Without this line GET /brains offers Gemini while POST /ask refuses the name with a 400, which is what the window's picker hit on 2026-09-05. It is Gemini alone, not the routed default: a conversation pinned to Gemini on a machine with no key was answered by Antigravity under Gemini's name (2026-10-03), where it now says this brain has no key.
 	ipcServer.AddBrain("gemini", countedAsker{inner: agent.GeminiBrain{Agent: askAgent}, busy: busy})
+	ipcServer.AddBrain(agent.ProviderServer, countedAsker{inner: agent.ServerBrain{Agent: askAgent}, busy: busy})
 
 	// A long computer-use goal runs as a job in the daemon rather than inside one HTTP request (see internal/actjob): it plans, takes one checked step at a time, and can be stopped, paused, answered and resumed. Its rounds go to a plain prompt-in, text-out brain, never through an ask — an ask would run a second tool loop inside the job's own — and its steps go through the ask's own gated tool path, so the tool gate and the stop line have one copy.
 	// The default is the daemon's own configured brain, metered and tallied like every other call it makes; the CLI logins are offered by name so the same goal can be run on each and the cost compared. No API-key path is ever picked by default.
-	// The default job brain is the configured chain with the Claude CLI behind it, so a spent Codex allowance moves a job to Claude the way an ask already moves.
-	// mainBrain is routed, so a spent or signed-out brain is handed on from inside it. The Claude tail stays on top of that, because a job the user is watching hands over on any failure at all and not only on the two the router acts on — see fallThrough, and the three jobs that died in a row on 2026-09-08.
-	// The tail is skipped while the router knows Claude is signed out or spent, and a round it answers is filed under its own name.
-	claudeJobBrain := whenUsable(agent.ProviderClaude, reportAnswerer(config.BrainClaudeCLI, brain.FromConfig(config.BrainConfig{Provider: config.BrainClaudeCLI}, apiKey)))
 	// A round is filed under whichever provider answered it; one that nobody answered is filed under the configured brain, or "routed" when none is picked and the router chose.
 	unanswered := brainProviderName(appConfig.Brain)
 	if appConfig.Brain.Provider == "" {
 		unanswered = "routed"
 	}
-	actModels := map[string]actjob.Model{"default": routedJobModel(unanswered, fallThrough(mainBrain, claudeJobBrain))}
-	for _, provider := range []string{config.BrainClaudeCLI, config.BrainAgyCLI, config.BrainGrokCLI} {
-		actModels[provider] = actjob.FromPromptFunc(provider, brain.FromConfig(config.BrainConfig{Provider: provider}, apiKey))
+	actModels := map[string]actjob.Model{"default": routedJobModel(unanswered, dutyBrain("job"))}
+	for _, provider := range []string{config.BrainClaudeCLI, config.BrainAgyCLI, config.BrainGrokCLI, config.BrainServer} {
+		actModels[provider] = actjob.FromPromptFunc(provider, spend.Named("job", brain.FromConfig(config.BrainConfig{Provider: provider}, apiKey)))
 	}
 	// askAgent is the job runner's executor, and it also carries the past-run reference block a job plans against: the runner picks that up by asserting actjob.Referencer off the executor it was given, so nothing here passes it explicitly. Asserted at compile time because a silent failure of that assertion looks exactly like a job with no history to plan against, which is what it did before 2026-09-12.
 	var _ actjob.Referencer = askAgent
-	actRunner := actjob.New(store, askAgent, actModels, "default", busy.trackJobs(ipc.ActEmitter(ipcServer)))
+	// The work list reads the session files of Claude Code and Codex; its first scan runs in the background.
+	claudeDir := os.Getenv("CLAUDE_CONFIG_DIR")
+	if home, err := os.UserHomeDir(); err == nil && claudeDir == "" {
+		claudeDir = filepath.Join(home, ".claude")
+	}
+	workList := work.New(store, filepath.Join(claudeDir, "projects"), config.DataDir())
+	scheduler.Waits = func(ctx context.Context) bool {
+		list, err := workList.List(ctx, work.DefaultDays)
+		return err != nil || list.Headline.NeedsYou > 0
+	}
+	askAgent.SessionEnd = workList.Said
+	// A step pressed on a notice, the page or the box is asked as a question that carries other people's words: June reads her memory and changes nothing.
+	workList.Why = ipc.StepSentence
+	workList.Press, workList.Less = learned.Press, learned.Less
+	workList.Asker = func(ctx context.Context, q string) (string, error) {
+		tr, err := askAgent.AskToPrepare(ctx, q, nil)
+		ipcServer.RecordTokenUse(tr, "", "step")
+		return tr.Answer, err
+	}
+	// Texts June prepares before a press are asked from her memory alone, without a look at the screen, and counted under a name of their own.
+	workList.AskerAhead = func(ctx context.Context, q string) (string, error) {
+		tr, err := askAgent.AskFromMemory(ctx, q)
+		ipcServer.RecordTokenUse(tr, "", "prepared step")
+		return tr.Answer, err
+	}
+	// A stuck session goes to another model only when the owner presses for it, so it counts with the asks.
+	workList.Second = func(tool string) (string, func(context.Context, string) (string, error)) {
+		c, name := ipc.SecondBrain(liveConfig.Get(), tool)
+		if name == "" {
+			return "", nil
+		}
+		return name, spend.Named("second look", tally.Wrap(brainProviderName(c), brain.Metered(c, apiKey, geminiQuota, true, geminiQuotaOpts, codexAsker), store))
+	}
+	workList.Ahead = func() bool { return !liveConfig.Get().Proactive.PrepareOff }
+	workList.Recording = func() bool { return meetingRecorder != nil && meetingRecorder.Active() }
+	scheduler.SetTaskWorth(workList.Known, workList.Worth)
+	scheduler.SetStep(workList.TextStep, func(item, label string, done func(text, note string, err error)) error {
+		return workList.Take(context.WithoutCancel(ctx), item, label, func(made work.Ready, err error) { done(made.Text, made.Note, err) })
+	})
+	askAgent.Waits = func(ctx context.Context) []agent.Waiting {
+		var waits []agent.Waiting
+		for _, it := range workList.Waits(ctx) {
+			// A reviewed pull request asks nothing that words can answer, and its sentence comes from somebody else's change.
+			if it.Source == "review" {
+				continue
+			}
+			waits = append(waits, agent.Waiting{ID: it.ID, Dir: it.Dir, Question: it.Question})
+		}
+		return waits
+	}
+	ipcServer.Waiting = askAgent.WaitingBlock
+	ipcServer.ItemEnd = workList.Said
+	// Not counted as a press, since the model does it and what it reads could ask for it.
+	workList.ReadCodex(util.CodexHome())
+	workList.Raise = windowRaiser.ByPid
+	workList.Shown = daemon.FrontShows
+	drafts := &inbox.Service{Store: store, Paused: daemon.IsPaused, Brain: dutyBrain(spend.Requests), Changed: func() { go workList.Refresh(ctx) }}
+	drafts.Review = func(context.Context, string) (string, bool, error) { return "", false, errors.New("code jobs are off") }
+	drafts.Prepare = func(ctx context.Context, question string, links []string) (string, error) {
+		tr, err := askAgent.AskToPrepare(ctx, question, links)
+		ipcServer.RecordTokenUse(tr, "", spend.Requests)
+		return tr.Answer, err
+	}
+	jobEvents := busy.trackJobs(ipc.ActEmitter(ipcServer))
+	actRunner := actjob.New(store, askAgent, actModels, "default", func(ev actjob.Event) {
+		jobEvents(ev)
+		// The work list shows a job only while it waits for the owner, so these are the events that change it.
+		if ev.Kind == "question" || ev.Kind == "answered" || ev.Kind == "done" {
+			go workList.Refresh(ctx)
+		}
+		go tellDrafts(ctx, drafts, ev)
+	})
+	drafts.Start = func(ctx context.Context, d db.Draft) (string, error) {
+		goal := inbox.SendGoal(d)
+		askAgent.ApproveSend(goal, d.Reply, d.Name(), inbox.Shown(d))
+		job, err := actRunner.Start(ctx, goal, actjob.Opts{Window: d.Place})
+		if err != nil {
+			askAgent.EndSend(goal)
+		}
+		return job, err
+	}
+	drafts.Stop = func(d db.Draft) bool {
+		_ = actRunner.Stop(d.Job)
+		return askAgent.EndSend(inbox.SendGoal(d))
+	}
+	workList.Waiting, workList.Paused = actRunner.Waiting, daemon.IsPaused
+	workList.Brain = func(ctx context.Context, prompt string) (string, error) {
+		return dutyBrain("main page")(ctx, hide.Secrets(prompt))
+	}
 	// Every tool call a job makes is filed with the ask's and the voice session's, under path "act" and the job's id as its turn.
 	actRunner.UseJobContext(func(ctx context.Context, id string) context.Context {
 		return agent.WithTurnID(agent.WithToolRecorder(ctx, ipc.JobToolRecorder(store)), id)
 	})
 	actJobs := ipc.NewActJobs(actRunner)
+	workList.Changed = ipcServer.WorkChanged
+	workList.Listening = func() bool { return ipcServer.Subscribed(0) }
+	kept := pulls.Open(filepath.Join(config.DataDir(), "reviews.json"))
+	desk := &pulls.Reviewer{Store: kept, Changed: func() { go workList.Refresh(ctx) },
+		Why: func(err error) string {
+			if errors.Is(err, pulls.ErrNoRoom) {
+				return "The disk is too full for it."
+			}
+			return cmp.Or(ipc.StepSentence(err), "June could not read or review it. Check that gh is signed in and the coding tool is installed.")
+		}}
+	workList.Reviews = kept.Records
+	workList.LookUp = func(urls []string) { desk.Check(ctx, urls) }
+	emitCode := ipc.CodeEmitter(ipcServer)
+	codeJobs, err := codejob.New(store, filepath.Join(config.DataDir(), "jobs"), func(j codejob.CodeJob, moved bool) {
+		emitCode(j)
+		if moved {
+			go workList.Refresh(ctx)
+		}
+	})
+	if err != nil {
+		slog.Error("code jobs are off: could not load them", "error", err)
+	} else {
+		codeJobs.Usual = func() []string { return append([]string{liveConfig.Get().CodeTool}, workList.Tools(ctx)...) }
+		codeJobs.Projects = workList.Dirs
+		askAgent.CodeJobs, ipcServer.CodeJobs = codeJobs, codeJobs
+		workList.StartJob = func(ctx context.Context, goal, dir string) error {
+			_, err := codeJobs.Start(ctx, goal, dir, "")
+			return err
+		}
+		review := reviewer(codeJobs, workList.Dirs, filepath.Join(config.DataDir(), "jobs"), func() config.ReviewConfig { return liveConfig.Get().Review })
+		desk.Review = review
+		start := startReview(ctx, desk)
+		drafts.Review = account(start)
+		asked := func(link string) error {
+			_, err := start(link)
+			return err
+		}
+		askAgent.Review, ipcServer.Review = asked, asked
+	}
+	go workList.Run(ctx)
+	askAgent.AnswerJob = ipc.JobAnswer(actJobs, ipcServer.CodeJobs)
+	drafts.Run(ctx)
 	// A job the last daemon left in flight is never picked up by itself: resuming one moves things on the user's screen, so it waits to be asked for by name.
 	if unfinished, err := store.UnfinishedActJobs(ctx); err == nil {
 		for _, job := range unfinished {
+			if strings.HasPrefix(job.ID, db.CodeJobPrefix) {
+				continue
+			}
 			slog.Info("act job left unfinished; POST /act/{id}/resume picks it up", "job", job.ID, "goal", job.Goal, "state", job.State)
 		}
 	}
 
-	// The summarizer's own direct Gemini calls were wired with a late-bound hand-over brain before this point; publishing it here is what makes their 429 and 503 fallback live. It hands on again from Codex to Claude when Codex's own allowance is spent.
-	publishCodexFallback(brain.FromAsker(agent.CodexThenClaude{Agent: askAgent}))
-
 	// A routine asks through the same tool-calling path the window's /ask uses, so "when Vexil replies about the venue" can look at the screen and the store rather than answer from a bare prompt.
-	scheduler.SetRoutineAsk(func(ctx context.Context, q string) (string, error) {
-		tr, err := askAgent.AskText(ctx, q)
-		return tr.Answer, err
+	ipcServer.Prepare = askAgent.AskToPrepare
+	scheduler.SetRoutineAsk(func(ctx context.Context, r db.Routine) (string, error) {
+		return ipcServer.AskRoutine(ctx, r, askAgent.AskUnattended)
 	})
+	// Started once every duty above is wired into it.
+	go scheduler.Run(ctx)
 
 	// local http for IPC between the daemon and its clients (window, tray, the june command)
 	mux := http.NewServeMux()
@@ -826,8 +978,13 @@ func startDaemonServices(ctx context.Context, listener net.Listener) (stop func(
 	})
 
 	registerDaemonRoutes(mux, routeDependencies{
+		work:            workList,
+		inbox:           drafts,
+		reviews:         desk,
+		rules:           learned,
 		ctx:             ctx,
 		auth:            auth,
+		authAsking:      authAsking,
 		daemon:          daemon,
 		ipcServer:       ipcServer,
 		actJobs:         actJobs,
@@ -897,6 +1054,10 @@ func startDaemonServices(ctx context.Context, listener net.Listener) (stop func(
 			}
 		})
 		// Local features downloading or installing stop next. A restart never finds one running, as restartBlocker refuses it; a quit does, and a component part-way into place is finished rather than left half-replaced.
+		// Code jobs' processes are killed before the store they are saved in closes.
+		if codeJobs != nil {
+			within("stopping code jobs", 10*time.Second, codeJobs.Close)
+		}
 		within("stopping local feature downloads", featureStopBound, func() {
 			closeCtx, cancelClose := context.WithTimeout(context.Background(), featureStopBound)
 			defer cancelClose()
@@ -912,6 +1073,7 @@ func startDaemonServices(ctx context.Context, listener net.Listener) (stop func(
 		// Ten seconds: Close interrupts the child and waits up to five for it to exit before sending SIGKILL, then waits for the reap. That is its own five plus room for the kill, so this bound only fires if the child is unkillable.
 		within("stopping the embedding server", 10*time.Second, func() {
 			textEngine.Close()
+			nameServer.Close()
 			if embedEngine != nil {
 				embedEngine.Close()
 			}
@@ -937,4 +1099,12 @@ func onOff(b bool) string {
 		return "on"
 	}
 	return "off"
+}
+
+// unfenced gives the memory duties a brain whose answers carry no code fence, since several of them read the answer as JSON.
+func unfenced(b brain.Brain) memory.TextBackend {
+	return func(ctx context.Context, prompt string) (string, error) {
+		text, err := b(ctx, prompt)
+		return brain.StripFence(text), err
+	}
 }

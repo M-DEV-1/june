@@ -7,7 +7,7 @@ import { vi } from "vitest";
 import App from "./App";
 import type { events } from "./api";
 import { daemonFetch, type Call, type Canned } from "./mock";
-import { makeStore, type AppStore, type Place } from "./store";
+import { makeStore, ui, type AppStore, type OldPlace, type Place } from "./store";
 
 export type { Call, Canned } from "./mock";
 
@@ -18,10 +18,11 @@ export function mockDaemon(canned: Canned = {}): Call[] {
   return calls;
 }
 
-/** The browser pieces jsdom leaves out and the components rely on: the media query the theme falls back to, the observer the scrolling and resizable panels watch their own size with, and the pointer-capture methods Radix calls on a menu. Input: none. Output: nothing; safe to call in every test. */
-export function stubBrowser(): void {
+/** The browser pieces jsdom leaves out and the components rely on: the media query the theme falls back to, the observer the scrolling and resizable panels watch their own size with, and the pointer-capture methods Radix calls on a menu. Input: whether the window is wide enough for the menu beside the page. Output: nothing; safe to call in every test. */
+export function stubBrowser(wide = true): void {
   vi.stubGlobal("matchMedia", (query: string) => ({
-    matches: false,
+    // Only the width of the window is asked for with a least width.
+    matches: wide && query.includes("min-width"),
     media: query,
     onchange: null,
     addListener: () => {},
@@ -39,6 +40,13 @@ export function stubBrowser(): void {
     },
   );
   vi.stubGlobal(
+    "IntersectionObserver",
+    class {
+      observe() {}
+      disconnect() {}
+    },
+  );
+  vi.stubGlobal(
     "EventSource",
     class {
       close() {}
@@ -52,13 +60,14 @@ export function stubBrowser(): void {
   Element.prototype.releasePointerCapture = () => {};
 }
 
-/** Renders the whole window against a fake daemon. Input: what the daemon holds, the place to open on, and what opens the event stream, for a test that plays the stream itself. Output: the render, the store, and the calls the window made. */
+/** Renders the whole window against a fake daemon. Input: what the daemon holds, the place to open on, whether the window is wide, and what opens the event stream, for a test that plays the stream itself. Output: the render, the store, and the calls the window made. */
 export function renderApp(
   canned: Canned = {},
-  opened: { place?: Place; conversationId?: string; open?: typeof events } = {},
+  opened: { place?: Place | OldPlace; conversationId?: string; open?: typeof events; wide?: boolean } = {},
 ): RenderResult & { store: AppStore; calls: Call[] } {
-  stubBrowser();
+  stubBrowser(opened.wide);
   const calls = mockDaemon(canned);
-  const store = makeStore({ ui: { place: opened.place ?? "chats", conversationId: opened.conversationId } }, opened.open);
+  const store = makeStore({ ui: { conversationId: opened.conversationId } }, opened.open);
+  store.dispatch(ui.placeShown(opened.place ?? "chats"));
   return { ...render(<Provider store={store}>{<App />}</Provider>), store, calls };
 }

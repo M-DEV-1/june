@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
+	"math"
 	"runtime"
 	"slices"
 	"strconv"
@@ -17,15 +18,20 @@ import (
 
 	"june/internal/db"
 	"june/internal/memory"
+	"june/internal/util"
 )
 
 // The keys the desktop reports back when a button is pressed. "default" is the one the notification body itself carries: clicking the banner rather than a button sends it.
 const (
-	actionOpen     = "default"
-	actionDone     = "done"
-	actionHour     = "hour"
-	actionEvening  = "evening"
-	actionTomorrow = "tomorrow"
+	actionOpen = "default"
+	actionDone = "done"
+	// actionStep starts the key of the button that has June take the step the page names for the notice's task. The button's label follows, so a press says which step was read.
+	actionStep      = "step:"
+	actionOpened    = "opened"
+	actionDismissed = "dismissed"
+	actionHour      = "hour"
+	actionEvening   = "evening"
+	actionTomorrow  = "tomorrow"
 )
 
 // noticeActions are the buttons every notice carries, in the order they are offered. One list, so a snooze that comes back can be dealt with exactly like the first posting.
@@ -242,10 +248,11 @@ func (sendNotifier) Notify(noticeKey, title, body string, actions []Action, chos
 // Close is a no-op: notify-send is a blocking process per banner with no id this notifier can reach back into, so a window press cannot also dismiss the notify-send fallback's own banner. A machine on this fallback has no session bus, which is the same reason it has no other way to close one either.
 func (sendNotifier) Close(string) error { return nil }
 
-// noticeNotifier and noticeOpen are the desktop notifier and the "Open in June" callback the package-level Notify below posts through — wired by SetNotifier and SetOpenWindow alongside the Scheduler's own copies, and guarded by noticeMu, the same lock sendNotice uses. Nil means neither has been wired yet (or the daemon never calls SetNotifier), in which case Notify falls back to raw notify-send.
+// noticeNotifier and noticeOpen are the desktop notifier and the "Open in June" callback the package-level Notify below posts through — wired by SetNotifier and SetOpenWindow alongside the Scheduler's own copies, and guarded by noticeMu, the same lock sendNotice uses. noticeCards is the scheduler PostCard posts the after-call card through. Nil means nothing has been wired yet (or the daemon never calls SetNotifier), in which case Notify falls back to raw notify-send.
 var (
 	noticeNotifier Notifier
 	noticeOpen     func()
+	noticeCards    *Scheduler
 )
 
 // SetNotifier wires the desktop notifier every notice is posted through — cmd/daemon.go is the only production caller. Unset, notices fall back to the plain notification func New was built with, which carries no buttons. Also wires the package-level Notify below onto the same notifier, since a meeting's own moments reach this package outside the scheduler entirely.
@@ -253,6 +260,7 @@ func (s *Scheduler) SetNotifier(n Notifier) {
 	s.notifier = n
 	noticeMu.Lock()
 	noticeNotifier = n
+	noticeCards = s
 	noticeMu.Unlock()
 }
 
@@ -269,29 +277,58 @@ func (s *Scheduler) SetTaskDone(fn func(ctx context.Context, id string) error) {
 	s.taskDone = fn
 }
 
-// post shows one notice on the desktop with the full set of buttons and applies whatever the user presses. Input: the notice. Output: nothing. Falls back to the plain notification func when no notifier is wired or the desktop refuses the notification, which loses the buttons but never the message.
+// post shows one notice on the desktop with its own buttons, or the full set when it names none, and applies whatever the user presses. Input: the notice. Output: nothing. Falls back to the plain notification func when no notifier is wired or the desktop refuses the notification, which loses the buttons but never the message.
 //
 // ponytail: the press is applied on a background context, because it arrives long after the tick that posted the notice has returned and there is no longer a request to be cancelled with.
 func (s *Scheduler) post(n Notice) {
-	if s.notifier != nil {
-		if err := s.notifier.Notify(noticeKey(n), n.Title, n.Body, noticeActions, func(key string) {
-			s.chose(context.Background(), n, key)
-		}); err == nil {
-			return
-		} else {
-			slog.Debug("could not post a notification with its buttons", "title", n.Title, "error", err)
-		}
+	if !s.banner(n) {
+		s.notify(n.Title, n.Body)
 	}
-	s.notify(n.Title, n.Body)
+}
+
+// banner is post without the plain notification to fall back on. Output: whether the desktop took it.
+func (s *Scheduler) banner(n Notice) bool {
+	if s.notifier == nil {
+		return false
+	}
+	actions := n.Actions
+	if len(actions) == 0 {
+		actions = noticeActions
+	}
+	err := s.notifier.Notify(noticeKey(n), n.Title, n.Body, actions, func(key string) {
+		s.chose(context.Background(), n, key)
+	})
+	if err != nil {
+		slog.Debug("could not post a notification with its buttons", "title", n.Title, "error", err)
+	}
+	return err == nil
+}
+
+// record tells Press what the owner did with a notice. Any of its buttons, a snooze too, means it was wanted.
+func (s *Scheduler) record(kind, press string) {
+	if s.Press != nil {
+		s.Press(kind, noticePlaces[kind], press)
+	}
 }
 
 // chose applies the button the user pressed on a notice. Input: the notice it was posted for, and the pressed button's key — "" for a notification dismissed without pressing anything, which deliberately leaves nothing behind and lets the moment come round again on its own. Output: nothing; a failure is logged, since the notification it would be reported on is already gone.
-// Done and the three snooze buttons go through Act — the exact path POST /notices/{kind}/{id}/action answers through — so a task closed or snoozed from the banner takes the same code, with the same banner-closing side effect, as one closed or snoozed from the window's own rail line. Open has no equivalent on the window's rail line (the window is already open) and a dismissal changes nothing, so both stay here.
+// Done and the three snooze buttons go through Act — the exact path POST /notices/{kind}/{id}/action answers through — so a task closed or snoozed from the banner takes the same code, with the same banner-closing side effect, as one closed or snoozed from the window's own rail line. Open has no equivalent on the window's rail line (the window is already open) and a dismissal changes nothing, since clearing the desktop's whole list dismisses every banner, so both stay here.
 func (s *Scheduler) chose(ctx context.Context, n Notice, key string) {
+	if (n.Kind == cardKind || n.Kind == habitKind) && key != "" || strings.HasPrefix(key, actionStep) {
+		if err := s.Act(ctx, n.Kind, n.ID, n.Title, n.Body, key); err != nil {
+			slog.Warn("could not apply a notice's own button", "kind", n.Kind, "id", n.ID, "error", err)
+			// The banner is gone by now, so a step refused there is said in a new notice.
+			if strings.HasPrefix(key, actionStep) {
+				s.say(Notice{Title: "That suggestion was taken or has changed", Body: n.Body, Place: "work", ID: taskItem(n.ID), Kind: "note", Actions: OpenOnly})
+			}
+		}
+		return
+	}
 	switch key {
 	case "":
 		return
 	case actionOpen:
+		s.record(n.Kind, "took")
 		if s.openWindow != nil {
 			s.openWindow()
 		}
@@ -330,7 +367,7 @@ func (s *Scheduler) markDone(ctx context.Context, n Notice) error {
 	return nil
 }
 
-// answers is the in-process registry of notices waiting on an answer from the window's own card, keyed by noticeKey. A notice that asked a question of its own — the stale-item "Still open", so far — registers here before it goes out, and Act consults it before its own switch, which is what lets a card button whose key is none of the five a desktop notification offers reach the goroutine that asked. Guarded by answersMu, since the waiter is registered on the goroutine that raised the notice and the answer arrives on an HTTP handler's.
+// answers is the in-process registry of notices waiting on an answer from the window's own card, keyed by noticeKey. A notice that asked a question of its own — the meeting recorder's "In a meeting?" — registers here before it goes out, and Act consults it before its own switch, which is what lets a card button whose key is none of the five a desktop notification offers reach the goroutine that asked. Guarded by answersMu, since the waiter is registered on the goroutine that raised the notice and the answer arrives on an HTTP handler's.
 var (
 	answersMu sync.Mutex
 	answers   = map[string]*answerWaiter{}
@@ -380,10 +417,18 @@ var ErrBadNoticeAction = errors.New("not a notice action")
 // ErrTaskGone is what Act returns for "done" on a task notice whose task no longer exists. The taskDone func wired with SetTaskDone (cmd/daemon.go's loopback call to its own POST /tasks/{id}/done) is what recognises the 404 that route answers with and wraps this in.
 var ErrTaskGone = errors.New("the task this notice named no longer exists")
 
-// Act applies one notice button exactly as pressing it on the desktop notification would. POST /notices/{kind}/{id}/action calls this directly, and chose (a D-Bus press) calls it too, for Done and the three snooze buttons — the one path both surfaces answer through, so a task closed or snoozed from either takes the same code. Input: kind and id name the notice ("" for one with no task or place behind it, such as a brief), title and body are what a snooze needs to re-fire the notice later, and action is "done", "hour", "evening" or "tomorrow". Output: ErrBadNoticeAction for any other action string, whatever markDone returned (ErrTaskGone included) for "done", the store's error when a snooze could not be written, else nil.
+// Act applies one notice button exactly as pressing it on the desktop notification would. POST /notices/{kind}/{id}/action calls this directly, and chose (a D-Bus press) calls it too, for Done and the three snooze buttons — the one path both surfaces answer through, so a task closed or snoozed from either takes the same code. Input: kind and id name the notice ("" for one with no task or place behind it, such as a brief), title and body are what a snooze needs to re-fire the notice later, and action is "done", "hour", "evening" or "tomorrow", or "opened" or "dismissed" for what a window did by itself, which is only counted. Output: ErrBadNoticeAction for any other action string, whatever markDone returned (ErrTaskGone included) for "done", the store's error when a snooze could not be written, else nil.
 // Once the action is applied, this also closes the notice's own desktop banner, if any: without it, a done or snoozed task answered from the window would leave its notification sitting on screen asking the same question a second time. A D-Bus press closing its own already-closing banner a second time this way is harmless — Close is a no-op once the key is gone.
 // A press that took is also sent back to the window as the same notice with its action set, which is what takes the buttons off the window's card and the hover's. Every path sends it here, once: until 2026-09-23 only Done and the snoozes did, so an answer to a question or a meeting's Start recording left its buttons up, and a second press ran the action again.
 func (s *Scheduler) Act(ctx context.Context, kind, id, title, body, action string) error {
+	switch action {
+	case actionOpened:
+		s.record(kind, "took")
+		return nil
+	case actionDismissed:
+		s.record(kind, "later")
+		return nil
+	}
 	n := Notice{Title: title, Body: body, Kind: kind, ID: id}
 	err := s.apply(ctx, &n, action)
 	if errors.Is(err, ErrBadNoticeAction) {
@@ -392,6 +437,7 @@ func (s *Scheduler) Act(ctx context.Context, kind, id, title, body, action strin
 	s.closeBanner(n)
 	if err == nil {
 		sendNotice(n)
+		s.record(kind, "took")
 	}
 	return err
 }
@@ -399,12 +445,21 @@ func (s *Scheduler) Act(ctx context.Context, kind, id, title, body, action strin
 // apply runs one pressed button for Act. Input: the notice, whose Action is set to the pressed key ("snoozed" and Until for a snooze) for Act to send on, and the key. Output: ErrBadNoticeAction for a key nothing answers, otherwise whatever running the button returned.
 func (s *Scheduler) apply(ctx context.Context, n *Notice, action string) error {
 	n.Action = action
-	// A notice that asked a question of its own is answered by the goroutine waiting on it, whatever its button was called: that is what carries "dropped" and "low", neither of them one of the four this switch knows, back to the stale-item question. A key that notice never offered falls through to the switch and is refused there.
+	if n.Kind == cardKind {
+		return s.pressCard(ctx, n.ID, action)
+	}
+	if n.Kind == habitKind {
+		return s.pressHabit(ctx, n.ID, action)
+	}
+	if label, ok := strings.CutPrefix(action, actionStep); ok {
+		return s.takeStep(*n, label)
+	}
+	// A notice that asked a question of its own is answered by the goroutine waiting on it, whatever its button was called. A key that notice never offered falls through to the switch and is refused there.
 	if deliverAnswer(noticeKey(*n), action) {
 		return nil
 	}
 	// Nobody was waiting, which happens whenever the question's goroutine has already given up, the daemon has restarted since the card was drawn, or the card was drawn on a second surface. The button still has to work, so the notice's own registered action runs instead.
-	if do := noticeActionFor(n.Kind, n.ID, action); do != nil {
+	if do := noticeActionFor(n.Kind, action); do != nil {
 		slog.Info("notice: no goroutine was waiting, doing what the button asks for directly", "kind", n.Kind, "action", action)
 		return do()
 	}
@@ -466,16 +521,16 @@ func (s *Scheduler) maybeSnoozes(ctx context.Context) {
 			continue
 		}
 		// The buttons are named rather than left empty: a notice that names none is filled in as Open alone (see sendNotice), so a snoozed task came back with no way to finish it or push it back again.
-		s.say(Notice{Title: sn.Title, Body: sn.Body, Place: noticePlaces[sn.Kind], ID: sn.NoticeID, Kind: sn.Kind, Actions: noticeActions})
+		s.say(Notice{Title: sn.Title, Body: sn.Body, Place: noticePlaces[sn.Kind], ID: sn.NoticeID, Kind: sn.Kind, Actions: noticeActions, reminder: true})
 	}
 }
 
-// noticePlaces says which of the window's own screens a notice of each kind opens. A snooze row carries the kind but not the place, so a re-fired notice's place is derived from it here — without this the card for a snoozed task opened nothing, while the original card opened Tasks. A kind not listed opens nothing in particular, which is what an empty place already means.
+// noticePlaces says which of the window's own screens a notice of each kind opens, and is the key its presses are counted by. A snooze row carries the kind but not the place, so a re-fired notice's place is derived from it here — without this the card for a snoozed task opened nothing, while the original card opened Tasks. A kind not listed opens nothing in particular, which is what an empty place already means.
 var noticePlaces = map[string]string{
 	"task":    "tasks",
 	"brief":   "tasks",
 	"routine": "routine",
-	"close":   "days",
+	cardKind:  "meetings",
 }
 
 // taskNoticeWatermarkKind is the diary-table row maybeTaskNotices keeps purely as a marker, on the empty day the same way the understanding doc is: the highest action-item note id already turned into a task notice, so a daemon restart never re-announces work it has already surfaced. The kind itself is declared in the store (db.TaskNoticeWatermarkKind), because the diary's search-index triggers name it too: a bare number rewritten on most ticks is the one diary row that must never come back from a search as if June had written it.
@@ -486,6 +541,9 @@ const maxTaskNoticesPerMeeting = 3
 
 // maxTaskNoticesPerTick caps how many task notices one tick raises across every meeting, so a day of back-to-back meetings never turns into a wall of cards; whatever is over the cap is counted into the last notice's "and N more in Tasks" line and is found in Tasks, not re-announced.
 const maxTaskNoticesPerTick = 5
+
+// taskHeld is how long a new task waits for the page before it is announced without it.
+const taskHeld = time.Hour
 
 // maybeTaskNotices posts one task notice for each of the user's own action items a meeting has newly raised since the last tick, grouped by the meeting that raised them (Source), capped at maxTaskNoticesPerMeeting per meeting and maxTaskNoticesPerTick in all. Input: the tick's context. Output: nothing — a failed read is logged and retried next tick. The very first tick, with no watermark stored yet, announces nothing and only records the highest note id it sees, so a daemon meeting an old store does not raise a notice for every item already open. After that the watermark advances to the highest note id seen among the user's own items, whether or not it was announced, so a closed item is never rescanned; an item another person owned that is later handed to the user by hand (PATCH /tasks/{id}) is already under the watermark and is not announced either.
 func (s *Scheduler) maybeTaskNotices(ctx context.Context) {
@@ -507,14 +565,24 @@ func (s *Scheduler) maybeTaskNotices(ctx context.Context) {
 		return
 	}
 
+	// A new task the page has not been written with yet is held, with every newer one, until it has: only then is it known whether it has a time or a step. A page that does not come holds it no longer than taskHeld.
+	unknown := func(a memory.ActionItem) bool {
+		return s.taskKnown != nil && !s.taskKnown(taskItem(strconv.FormatInt(a.NoteID, 10)))
+	}
+	wait := int64(math.MaxInt64)
+	for _, a := range items {
+		if !seeding && a.NoteID > watermark && a.NoteID < wait && a.Status == memory.StatusOpen && time.Since(a.Created) < taskHeld && unknown(a) {
+			wait = a.NoteID
+		}
+	}
 	max := watermark
 	var order []string
 	byMeeting := map[string][]memory.ActionItem{}
 	for _, a := range items {
-		if a.NoteID > max {
+		if a.NoteID > max && a.NoteID < wait {
 			max = a.NoteID
 		}
-		if seeding || a.NoteID <= watermark || a.Status != memory.StatusOpen {
+		if seeding || a.NoteID <= watermark || a.Status != memory.StatusOpen || a.NoteID >= wait {
 			continue
 		}
 		if _, ok := byMeeting[a.Source]; !ok {
@@ -523,9 +591,31 @@ func (s *Scheduler) maybeTaskNotices(ctx context.Context) {
 		byMeeting[a.Source] = append(byMeeting[a.Source], a)
 	}
 
+	// A meeting's items are announced by its after-call card (see PostCard), not one by one.
+	if len(order) > 0 {
+		carded, err := s.store.AllMeetingActionItems(ctx)
+		if err != nil {
+			slog.Warn("task notices: reading meeting items failed", "error", err)
+			return
+		}
+		for meeting, group := range byMeeting {
+			byMeeting[meeting] = slices.DeleteFunc(group, func(a memory.ActionItem) bool {
+				return slices.ContainsFunc(carded, func(c memory.ActionItem) bool { return c.NoteID == a.NoteID })
+			})
+		}
+	}
+
 	// Every item held back this tick, by either cap, is counted once and named once, on the last notice posted, so nothing is dropped without the user being told how much waited.
 	var out []Notice
 	held := 0
+	// Only a task with a time the owner set or a step June can take is announced, and one the page never came to; the rest wait on the page and are not counted as held back.
+	if s.taskWorth != nil {
+		for meeting, group := range byMeeting {
+			byMeeting[meeting] = slices.DeleteFunc(group, func(a memory.ActionItem) bool {
+				return !unknown(a) && !s.taskWorth(taskItem(strconv.FormatInt(a.NoteID, 10)))
+			})
+		}
+	}
 	for _, meeting := range order {
 		whole := byMeeting[meeting]
 		group := whole
@@ -538,11 +628,11 @@ func (s *Scheduler) maybeTaskNotices(ctx context.Context) {
 		held += len(whole) - len(group)
 		for _, a := range group {
 			// A task is the one notice that can be completed or pushed to later, so it names the full set of buttons; the window draws what the notice names rather than assuming every notice can answer them.
-			out = append(out, Notice{Title: "New task from " + meeting, Body: a.Text, Place: "tasks", ID: strconv.FormatInt(a.NoteID, 10), Kind: "task", Actions: noticeActions})
+			out = append(out, Notice{Title: "New task from " + meeting, Body: a.Text + s.stepGoal(strconv.FormatInt(a.NoteID, 10)), Place: "tasks", ID: strconv.FormatInt(a.NoteID, 10), Kind: "task", Actions: s.taskActions(strconv.FormatInt(a.NoteID, 10))})
 		}
 	}
 	if held > 0 && len(out) > 0 {
-		out[len(out)-1].Body += fmt.Sprintf("\n\nand %d more in Tasks", held)
+		out[len(out)-1].Body += fmt.Sprintf("\n\nand %d more in Work", held)
 	}
 	for _, n := range out {
 		s.say(n)
@@ -573,33 +663,86 @@ var (
 	noticeDoers   map[string]func() error
 )
 
-// SetNoticeAction registers what one notice kind's own button does when pressed, whichever notice of that kind it was drawn on. Input: the notice kind, the action key its button sends, and what to do — nil to remove it. Output: none.
-// The registration lives as long as whatever owns the work: the meeting watcher registers "record" while it is running and takes it away when it stops, so a press only ever starts a recording something is still there to stop again.
+// SetNoticeAction registers what one notice kind's own button does when pressed, and nil removes it.
+// The registration lives as long as whatever owns the work: the meeting watcher registers "record" while it is running and takes it away when it stops.
 func SetNoticeAction(kind, action string, do func() error) {
-	setNoticeActionFor(kind, "", action, do)
-}
-
-// setNoticeActionFor registers what one button does, against one notice or against every notice of a kind. Input: the notice kind, the notice's id — empty to answer for the whole kind — the action key, and what to do, nil to remove it. Output: none.
-// The id is part of the key because a question's answer belongs to the thing it asked about: the stale-item question names a different note every morning, and a press on a card left over from yesterday must not mark today's item dropped. A kind whose button means the same thing whatever it was drawn on (the meeting watcher's "record") registers under the empty id and answers for all of them.
-func setNoticeActionFor(kind, id, action string, do func() error) {
 	noticeDoersMu.Lock()
 	defer noticeDoersMu.Unlock()
 	if do == nil {
-		delete(noticeDoers, kind+"|"+id+"|"+action)
+		delete(noticeDoers, kind+"|"+action)
 		return
 	}
 	if noticeDoers == nil {
 		noticeDoers = make(map[string]func() error, 1)
 	}
-	noticeDoers[kind+"|"+id+"|"+action] = do
+	noticeDoers[kind+"|"+action] = do
 }
 
-// noticeActionFor returns what a button does, or nil when nothing has registered it. The notice's own registration wins over the kind's, so a question that registered an answer for the item it asked about is the one that runs.
-func noticeActionFor(kind, id, action string) func() error {
+// noticeActionFor returns what a button does, or nil when nothing has registered it.
+func noticeActionFor(kind, action string) func() error {
 	noticeDoersMu.Lock()
 	defer noticeDoersMu.Unlock()
-	if do := noticeDoers[kind+"|"+id+"|"+action]; do != nil {
-		return do
+	return noticeDoers[kind+"|"+action]
+}
+
+// taskItem is the work list's id for the task a task notice is about.
+func taskItem(noticeID string) string { return "owed:" + noticeID }
+
+// SetStep wires the step June can take on a task by herself. step returns what the page calls that step for a work item and its goal, "" when it has none; take starts it once for the label the owner saw and calls done with the text she made or why it failed. Unset, task notices carry their usual buttons.
+func (s *Scheduler) SetStep(step func(item string) (label, goal string), take func(item, label string, done func(text, note string, err error)) error) {
+	s.step, s.take = step, take
+}
+
+// SetTaskWorth wires the rule for which tasks are announced. known reports whether the page has been written with a work item, and worth whether the item has a time the owner set or a step June can take; unset, every new task is announced at once.
+func (s *Scheduler) SetTaskWorth(known, worth func(item string) bool) {
+	s.taskKnown, s.taskWorth = known, worth
+}
+
+// taskActions are the buttons of a task notice: the step the page names for that task first when there is one, then Done and one way to put it off, and the usual five otherwise.
+func (s *Scheduler) taskActions(noticeID string) []Action {
+	if s.step == nil {
+		return noticeActions
 	}
-	return noticeDoers[kind+"||"+action]
+	label, _ := s.step(taskItem(noticeID))
+	if label == "" {
+		return noticeActions
+	}
+	return []Action{{actionStep + label, label}, {actionDone, "Done"}, {actionHour, "In an hour"}}
+}
+
+// takeStep has June take the step of a task notice in the background, with no window opening, and says once how it ended: that the text is ready, with Open to read it, or that it failed. Input: the notice. Output: an error when no step is wired, or when the step runs already, is done, or is no longer the one the notice named.
+func (s *Scheduler) takeStep(n Notice, label string) error {
+	if s.take == nil || label == "" {
+		return ErrBadNoticeAction
+	}
+	item := taskItem(n.ID)
+	return s.take(item, label, func(text, note string, err error) {
+		if err != nil {
+			slog.Warn("a step from a notice failed", "item", item, "error", err)
+			// The step's own sentence says why, when it has one; the error's text is never shown.
+			body := n.Body
+			var told interface{ Reason() string }
+			if errors.As(err, &told) {
+				body = told.Reason() + "\n" + body
+			}
+			s.say(Notice{Title: "Could not do that just now", Body: body, Place: "work", ID: item, Kind: "note", Actions: OpenOnly})
+			return
+		}
+		if text == "" {
+			s.say(Notice{Title: "Not ready yet: " + label, Body: note, Place: "work", ID: item, Kind: "note", Actions: OpenOnly})
+			return
+		}
+		s.say(Notice{Title: "Ready to read: " + label, Body: util.RunesEllipsis(strings.TrimSpace(text), 200), Place: "work", ID: item, Kind: "note", Actions: OpenOnly})
+	})
+}
+
+// stepGoal is the goal of a task's step on a line of its own under the notice's text, so the owner reads what a press does, or "" when there is no step.
+func (s *Scheduler) stepGoal(noticeID string) string {
+	if s.step == nil {
+		return ""
+	}
+	if _, goal := s.step(taskItem(noticeID)); goal != "" {
+		return "\n" + goal
+	}
+	return ""
 }

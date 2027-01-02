@@ -5,11 +5,15 @@ import (
 	"encoding/json"
 	"net/http"
 	"net/http/httptest"
+	"slices"
 	"strings"
 	"testing"
+
+	"june/internal/agent"
+	"june/internal/config"
 )
 
-// The happy path: the server's OpenAI-shaped reply is read off its message content, and the request carries the shadow's required shape — a single user message, and thinking left enabled so the reasoning trace comes back too.
+// The happy path: the server's OpenAI-shaped reply is read off its message content, and the request carries the required shape — a single user message, and thinking left enabled so the reasoning trace comes back too.
 func TestLlamaServer_HappyPath(t *testing.T) {
 	var gotBody map[string]any
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -39,7 +43,7 @@ func TestLlamaServer_HappyPath(t *testing.T) {
 	}
 	kwargs, _ := gotBody["chat_template_kwargs"].(map[string]any)
 	if kwargs["enable_thinking"] != true {
-		t.Errorf("chat_template_kwargs = %v, want enable_thinking:true so the shadow's reasoning trace comes back", gotBody["chat_template_kwargs"])
+		t.Errorf("chat_template_kwargs = %v, want enable_thinking:true so the reasoning trace comes back", gotBody["chat_template_kwargs"])
 	}
 }
 
@@ -66,5 +70,32 @@ func TestLlamaServer_FailuresAreErrors(t *testing.T) {
 				t.Errorf("error = %v, want it to contain %q", err, tt.wantErr)
 			}
 		})
+	}
+}
+
+// Background work meant for the owner's own server is never handed on to a hosted one, a duty pinned elsewhere included once the server is their choice.
+func TestRoutedFor_StopsAtTheOwnersServer(t *testing.T) {
+	agent.ResetRouter()
+	t.Cleanup(agent.ResetRouter)
+	for _, id := range []string{agent.ProviderServer, agent.ProviderClaude, agent.ProviderCodex, agent.ProviderGemini} {
+		agent.SetProviderReady(id, true)
+	}
+	for _, tt := range []struct {
+		picked, pinned string
+		want           []string
+	}{
+		{"", "", []string{config.BrainServer}},
+		{config.BrainClaudeCLI, config.BrainServer, []string{config.BrainServer}},
+		{config.BrainServer, config.BrainClaudeCLI, []string{config.BrainServer}},
+	} {
+		agent.SetPreferredProvider(tt.picked)
+		var asked []string
+		RoutedFor(tt.pinned, func(provider string) Brain {
+			asked = append(asked, provider)
+			return failing(agent.ErrNoAnswer)
+		})(t.Context(), "x")
+		if !slices.Equal(asked, tt.want) {
+			t.Errorf("picked %q, pinned %q: asked %v, want %v", tt.picked, tt.pinned, asked, tt.want)
+		}
 	}
 }

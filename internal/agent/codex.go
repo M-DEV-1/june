@@ -2,6 +2,7 @@ package agent
 
 import (
 	"bytes"
+	"cmp"
 	"context"
 	"encoding/base64"
 	"encoding/json"
@@ -11,6 +12,7 @@ import (
 	"net"
 	"net/http"
 	"os"
+	"path/filepath"
 	"runtime"
 	"strconv"
 	"strings"
@@ -29,10 +31,10 @@ const (
 	codexResponsesURL = "https://chatgpt.com/backend-api/codex/responses"
 	codexTokenURL     = "https://auth.openai.com/oauth/token"
 	codexClientID     = "app_EMoamEEZ73f0CkXaXp7hrann"
-	codexDefaultModel = "gpt-5.5"
+	codexDefaultModel = "gpt-5.6-luna"
 	codexOriginator   = "codex_cli_rs"
-	// codexClientVersion is the Codex CLI version June claims, because the backend gates which models an account may use on the codex_cli_rs/<version> user agent.
-	codexClientVersion = "0.144.0"
+	// codexDefaultVersion is the Codex version June reports when Codex has not recorded its own; the backend offers an account only the models that version knows.
+	codexDefaultVersion = "0.166.0"
 	// codexAskTimeout bounds one whole ask, every tool round included, and is generous because a reasoning model can spend a minute on a single round.
 	codexAskTimeout = 12 * time.Minute
 	// codexRefreshWindow is how close to its expiry an access token may come before the next call refreshes it instead of waiting for a 401.
@@ -48,6 +50,7 @@ type codexClient struct {
 	TokenURL     string
 	AuthPath     string
 	Model        string
+	Version      string
 	HTTP         *http.Client
 	// InstallID identifies this installation to the backend, the way the Codex CLI sends its own installation id.
 	InstallID string
@@ -63,13 +66,11 @@ var (
 	defaultCodex     *codexClient
 )
 
-// defaultCodexClient returns the process-wide client for the real backend, using JUNE_CODEX_MODEL when set and gpt-5.5 otherwise.
+// defaultCodexClient returns the process-wide client for the real backend, using JUNE_CODEX_MODEL when set, then the model Codex itself is set to, then codexDefaultModel.
 func defaultCodexClient() *codexClient {
 	defaultCodexOnce.Do(func() {
-		model := os.Getenv("JUNE_CODEX_MODEL")
-		if model == "" {
-			model = codexDefaultModel
-		}
+		model, version := codexSettings(util.CodexHome())
+		model = cmp.Or(os.Getenv("JUNE_CODEX_MODEL"), model, codexDefaultModel)
 		// The client carries no overall timeout, which would cut a streaming answer off mid-sentence; the dial, handshake and header stages are bounded instead, and the ask's own deadline bounds the whole turn.
 		transport := &http.Transport{
 			Proxy:                 http.ProxyFromEnvironment,
@@ -79,9 +80,19 @@ func defaultCodexClient() *codexClient {
 			ForceAttemptHTTP2:     true,
 			MaxIdleConnsPerHost:   2,
 		}
-		defaultCodex = &codexClient{ResponsesURL: codexResponsesURL, TokenURL: codexTokenURL, AuthPath: codexAuthPath(), Model: model, HTTP: &http.Client{Transport: transport}, InstallID: codexInstallID()}
+		defaultCodex = &codexClient{ResponsesURL: codexResponsesURL, TokenURL: codexTokenURL, AuthPath: codexAuthPath(), Model: model, Version: cmp.Or(version, codexDefaultVersion), HTTP: &http.Client{Transport: transport}, InstallID: codexInstallID()}
 	})
 	return defaultCodex
+}
+
+// codexSettings reads the model the user's own Codex is set to and the version it last ran as, because an account is not offered every model and not every version may use one. Input: Codex's folder. Output: each, or "" when it is not recorded.
+func codexSettings(dir string) (model, version string) {
+	var models struct {
+		ClientVersion string `json:"client_version"`
+	}
+	raw, _ := os.ReadFile(filepath.Join(dir, "models_cache.json"))
+	_ = json.Unmarshal(raw, &models)
+	return util.CodexSetting(dir, "model"), models.ClientVersion
 }
 
 // codexLoggedIn reports whether the Codex CLI auth file exists and holds an access token, so a caller can decide whether Codex is worth trying.
@@ -90,14 +101,14 @@ func codexLoggedIn() bool {
 	return err == nil
 }
 
-// actionToolNames are the tools that change something on the user's machine, so a turn that ran one is never replayed on another provider: the click or the keystroke would happen twice.
-var actionToolNames = map[string]bool{"click": true, "type_text": true, "press_key": true, "click_at": true}
+// actionToolNames are the tools that do something a second run would do twice, so a turn that ran one is never replayed on another provider: a click, a keystroke, a new task or note, a job, an answer to a card.
+var actionToolNames = map[string]bool{"click": true, "type_text": true, "press_key": true, "click_at": true, "add_task": true, "save_note": true, "do": true, "card": true}
 
-// actionHops counts the hops in a turn that changed something on screen, for the hand-over rule. Input: the turn's tool hops. Output: how many of them ran an action tool; looking, pointing and searching do not count, since repeating those changes nothing.
+// actionHops counts the hops in a turn that changed something, for the hand-over rule. Input: the turn's tool hops. Output: how many of them ran an action tool or started a coding job; looking, pointing and searching do not count, since repeating those changes nothing.
 func actionHops(hops []ToolHop) int {
 	n := 0
 	for _, hop := range hops {
-		if actionToolNames[hop.Name] {
+		if actionToolNames[hop.Name] || hop.Name == "code_job" && hop.Args["action"] == "start" {
 			n++
 		}
 	}
@@ -210,8 +221,8 @@ func (c *codexClient) send(ctx context.Context, payload []byte, session string) 
 	req.Header.Set("chatgpt-account-id", id)
 	req.Header.Set("OpenAI-Beta", "responses=experimental")
 	req.Header.Set("originator", codexOriginator)
-	req.Header.Set("version", codexClientVersion)
-	req.Header.Set("User-Agent", fmt.Sprintf("%s/%s (%s; %s)", codexOriginator, codexClientVersion, runtime.GOOS, runtime.GOARCH))
+	req.Header.Set("version", c.Version)
+	req.Header.Set("User-Agent", fmt.Sprintf("%s/%s (%s; %s)", codexOriginator, c.Version, runtime.GOOS, runtime.GOARCH))
 	if session != "" {
 		req.Header.Set("session-id", session)
 	}
@@ -277,14 +288,25 @@ func codexHistoryItems(history History) []any {
 
 // askCodex is AskCodexWith against the given client, so tests can point it at a fake backend.
 func (a *Agent) askCodex(ctx context.Context, c *codexClient, history History, question string) (TurnTrace, error) {
+	return a.askWithTools(ctx, toolModel{ProviderCodex, c.Model, c.round}, history, question)
+}
+
+// toolModel is a model that answers one round of the tool loop, under the names the token ledger files it by.
+type toolModel struct {
+	provider, model string
+	round           func(ctx context.Context, instructions string, input []any, tools []codexTool, session string, onShape func(itemID string, shape map[string]any)) (codexRound, error)
+}
+
+// askWithTools answers a question on the given model, running June's tools until it answers in words.
+func (a *Agent) askWithTools(ctx context.Context, c toolModel, history History, question string) (TurnTrace, error) {
 	start := time.Now()
 	ctx, cancel := context.WithTimeout(ctx, codexAskTimeout)
 	defer cancel()
-	ctx, span := obs.StartSpan(ctx, "Ask.Codex", attribute.String("ask.model", c.Model))
+	ctx, span := obs.StartSpan(ctx, "Ask."+c.provider, attribute.String("ask.model", c.model))
 	defer span.End()
 	// The question, the look allowance, the picture draw maps coordinates against, and what the pictures cost all belong to one ask, carried on ctx from here on so every tool call runs under them and a concurrent ask never shares this one's screenshot.
 	ctx = withAsk(ctx, question)
-	instruction := a.plainAskPrompt(ctx, start)
+	instruction := a.plainAskPrompt(ctx)
 	var handshake []string
 
 	// Fetched again here, separately from the copy HandshakePrompt already rendered into instruction: a screen round drops instruction for screenTaskInstruction() and needs its own, trimmed personal context back (see screenPersonalContext), which the untrimmed handshake copy cannot supply.
@@ -293,17 +315,14 @@ func (a *Agent) askCodex(ctx context.Context, c *codexClient, history History, q
 		slog.Warn("askCodex: personal context fetch failed, continuing without it on screen rounds", "error", err)
 	}
 
-	recallCtx, cancelRecall := context.WithTimeout(ctx, recallTimeout)
-	injected, err := a.brain.RetrieveRelevant(recallCtx, question, 2)
-	cancelRecall()
-	if err != nil {
-		slog.Warn("AskCodex retrieve relevant failed, continuing without inject", "error", err)
-		injected = nil
-	}
+	injected := a.recalled(ctx)
 
-	decls := a.askToolDeclarations()
+	decls := a.offered(ctx)
 	tools := codexTools(decls)
-	plainDecls := withoutDeclarations(decls, screenActionTools)
+	plainDecls := decls
+	if !preparing(ctx) {
+		plainDecls = withoutDeclarations(decls, screenActionTools)
+	}
 	plainTools := codexTools(plainDecls)
 	screenTools := codexTools(trimToDeclarations(decls, screenRoundTools))
 	// One key names this ask to the backend for the whole of it. What ties its rounds to the prompt cache is codexPromptCacheKey, which is the same on every ask.
@@ -312,7 +331,7 @@ func (a *Agent) askCodex(ctx context.Context, c *codexClient, history History, q
 	historyItems := codexHistoryItems(history)
 	// The thread goes in ahead of this turn, oldest first, so the question the user is asking now is the last thing the model reads. The reference to a close past run sits between the two, with the turn rather than in the instruction: it is built from this question and the store, so it differs on every ask, and anything after it in the prompt could not be cached.
 	turnParts := []map[string]any{{"type": "input_text", "text": turnContext(start, injected)}}
-	reference, shownLessons := a.actReference(ctx, question, start)
+	reference, shownLessons := a.actReference(ctx, questionFrom(ctx), start)
 	if reference != "" {
 		turnParts = append(turnParts, map[string]any{"type": "input_text", "text": reference})
 	}
@@ -324,18 +343,18 @@ func (a *Agent) askCodex(ctx context.Context, c *codexClient, history History, q
 	var listings []map[string]any
 	tr := TurnTrace{
 		Channel:   ChannelText,
-		Model:     "codex/" + c.Model,
-		Question:  question,
+		Model:     c.provider + "/" + c.model,
+		Question:  ownWords(ctx),
 		Handshake: handshake,
 		Injected:  injected,
-		Usage:     TokenUsage{Provider: ProviderCodex},
+		Usage:     TokenUsage{Provider: c.provider},
 		// Carried so the end-of-ask hook scores the lessons this run was shown.
 		LessonsShown: shownLessons,
 	}
 
 	// A prompt cache matches a prefix, so every round of an ask that opens on different bytes than the round before it starts from nothing. Both of the pieces a screen round shrinks are therefore settled here, once, rather than rebuilt each round: the thread it keeps, and the instruction it sends. screenPrompt is left empty until the first round that actually needs it and then never changes, so a question whose own words already name a screen task (isScreenTask with no hops) has the same instruction on round 0 as on round 5, and a question that turns into a screen task partway through has the same one from that round on. The personal context it carries is trimmed against the first screen the ask saw, not against each round's own.
 	screenThread := util.LastN(historyItems, maxScreenHistoryTurns)
-	screenAsk := isScreenTask(question, nil)
+	screenAsk := isScreenTask(questionFrom(ctx), nil)
 	screenPrompt := ""
 	// sameScreenAgain and onlyAnnotated (ask.go) decide which rounds count as one of the ask's maxAskIterations steps; maxAskRounds bounds a run that does nothing but repeat those.
 	screen := ""
@@ -344,11 +363,11 @@ func (a *Agent) askCodex(ctx context.Context, c *codexClient, history History, q
 	for i := 0; i < maxAskRounds; i++ {
 		prompt, thread, offered := instruction, historyItems, plainTools
 		offeredNames := declNames(plainDecls)
-		if screenAsk || screenTaskStarted(tr.ToolHops) {
+		if !preparing(ctx) && (screenAsk || screenTaskStarted(tr.ToolHops)) {
 			offered, offeredNames = tools, declNames(decls)
 			if screenPrompt == "" {
 				screenPrompt = screenTaskInstruction()
-				if personal := screenPersonalContext(personalEntries, frontFromToolHops(tr.ToolHops)); personal != "" {
+				if personal := hidingFrom(ctx).hide(screenPersonalContext(personalEntries, frontFromToolHops(tr.ToolHops))); personal != "" {
 					screenPrompt = personal + "\n\n" + screenPrompt
 				}
 			}
@@ -364,7 +383,8 @@ func (a *Agent) askCodex(ctx context.Context, c *codexClient, history History, q
 		// Shapes drawn while the model was still writing the call they belong to, keyed by the stream item that carried it. Drawing marks the screen and changes nothing else, so doing it early costs nothing if the round then fails; the call itself draws only what is left (see streamDrawnFrom).
 		early := map[string][]streamDrawn{}
 		onShape := func(itemID string, shape map[string]any) {
-			if a.Draw == nil {
+			// With names hidden the finished call draws, once it has the real words.
+			if a.Draw == nil || hidingFrom(ctx).table != nil {
 				return
 			}
 			// The stream stops at maxDrawShapes: a call over the limit has its first maxDrawShapes shapes inked from here, and the finished call then refuses the rest through drawShapeList while still reporting these as drawn (see the early block in executeTool's draw case), so the model hears exactly what is on screen.
@@ -389,7 +409,7 @@ func (a *Agent) askCodex(ctx context.Context, c *codexClient, history History, q
 			case <-ctx.Done():
 				timer.Stop()
 				tr.Duration = time.Since(start)
-				return tr, fmt.Errorf("ask codex: round %d: %w", i, err)
+				return tr, fmt.Errorf("ask %s: round %d: %w", c.provider, i, err)
 			case <-timer.C:
 			}
 			// The failed attempt may have drawn some of a call before it died, and the retry sends the whole call again, so what it drew is forgotten rather than subtracted from the call that is about to arrive.
@@ -399,7 +419,7 @@ func (a *Agent) askCodex(ctx context.Context, c *codexClient, history History, q
 		if err != nil {
 			tr.Evidence = evidenceFromToolHops(tr.ToolHops)
 			tr.Duration = time.Since(start)
-			return tr, fmt.Errorf("ask codex: round %d: %w", i, err)
+			return tr, fmt.Errorf("ask %s: round %d: %w", c.provider, i, err)
 		}
 		slog.Debug("ask codex: round", "iteration", i, "model", round.Model, "calls", len(round.Calls), "input_tokens", round.Usage.InputTokens, "output_tokens", round.Usage.OutputTokens, "cached_input_tokens", round.Usage.Details.CachedTokens, "instruction_bytes", len(prompt), "input_items", len(input))
 		// Every round is counted, not only the last: a question answered after two tool calls cost what all three of its calls cost together.

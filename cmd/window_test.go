@@ -43,3 +43,16 @@ func TestShouldRestartWindow(t *testing.T) {
 		}
 	}
 }
+
+func TestForgetWindowPid(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "window.pid")
+	for ended, left := range map[int]bool{41: true, 42: false} {
+		if err := os.WriteFile(path, []byte("42"), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		forgetWindowPid(filepath.Dir(path), ended)
+		if _, err := os.Stat(path); (err == nil) != left {
+			t.Errorf("window %d ended while the file named 42: file left = %v, want %v", ended, err == nil, left)
+		}
+	}
+}

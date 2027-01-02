@@ -5,11 +5,12 @@ import (
 	"encoding/json"
 	"fmt"
 	"log/slog"
-	"math"
-	"sort"
+	"regexp"
+	"slices"
 	"strings"
 	"time"
 	"unicode"
+	"unicode/utf8"
 
 	"go.opentelemetry.io/otel/attribute"
 
@@ -26,15 +27,148 @@ type MemoryHit struct {
 	CreatedAt time.Time // zero if unknown
 	App       string    // episode framing; empty for non-episodes
 	Title     string
-	ImagePath string // relative JPEG path when vision captured a frame
+	ImagePath string   // relative path of the picture an older version stored, "" for none
+	Query     string   // the search this hit answers, which Excerpt centres on; empty for a hit no search found
+	Near      []string // the passages of Content close to Query in meaning, the closest first
+	Length    int      // runes in the row's whole text, 0 when Content is all of it
 }
 
-// excerptContent caps content to maxRunes (defaulting to maxEpisodeExcerpt when maxRunes <= 0) — shared by FormatHit and FormatNoteHit so every caller excerpts identically instead of each re-implementing the rune cap.
-func excerptContent(content string, maxRunes int) string {
+// passageRunes is the least one passage of an excerpt holds when there is room for more than one, and maxPassages is the most passages one excerpt shows.
+const (
+	passageRunes = 500
+	maxPassages  = 4
+)
+
+// span is a part of a text, in runes.
+type span struct{ start, end int }
+
+// Excerpt is the part of the hit's content that best answers its query. Input: the most runes to show, or 0 for the source's own budget. Output: the content when it fits, else the passages holding the most query terms and the ones closest in meaning, half the runes each, in the order they stand in the text, with "…" where text before one was cut.
+func (h MemoryHit) Excerpt(maxRunes int) string {
 	if maxRunes <= 0 {
-		maxRunes = maxEpisodeExcerpt
+		maxRunes = excerptBudget(h.Source)
 	}
-	return util.Runes(content, maxRunes)
+	text, terms := []rune(h.Content), tokenizeQuery(h.Query)
+	if len(text) <= maxRunes {
+		return h.Content
+	}
+	// A budget with no room for two passages shows the best place in the closest one, or in the whole text when no passage is known.
+	if len(h.Near) > 0 && maxRunes < 2*passageRunes {
+		return MemoryHit{Content: h.Near[0], Query: h.Query}.Excerpt(maxRunes)
+	}
+	var near []span
+	left := maxRunes
+	for _, passage := range h.Near {
+		if at := strings.Index(h.Content, passage); at >= 0 {
+			start := utf8.RuneCountInString(h.Content[:at])
+			near = append(near, span{start, start + utf8.RuneCountInString(passage)})
+			left = max(left-utf8.RuneCountInString(passage), maxRunes/2)
+		}
+	}
+	// Fewer places that match leave each of them more room.
+	var spans []span
+	for n := min(max(left/passageRunes, 1), maxPassages); n > 0; n-- {
+		if spans = bestPassages(text, terms, left/n, n); len(spans) == n {
+			break
+		}
+	}
+	left = maxRunes
+	for _, s := range spans {
+		left -= s.end - s.start
+	}
+	for _, s := range near {
+		if left <= 0 {
+			break
+		}
+		if s.end-s.start > left {
+			from := 0
+			if best := bestPassages(text[s.start:s.end], terms, left, 1); len(best) > 0 {
+				from = best[0].start
+			}
+			s = span{s.start + from, s.start + from + left}
+		}
+		spans = append(spans, s)
+		left -= s.end - s.start
+	}
+	if len(spans) == 0 {
+		return string(text[:maxRunes])
+	}
+	var b strings.Builder
+	end := 0
+	for _, s := range fillSpans(spans, len(text), maxRunes) {
+		if s.start > end {
+			b.WriteString("…")
+		}
+		b.WriteString(string(text[s.start:s.end]))
+		end = s.end
+	}
+	return b.String()
+}
+
+// fillSpans cuts the parts of a text where the next one starts, and widens them until they take all the room. Input: the parts, and the runes in the text and in the room, of which the text has more. Output: the parts in text order.
+func fillSpans(spans []span, length, room int) []span {
+	slices.SortFunc(spans, func(a, b span) int { return a.start - b.start })
+	for _, s := range spans {
+		room -= s.end - s.start
+	}
+	for i := range spans {
+		next, before := length, 0
+		if i+1 < len(spans) {
+			next = spans[i+1].start
+		}
+		if i > 0 {
+			before = spans[i-1].end
+		}
+		// Each part takes an even share of the room left, first after it and then before it, and what it cannot use goes to the parts after it.
+		share := room / (len(spans) - i)
+		more := min(share, next-spans[i].end)
+		less := min(share-more, spans[i].start-before)
+		spans[i] = span{spans[i].start - less, spans[i].end + more}
+		room -= more + less
+	}
+	return spans
+}
+
+// bestPassages finds where the query terms are. Input: the text, the terms, and the size and most passages wanted. Output: up to n passages that hold a term and do not overlap, best first.
+func bestPassages(text []rune, terms []string, size, n int) []span {
+	// Overlapping windows are scored, and the middle of a run of equally good ones has the matched terms at its centre. The last such run wins, since the top of a page mostly repeats its title and the foot of a chat or terminal is the newest part.
+	step := max(size/4, 1)
+	var scores []int
+	for at := step - size; at < len(text); at += step {
+		scores = append(scores, lexicalTermOverlap(string(text[max(at, 0):min(at+size, len(text))]), terms))
+	}
+	var found []span
+	for len(found) < n {
+		best, start := 0, 0
+		for i := 0; i < len(scores); {
+			first := i
+			for i++; i < len(scores) && scores[i] == scores[first]; i++ {
+			}
+			at := max(0, min((step-size)+(first+i-1)*step/2, len(text)-size))
+			taken := func(s span) bool { return at < s.end && s.start < at+size }
+			if scores[first] > 0 && scores[first] >= best && !slices.ContainsFunc(found, taken) {
+				best, start = scores[first], at
+			}
+		}
+		if best == 0 {
+			break
+		}
+		found = append(found, span{start, start + size})
+	}
+	return found
+}
+
+// ShareRunes divides one budget over the hits of a result. Input: the hits and the most runes all their text may take. Output: the runes each hit may show, where what a short hit leaves over goes to the longer ones.
+func ShareRunes(hits []MemoryHit, total int) []int {
+	lengths, order := make([]int, len(hits)), make([]int, len(hits))
+	for i, h := range hits {
+		lengths[i], order[i] = utf8.RuneCountInString(h.Content), i
+	}
+	slices.SortFunc(order, func(a, b int) int { return lengths[a] - lengths[b] })
+	for i, at := range order {
+		lengths[at] = max(min(lengths[at], total/(len(order)-i)), 1)
+		total -= lengths[at]
+	}
+	return lengths
 }
 
 // FormatHit renders a hit for the model in the established tool/inject shape:
@@ -43,44 +177,69 @@ func excerptContent(content string, maxRunes int) string {
 //	[summary] …
 //	[episode] App — Title: …
 //
-// Source labels stay as stored (episode/note/summary/…) — kind-aware ranking happens in HybridSearch/RankedEpisodes, not in the prefix.
-// Episode hits carry App/Title provenance (which window/app the capture came from) — without it the model can't tell two episodes from different, unrelated projects apart, which is exactly how cross-project confabulation happens (see systemInstructionText's synthesis-rule comment, WP12 Part C). Other sources are left as they were: threads/summaries/digests already carry their own framing (subject, kind) baked into content itself.
-// Content is excerpted for inject budget; full content still lives in the DB.
+// Episode hits name the window they came from, so the model can tell captures of different projects apart.
+// The content is cut to maxRunes around the matched words (see Excerpt).
 func FormatHit(h MemoryHit, maxRunes int) string {
-	if maxRunes <= 0 {
-		maxRunes = excerptBudget(h.Source)
-	}
-	content := excerptContent(h.Content, maxRunes)
+	label, body := hitParts(h, maxRunes)
+	return label + body
+}
+
+// hitParts is a hit's line in two: the label the model reads and the row's own words.
+func hitParts(h MemoryHit, maxRunes int) (label, body string) {
 	if h.Source == "note" {
-		return fmt.Sprintf("[note] %s", content)
+		return "[note] " + noteDate(h), noteBody(h, maxRunes)
 	}
+	content := h.Excerpt(maxRunes)
 	src := h.Source
 	if src == "" {
 		src = "unknown"
 	}
-	// Threads carry their ref id for the same reason notes do: a thread's summary can be wrong, the model can see that it is, and revise needs an id to name. Nothing else here has a repair tool.
-	if h.Source == "thread" && h.RefID > 0 {
-		src = fmt.Sprintf("thread#%d", h.RefID)
+	// The ref is what query_memory opens and revise changes.
+	if h.RefID > 0 {
+		src = fmt.Sprintf("%s#%d", src, h.RefID)
 	}
-	label := src
-	// The age carries the calendar date past the first day, because "which day was that" is a question the rows themselves have to be able to answer — a row that only says "4d ago" makes the model do date arithmetic it reliably gets wrong out loud.
+	label = src
 	if age := formatRelativeAge(h.CreatedAt); age != "" {
-		if time.Since(h.CreatedAt) >= 24*time.Hour {
-			// The clock time rides along with the date. Without it a whole class of question cannot be answered from any number of rows: "when do I usually stop working" was refused by every model arm while the rows in front of them plainly described wrapping up for the night, because each one said only "Fri Aug 28" and the hour had been dropped here.
-			age = h.CreatedAt.Local().Format("Mon Jan 2 15:04") + ", " + age
-		}
-		label = fmt.Sprintf("%s (%s)", src, age)
+		label = fmt.Sprintf("%s (%s, %s)", src, h.CreatedAt.Local().Format(SeenLayout), age)
 	}
-	// Content leads and the window provenance trails in a parenthetical: the model reads the row left to right, so what it should say comes first and the machine names it should not say come last (taste audit T1 — the provenance still guards cross-project confabulation, it just stops being the headline).
+	// Content leads and the window follows in brackets, so the model reads what was said before where.
 	if h.Source == "episode" && (h.App != "" || h.Title != "") {
-		line := fmt.Sprintf("[%s] %s (%s — %s)", label, content, h.App, h.Title)
-		if h.ImagePath != "" {
-			line += " [img]"
+		// A window that gave no text is stored with its title as its text, which would read as something said there.
+		if titleOnly(h.Title, h.Content) {
+			label += ", only a window title"
+			content = ""
 		}
-		return line
+		content = strings.TrimSpace(fmt.Sprintf("%s (%s — %s)", content, h.App, h.Title))
+		if h.ImagePath != "" {
+			content += " [img]"
+		}
 	}
-	return fmt.Sprintf("[%s] %s", label, content)
+	return "[" + label + "] ", markLines(content)
 }
+
+// lineMark opens every line of a hit after its first, so that a line of stored text cannot pass for a hit of its own.
+const lineMark = "| "
+
+// lineBreaks are the characters a reader may take for the end of a line.
+var lineBreaks = strings.NewReplacer("\r\n", "\n", "\r", "\n", "\v", "\n", "\f", "\n", "\u0085", "\n", "\u2028", "\n", "\u2029", "\n")
+
+// markLines prepares stored text to follow a label. Input: the text. Output: the text with lineMark on every line but the first, and nothing in it that reads as a source tag.
+func markLines(text string) string {
+	text = strings.ReplaceAll(lineBreaks.Replace(text), `{"source":`, `{ "source":`)
+	return strings.ReplaceAll(text, "\n", "\n"+lineMark)
+}
+
+// UnmarkLines is the text of a hit as it was stored, for showing to a person.
+func UnmarkLines(text string) string { return strings.ReplaceAll(text, "\n"+lineMark, "\n") }
+
+// hitStart is the bracket every hit opens its line with. markLines keeps stored text from opening one.
+var hitStart = regexp.MustCompile(`(?m)^\[`)
+
+// CountHits is how many hits a rendered search, recall or opened text holds, leaving out the remarks after them.
+func CountHits(result string) int { return len(hitStart.FindAllString(result, -1)) }
+
+// SeenLayout is how every hit and timeline line writes when it was seen, so that "tomorrow" in an old message can be worked out.
+const SeenLayout = "Mon Jan 2 15:04 2006"
 
 // formatRelativeAge renders how long ago t was, in the coarsest unit that's still informative ("3d ago", "5h ago", "2m ago") — "" for a zero/unknown time, so FormatHit can skip the suffix entirely rather than print a meaningless age.
 func formatRelativeAge(t time.Time) string {
@@ -111,45 +270,93 @@ type EvidenceSource struct {
 	ID    int64  `json:"id"`
 	Title string `json:"title"`
 	When  string `json:"when"`
+	// Body is how many bytes at the end of the hit's text are the row's own words, after the label the model reads.
+	Body int `json:"body"`
 }
 
-// evidenceSourceOf builds the EvidenceSource for one hit straight from its own fields.
+// titleMarks are what a title cannot hold inside a source tag, whose end is found by its braces.
+var titleMarks = strings.NewReplacer("{", "", "}", "")
+
+// headingOf is the heading a note opens with, "" for a note that opens with its text.
+func headingOf(content string) string {
+	first, _, _ := strings.Cut(strings.TrimSpace(content), "\n")
+	if !strings.HasPrefix(first, "#") {
+		return ""
+	}
+	return strings.Trim(first, "#* \r")
+}
+
+// evidenceSourceOf builds the EvidenceSource for one hit straight from its own fields. A note has no title of its own, so its heading is taken.
 func evidenceSourceOf(h MemoryHit) EvidenceSource {
 	when := ""
 	if !h.CreatedAt.IsZero() {
 		when = h.CreatedAt.Format(time.RFC3339)
 	}
-	return EvidenceSource{Kind: h.Source, ID: h.RefID, Title: h.Title, When: when}
+	title := h.Title
+	if title == "" && h.Source == "note" {
+		title = titleMarks.Replace(headingOf(h.Content))
+	}
+	return EvidenceSource{Kind: h.Source, ID: h.RefID, Title: lineBreaks.Replace(title), When: when}
 }
 
 // withSourceTag appends a machine-parseable `{"source":{...}}` suffix to an already-rendered hit line, so a caller can trace the line back to the stored row it came from without re-querying. Falls back to the line unchanged if marshalling somehow fails — the tag is provenance, not the content, so its absence must not break the line it was decorating.
-func withSourceTag(line string, h MemoryHit) string {
+// A row shown only in part says how long the whole of it is.
+func withSourceTag(label, body string, h MemoryHit) string {
+	held := utf8.RuneCountInString(h.Content)
+	if h.Length > held || !strings.Contains(body, markLines(strings.TrimSpace(h.Content))) {
+		label += fmt.Sprintf("(part of %d characters) ", max(h.Length, held))
+	}
+	source := evidenceSourceOf(h)
+	source.Body = len(body)
 	tag, err := json.Marshal(struct {
 		Source EvidenceSource `json:"source"`
-	}{evidenceSourceOf(h)})
+	}{source})
 	if err != nil {
-		return line
+		return label + body
 	}
-	return line + " " + string(tag)
+	return label + body + " " + string(tag)
+}
+
+// FormatHits renders a search or recall result for the model. Input: the hits and the most runes of stored text to show, shared between them. Output: one entry per hit, each with its reference and source tag.
+func FormatHits(hits []MemoryHit, total int) []string {
+	lines := make([]string, len(hits))
+	for i, runes := range ShareRunes(hits, total) {
+		if hits[i].Source == "note" {
+			lines[i] = FormatNoteHitWithSource(hits[i], runes)
+		} else {
+			lines[i] = FormatHitWithSource(hits[i], runes)
+		}
+	}
+	return lines
 }
 
 // FormatHitWithSource is FormatHit plus a source tag (see withSourceTag) — used by tool results that feed the caller's Evidence trail (query_memory, recall). Plain FormatHit stays untouched for context that can reach a spoken reply (handshake inject, focus lookup), which must never carry raw JSON into what gets read aloud.
 func FormatHitWithSource(h MemoryHit, maxRunes int) string {
-	return withSourceTag(FormatHit(h, maxRunes), h)
+	label, body := hitParts(h, maxRunes)
+	return withSourceTag(label, body, h)
 }
 
 // FormatNoteHitWithSource is FormatNoteHit plus a source tag (see withSourceTag), for the same reason FormatHitWithSource exists.
 func FormatNoteHitWithSource(h MemoryHit, maxRunes int) string {
-	return withSourceTag(FormatNoteHit(h, maxRunes), h)
+	return withSourceTag(noteLabel(h), noteBody(h, maxRunes), h)
 }
 
-// FormatNoteHit renders a note hit with its ref_id in the "[note#N] …" shape — notes are the only source with a revise follow-up tool, so a caller (query_memory) needs the id in hand to act on a correction. Content is excerpted identically to FormatHit.
+// FormatNoteHit renders a note hit as "[note#N] …", because revise needs the id. The content is excerpted as in FormatHit.
 func FormatNoteHit(h MemoryHit, maxRunes int) string {
-	if maxRunes <= 0 {
-		// Same budget FormatHit gives a note, and for the same reason. query_memory routes note hits here and everything else to FormatHit, so leaving this on the default meant meeting minutes reached the live agent at 200 runes while the eval — which formats every source through FormatHit — reported the excerpt fix as working.
-		maxRunes = excerptBudget(h.Source)
+	return noteLabel(h) + noteBody(h, maxRunes)
+}
+
+func noteBody(h MemoryHit, maxRunes int) string { return markLines(h.Excerpt(maxRunes)) }
+
+// noteLabel is what the model reads before a note's own words: its id and its date.
+func noteLabel(h MemoryHit) string { return fmt.Sprintf("[note#%d] %s", h.RefID, noteDate(h)) }
+
+// noteDate tells the model how old a note is: when a fact was last confirmed, or when anything else was filed. It is "" when unknown.
+func noteDate(h MemoryHit) string {
+	if h.CreatedAt.IsZero() {
+		return ""
 	}
-	return fmt.Sprintf("[note#%d] %s", h.RefID, excerptContent(h.Content, maxRunes))
+	return "(as of " + h.CreatedAt.Local().Format(SeenLayout) + ") "
 }
 
 // ftsStopwords are short function words dropped when tokenizing a query for buildFTSMatch — they carry no retrieval signal and just add noise to the OR-matched term set.
@@ -201,7 +408,7 @@ func buildFTSMatch(query string) string {
 // SearchMemory runs FTS5 over summaries + notes. Returns top 10 by rank.
 // Empty query -> empty result, no error.
 func (s *Store) SearchMemory(ctx context.Context, query string) ([]MemoryHit, error) {
-	return s.searchMemoryWindow(ctx, query, "", time.Time{}, time.Time{}, 10)
+	return s.searchMemoryWindow(ctx, query, "", "", time.Time{}, time.Time{}, 10)
 }
 
 // sqliteUTC renders t the way every timestamp column in this store is written (UTC "YYYY-MM-DD HH:MM:SS"), so bound parameters compare correctly against stored values.
@@ -209,16 +416,19 @@ func sqliteUTC(t time.Time) string {
 	return t.UTC().Format("2006-01-02 15:04:05")
 }
 
-// ftsRowTime is the SQL expression for a memory_fts row's timestamp — the fts table itself carries none, so it is looked up in the row's source table: notes.created_at, threads.last_seen_at (a thread's meaningful time is when it was last touched — same choice hitCreatedAt makes), or nodes.created_at for summary/digest. NULL for a dangling ref, which any comparison then excludes.
+// noteDateColumn is the SQL expression for a note's date: a fact's is when it was last confirmed, and every other note's is when it was filed.
+const noteDateColumn = `(CASE kind WHEN 'fact' THEN updated_at ELSE created_at END)`
+
+// ftsRowTime is the SQL expression for a memory_fts row's timestamp — the fts table itself carries none, so it is looked up in the row's source table: noteDateColumn, threads.last_seen_at (a thread's meaningful time is when it was last touched — same choice hitCreatedAt makes), or nodes.created_at for summary/digest. NULL for a dangling ref, which any comparison then excludes.
 const ftsRowTime = `(CASE source
-	WHEN 'note' THEN (SELECT created_at FROM notes WHERE id = ref_id)
+	WHEN 'note' THEN (SELECT ` + noteDateColumn + ` FROM notes WHERE id = ref_id)
 	WHEN 'thread' THEN (SELECT last_seen_at FROM threads WHERE id = ref_id)
 	WHEN 'diary' THEN (SELECT updated_at FROM diary WHERE id = ref_id)
 	ELSE (SELECT created_at FROM nodes WHERE id = ref_id)
 END)`
 
-// searchMemoryWindow is SearchMemory constrained to rows whose timestamp falls in [since, until] and, when source is not "", to that one source; limit caps the rows returned. Both the window and the source are part of the WHERE clause, before the LIMIT, so a sparse window or a single-source caller still yields its rows instead of being crowded out by rows that rank higher — filtering after a cross-source LIMIT 10 returned nothing whenever ten other rows outranked the best note.
-func (s *Store) searchMemoryWindow(ctx context.Context, query, source string, since, until time.Time, limit int) ([]MemoryHit, error) {
+// searchMemoryWindow is SearchMemory constrained to rows whose timestamp falls in [since, until] to that one source when source is not "", and to one domain when domain is not ""; limit caps the rows returned. All of these are part of the WHERE clause, before the LIMIT, so a sparse window or a single-source caller still yields its rows instead of being crowded out by rows that rank higher — filtering after a cross-source LIMIT 10 returned nothing whenever ten other rows outranked the best note.
+func (s *Store) searchMemoryWindow(ctx context.Context, query, source, domain string, since, until time.Time, limit int) ([]MemoryHit, error) {
 	tracer := obs.GetTracer(ctx, "june.db")
 	ctx, span := tracer.Start(ctx, "DB.SearchMemory")
 	defer span.End()
@@ -236,6 +446,11 @@ func (s *Store) searchMemoryWindow(ctx context.Context, query, source string, si
 	if source != "" {
 		where += " AND source = ?"
 		args = append(args, source)
+	}
+	if domain != "" {
+		// Only summaries and digests in this index have a domain.
+		where += " AND (source NOT IN ('summary','digest') OR ref_id IN (SELECT id FROM nodes WHERE domain = ?))"
+		args = append(args, domain)
 	}
 	if !since.IsZero() {
 		where += " AND " + ftsRowTime + " >= ?"
@@ -272,6 +487,7 @@ func (s *Store) searchMemoryWindow(ctx context.Context, query, source string, si
 			span.RecordError(err)
 			return nil, fmt.Errorf("scan fts5 row: %w", err)
 		}
+		h.Query = query
 		out = append(out, h)
 	}
 	if err := rows.Err(); err != nil {
@@ -296,7 +512,7 @@ func (s *Store) hitCreatedAt(ctx context.Context, source string, refID int64) ti
 	case "summary", "digest":
 		_ = s.db.QueryRowContext(ctx, `SELECT created_at FROM nodes WHERE id = ?`, refID).Scan(&created)
 	case "note":
-		_ = s.db.QueryRowContext(ctx, `SELECT created_at FROM notes WHERE id = ?`, refID).Scan(&created)
+		_ = s.db.QueryRowContext(ctx, `SELECT `+noteDateColumn+` FROM notes WHERE id = ?`, refID).Scan(&created)
 	case "thread":
 		// last_seen_at, not created_at: a thread's age that matters is when it was last touched, which is also what MemoryAsOf reports for one.
 		_ = s.db.QueryRowContext(ctx, `SELECT last_seen_at FROM threads WHERE id = ?`, refID).Scan(&created)
@@ -309,7 +525,7 @@ func (s *Store) hitCreatedAt(ctx context.Context, source string, refID int64) ti
 	return parseSQLiteTime(created)
 }
 
-// maxEpisodeExcerpt caps how much of an episode's screen_text is surfaced in RetrieveRelevant output — this is context meant to orient the model, not a full transcript.
+// maxEpisodeExcerpt caps how much of an episode's screen_text one hit shows the model.
 const maxEpisodeExcerpt = 200
 
 // A hit's excerpt is budgeted by what kind of thing it is, because these sources differ in length by more than an order of magnitude and one cap cannot serve them all.
@@ -320,8 +536,8 @@ const (
 	maxSummaryExcerpt = 700
 )
 
-// excerptBudget is how many runes one hit of this source is worth showing when the caller has no opinion. Episodes keep the original cap: a screen capture is a window title and a scrap of text, and 200 runes is genuinely enough for one.
-// ponytail: a fixed budget per source, not a budget shared across the whole result set. Ten note hits at the note cap is a large prompt; if that ever bites, the fix is to divide a total allowance across the hits actually returned rather than to shrink this constant back down.
+// excerptBudget is how many runes one hit of this source shows when the caller has no opinion.
+// query_memory divides one budget over its whole result instead (see ShareRunes).
 func excerptBudget(source string) int {
 	switch source {
 	case "note", "diary":
@@ -331,164 +547,6 @@ func excerptBudget(source string) int {
 	default:
 		return maxEpisodeExcerpt
 	}
-}
-
-// Ranking weights for RankedEpisodes. All three terms are min-max normalized to [0,1] across the candidate set before weighting, so these are directly comparable "how much each signal counts" knobs. Equal by default (combined score ranges [0,3]) — tune here if one signal should dominate.
-const (
-	rankWeightRecency    = 1.0
-	rankWeightImportance = 1.0
-	rankWeightRelevance  = 1.0
-)
-
-// recencyHalfLifeFactor is the per-hour exponential decay base for recency scoring: recency = recencyHalfLifeFactor^hoursSinceCreated. Closer to 1.0 means slower decay (0.995 ≈ half over ~138 hours / ~5.75 days).
-const recencyHalfLifeFactor = 0.995
-
-// rankCandidatePoolSize bounds how many FTS matches are pulled from episodes_fts before re-ranking in Go — wider than the final `limit` so the weighted formula, not raw FTS rank alone, decides the final order.
-const rankCandidatePoolSize = 50
-
-// rankedEpisodeCandidate holds the raw per-episode signals needed to compute a combined ranking score before normalization.
-type rankedEpisodeCandidate struct {
-	id         int64
-	content    string
-	createdAt  time.Time
-	importance float64
-	bm25       float64 // raw FTS5 bm25 score; more negative = better match
-}
-
-// RankedEpisodes scores episodes matching focus by a weighted blend of recency, importance, and FTS relevance, and returns the top `limit` as MemoryHit (Source="episode"). Each term is min-max normalized to [0,1] across the candidate pool before weighting:
-//
-//	score = rankWeightRecency*recency + rankWeightImportance*importance + rankWeightRelevance*relevance
-//
-// recency = recencyHalfLifeFactor^hoursSinceCreated (higher = more recent), importance is the stored episodes.importance column, and relevance is the FTS5 bm25 score inverted (bm25 is "lower is better") then normalized so the best match in the pool scores 1.0.
-func (s *Store) RankedEpisodes(ctx context.Context, focus string, limit int) ([]MemoryHit, error) {
-	tracer := obs.GetTracer(ctx, "june.db")
-	ctx, span := tracer.Start(ctx, "DB.RankedEpisodes")
-	defer span.End()
-
-	focus = strings.TrimSpace(focus)
-	if focus == "" || limit <= 0 {
-		return nil, nil
-	}
-	// Tokenised and ORed like every other query in this file, not quoted as one contiguous phrase: a natural-language subject rarely appears verbatim in stored prose, so "Riddler project" found nothing while "Riddler" found the episode.
-	safe := buildFTSMatch(focus)
-
-	rows, err := s.db.QueryContext(ctx, `
-		SELECT episodes.id, episodes.screen_text, episodes.created_at, episodes.importance,
-		       episodes.app, episodes.title, episodes.domain, bm25(episodes_fts)
-		FROM episodes_fts
-		JOIN episodes ON episodes.id = episodes_fts.rowid
-		WHERE episodes_fts MATCH ?
-		ORDER BY rank
-		LIMIT ?
-	`, safe, rankCandidatePoolSize)
-	if err != nil {
-		span.RecordError(err)
-		return nil, fmt.Errorf("fts5 ranked episode candidates: %w", err)
-	}
-	defer rows.Close()
-
-	type rankedRow struct {
-		rankedEpisodeCandidate
-		app, title, domain string
-	}
-	var candidates []rankedRow
-	for rows.Next() {
-		var c rankedRow
-		if err := rows.Scan(&c.id, &c.content, &c.createdAt, &c.importance, &c.app, &c.title, &c.domain, &c.bm25); err != nil {
-			span.RecordError(err)
-			return nil, fmt.Errorf("scan ranked episode candidate: %w", err)
-		}
-		candidates = append(candidates, c)
-	}
-	if err := rows.Err(); err != nil {
-		span.RecordError(err)
-		return nil, fmt.Errorf("iterate ranked episode candidates: %w", err)
-	}
-	if len(candidates) == 0 {
-		return nil, nil
-	}
-
-	now := time.Now()
-	recencyRaw := make([]float64, len(candidates))
-	relevanceRaw := make([]float64, len(candidates))
-	for i, c := range candidates {
-		hours := now.Sub(c.createdAt).Hours()
-		if hours < 0 {
-			hours = 0
-		}
-		recencyRaw[i] = math.Pow(recencyHalfLifeFactor, hours)
-		relevanceRaw[i] = -c.bm25 // invert: higher = more relevant
-	}
-
-	recencyNorm := minMaxNormalize(recencyRaw)
-	relevanceNorm := minMaxNormalize(relevanceRaw)
-	importanceRaw := make([]float64, len(candidates))
-	for i, c := range candidates {
-		importanceRaw[i] = c.importance
-	}
-	importanceNorm := minMaxNormalize(importanceRaw)
-
-	type scored struct {
-		hit   MemoryHit
-		score float64
-	}
-	results := make([]scored, len(candidates))
-	for i, c := range candidates {
-		results[i] = scored{
-			hit: MemoryHit{
-				Content:   c.content,
-				Source:    "episode",
-				RefID:     c.id,
-				App:       c.app,
-				Title:     c.title,
-				Domain:    c.domain,
-				CreatedAt: c.createdAt,
-			},
-			score: rankWeightRecency*recencyNorm[i] + rankWeightImportance*importanceNorm[i] + rankWeightRelevance*relevanceNorm[i],
-		}
-	}
-
-	sort.SliceStable(results, func(i, j int) bool {
-		return results[i].score > results[j].score
-	})
-
-	if limit < len(results) {
-		results = results[:limit]
-	}
-
-	out := make([]MemoryHit, len(results))
-	for i, r := range results {
-		out[i] = r.hit
-	}
-	span.SetAttributes(attribute.Int("db.ranked_episode_count", len(out)))
-	return out, nil
-}
-
-// minMaxNormalize scales vals to [0,1]. When all values are equal (max==min), every element normalizes to 1.0 so that term contributes its full weight uniformly rather than collapsing the whole score to 0.
-func minMaxNormalize(vals []float64) []float64 {
-	out := make([]float64, len(vals))
-	if len(vals) == 0 {
-		return out
-	}
-	min, max := vals[0], vals[0]
-	for _, v := range vals {
-		if v < min {
-			min = v
-		}
-		if v > max {
-			max = v
-		}
-	}
-	if max == min {
-		for i := range out {
-			out[i] = 1.0
-		}
-		return out
-	}
-	for i, v := range vals {
-		out[i] = (v - min) / (max - min)
-	}
-	return out
 }
 
 // RetrieveRelevant returns up to maxItems relevance-ranked lines for unsolicited inject. Uses HybridSearch so moments get recency decay, facts/periods do not, and every line is FormatHit (content + context).
@@ -535,7 +593,13 @@ func (s *Store) leadWithUnderstanding(ctx context.Context, branch []string) []st
 	return append([]string{"[understanding] " + util.RunesEllipsis(flat, UnderstandingContextCap)}, branch...)
 }
 
+// ContextReadAt is when the working state was last read into a prompt, which the daemon's refresh rule uses.
+func (s *Store) ContextReadAt() time.Time {
+	return time.Unix(0, s.contextReadAt.Load())
+}
+
 func (s *Store) GetImplicitContext(ctx context.Context) ([]string, error) {
+	s.contextReadAt.Store(time.Now().UnixNano())
 	// init tracer to db module
 	tracer := obs.GetTracer(ctx, "june.db")
 
@@ -601,9 +665,9 @@ func (s *Store) GetImplicitContext(ctx context.Context) ([]string, error) {
 	if terr == nil {
 		for _, t := range threads {
 			if t.State != "" {
-				branch = append(branch, fmt.Sprintf("[thread:%s] %s — %s", t.Kind, t.Subject, t.State))
+				branch = append(branch, fmt.Sprintf("[thread#%d] (%s) %s — %s", t.ID, t.Kind, t.Subject, t.State))
 			} else {
-				branch = append(branch, fmt.Sprintf("[thread:%s] %s", t.Kind, t.Subject))
+				branch = append(branch, fmt.Sprintf("[thread#%d] (%s) %s", t.ID, t.Kind, t.Subject))
 			}
 		}
 	}

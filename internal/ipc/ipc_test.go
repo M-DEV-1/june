@@ -395,3 +395,54 @@ func TestEvents_OpensWithEnoughBytesToGetPastAClientThatBuffers(t *testing.T) {
 		t.Fatal("no preamble arrived; the first event would be held by a client that buffers")
 	}
 }
+
+// What the box showed is stored once while it stays the same and reaches the model quoted with the question.
+func TestAsk_SendsWhatTheBoxShowedQuotedAndStoresItOnce(t *testing.T) {
+	store, err := db.New(":memory:")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer store.Close()
+	asker := &historyAsker{}
+	s := New(asker, store, nil, nil)
+
+	ask := func(body string) int64 {
+		rec := httptest.NewRecorder()
+		s.Ask(rec, httptest.NewRequest(http.MethodPost, "/ask", strings.NewReader(body)))
+		var out map[string]string
+		json.Unmarshal(rec.Body.Bytes(), &out)
+		id, _ := strconv.ParseInt(out["conversation_id"], 10, 64)
+		return id
+	}
+	id := ask(`{"question":"which one?","shown":"A line.","item":"session:x"}`)
+	waitFor(t, func() bool { asker.mu.Lock(); defer asker.mu.Unlock(); return len(asker.got) == 1 })
+	asker.mu.Lock()
+	first := asker.last
+	asker.mu.Unlock()
+	waitFor(t, func() bool { turns, _ := store.ConversationTurns(context.Background(), id); return len(turns) >= 3 })
+	ask(`{"question":"and now?","shown":"A line.","conversation_id":"` + strconv.FormatInt(id, 10) + `"}`)
+	waitFor(t, func() bool { asker.mu.Lock(); defer asker.mu.Unlock(); return len(asker.got) == 2 })
+
+	turns, _ := store.ConversationTurns(context.Background(), id)
+	shown := 0
+	for _, turn := range turns {
+		if turn.Kind == db.ShownKind {
+			shown++
+		}
+	}
+	if shown != 1 || turns[0].Kind != db.ShownKind || turns[1].Text != "which one?" {
+		t.Fatalf("turns = %+v", turns)
+	}
+	if q := first; !strings.HasPrefix(q, agent.ShownHead) || !strings.HasSuffix(q, "which one?") {
+		t.Fatalf("question = %q", q)
+	}
+}
+
+// A call that never reached the provider is told as no connection, however the brain's program words it.
+func TestAskSentence_SaysWhenTheModelCannotBeReached(t *testing.T) {
+	for _, text := range []string{"dial tcp: lookup api.example: no such host", "API Error: Connection error.", "TypeError: fetch failed", "getaddrinfo ENOTFOUND api.example"} {
+		if got := AskSentence(errors.New(text)); got != askNoNetwork {
+			t.Errorf("%q was told as %q", text, got)
+		}
+	}
+}

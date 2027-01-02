@@ -33,13 +33,14 @@ func randomTimeline(rng *rand.Rand, from, to time.Duration) []diarTurn {
 	return turns
 }
 
-// Whatever the segments and the timeline, the call side keeps every word once and in order, the microphone side is untouched, the labels are ones that fit the timeline, and the label only changes where a sentence ends.
+// Whatever the segments and the timeline, the call side keeps every word once and in order, the microphone side is untouched, the labels are ones that fit the timeline, and the label only changes where a sentence or a segment ends.
 func TestAssignSpeakers_KeepsWordsAndNeverChangesVoiceMidSentence(t *testing.T) {
 	rng := rand.New(rand.NewSource(2))
 	for range 300 {
 		turns := randomTimeline(rng, 0, seconds(300))
 		var segs []Segment
 		var callWords []string
+		cut := map[int]bool{} // how many call words came before each segment boundary
 		at := time.Duration(0)
 		for i, n := 0, 2+rng.Intn(8); i < n; i++ {
 			end := at + seconds(1+34*rng.Float64())
@@ -48,13 +49,14 @@ func TestAssignSpeakers_KeepsWordsAndNeverChangesVoiceMidSentence(t *testing.T) 
 			} else {
 				ws := sentenceWords(rng, 1+rng.Intn(80), 0.2)
 				callWords = append(callWords, ws...)
+				cut[len(callWords)] = true
 				segs = append(segs, Segment{Start: at, End: end, Speaker: speakerCall, Text: strings.Join(ws, " ")})
 			}
 			at = end + seconds(3*rng.Float64())
 		}
 		heard := map[string]bool{speakerCall: true}
 		for _, turn := range turns {
-			heard[callSpeaker(turn.Speaker)] = true
+			heard[voiceLabel(speakerCall, turn.Speaker)] = true
 		}
 
 		got := assignSpeakers(append([]Segment{}, segs...), turns)
@@ -77,7 +79,7 @@ func TestAssignSpeakers_KeepsWordsAndNeverChangesVoiceMidSentence(t *testing.T) 
 				t.Fatalf("%v carries a label no turn gives", s)
 			}
 			gotWords = append(gotWords, strings.Fields(s.Text)...)
-			if i+1 < len(got) && got[i+1].Speaker != speakerMe && got[i+1].Speaker != s.Speaker && !endsSentence(gotWords[len(gotWords)-1]) {
+			if i+1 < len(got) && got[i+1].Speaker != speakerMe && got[i+1].Speaker != s.Speaker && !endsSentence(gotWords[len(gotWords)-1]) && !cut[len(gotWords)] {
 				t.Fatalf("the voice changes from %s to %s in the middle of a sentence ending %q", s.Speaker, got[i+1].Speaker, s.Text)
 			}
 		}
@@ -102,7 +104,7 @@ func TestAssignSpeakers_SharesSentencesByTimeSpoken(t *testing.T) {
 
 		fromFirst := 0
 		for _, s := range assignSpeakers([]Segment{seg}, turns) {
-			if s.Speaker == callSpeaker(4) {
+			if s.Speaker == voiceLabel(speakerCall, 4) {
 				fromFirst++
 			}
 		}
@@ -120,7 +122,7 @@ func TestAssignSpeakers_KeepsASentenceCutBetweenSegmentsWhole(t *testing.T) {
 	}
 	turns := []diarTurn{{Start: 0, End: seconds(12), Speaker: 1}, {Start: seconds(12), End: seconds(20), Speaker: 2}}
 	got := assignSpeakers(segs, turns)
-	if len(got) != 1 || got[0].Speaker != callSpeaker(1) || got[0].Text != "we should go to the store tomorrow." {
+	if len(got) != 1 || got[0].Speaker != voiceLabel(speakerCall, 1) || got[0].Text != "we should go to the store tomorrow." {
 		t.Errorf("got %v", got)
 	}
 }
@@ -133,8 +135,30 @@ func TestAssignSpeakers_PooledWhenUnplacedAndBlipsDoNotCount(t *testing.T) {
 	}
 	blip := []diarTurn{{Start: seconds(20), End: seconds(30), Speaker: 1}, {Start: seconds(24), End: seconds(24.4), Speaker: 2}}
 	for _, s := range assignSpeakers([]Segment{seg}, blip) {
-		if s.Speaker != callSpeaker(1) {
+		if s.Speaker != voiceLabel(speakerCall, 1) {
 			t.Errorf("a blip took %v", s)
+		}
+	}
+}
+
+// An unfinished sentence takes the next segment's words only when they follow without a pause and in a voice that does not clearly differ.
+func TestAssignSpeakers_DoesNotJoinAcrossAPauseOrAChangeOfVoice(t *testing.T) {
+	rng := rand.New(rand.NewSource(6))
+	for range 200 {
+		gap := seconds(5 * rng.Float64())
+		voice := 1 + rng.Intn(2)
+		at := seconds(10) + gap
+		segs := []Segment{
+			{Start: 0, End: seconds(10), Speaker: speakerCall, Text: "we should go to"},
+			{Start: at, End: at + seconds(10), Speaker: speakerCall, Text: "the store tomorrow."},
+		}
+		turns := []diarTurn{{Start: 0, End: seconds(10), Speaker: 1}, {Start: at, End: at + seconds(10), Speaker: voice}}
+		want := 2
+		if gap < turnSilence && voice == 1 {
+			want = 1
+		}
+		if got := assignSpeakers(segs, turns); len(got) != want {
+			t.Fatalf("after %v in voice %d: got %v, want %d sentences", gap, voice, got, want)
 		}
 	}
 }

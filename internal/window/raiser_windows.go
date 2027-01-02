@@ -11,6 +11,8 @@ import (
 	"unsafe"
 
 	"golang.org/x/sys/windows"
+
+	"june/internal/util"
 )
 
 var (
@@ -76,6 +78,9 @@ type rect struct{ Left, Top, Right, Bottom int32 }
 
 // List enumerates the windows a person would see in Alt+Tab: visible, unowned, titled, not cloaked (a cloaked window is a suspended UWP app or one on another virtual desktop), not a tool window and not the desktop. Input: a context, unused because EnumWindows does not block. Output: one Window per such window, with WmClass set to the owning program's file name without ".exe" and the frame in physical pixels.
 func (r *Raiser) List(ctx context.Context) ([]Window, error) {
+	if util.DesktopOff() {
+		return nil, util.ErrDesktopOff
+	}
 	listMu.Lock()
 	defer listMu.Unlock()
 	listFg, _, _ = procGetForegroundWindow.Call()
@@ -128,8 +133,10 @@ func describe(hwnd, fg uintptr) (Window, bool) {
 	if hr, _, _ := procDwmGetWindowAttribute.Call(hwnd, dwmwaExtendedFrameBounds, uintptr(unsafe.Pointer(&b)), unsafe.Sizeof(b)); hr != 0 {
 		procGetWindowRect.Call(hwnd, uintptr(unsafe.Pointer(&b)))
 	}
+	iconic, _, _ := procIsIconic.Call(hwnd)
+	showing := iconic == 0
 	return Window{
-		ID: int64(hwnd), Pid: pid, WmClass: programName(pid), Title: title, Focused: hwnd == fg,
+		ID: int64(hwnd), Pid: pid, WmClass: programName(pid), Title: title, Focused: hwnd == fg, Showing: &showing,
 		X: int(b.Left), Y: int(b.Top), W: int(b.Right - b.Left), H: int(b.Bottom - b.Top),
 	}, true
 }
@@ -187,6 +194,9 @@ func (r *Raiser) activateFirst(ctx context.Context, match func(Window) bool) (bo
 
 // activate restores and brings a window to the front, then waits up to activateSettle for Windows to report it there. Windows refuses SetForegroundWindow to a background process like the daemon, so the calling thread first attaches its input queue to the foreground window's thread. That is not always enough: with the foreground locked (LockSetForegroundWindow, which the process in front may call) the call was refused with the attach as without it, and went through once the calling process had sent an input event of its own, which is what nudge sends before a refused call is made once more. Measured on Windows 11 on 2026-10-03. Input: a context that cuts the wait short, and the window handle. Output: whether the window became the foreground window.
 func activate(ctx context.Context, hwnd uintptr) bool {
+	if util.DesktopOff() {
+		return false
+	}
 	// A caller whose time is spent is no longer watching: a window raised now would come forward after it had already been told no, and it would go on to the keyboard on top of it.
 	if ctx.Err() != nil {
 		return false

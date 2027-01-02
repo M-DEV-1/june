@@ -13,7 +13,19 @@ import (
 const RoutineNothing = "NOTHING"
 
 // RoutineSuffix is appended to a routine's own instruction before it is asked, so the model answers in a shape both a notice and GET /routines can use. Shared by internal/ipc and internal/proactive.
-const RoutineSuffix = "\n\nAnswer in one or two sentences, with the reason, or reply exactly NOTHING if there is nothing worth saying."
+const RoutineSuffix = "\n\nAnswer in one or two sentences, with the reason, or reply exactly NOTHING if there is nothing worth saying. If something kept you from getting what this asks for, start with " + RoutineBlocked + " and say in one sentence what the user can do about it."
+
+// RoutineBlocked starts an answer that says why a routine could not do its work. It is told once and not again while the routine stays blocked.
+const RoutineBlocked = "BLOCKED:"
+
+// RoutineNews is what a routine's answer has to tell the user, "" for nothing. Input: its answer and the one before.
+func RoutineNews(answer, before string) string {
+	reason, blocked := strings.CutPrefix(answer, RoutineBlocked)
+	if answer == RoutineNothing || blocked && strings.HasPrefix(before, RoutineBlocked) {
+		return ""
+	}
+	return strings.TrimSpace(reason)
+}
 
 // Routine is one user-authored scheduled instruction. LastRun is the zero time until it has fired at least once; LastAnswer is what the model answered the last time it ran, "NOTHING" included.
 type Routine struct {
@@ -24,7 +36,20 @@ type Routine struct {
 	LastRun    time.Time
 	LastAnswer string
 	Created    time.Time
+	// Habit says a model wrote the instruction for a habit of the owner's, so it may only read. Place is the habit's web address without its scheme, or "".
+	Habit bool
+	Place string
 }
+
+// Heading is what a notice with the routine's answer is headed: a habit's own instruction, since the owner did not write it and has to know what this is.
+func (r Routine) Heading() string {
+	if r.Habit {
+		return r.Text
+	}
+	return "Routine"
+}
+
+const selectRoutines = `SELECT r.id, r.text, r.schedule, r.enabled, r.last_run, r.last_answer, r.created_at, h.id IS NOT NULL, COALESCE(h.place, '') FROM routines r LEFT JOIN habits h ON h.routine_id = r.id `
 
 // AddRoutine stores a new routine, enabled from the moment it is created. Input: the instruction and its schedule, both required. Output: the new routine's id.
 func (s *Store) AddRoutine(ctx context.Context, text, schedule string) (int64, error) {
@@ -45,7 +70,7 @@ func (s *Store) AddRoutine(ctx context.Context, text, schedule string) (int64, e
 
 // Routines returns every routine, newest first.
 func (s *Store) Routines(ctx context.Context) ([]Routine, error) {
-	rows, err := s.db.QueryContext(ctx, `SELECT id, text, schedule, enabled, last_run, last_answer, created_at FROM routines ORDER BY id DESC`)
+	rows, err := s.db.QueryContext(ctx, selectRoutines+`ORDER BY r.id DESC`)
 	if err != nil {
 		return nil, fmt.Errorf("routines: %w", err)
 	}
@@ -64,7 +89,7 @@ func (s *Store) Routines(ctx context.Context) ([]Routine, error) {
 
 // RoutineByID reads one routine. An id that matches nothing is an error.
 func (s *Store) RoutineByID(ctx context.Context, id int64) (Routine, error) {
-	row := s.db.QueryRowContext(ctx, `SELECT id, text, schedule, enabled, last_run, last_answer, created_at FROM routines WHERE id = ?`, id)
+	row := s.db.QueryRowContext(ctx, selectRoutines+`WHERE r.id = ?`, id)
 	r, err := scanRoutine(row)
 	if err == sql.ErrNoRows {
 		return Routine{}, fmt.Errorf("no routine with id %d", id)
@@ -84,7 +109,7 @@ type rowScanner interface {
 func scanRoutine(row rowScanner) (Routine, error) {
 	var r Routine
 	var lastRun sql.NullTime
-	if err := row.Scan(&r.ID, &r.Text, &r.Schedule, &r.Enabled, &lastRun, &r.LastAnswer, &r.Created); err != nil {
+	if err := row.Scan(&r.ID, &r.Text, &r.Schedule, &r.Enabled, &lastRun, &r.LastAnswer, &r.Created, &r.Habit, &r.Place); err != nil {
 		return Routine{}, err
 	}
 	if lastRun.Valid {

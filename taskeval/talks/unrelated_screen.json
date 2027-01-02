@@ -1,0 +1,60 @@
+{
+ "about": "nothing on the screen has to do with the question",
+ "others": 3000,
+ "notes": [
+  {
+   "text": "The library books are due back on the ninth of January.",
+   "kind": "fact",
+   "days": 6
+  }
+ ],
+ "windows": [
+  {
+   "app": "Firefox",
+   "class": "firefox",
+   "title": "Plum chutney — Mozilla Firefox",
+   "x": 0,
+   "y": 32,
+   "w": 1600,
+   "h": 900,
+   "items": [
+    {
+     "label": "Plum chutney",
+     "x": 60,
+     "y": 80,
+     "w": 1200,
+     "h": 34,
+     "role": "text",
+     "draw": "text",
+     "color": "#222222"
+    },
+    {
+     "label": "2 kg plums, stoned",
+     "x": 60,
+     "y": 140,
+     "w": 1200,
+     "h": 34,
+     "role": "text",
+     "draw": "text",
+     "color": "#222222"
+    },
+    {
+     "label": "Simmer for two hours",
+     "x": 60,
+     "y": 200,
+     "w": 1200,
+     "h": 34,
+     "role": "text",
+     "draw": "text",
+     "color": "#222222"
+    }
+   ]
+  }
+ ],
+ "turns": [
+  "When have the library books got to go back?"
+ ],
+ "facts": [
+  "The library books are due back on the ninth of January."
+ ]
+}

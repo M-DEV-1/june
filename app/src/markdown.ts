@@ -1,6 +1,6 @@
-/** The hover window's own markdown, for the replies June writes back. The main window renders these through react-markdown; this window is a small always-on surface that does not carry React, so it gets a renderer covering what a reply actually contains — paragraphs, bullet and numbered lists, bold, italic and inline code — and nothing else. Everything is escaped before any tag is put back, exactly as the plain escape does, so nothing a model wrote or a tool read off the screen can turn into markup. */
+/** The hover window's own markdown, for the replies June writes back. The main window renders these through react-markdown; this window is a small always-on surface, so it gets a small renderer covering what a reply actually contains — paragraphs, bullet and numbered lists, bold, italic and inline code — and nothing else. Everything is escaped before any tag is put back, exactly as the plain escape does, so nothing a model wrote or a tool read off the screen can turn into markup. */
 
-/** Escapes the four characters that could otherwise open a tag or close an attribute. Input: raw text. Output: text safe to place in HTML, both in a text node and inside a double-quoted attribute. The hover's templates in main.ts use this same call for questions, titles and aria-labels. */
+/** Escapes the four characters that could otherwise open a tag or close an attribute. Input: raw text. Output: text safe to place in HTML, both in a text node and inside a double-quoted attribute. */
 export function esc(s: string): string {
   return s
     .replace(/&/g, "&amp;")
@@ -46,8 +46,24 @@ export function markdown(s: string): string {
     if (run.length > 0) out.push(block(run));
     run = [];
   };
+  // The lines of an open ``` block, kept as they are. One still being written has no closing line yet.
+  let code: string[] | undefined;
+  const close = (): void => {
+    if (code) out.push(`<pre>${code.join("\n")}</pre>`);
+    code = undefined;
+  };
   for (const raw of esc(text).split("\n")) {
     const line = raw.trimEnd();
+    if (code ? /^\s*```$/.test(line) : /^\s*```[^`]*$/.test(line)) {
+      flush();
+      if (code) close();
+      else code = [];
+      continue;
+    }
+    if (code) {
+      code.push(line);
+      continue;
+    }
     if (line.trim() === "") {
       flush();
       continue;
@@ -59,5 +75,6 @@ export function markdown(s: string): string {
     run.push(line);
   }
   flush();
+  close();
   return out.join("");
 }

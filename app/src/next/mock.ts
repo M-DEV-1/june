@@ -2,7 +2,6 @@
  */
 
 import type {
-  ActJob,
   Brain,
   Components,
   ConversationSummary,
@@ -10,24 +9,39 @@ import type {
   DaySummary,
   DayView,
   Feature,
+  LibraryVoice,
   LiveModel,
   Meeting,
+  TranscriptLine,
   MicTest,
   Notice,
   Routine,
+  Rule,
+  Habit,
   SettingsView,
   SetupView,
   Task,
   UpdateView,
   Usage,
   Voice,
+  Day,
+  PagePart,
+  WorkItem,
+  WorkPage,
 } from "./api";
 import type { DaemonEvent } from "../shared/wire";
-import { isoDay } from "./format";
+import pages from "./mock-pages.json";
+import { isoDay, workId } from "./format";
 
 /** What the fake daemon holds. Anything left out answers as an empty list or an empty object, which is what a daemon with nothing recorded would say. */
 export type Canned = {
   conversations?: ConversationSummary[];
+  /** The rows of GET /work. */
+  work?: WorkItem[];
+  /** The page June wrote about that work, left out for a daemon with nothing to write one. */
+  page?: WorkPage;
+  /** The owner's day so far, as GET /work would give it. */
+  day?: Day[];
   /** One entry per conversation id, the answer to GET /conversations/{id}. */
   turns?: Record<string, ConversationView>;
   tasks?: Task[];
@@ -35,21 +49,27 @@ export type Canned = {
   /** One entry per date, the answer to GET /days/{date}. */
   pages?: Record<string, DayView>;
   meetings?: Meeting[];
+  /** What GET /recordings/{name}/transcript answers, by recording. */
+  transcripts?: Record<string, TranscriptLine[]>;
   brains?: Brain[];
   /** Whether GET /brains starts out saying no brain is pinned and the router picks per question. */
   automatic?: boolean;
   voices?: Voice[];
   /** The Live models GET /voices reports beside the voice roster, one carrying current true. */
   models?: LiveModel[];
+  /** What GET /voices/library lists; left out, the route answers 503, as a daemon with no key does. */
+  voiceLibrary?: LibraryVoice[];
   settings?: Partial<SettingsView>;
   usage?: Usage;
   paused?: boolean;
   routines?: Routine[];
-  /** One entry per job id, the answer to GET /act/{id}. */
-  jobs?: Record<string, ActJob>;
+  /** What GET /rules starts out saying; left out, the route answers 404, as a daemon that learns nothing does. */
+  rules?: Rule[];
+  /** What GET /habits starts out saying; left out, the route answers 404, as an older daemon does. */
+  habits?: Habit[];
   /** A job already under way when the page opens, for ?mock=1 to show a running job without a click: the conversation it is shown beside, its goal, and the steps it has taken so far. Read by installMock alone — daemonFetch answers GET /act/{id} from `jobs` regardless of this, and a test that wants a live job in the store dispatches progress.jobSent/jobAccepted/eventArrived itself, the same way it does for a live ask. */
   runningJob?: { id: string; conversationId: string; goal: string; steps: { text: string; expect?: string; outcome?: "pass" | "fail"; why?: string }[] };
-  /** A notice already dealt with from its own desktop notification when the page opens, for ?mock=1 to show the rail line it turns into (see noticeActionMessage in format.ts and reactToNotice in store.ts) without a click. title and place are the hover window's own concern and left out here since this window never reads them. */
+  /** A notice already dealt with from its own desktop notification when the page opens, for ?mock=1 to show the line it turns into (see noticeActionMessage in format.ts and reactToNotice in store.ts) without a click. title and place are the hover window's own concern and left out here since this window never reads them. */
   notice?: Pick<Notice, "body" | "id" | "kind" | "action" | "until">;
   /** What POST /dictate/stop answers with once a recording is stopped. Defaults to a fixed sentence, same as a daemon that transcribed something. */
   dictateText?: string;
@@ -78,6 +98,10 @@ export type Canned = {
   recording?: boolean;
   /** The routes that should fail, each written "METHOD /path", so a test can see what the window says when a write does not go through. */
   fails?: string[];
+  /** Whether every change is refused, so that what a press showed can be seen to go back. */
+  refuses?: boolean;
+  /** Whether a pressed step fails. */
+  stepFails?: boolean;
 };
 
 /** One call the window made, as the fake daemon saw it. */
@@ -135,6 +159,23 @@ const MOCK_TICKS = 28;
  * Nothing here imports vitest, so the same fake serves the test suite and the ?mock=1 page a plain browser tab opens. Anything that restarts the real daemon — a Gemini key, finishing setup with a restart pending, POST /restart, an update — has this one announce it on the stream, keep answering for stopMs as the real one does through its shutdown, and then go unreachable for restartMs, so the window's own wait for a restart runs against it exactly as it would against the real one.
  */
 export function daemonFetch(canned: Canned = {}, calls: Call[] = [], emit?: (ev: DaemonEvent) => void): typeof fetch {
+  // Plays an ask out on the event stream as the daemon does: a status, then for words under an item what the card tool proposes, June's answer, and the end. The words choose which: "fail…" ends in an error, a question is answered in words, "later" or "not now" puts the item off, words under a reply reword it, and anything else under an item is proposed as its answer.
+  const playAsk = (conversation_id: string, { question = "", item = "", item_question = "" }: { question?: string; item?: string; item_question?: string }) => {
+    if (!emit) return;
+    const say = (type: DaemonEvent["type"], text = "", detail = "") => emit({ id: "ask-1", type, text, detail, conversation_id: type === "answer" ? conversation_id : undefined });
+    const propose = (what: string, text = "") => say("propose", text, JSON.stringify({ do: what, item, question: item_question }));
+    const steps = [() => say("status", "Checking.")];
+    if (/^fail/i.test(question)) steps.push(() => say("error", "The model did not answer."));
+    else {
+      if (/^list/i.test(question)) steps.push(() => say("answer", "Five of them are older than 30 days:\n\n- orders-2026-10-02, 9 GB\n- orders-2026-10-09, 9 GB\n- orders-2026-10-16, 8 GB\n- orders-2026-10-23, 8 GB"));
+      else if (!item || question.endsWith("?")) steps.push(() => say("answer", "Nightly copies of the orders database, 38 of them, the oldest from October. The last good one is from Saturday."));
+      else if (/\b(later|not now)\b/i.test(question)) steps.push(() => propose("later"), () => say("answer", "Put off. It comes back when it moves again."));
+      else if (item.startsWith("draft:")) steps.push(() => propose("reword", "Friday at ten works better for me."), () => say("answer", "The reply now says Friday at ten."));
+      else steps.push(() => propose("answer", question), () => say("answer", "Ready on the card. Press Send, or Enter again."));
+      steps.push(() => say("done"));
+    }
+    steps.forEach((step, at) => setTimeout(step, 500 * (at + 1)));
+  };
   const fails = new Set(canned.fails ?? []);
   let setupState: SetupView = { ...finishedSetup, ...(canned.setup ?? {}) };
   let brains = [...(canned.brains ?? [])];
@@ -282,16 +323,62 @@ export function daemonFetch(canned: Canned = {}, calls: Call[] = [], emit?: (ev:
   let conversations = [...(canned.conversations ?? [])];
   let tasks = [...(canned.tasks ?? [])];
   let routines = [...(canned.routines ?? [])];
+  let rules = canned.rules?.map((r) => ({ ...r }));
+  let habits = canned.habits?.map((h) => ({ ...h }));
   let nextRoutineID = routines.length + 1;
   // What a tick on either screen last set a task to, kept apart from `tasks` itself because a dropped item falls out of that list — GET /tasks would not return it either — but a day that raised it still needs to say so.
   const statusById = new Map<string, { done: boolean; status: string }>();
   // Settings the mock daemon holds in place: a POST /settings changes this, and the next GET /settings sees it, the same way the task lists above hold what a write left behind.
   let settingsState: Partial<SettingsView> = { ...(canned.settings ?? {}) };
-  // Pausing and resuming change what GET /status says, the way they do on the daemon, so the rail's pause control and the strip across the top can be seen to work.
+  // Pausing and resuming change what GET /status says, the way they do on the daemon, so the pause control and the strip across the top can be seen to work.
   let paused = canned.paused ?? false;
   let pausedUntil = "";
   // Whether no brain is pinned, which POST /brains changes and GET /brains reads back.
   let automatic = canned.automatic ?? false;
+
+  let work = [...(canned.work ?? [])];
+  let meetings = canned.meetings ?? [];
+  let typedTasks = 8;
+  const marks = new Map<string, string>();
+  const changed = () => emit?.({ id: "work", type: "work", text: "" });
+  /** The items the owner has changed, which the page June wrote is no longer true about. */
+  const touched = new Set<string>();
+  /** When each item's step was pressed. */
+  const steps = new Map<string, number>();
+  /** The name June gave each goal the owner has renamed. */
+  const firstNames = new Map<string, string>();
+  /** The page as the daemon orders it, reduced to the states the fixtures have. */
+  const pageOf = (items: WorkItem[]): WorkPage => {
+    const part = (i: WorkItem): PagePart => {
+      const waits = i.source === "draft" ? "Waits for your reply" : i.source === "chat" ? "Needs your yes or no" : "Waits for your answer";
+      const [tier, ...why]: [PagePart["tier"], ...PagePart["why"]] = i.running ? ["mine", "june", "June is on it"] : i.state !== "needs_you" ? ["later", "later", "Yours to start"] : i.asks ? ["now", "blocks", "Stopped until you answer"] : [i.source === "draft" ? "now" : "next", "waits", waits];
+      return { text: i.title, more: i.question, item: i.id, tier, why };
+    };
+    const stepOf = (p: PagePart): PagePart => {
+      const at = steps.get(p.item);
+      if (at === undefined || !p.offer) return p;
+      if (Date.now() - at < STEP_MS) return { ...p, offer: null, step_state: "running" };
+      if (canned.stepFails) return { ...p, step_state: "failed", step_note: "The model did not answer in time." };
+      return { ...p, offer: null, ready: { label: "Note to Olu", text: "Olu, the upgrade to Node 24 is three packages away: pdfkit, sharp and node-sass. I have the versions that fix the first two and a replacement for the third. Shall I start on Thursday?", note: "I kept it to what is left and one question. It is not sent.", at: new Date().toISOString() } };
+    };
+    const written = (canned.page?.parts ?? []).filter((p) => !touched.has(p.item)).map(stepOf);
+    const others = items.filter((i) => i.state !== "done" && !written.some((p) => p.item === i.id)).map(part);
+    const all = [...written, ...others];
+    const of = (t: PagePart["tier"]) => all.filter((p) => p.tier === t);
+    const now = of("now").slice(0, 3);
+    const next = [...of("now").slice(3), ...of("next")].map((p) => ({ ...p, tier: "next" as const }));
+    const parts = [...now, ...next.slice(0, 3), ...of("mine"), ...next.slice(3).map((p) => ({ ...p, tier: "later" as const })), ...of("later")];
+    const lead = canned.page && touched.size === 0 ? canned.page.lead : "";
+    const { ahead, goals } = canned.page ?? {};
+    const settles = (id: string) => items.some((i) => i.id === id && i.state === "needs_you" && (i.asks || i.draft || i.resume || i.review));
+    return { at: canned.page?.at ?? new Date().toISOString(), lead, ahead: lead ? ahead : undefined, goals, parts, needs: canned.page?.needs?.filter((id) => !touched.has(id) && settles(id)) ?? parts.filter((p) => settles(p.item)).map((p) => p.item) };
+  };
+  /** Moves a job's row on, as the daemon does when a job changes. */
+  const moveJob = (id: string, state: WorkItem["state"], running: boolean) => {
+    work = work.map((i) => (i.id === `job:${id}` ? { ...i, state, running, question: undefined, last_at: new Date().toISOString() } : i));
+    touched.add(`job:${id}`);
+    changed();
+  };
 
   const answer = (method: string, path: string, body: unknown, params: URLSearchParams): { status: number; body: unknown } => {
     const conversation = /^\/conversations\/([^/]+)$/.exec(path);
@@ -302,11 +389,58 @@ export function daemonFetch(canned: Canned = {}, calls: Call[] = [], emit?: (ev:
     const routineRun = /^\/routines\/([^/]+)\/run$/.exec(path);
     const noticeAction = /^\/notices\/[^/]+\/[^/]+\/action$/.exec(path);
     const routineID = /^\/routines\/([^/]+)$/.exec(path);
-    const jobID = /^\/act\/([^/]+)$/.exec(path);
-    const jobStop = /^\/act\/([^/]+)\/stop$/.exec(path);
+    const ruleChange = /^\/rules\/(\d+)\/(on|off|forget)$/.exec(path);
+    const habitChange = /^\/habits\/(\d+)\/(yes|no|off|forget)$/.exec(path);
     const jobPause = /^\/act\/([^/]+)\/pause$/.exec(path);
     const jobResume = /^\/act\/([^/]+)\/resume$/.exec(path);
-    const jobAnswer = /^\/act\/([^/]+)\/answer$/.exec(path);
+    const mark = /^\/work\/([^/]+)\/(?:mark|open)$/.exec(path);
+    const control = /^\/jobs\/([^/]+)\/(answer|stop)$/.exec(path);
+    const named = /^\/work\/goals\/([^/]+)\/name$/.exec(path);
+    if (method === "POST" && named && canned.page?.goals) {
+      // The owner's name stands in the goal and in June's sentence; an empty one gives the first name back.
+      const { name } = body as { name: string };
+      const goal = canned.page.goals.find((g) => g.id === named[1]);
+      if (!goal) return { status: 404, body: {} };
+      const next = name || firstNames.get(goal.id) || goal.name;
+      firstNames.set(goal.id, firstNames.get(goal.id) ?? goal.name);
+      canned = { ...canned, page: { ...canned.page, lead: canned.page.lead.replace(goal.name, next), goals: canned.page.goals.map((g) => (g === goal ? { ...g, name: next, named_by_owner: !!name } : g)) } };
+      changed();
+      return { status: 200, body: {} };
+    }
+    if (method === "GET" && path === "/work") {
+      const items = work.map((i) => (marks.get(i.id) === "hidden" ? { ...i, state: "set_aside" } : marks.get(i.id) === "done" ? { ...i, state: "done", running: false, asks: false, question: undefined } : marks.get(i.id) === "" && i.state === "set_aside" ? { ...i, state: "needs_you" } : i));
+      return { status: 200, body: { items, page: pageOf(items as WorkItem[]), writing: false, day: canned.day } };
+    }
+    if (method === "POST" && mark) {
+      const [id, to] = [decodeURIComponent(mark[1]), (body as { mark: string } | undefined)?.mark ?? "hidden"];
+      // With its mark taken back an item is as it was when June wrote about it, so her words stand again.
+      if (to) touched.add(id);
+      else touched.delete(id);
+      marks.set(id, to);
+      // A task or a promise is finished or reopened in the list of tasks itself, as in work.Service.SetMark.
+      if (to !== "hidden") tasks = tasks.map((t) => (workId(t) === id ? { ...t, done: to === "done" } : t));
+      return { status: 204, body: null };
+    }
+    if (method === "POST" && path === "/code") {
+      const { goal, dir } = body as { goal: string; dir: string };
+      const id = `new-${work.length}`;
+      work = [{ id: `job:${id}`, state: "in_progress", running: true, source: "job", title: goal, dir, last_at: new Date().toISOString() }, ...work];
+      return { status: 202, body: { id } };
+    }
+    const drafted = /^\/drafts\/([^/]+)\/(\w+)$/.exec(path);
+    if (method === "POST" && drafted) {
+      const { reply } = body as { reply: string };
+      const held = work.find((i) => i.id === `draft:${drafted[1]}` || i.id === `chat:${drafted[1]}`);
+      if (drafted[2] === "send" && held?.draft !== reply) return { status: 409, body: null };
+      touched.add(held?.id ?? "");
+      work = work.flatMap((i) => (i !== held ? [i] : drafted[2] === "reply" ? [{ ...i, draft: reply }] : drafted[2] === "send" ? [{ ...i, state: "done" as const }] : []));
+      return { status: 204, body: null };
+    }
+    if (method === "POST" && control) {
+      if (control[2] === "answer") moveJob(control[1], "in_progress", true);
+      else moveJob(control[1], "done", false);
+      return { status: 204, body: null };
+    }
     if (method === "GET" && path === "/conversations") return { status: 200, body: { conversations } };
     if (method === "GET" && conversation) return { status: 200, body: canned.turns?.[decodeURIComponent(conversation[1])] ?? { id: conversation[1], title: "", brain: "", turns: [] } };
     if (method === "POST" && path === "/conversations") {
@@ -317,28 +451,51 @@ export function daemonFetch(canned: Canned = {}, calls: Call[] = [], emit?: (ev:
       conversations = conversations.filter((c) => c.id !== decodeURIComponent(conversation[1]));
       return { status: 204, body: null };
     }
-    if (method === "POST" && title) return { status: 204, body: null };
+    if (method === "POST" && title) {
+      conversations = conversations.map((c) => (c.id === decodeURIComponent(title[1]) ? { ...c, title: (body as { title: string }).title } : c));
+      return { status: 204, body: null };
+    }
+    // A pressed step runs for a moment, then stands ready with what it made, or failed under ?step=fail.
+    // An approval finishes its review, and an answer sent into a session takes its question off the list.
+    const approved = /^\/reviews\/(\d+)\/approve$/.exec(path);
+    const said = /^\/work\/([^/]+)\/(?:say|allow)$/.exec(path);
+    if (method === "POST" && (approved || said)) {
+      const id = approved ? `review:${approved[1]}` : decodeURIComponent(said![1]);
+      touched.add(id);
+      marks.set(id, approved ? "done" : "hidden");
+      return { status: 204, body: null };
+    }
+    if (method === "GET" && /^\/work\/[^/]+\/recent$/.test(path)) return { status: 200, body: { says: "It is open in another window.", turns: "you: Go on with it, please.\n\nsession: The first part is done. The second waits for your word." } };
+    const stepped = /^\/work\/([^/]+)\/step$/.exec(path);
+    if (method === "POST" && stepped) {
+      const id = decodeURIComponent(stepped[1]);
+      if (steps.has(id) && !canned.stepFails) return { status: 409, body: {} };
+      steps.set(id, Date.now());
+      setTimeout(changed, STEP_MS + 100);
+      changed();
+      return { status: 202, body: {} };
+    }
     if (method === "POST" && path === "/ask") {
       // A question naming no conversation is what a fresh draft's first message sends; the daemon opens one of its own, exactly as POST /conversations does, and every later question in it names the id back.
       const cid = typeof body === "object" && body !== null && "conversation_id" in body ? String((body as { conversation_id: unknown }).conversation_id ?? "") : "";
-      if (cid) return { status: 202, body: { id: "ask-1", conversation_id: cid } };
       const made: ConversationSummary = { id: "new-ask", title: "New conversation", brain: "", last: "", updated: new Date().toISOString() };
-      conversations = [made, ...conversations];
-      return { status: 202, body: { id: "ask-1", conversation_id: made.id } };
+      if (!cid) conversations = [made, ...conversations];
+      playAsk(cid || made.id, body as { question?: string; item?: string; item_question?: string });
+      return { status: 202, body: { id: "ask-1", conversation_id: cid || made.id } };
     }
     if (method === "POST" && path === "/act") return { status: 202, body: { id: "act-1" } };
-    if (method === "GET" && jobID) {
-      const fallback: ActJob = { id: jobID[1], goal: "", state: "done", plan: "", steps: [], question: "", say: "", err: "", spend: { rounds: 0, input: 0, cached: 0, output: 0 }, elapsed_ms: 0 };
-      return { status: 200, body: canned.jobs?.[decodeURIComponent(jobID[1])] ?? fallback };
-    }
-    if (method === "POST" && (jobStop || jobPause || jobResume || jobAnswer)) return { status: 204, body: null };
+    if (method === "POST" && (jobPause || jobResume)) return { status: 204, body: null };
     if (method === "GET" && path === "/tasks") {
       // Mirrors internal/ipc/tasks.go's listTasks: ?owner defaults to "me", "all" filters nothing out, anything else matches the row's own owner exactly.
       const owner = params.get("owner") || "me";
       const filtered = owner === "all" ? tasks : tasks.filter((t) => t.owner === owner);
       return { status: 200, body: { tasks: filtered } };
     }
-    if (method === "POST" && path === "/tasks") return { status: 201, body: { id: "task-9", conversation_id: "c9" } };
+    if (method === "POST" && path === "/tasks") {
+      const id = `task-${++typedTasks}`;
+      tasks = [{ id, title: (body as { title: string }).title, source: "you", owner: "me", when: new Date().toISOString(), done: false, conversation_id: "c9", detail: "you said" }, ...tasks];
+      return { status: 201, body: { id, conversation_id: "c9" } };
+    }
     if (method === "POST" && done) {
       const status = typeof body === "object" && body !== null && "status" in body ? String((body as { status: unknown }).status) : "";
       const id = decodeURIComponent(done[1]);
@@ -372,7 +529,14 @@ export function daemonFetch(canned: Canned = {}, calls: Call[] = [], emit?: (ev:
       });
       return { status: 200, body: { ...page, tasks: raised } };
     }
-    if (method === "GET" && path === "/meetings") return { status: 200, body: { meetings: canned.meetings ?? [] } };
+    if (method === "GET" && path === "/meetings") return { status: 200, body: { meetings } };
+    if (method === "DELETE" && path.startsWith("/meetings/")) {
+      meetings = meetings.filter((m) => m.id !== decodeURIComponent(path.split("/")[2]));
+      return { status: 204, body: null };
+    }
+    const words = /^\/recordings\/([^/]+)\/transcript$/.exec(path);
+    if (words) return { status: 200, body: { lines: canned.transcripts?.[words[1]] ?? [] } };
+    if (method === "POST" && /^\/recordings\/[^/]+\/retry$/.test(path)) return { status: 202, body: null };
     if (method === "GET" && path === "/brains") return { status: 200, body: { brains, automatic } };
     // Picking "auto" hands the choice back to the router and any brain pins it again, the same way round the real route has it, so the picker's Automatic row lights and unlights against the mock too.
     if (method === "POST" && path === "/brains") {
@@ -474,12 +638,19 @@ export function daemonFetch(canned: Canned = {}, calls: Call[] = [], emit?: (ev:
       runUpdate();
       return { status: 202, body: update };
     }
+    if (method === "GET" && path === "/voices/library") return canned.voiceLibrary ? { status: 200, body: { voices: canned.voiceLibrary } } : { status: 503, body: {} };
     if (method === "GET" && path === "/voices") return { status: 200, body: { voices: canned.voices ?? [], models: canned.models ?? [] } };
     // Picking a voice or a Live model in the mock answers the roster with that one marked, so the section behaves the way it does against a real daemon rather than freezing on its first answer. A body names one or the other, never both, same as the real route.
     if (method === "POST" && path === "/voices") {
       const { name, model } = body as { name?: string; model?: string };
-      if (model) return { status: 200, body: { voices: canned.voices ?? [], models: (canned.models ?? []).map((m) => ({ ...m, current: m.name === model })) } };
-      return { status: 200, body: { voices: (canned.voices ?? []).map((v) => ({ ...v, current: v.name === (name ?? "") })), models: canned.models ?? [] } };
+      if (model) {
+        canned = { ...canned, models: (canned.models ?? []).map((m) => ({ ...m, current: m.name === model })) };
+        return { status: 200, body: { voices: canned.voices ?? [], models: canned.models } };
+      }
+      // Held, so the GET that follows a change answers with it.
+      canned = { ...canned, voices: (canned.voices ?? []).some((v) => v.name === name) ? canned.voices : [...(canned.voices ?? []), { name: name ?? "", trait: "", current: false, studio: false }] };
+      canned = { ...canned, voices: canned.voices!.map((v) => ({ ...v, current: v.name === name })) };
+      return { status: 200, body: { voices: canned.voices, models: canned.models ?? [] } };
     }
     // Nothing can be played in a browser, so the mock reports a machine with no speaker, which is a real answer the section already knows how to say.
     if (method === "POST" && path === "/voices/preview") return { status: 503, body: {} };
@@ -494,7 +665,7 @@ export function daemonFetch(canned: Canned = {}, calls: Call[] = [], emit?: (ev:
     if (method === "GET" && path === "/usage") return { status: 200, body: canned.usage ?? { today: { providers: [], models: [] }, week: { providers: [], models: [] }, days: [], recent: [] } };
     if (method === "GET" && path === "/routines") return { status: 200, body: { routines } };
     if (method === "POST" && path === "/routines") {
-      const made: Routine = { id: `r-${nextRoutineID++}`, text: "", schedule: "", enabled: true, last_run: "", last_answer: "" };
+      const made: Routine = { id: `r-${nextRoutineID++}`, ...(body as { text: string; schedule: string }), enabled: true, last_run: "", last_answer: "" };
       routines = [made, ...routines];
       return { status: 201, body: { id: made.id } };
     }
@@ -506,8 +677,22 @@ export function daemonFetch(canned: Canned = {}, calls: Call[] = [], emit?: (ev:
       // The daemon answers 202 the moment the run has started and knows neither when it will end nor what it will say; both come back minutes later as a "notice" event (see internal/ipc/routines.go), so nothing about the routine changes here.
       return { status: 202, body: { id: decodeURIComponent(routineRun[1]) } };
     }
-    // The rail line's own Done/1h/Evening/Tomorrow buttons; nothing here fires the "notice" event the real Act does, since a fixture that wants to show one arriving already dispatches progress.eventArrived directly (see store.test.ts).
+    // An answer to a notice; nothing here fires the "notice" event the real Act does, since a fixture that wants to show one arriving already dispatches progress.eventArrived directly (see store.test.ts).
     if (method === "POST" && noticeAction) return { status: 200, body: null };
+    if (method === "GET" && path === "/habits" && habits) return { status: 200, body: habits };
+    if (method === "POST" && habitChange && habits) {
+      const [, id, change] = habitChange;
+      if (!habits.some((h) => h.id === Number(id))) return { status: 404, body: null };
+      habits = change === "forget" ? habits.filter((h) => h.id !== Number(id)) : habits.map((h) => (h.id === Number(id) ? { ...h, state: change === "yes" ? "on" : "off" } : h));
+      return { status: 204, body: null };
+    }
+    if (method === "GET" && path === "/rules" && rules) return { status: 200, body: rules };
+    if (method === "POST" && ruleChange && rules) {
+      const [, id, change] = ruleChange;
+      if (!rules.some((r) => r.id === Number(id))) return { status: 404, body: null };
+      rules = change === "forget" ? rules.filter((r) => r.id !== Number(id)) : rules.map((r) => (r.id === Number(id) ? { ...r, on: change === "on" } : r));
+      return { status: 204, body: null };
+    }
     if (method === "GET" && path === "/status") return { status: 200, body: { paused, paused_until: pausedUntil } };
     if (method === "POST" && path === "/pause") {
       const minutes = (body as { minutes?: number } | undefined)?.minutes ?? 0;
@@ -537,7 +722,7 @@ export function daemonFetch(canned: Canned = {}, calls: Call[] = [], emit?: (ev:
     // A restarting daemon is not there at all once its shutdown is over, which fetch says by throwing rather than by any status.
     if (Date.now() >= stoppingUntil && Date.now() < downUntil) throw new TypeError("Failed to fetch");
     calls.push({ method, path: url.pathname, body });
-    if (fails.has(`${method} ${url.pathname}`)) return new Response("no", { status: 500 });
+    if (fails.has(`${method} ${url.pathname}`) || (canned.refuses && method !== "GET")) return new Response("no", { status: 500 });
     // The one route that takes its time: the real one listens for three seconds before it answers.
     if (method === "POST" && url.pathname === "/setup/mic-test") {
       const mic = canned.mic ?? { device: "Microphone Array (Realtek Audio)", heard: true, peak: 0.42, consent: "allowed" };
@@ -602,8 +787,75 @@ function featuresFixture(gpu: boolean, states: Record<string, Feature["state"]> 
   };
 }
 
+/** Made-up library voices for ?mock=1, so the picker has enough to search. */
+function madeUpVoices(): LibraryVoice[] {
+  const accents = [["en-IN", "Indian English"], ["en-US", "General American"], ["en-GB", "London English"], ["hi-IN", "Standard Hindi"], ["ja-JP", "Tokyo Japanese"]];
+  const studio = ["Iapetus", "Kore", "Puck"].map((name, i) => ({ id: name.toLowerCase(), name, language: "en-US", accent: "General American", gender: i === 1 ? "female" : "male", pitch: "medium", description: "A studio voice." }));
+  return studio.concat(
+    accents.flatMap(([language, accent]) =>
+      ["Podcaster", "Narrator", "Teacher", "Coach"].flatMap((who) => [1, 2, 3, 4, 5, 6].map((n) => ({ id: `${language.toLowerCase()}-${who.toLowerCase()}-${n}`, name: `${who} ${n}`, language, accent, gender: n % 2 ? "male" : "female", pitch: ["low", "medium", "high"][n % 3], description: `${who} voice. Warm and unhurried.` }))),
+    ),
+  );
+}
+
 /** What ?mock=1 shows: enough of every screen to see the design working — a conversation with an answer, its sources and a failed ask; work of both kinds; a recording with real minutes; a day's page; brains signed in and not; and a week of token use. This is the only fixture the browser mode has, because its whole job is to make one page look at. */
+/** Work and a page June really wrote about it from an invented list, moved to four minutes ago. 0 is the first one's work without its page. */
+/** An invented earlier day, three days back, and today: stretches of ten minutes from half past eight, the earlier day until six and today until now, in blocks of uneven weight with breaks between them, each block for one of the goals. With thin today is only its first twenty minutes. */
+function dayOf(goals: string[], thin = false): Day[] {
+  return [3, 0].map((back) => {
+    const stretches: Day["stretches"] = [];
+    const start = new Date().setHours(8, 30, 0, 0) - back * 86_400_000;
+    const end = back ? start + 9.5 * 3_600_000 : Date.now();
+    for (let n = 0, t = start; t + 600_000 <= end && !(thin && !back && n > 1); n++, t += 600_000) {
+      const block = Math.floor(n / 8) + back;
+      // The end of every block and the hour after one is a break.
+      if (n % 8 > 5 || new Date(t).getHours() === 13) continue;
+      const weight = 0.25 + 0.75 * Math.abs(Math.sin(block * 2.3 + 0.6));
+      stretches.push({ at: new Date(t).toISOString(), seen: Math.max(1, Math.round(9 * weight * (0.7 + 0.3 * Math.abs(Math.sin(n * 1.7))))), goal: goals[(block * 2 + (block >> 1)) % (goals.length || 1)] ?? "" });
+    }
+    return { date: isoDay(new Date(start)), stretches };
+  });
+}
+
+/** What June says, what she got ready and the goals on the quiet evening, written by hand. The other moments get a goal for each project folder. */
+const evening: Pick<WorkPage, "lead" | "ahead" | "goals"> = {
+  lead: "Lantern reads nested quotes now. Ledgerly is halfway to Node 24.",
+  ahead: "I have listed the three packages that hold the upgrade back, with the versions that fix them.",
+  goals: [
+    { id: "g1", name: "Lantern", items: ["session:1", "job:2"] },
+    { id: "g2", name: "Ledgerly", named_by_owner: true, items: ["session:3"] },
+  ],
+};
+
+/** How long a pressed step runs in the mock, in milliseconds. */
+const STEP_MS = 2500;
+
+/** The steps June offers in the invented moments, by moment and by item. */
+const STEPS: Record<number, Record<string, PagePart["offer"]>> = {
+  2: { "session:3": { kind: "ask", label: "Draft the note to Olu", goal: "Write a short note to Olu on where the Node 24 upgrade stands and what is left.", dir: "" } },
+  3: { "session:3": { kind: "ask", label: "Draft the note to Ravi", goal: "Write a short note to Ravi saying whether signup is ready for the 16:00 call.", dir: "" } },
+};
+
+function moment(n: number): { work: WorkItem[]; page?: WorkPage; day?: Day[] } {
+  const { items, page } = pages[Math.max(0, n - 1)] as unknown as { items: WorkItem[]; page: WorkPage };
+  const moved = (at: string) => new Date(Date.parse(at) + Date.now() - 4 * 60_000 - Date.parse(page.at)).toISOString();
+  const dirs = [...new Set(items.flatMap((i) => (i.dir ? [i.dir] : [])))];
+  const name = (dir: string) => dir.split("/").pop()!;
+  const said = n === 2 ? evening : { goals: dirs.map((d, n) => ({ id: `g${n + 1}`, name: name(d), items: items.filter((i) => i.dir === d).map((i) => i.id) })) };
+  return { day: dayOf(said.goals!.map((g) => g.id)), work: items.map((i) => ({ ...i, ...(i.id.startsWith("session:") ? { source: "session" as const, resume: `claude --resume ${i.id.slice(8)}` } : {}), last_at: moved(i.last_at) })), page: n > 0 ? { ...page, ...said, at: moved(page.at), parts: page.parts.map((p) => ({ ...p, when: p.when && moved(p.when), offer: STEPS[n]?.[p.item] ?? p.offer })) } : undefined };
+}
+
 export const demo: Canned = {
+  ...moment(1),
+  habits: [
+    { id: 2, says: "List the new orders and what is due today.", where: "shop.example.com/orders", when: "every day at 7:45", state: "offered" },
+    { id: 1, says: "Write notes on the pull requests opened since yesterday.", where: "code.example.com/pulls", when: "on weekdays at 9:15", state: "on" },
+  ],
+  rules: [
+    { id: 3, says: "acme/widgets: June no longer reviews its pull requests ahead. You put off or left the last 5.", on: true },
+    { id: 2, says: "lantern: June no longer gets ahead on the coding sessions there. You put off or left the last 5.", on: true },
+    { id: 1, says: "New tasks from calls: June no longer alerts you. You put off or left the last 6.", on: false },
+  ],
   conversations: [
     { id: "c1", title: "Flights to Zurich", brain: "claude", last: "Both are refundable until the 12th.", updated: ago(0, 15, 12) },
     { id: "c2", title: "Meridian statement pattern analysis", brain: "claude", last: "She wants the file before Friday.", updated: ago(0, 11, 40) },
@@ -612,23 +864,6 @@ export const demo: Canned = {
     { id: "c5", title: "Why the nightly loop stopped", brain: "claude", last: "It ran out of disk at 02:14.", updated: ago(9, 22, 30) },
     { id: "c6", title: "Reordering the slide deck", brain: "claude", last: "", updated: ago(0, 15, 30) },
   ],
-  jobs: {
-    "act-1": {
-      id: "act-1",
-      goal: "Move the Risk slide before Mitigation in the review deck",
-      state: "stepping",
-      plan: "Open the deck, drag the Risk slide above Mitigation, then check the new order stuck.",
-      steps: [
-        { n: 1, tool: "click", expect: { kind: "item_present", value: "Risk" }, result: "clicked Slide 4", outcome: "pass", why: "the change came: found \"Risk\"" },
-        { n: 2, tool: "click", expect: { kind: "title_contains", value: "Risk, Mitigation" }, result: "dragging", outcome: "", why: "" },
-      ],
-      question: "",
-      say: "",
-      err: "",
-      spend: { rounds: 3, input: 15400, cached: 8200, output: 640, by_model: { opus: { model: "opus", input: 15400, cached: 8200, output: 640 } } },
-      elapsed_ms: 42000,
-    },
-  },
   runningJob: {
     id: "act-1",
     conversationId: "c6",
@@ -654,7 +889,7 @@ export const demo: Canned = {
             { title: "Meridian statement pattern analysis", meta: "meeting · yesterday", body: "the deadline is Friday, close of business — not midnight, please" },
             { title: "A note you wrote", meta: "note · 2 days ago", body: "flights can wait until sign-off" },
           ],
-          tools: ["search_memory", "read_meeting"],
+          tools: ["query_memory", "recall"],
           when: ago(0, 15, 11),
           reason: "",
         },
@@ -665,7 +900,7 @@ export const demo: Canned = {
           text: "Both are refundable until the 12th. After that the LX flight keeps half the fare and the BA one keeps all of it.",
           kind: "ask",
           evidence: [{ title: "Browser · Skyscanner", meta: "seen · 3 days ago", body: "Refundable until 12 Sep · after that 50% retained" }],
-          tools: ["search_memory"],
+          tools: ["query_memory"],
           when: ago(0, 15, 13),
           reason: "",
         },
@@ -711,16 +946,28 @@ export const demo: Canned = {
   },
   tasks: [
     { id: "11", title: "Send the Meridian file to legal", source: "noticed", when: ago(0, 11, 40), done: false, conversation_id: "", detail: `Meridian statement pattern analysis, ${day(0)}`, owner: "me" },
-    { id: "12", title: "Book the Zurich flight before the 12th", source: "you", when: ago(0, 9, 0), done: false, conversation_id: "c1", detail: "you said", owner: "me" },
+    { id: "task-12", title: "Book the Zurich flight before the 12th", source: "you", when: ago(0, 9, 0), done: false, conversation_id: "c1", detail: "you said", owner: "me" },
     { id: "13", title: "Ask Vexil for the numbers behind table 4", source: "noticed", when: ago(1, 17, 5), done: false, conversation_id: "", detail: `Meridian statement pattern analysis, ${day(1)}`, owner: "me" },
-    { id: "14", title: "Rewrite the onboarding note without the second heading", source: "you", when: ago(3, 10, 20), done: false, conversation_id: "c4", detail: "you said", owner: "me" },
-    { id: "15", title: "Clear the disk the nightly loop filled", source: "you", when: ago(9, 22, 30), done: true, conversation_id: "c5", detail: "you said", owner: "me" },
+    { id: "task-14", title: "Rewrite the onboarding note without the second heading", source: "you", when: ago(3, 10, 20), done: false, conversation_id: "c4", detail: "you said", owner: "me" },
+    { id: "task-15", title: "Clear the disk the nightly loop filled", source: "you", when: ago(9, 22, 30), done: true, conversation_id: "c5", detail: "you said", owner: "me" },
     // Raised by a meeting but not the user's own — this is the "Watching" section: one clearly someone else's, one nobody named.
     { id: "16", title: "Re-run the source data once the directory is updated", source: "noticed", when: ago(0, 11, 40), done: false, conversation_id: "", detail: `Meridian statement pattern analysis, ${day(0)}`, owner: "them" },
     { id: "17", title: "Write up what the cap was costing", source: "noticed", when: ago(1, 9, 45), done: false, conversation_id: "", detail: `Daily standup, ${day(1)}`, owner: "unclear" },
   ],
+  transcripts: {
+    r1: Array.from({ length: 240 }, (_, i) => ({
+      at_s: i * 11,
+      speaker: i === 5 ? "unheard" : ["call:S1", "me", "call:S2", "me"][i % 4],
+      text: ["Legal will not sign anything before Friday, so what we show them this week has to hold up by itself.", "Then I will list the ones that do not fit separately, and leave the template as it is.", "And table 4 stays until the source is run again?", "Yes. I will send the whole file at once."][i % 4],
+    })),
+  },
   meetings: [
+    { id: "r5", title: "", when: ago(0, 14, 5), duration_s: 1260, attendees: [], minutes: "", recording: "r5", state: "writing", has_transcript: false, has_sound: true, can_retry: false },
+    { id: "r4", title: "", when: ago(0, 12, 30), duration_s: 960, attendees: [], minutes: "", recording: "r1", state: "no_minutes", why: "The model's allowance is used up for now.", has_transcript: true, has_sound: true, can_retry: true },
     {
+      recording: "r1",
+      has_transcript: true,
+      has_sound: true,
       id: "m1",
       title: "Meridian statement pattern analysis",
       when: ago(0, 11, 0),
@@ -748,6 +995,7 @@ export const demo: Canned = {
         "Whether the two future plans belong in this paper at all. Nobody had the template to hand and it was left for the next call.",
       ].join("\n"),
     },
+    { id: "r3", title: "", when: ago(1, 16, 0), duration_s: 45, attendees: [], minutes: "", recording: "r3", state: "silent", has_transcript: false, has_sound: true, can_retry: true },
     {
       id: "m2",
       title: "Daily standup",
@@ -788,7 +1036,7 @@ export const demo: Canned = {
       tasks: [
         { id: "11", title: "Send the Meridian file to legal", done: false, status: "open", owner: "me" },
         { id: "13", title: "Ask Vexil for the numbers behind table 4", done: false, status: "open", owner: "me" },
-        { id: "15", title: "Clear the disk the nightly loop filled", done: true, status: "done", owner: "me" },
+        { id: "task-15", title: "Clear the disk the nightly loop filled", done: true, status: "done", owner: "me" },
       ],
     },
   },
@@ -805,16 +1053,18 @@ export const demo: Canned = {
     { id: "3", text: "when Vexil replies about the venue, tell me", schedule: "when Vexil replies about the venue", enabled: true, last_run: "", last_answer: "" },
   ],
   voices: [
-    { name: "Iapetus", trait: "Clear", current: true },
-    { name: "Sulafat", trait: "Warm", current: false },
-    { name: "Algenib", trait: "Gravelly", current: false },
-    { name: "Puck", trait: "Upbeat", current: false },
-    { name: "Sadaltager", trait: "Knowledgeable", current: false },
+    { name: "Iapetus", trait: "Clear", current: true, studio: true },
+    { name: "Sulafat", trait: "Warm", current: false, studio: true },
+    { name: "Algenib", trait: "Gravelly", current: false, studio: true },
+    { name: "Puck", trait: "Upbeat", current: false, studio: true },
+    { name: "Sadaltager", trait: "Knowledgeable", current: false, studio: true },
   ],
+  voiceLibrary: madeUpVoices(),
   models: [
-    { name: "gemini-3.1-flash-live-preview", label: "Gemini 3.1 Flash Live", trait: "Fast — about two seconds to first word, one tone, hears everything", current: true },
-    { name: "gemini-3.8-live", label: "Gemini 3.8 Live", trait: "Always decides whether the audio was meant for it, and cannot be told not to", current: false },
-    { name: "gemini-2.5-flash-native-audio-preview-12-2025", label: "Gemini 2.5 Native Audio", trait: "Warm — five to eight seconds, but it has moods and can ignore the room", current: false },
+    { name: "gemini-3.1-flash-live-preview", label: "Gemini 3.1 Flash Live", trait: "Fast — about two seconds to first word, one tone, hears everything", current: true, library: false },
+    { name: "gemini-4-live", label: "Gemini 4 Live", trait: "Quick, and the best company", current: false, library: true },
+    { name: "gemini-3.8-live", label: "Gemini 3.8 Live", trait: "Always decides whether the audio was meant for it, and cannot be told not to", current: false, library: false },
+    { name: "gemini-2.5-flash-native-audio-preview-12-2025", label: "Gemini 2.5 Native Audio", trait: "Warm — five to eight seconds, but it has moods and can ignore the room", current: false, library: false },
   ],
   brains: [
     {
@@ -853,6 +1103,7 @@ export const demo: Canned = {
     hotkey: "<Control><Alt>space",
   },
   usage: {
+    most_for: "asks",
     today: {
       providers: [
         { provider: "claude", calls: 14, input_tokens: 184000, output_tokens: 9200, total_tokens: 193200 },
@@ -977,6 +1228,8 @@ const newerRelease: UpdateView = {
 
 /** What the page's query string asks the fake daemon to be, on top of the demo. Input: the query string. Output: the fixture.
  *
+ * ?moment=1, 2, 3, 4 or 5 is a busy morning, a quiet evening, a failed job, messages to answer, or two finished reviews and a session that takes an answer on the Work page, ?moment=0 is the busy morning with nothing to write the page, ?empty=1 has no work at all, and ?many=1 has 52 items with long titles.
+ * ?refuse=1 refuses every change.
  * ?firstrun=1 answers /settings and /brains as a daemon that cannot answer yet, so the panels Settings and the chat page only draw in that state can be screenshotted.
  * ?onboarding=1 is a fresh install on Windows: setup not done, Claude signed in, an expired ChatGPT login, no Gemini key, an NVIDIA laptop with no local features yet. On top of it, nobrain=1 signs everything out, chatgpt=1 keeps ChatGPT signed in (and so answering, ahead of Claude), grok=1 adds a signed-in Grok, mic=blocked or mic=silent fails the microphone test the two ways it can (mic=denied is blocked with the microphone also refusing to open), gpu=none is a machine without an NVIDIA card, and done=fail has finishing setup fail to save.
  * ?update=1 offers a newer June (update=fail has its download fail the checksum, update=linux is a machine June cannot replace itself on, update=later has the daily check find it a few seconds after the page opens).
@@ -986,6 +1239,16 @@ const newerRelease: UpdateView = {
 function fixtureFor(search: string): Canned {
   const q = new URLSearchParams(search);
   let canned: Canned = demo;
+  canned = { ...canned, page: undefined, ...moment(Number(q.get("moment") ?? 1)) };
+  if (q.get("refuse") === "1") canned = { ...canned, refuses: true };
+  if (q.get("step") === "fail") canned = { ...canned, stepFails: true };
+  // 52 items, 29 of them set aside and the rest of the added ones done, with titles of up to 400 characters.
+  if (q.get("many") === "1") {
+    const listed = canned.work ?? [];
+    const more = Array.from({ length: Math.max(0, 52 - listed.length) }, (_, n): WorkItem => ({ id: `session:m${n}`, state: n < 29 - listed.filter((i) => i.state === "set_aside").length ? "set_aside" : "done", source: "session", title: "Look into why the export stops halfway and write down what was tried. ".repeat(1 + (n % 6)).slice(0, 400).trim(), question: n % 3 ? "Shall I go on?" : undefined, dir: "/home/you/code/tidepool", last_at: ago(n % 6, 10, n) }));
+    canned = { ...canned, work: [...listed.map((i, n) => (n ? i : { ...i, title: `${i.title}. `.repeat(20).slice(0, 400) })), ...more] };
+  }
+  if (q.get("empty") === "1") canned = { ...canned, work: [], page: undefined, day: dayOf([], true) };
   if (q.get("firstrun") === "1") canned = { ...demo, brains: demo.brains?.map((b) => ({ ...b, signed_in: false })), settings: { ...demo.settings, first_run: firstRunSteps } };
   if (q.get("onboarding") === "1") {
     const nobrain = q.get("nobrain") === "1";
@@ -1039,7 +1302,7 @@ export function installMock(loc: { search: string } = location): boolean {
   if (canned.runningJob) {
     const job = canned.runningJob;
     void import("./store").then(({ progress, store }) => {
-      // Waits for the window's own start-up fetch of GET /conversations to land, so the sidebar row the job patches (see the listener in store.ts) already exists to be patched — this file loads before main.tsx even renders the window.
+      // Waits for the window's own start-up fetch of GET /conversations to land, so the History row the job patches (see the listener in store.ts) already exists to be patched — this file loads before main.tsx even renders the window.
       setTimeout(() => {
         store.dispatch(progress.jobSent({ conversationId: job.conversationId, goal: job.goal }));
         store.dispatch(progress.jobAccepted({ id: job.id, conversationId: job.conversationId }));
@@ -1052,7 +1315,7 @@ export function installMock(loc: { search: string } = location): boolean {
       }, 300);
     });
   }
-  // A notice's action is likewise store state rather than a fetch answer, and is fed in as the same "notice" event the real stream would carry, so a capture shows the exact rail line reactToNotice in store.ts produces.
+  // A notice's action is likewise store state rather than a fetch answer, and is fed in as the same "notice" event the real stream would carry, so a capture shows the exact line reactToNotice in store.ts produces.
   if (canned.notice) {
     const n = canned.notice;
     void import("./store").then(({ progress, store }) => {

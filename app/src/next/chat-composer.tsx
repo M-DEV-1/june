@@ -21,9 +21,28 @@ import {
   useStartJobMutation,
   useStopDictationMutation,
 } from "./api";
+import type { Said } from "../box";
 import { isJobLive, jobGoal } from "../shared/job";
-import { Reading, useOpenSettingsAt } from "./parts";
+import { useOpenSettingsAt } from "./parts";
 import { progress, ui, useAppDispatch, useAppSelector, type JobRun, type RootState } from "./store";
+
+/** Asks June a question and shows it as running, for the box and for Try again. Output: the function, taking what the run is kept under and the question; it answers the conversation the question landed in, or undefined, after saying so, when June did not take it. */
+export function useAskNow() {
+  const dispatch = useAppDispatch();
+  const [ask] = useAskMutation();
+  return async (key: string, body: Parameters<typeof ask>[0]): Promise<string | undefined> => {
+    dispatch(progress.askSent({ conversationId: key, question: body.question }));
+    try {
+      const res = await ask(body).unwrap();
+      dispatch(progress.askAccepted({ askId: res.id, conversationId: res.conversation_id }));
+      return res.conversation_id;
+    } catch {
+      dispatch(progress.askFailed());
+      dispatch(ui.noticed({ text: "Could not send that question", kind: "error" }));
+      return undefined;
+    }
+  };
+}
 
 /** Everything that happens when the box is sent, which is three different things wearing one button: answering the question a stuck job is waiting on, starting a "do:" job, and asking an ordinary question. Input: the conversation the draft belongs to, the conversation it would be sent to, the brain and context to send alongside it, the way to open a conversation for a task that has none, whether this composer may let the daemon open one of its own, the draft itself, and the job in flight for this conversation. Output: the send, and whether there is anywhere to send to at all. */
 function useSend({
@@ -31,7 +50,10 @@ function useSend({
   conversationId,
   brain,
   context,
+  said,
   start,
+  instead,
+  onAsked,
   fresh,
   draft,
   job,
@@ -40,19 +62,30 @@ function useSend({
   conversationId?: string;
   brain?: string;
   context?: string;
+  said?: Said;
   start?: () => Promise<string | undefined>;
+  instead?: (words: string) => Promise<void>;
+  onAsked?: (words: string) => void;
   fresh: boolean;
   draft: string;
   job?: JobRun;
 }) {
   const dispatch = useAppDispatch();
-  const [ask] = useAskMutation();
+  const ask = useAskNow();
   const [startJob] = useStartJobMutation();
   const [answerJob] = useAnswerJobMutation();
-  const ready = Boolean(conversationId || start || fresh);
   const send = async () => {
     const question = draft.trim();
-    if (!question || !key || !ready) return;
+    if (!question || !key) return;
+
+    // Words that were not taken go back in the field, in front of anything typed since, so neither is lost.
+    const giveBack = () => dispatch((put, get) => void put(ui.asked({ conversationId: key, text: [question, (get() as RootState).ui.ask[key]].filter(Boolean).join(" ") })));
+
+    // Where the field is the answer to something, the words go there and not to June.
+    if (instead) {
+      dispatch(ui.asked({ conversationId: key, text: "" }));
+      return instead(question);
+    }
 
     // A stuck job's one question is answered by whatever the composer sends next, not asked as a fresh question of the daemon's own model.
     if (job?.id && isJobLive(job.state) && job.question) {
@@ -61,7 +94,7 @@ function useSend({
         await answerJob({ id: job.id, text: question }).unwrap();
       } catch {
         // What was typed exists nowhere else once the box has been cleared, so a write that did not go through gives it back rather than making the user write it again.
-        dispatch(ui.asked({ conversationId: key, text: question }));
+        giveBack();
         dispatch(ui.noticed({ text: "Could not send that answer", kind: "error" }));
       }
       return;
@@ -83,7 +116,7 @@ function useSend({
       return;
     }
 
-    // A task June noticed owns no conversation until it is asked about; opening one is the same POST /conversations the rail's New chat used to make. A fresh chat draft owns none either, and names none at all: the daemon opens one of its own on an ask that names no conversation, which is what turns this composer's first message into the conversation itself.
+    // A task June noticed owns no conversation until it is asked about; opening one is the same POST /conversations any client can make. A fresh chat draft owns none either, and names none at all: the daemon opens one of its own on an ask that names no conversation, which is what turns this composer's first message into the conversation itself.
     let id: string | undefined;
     if (conversationId) id = conversationId;
     else if (start) id = await start();
@@ -93,29 +126,16 @@ function useSend({
       return;
     }
     dispatch(ui.asked({ conversationId: key, text: "" }));
-    // The run is tracked under the draft's own key until the daemon says which conversation it actually opened — id is "" for that first message, so there is nothing else to track it under yet.
-    dispatch(progress.askSent({ conversationId: id || key, question }));
-    try {
-      const res = await ask({
-        question,
-        conversation_id: id,
-        brain,
-        context,
-      }).unwrap();
-      dispatch(
-        progress.askAccepted({
-          askId: res.id,
-          conversationId: res.conversation_id,
-        }),
-      );
-      if (fresh && !conversationId && res.conversation_id) dispatch(ui.conversationOpened(res.conversation_id));
-    } catch {
-      dispatch(progress.askFailed());
+    onAsked?.(question);
+    // The run is tracked under the draft's own key until the daemon says which conversation it actually opened.
+    const opened = await ask(id || key, { question, conversation_id: id, brain, context, said });
+    if (opened === undefined) {
       dispatch(ui.asked({ conversationId: key, text: question }));
-      dispatch(ui.noticed({ text: "Could not send that question", kind: "error" }));
+      onAsked?.("");
     }
+    else if (fresh && !conversationId && opened && !onAsked) dispatch(ui.conversationOpened(opened));
   };
-  return { send, ready };
+  return send;
 }
 
 /** What the box says beside the microphone, and whether it offers the way to set voice typing up. */
@@ -284,24 +304,37 @@ export function Composer({
   draftKey,
   brain,
   placeholder = "Ask June, or give it something to do",
-  idle = "Open a chat first, or start a new one",
   context,
+  said,
   start,
-  wide = false,
-  railed = false,
+  instead,
+  onAsked,
+  onEmptyEnter,
+  to,
+  about,
+  onLeave,
   fresh = false,
 }: {
   conversationId?: string;
   draftKey?: string;
   brain?: string;
   placeholder?: string;
-  /** What the box says while there is nowhere to send to: on Tasks that is no task picked, which "Open a chat first" did not describe. */
-  idle?: string;
   context?: string;
+  /** What stands above the box that the words may be an answer to. */
+  said?: Said;
   start?: () => Promise<string | undefined>;
-  wide?: boolean;
-  /** Whether the thread above this composer has a rail beside it. When it has, the composer reserves the same width so it sits under the words rather than under the middle of the pane; when it has not, it is the same single centred column the thread is. */
-  railed?: boolean;
+  /** What the words do in place of an ask, for a field that answers something directly. */
+  instead?: (words: string) => Promise<void>;
+  /** Told the words of an ask as it goes to June, by a page that shows the talk itself: the ask then opens nothing in History, where its conversation is still kept. Told "" when the ask did not go, and the words are back in the box. */
+  onAsked?: (words: string) => void;
+  /** A fresh Enter in the empty box, never one from a key still held. */
+  onEmptyEnter?: () => void;
+  /** Who gets the words when it is not June, said in front of them. A new one takes the keyboard. */
+  to?: { name: string };
+  /** What the words were begun about when that is not plain June, said in front of them while there are any, since the placeholder is hidden then. */
+  about?: string;
+  /** Escape on an empty box that names somebody, which gives it back to June. */
+  onLeave?: () => void;
   /** Whether this composer may open a conversation of its own on the first message it sends, naming none to the daemon and letting it open one — a fresh chat draft, which Chats opens on "New chat" instead of creating the conversation up front. Tasks never sets this: its own `start` is what opens a conversation there, named after the task. */
   fresh?: boolean;
 }) {
@@ -312,9 +345,15 @@ export function Composer({
   const mineJob = useAppSelector((s) => (key ? s.progress.jobs[key] : undefined));
   const running =
     useAppSelector((s) => Boolean(s.progress.run)) || Boolean(mineJob && isJobLive(mineJob.state) && !mineJob.question);
-  const { send, ready } = useSend({ key, conversationId, brain, context, start, fresh, draft, job: mineJob });
+  const send = useSend({ key, conversationId, brain, context, said, start, instead, onAsked, fresh, draft, job: mineJob });
   const box = useRef<HTMLTextAreaElement>(null);
   const { dictating, notice: dictateNotice, toggle: toggleDictate, stopWaiting } = useDictation(key);
+
+  // A conversation that is opened, from the bar's box or the list, has its field ready for the next words.
+  // Rows walked with the keyboard, and a search still being typed, keep the keyboard.
+  useEffect(() => {
+    if (!document.activeElement?.matches("[data-history] :focus-visible, [data-row]")) box.current?.focus();
+  }, [conversationId, to]);
 
   // The box is as tall as what is in it, up to a third of the window, after which it scrolls. WebKitGTK has no field-sizing, so the height is measured rather than declared: reset to nothing first, or a line that was deleted would leave the box tall.
   useEffect(() => {
@@ -325,13 +364,9 @@ export function Composer({
   }, [draft]);
 
   return (
-    <div className="shrink-0 pb-6">
-      {/* The spacer stands in for the rail so the composer sits under the words above it rather than under the middle of the pane. */}
-      <Reading
-        wide={wide}
-        rail={wide && railed ? <div aria-hidden /> : undefined}
-      >
-        <div className="flex items-end gap-1 rounded-2xl border border-hairline-strong bg-card p-1.5 shadow-lg transition-shadow focus-within:border-ring focus-within:ring-3 focus-within:ring-ring/40">
+    <div className="col-span-full shrink-0 px-8 pt-2 pb-6">
+      <div className="mx-auto w-full max-w-[640px]">
+        <div className="flex items-end gap-1 rounded-[26px] border border-hairline-strong bg-card p-2 shadow-sm transition-shadow focus-within:border-ring focus-within:ring-3 focus-within:ring-ring/40">
           {dictating === "transcribing" ? (
             // Stop has been pressed and whisper is still on it. Said here, beside the box, because the box itself may already hold a half-typed question that would hide a placeholder; and a button, because words that never come must not hold the mic and Enter until the wait runs out.
             <Tooltip>
@@ -368,7 +403,6 @@ export function Composer({
                     variant="ghost"
                     className="rounded-lg text-muted-foreground hover:text-foreground"
                     aria-label="Dictate"
-                    disabled={!ready}
                     onClick={() => void toggleDictate()}
                   >
                     <Mic />
@@ -380,7 +414,7 @@ export function Composer({
                 <span role="status" className="flex h-8 shrink-0 items-center gap-1.5 px-1 text-ui text-muted-foreground">
                   {dictateNotice.text}
                   {dictateNotice.setUp ? (
-                    <button type="button" onClick={() => openSettingsAt("local-features")} className="text-foreground underline underline-offset-2 outline-none hover:text-primary focus-visible:ring-2 focus-visible:ring-ring">
+                    <button type="button" onClick={() => openSettingsAt("local")} className="text-foreground underline underline-offset-2 outline-none hover:text-primary focus-visible:ring-2 focus-visible:ring-ring">
                       Set it up
                     </button>
                   ) : null}
@@ -388,16 +422,20 @@ export function Composer({
               ) : null}
             </>
           )}
+          {to || (about && draft) ? (
+            <span dir="auto" className="flex max-w-[40%] shrink-0 self-start py-1.5 pl-2 text-lead font-medium text-muted-foreground md:text-ui" title={to?.name ?? about}>
+              <span className="truncate">{to ? `To ${to.name}` : `About ${about}`}</span>:
+            </span>
+          ) : null}
           <Textarea
             ref={box}
             rows={1}
             value={draft}
-            disabled={!ready}
             // Read-only rather than disabled while the microphone is open: a disabled box drops the caret and leaves the accessibility tree altogether, so a screen reader loses the field the words are about to land in. Editable again once Stop is pressed: the words are added to whatever the box holds when they land, so typing on while whisper runs loses nothing.
             readOnly={dictating === "listening"}
             aria-busy={Boolean(dictating)}
-            placeholder={ready ? placeholder : idle}
-            aria-label="Ask June"
+            placeholder={placeholder}
+            aria-label={to ? `To ${to.name}` : "Ask June"}
             className="min-h-0 resize-none border-0 bg-transparent px-2 py-1.5 text-lead font-medium shadow-none focus-visible:border-0 focus-visible:ring-0 disabled:bg-transparent dark:bg-transparent dark:disabled:bg-transparent"
             onChange={(e) =>
               key &&
@@ -408,11 +446,13 @@ export function Composer({
               if (e.key === "Enter" && !e.shiftKey) {
                 e.preventDefault();
                 // Nothing is sent while a dictation is open: the words still to come are part of the question. Nothing is sent under a question already running either — the same condition the Send button is disabled on, since a second run replaces the first and the first's own finish would then take the second off the screen.
-                if (!dictating && !running) void send();
+                if (!draft.trim()) {
+                  if (!e.repeat) onEmptyEnter?.();
+                } else if (!dictating && !running) void send();
                 return;
               }
               // Space on an empty box is the same as clicking the mic, the same key the hover window has always used to start one; a modifier or a held-down key means something else, same as there.
-              if (e.key === " " && ready && !draft && !e.repeat && !e.shiftKey && !e.ctrlKey && !e.altKey && !e.metaKey) {
+              if (e.key === " " && !draft && !e.repeat && !e.shiftKey && !e.ctrlKey && !e.altKey && !e.metaKey) {
                 e.preventDefault();
                 void toggleDictate();
                 return;
@@ -420,7 +460,12 @@ export function Composer({
               // Escape gives up the draft — straight away when it is one line, because there is barely anything to lose, and behind a confirm once it runs past one, so a longer draft is not thrown away by a stray keypress. Handled here rather than left to fall through to the window's own Escape, which knows nothing about what is half-typed in this box.
               //
               // While a dictation is open, or its words are still being transcribed, it belongs to the dictation instead: the box is read-only or editable rather than disabled, so it takes the keypress and would stop it here, on its way to the document listener above that is the only thing that ends a recording or stops waiting on one — wiping the very text the transcript was about to be added to and leaving the microphone open.
-              if (e.key !== "Escape" || dictating || !key || !draft) return;
+              if (e.key !== "Escape" || dictating || !key) return;
+              if (!draft && to) {
+                e.stopPropagation();
+                onLeave?.();
+              }
+              if (!draft) return;
               if (draft.includes("\n") && !window.confirm("Clear this draft?"))
                 return;
               e.stopPropagation();
@@ -434,7 +479,7 @@ export function Composer({
                 variant={draft.trim() ? "default" : "ghost"}
                 className={draft.trim() ? "rounded-lg" : "rounded-lg text-muted-foreground"}
                 aria-label="Send"
-                disabled={!ready || !draft.trim() || running}
+                disabled={!draft.trim() || running}
                 onClick={() => void send()}
               >
                 <CornerDownLeft />
@@ -445,7 +490,7 @@ export function Composer({
             </TooltipContent>
           </Tooltip>
         </div>
-      </Reading>
+      </div>
     </div>
   );
 }

@@ -33,14 +33,14 @@ func fakeTesseract(t *testing.T, body string) {
 	t.Setenv("PATH", dir+":/usr/bin:/bin")
 }
 
-// The OCR function pipes the picture to tesseract's stdin, reads the answer from its stdout, and leaves no process behind: here the fake program echoes how many bytes it was sent and the thread limit it was started with.
+// The OCR function pipes the picture to tesseract's stdin, reads the answer from its stdout, and leaves no process behind: here the fake program echoes how many bytes it was sent, the thread limit it was started with, and its CPU priority once that was lowered.
 func TestNewOCR_RunsTesseractOnStdin(t *testing.T) {
-	fakeTesseract(t, `echo "read $(wc -c) bytes with $OMP_THREAD_LIMIT thread"`)
-	ocr := newOCR()
+	fakeTesseract(t, `sleep 0.2; echo "read $(wc -c) bytes with $OMP_THREAD_LIMIT thread at $(nice)"`)
+	ocr := NewOCR()
 	if ocr == nil {
-		t.Fatal("newOCR() = nil with tesseract on PATH")
+		t.Fatal("NewOCR() = nil with tesseract on PATH")
 	}
-	if got, want := ocr(context.Background(), []byte("12345")), "read 5 bytes with 1 thread"; got != want {
+	if got, want := ocr(context.Background(), []byte("12345")), "read 5 bytes with 1 thread at 19"; got != want {
 		t.Fatalf("ocr = %q, want %q", got, want)
 	}
 }
@@ -48,7 +48,7 @@ func TestNewOCR_RunsTesseractOnStdin(t *testing.T) {
 // A tesseract that hangs is killed when the capture's bound passes, and one that fails reads as no text.
 func TestNewOCR_HangAndFailure(t *testing.T) {
 	fakeTesseract(t, "exec sleep 30")
-	ocr := newOCR()
+	ocr := NewOCR()
 	ctx, cancel := context.WithTimeout(context.Background(), 100*time.Millisecond)
 	defer cancel()
 	start := time.Now()
@@ -57,7 +57,7 @@ func TestNewOCR_HangAndFailure(t *testing.T) {
 	}
 
 	fakeTesseract(t, "echo 'half an answer'; exit 1")
-	if got := newOCR()(context.Background(), []byte("png")); got != "" {
+	if got := NewOCR()(context.Background(), []byte("png")); got != "" {
 		t.Fatalf("failing tesseract: got %q, want nothing", got)
 	}
 }
@@ -65,7 +65,26 @@ func TestNewOCR_HangAndFailure(t *testing.T) {
 // Without tesseract installed there is no OCR function at all, so the capture never takes a screenshot on its account.
 func TestNewOCR_NilWithoutTesseract(t *testing.T) {
 	t.Setenv("PATH", t.TempDir())
-	if newOCR() != nil {
-		t.Fatal("newOCR() is not nil with no tesseract on PATH")
+	if NewOCR() != nil {
+		t.Fatal("NewOCR() is not nil with no tesseract on PATH")
+	}
+}
+
+// TestPlaysIn checks that a player counts only for the window that shows what it plays, so that music in the background does not keep a terminal from being read.
+func TestPlaysIn(t *testing.T) {
+	cases := []struct {
+		app, title, player, playing string
+		want                        bool
+	}{
+		{"Browser", "(3) Cooking rice - Videos - Browser", "browser.instance12", "Cooking Rice", true},
+		{"Terminal", "zsh", "musicbox", "A Song", false},
+		{"Browser", "Pull request 12 - Browser", "browser.instance12", "Cooking rice", false},
+		{"org.example.Player", "holiday.mkv", "player", "", true},
+		{"Terminal", "zsh", "player", " ", false},
+	}
+	for _, c := range cases {
+		if got := playsIn(Activity{App: c.app, Title: c.title}, c.player, c.playing); got != c.want {
+			t.Errorf("%q playing %q in %q: %v, want %v", c.player, c.playing, c.title, got, c.want)
+		}
 	}
 }

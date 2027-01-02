@@ -11,6 +11,7 @@ import (
 	"time"
 
 	"june/internal/actjob"
+	"june/internal/agent"
 	"june/internal/util"
 )
 
@@ -63,6 +64,9 @@ func actEventLine(ev actjob.Event) string {
 	case "answered":
 		return "You said: " + ev.Text
 	case "paused":
+		if ev.Text != "" {
+			return ev.Text
+		}
 		return "Paused."
 	case "resumed":
 		return "Carrying on."
@@ -91,11 +95,16 @@ var spokenJobPoll = 250 * time.Millisecond
 
 // Spoken runs a whole job for the voice session and comes back when it has ended, which is what the live agent's do tool calls (see Agent.RunJob).
 // The job is started the same way POST /act starts one and runs in the daemon rather than inside this call, so the session hanging up does not take the job with it. The waiting is here rather than in the agent because the agent cannot import the runner: the runner's own executor is an agent.
-// Input: a context to bound the waiting, and the goal in the user's own words. Output: the sentence for June to say, or an error when the runner would not open the job at all.
+// Input: a context to bound the waiting, and the new job or the answer to a waiting one. Output: the sentence for June to say, or an error when the runner would not open the job at all.
 // A job that gets stuck asks the user one question and waits: that comes back as the question, so June asks it out loud, and the job is left standing where the window's running-now strip shows it waiting.
-// ponytail: no way back in from speech yet — answering a stuck job means POST /act/{id}/answer from the window. Give do an answer form when a real run needs it.
-func (j *ActJobs) Spoken(ctx context.Context, goal string) (string, error) {
-	id, err := j.runner.Start(ctx, goal, actjob.Opts{})
+func (j *ActJobs) Spoken(ctx context.Context, ask agent.JobRequest) (string, error) {
+	id := ask.ID
+	var err error
+	if ask.Answer != "" {
+		err = j.runner.Answer(id, ask.Answer, "")
+	} else {
+		id, err = j.runner.Start(ctx, ask.Goal, actjob.Opts{Window: ask.Window})
+	}
 	if err != nil {
 		return "", err
 	}
@@ -119,9 +128,9 @@ func (j *ActJobs) Spoken(ctx context.Context, goal string) (string, error) {
 			}
 			return "", fmt.Errorf("the job did not finish: %s", job.Err)
 		case actjob.Stuck:
-			return job.Question, nil
+			return fmt.Sprintf("Job %s is waiting for an answer: %s", id, job.Question), nil
 		case actjob.Paused:
-			return job.Summary, nil
+			return strings.TrimSpace(fmt.Sprintf("Job %s is paused and has not finished. %s", id, job.Summary)), nil
 		}
 	}
 }
@@ -178,14 +187,9 @@ func (j *ActJobs) Get(w http.ResponseWriter, r *http.Request) {
 	util.WriteJSON(w, job)
 }
 
-// Stop handles POST /act/{id}/stop: the job ends as soon as the tool it is in returns, and nothing further runs. Output: 204, or 404 when no job with that id is running.
-func (j *ActJobs) Stop(w http.ResponseWriter, r *http.Request) {
-	actJobControl(w, j.runner.Stop(r.PathValue("id")))
-}
-
 // Pause handles POST /act/{id}/pause: the job takes no further step until POST /act/{id}/resume. Output: 204, or 404 when no job with that id is running.
 func (j *ActJobs) Pause(w http.ResponseWriter, r *http.Request) {
-	actJobControl(w, j.runner.Pause(r.PathValue("id")))
+	jobControl(w, j.runner.Pause(r.PathValue("id")))
 }
 
 // Resume handles POST /act/{id}/resume: a paused job carries on, and a job this daemon has never seen — what a restart leaves behind — is read back from its last checkpoint and started again from there. Input: an optional body {"budget": {"wall_seconds": number, "input_tokens": number, "steps": number}}, in the same shape POST /act takes, applied over the budget the job already has field by field; an omitted or zero field leaves that part of the job's own budget alone. Raising the budget is also what brings back a job that ran out of one — a job the user stopped, or that reached its goal, stays ended. Output: 204, 400 for a body that will not decode, or 404 when there is no such job or it may not be resumed.
@@ -202,30 +206,19 @@ func (j *ActJobs) Resume(w http.ResponseWriter, r *http.Request) {
 	}
 	ctx, cancel := context.WithTimeout(r.Context(), actJobReadTimeout)
 	defer cancel()
-	actJobControl(w, j.runner.Resume(ctx, r.PathValue("id"), actjob.Budget{
+	jobControl(w, j.runner.Resume(ctx, r.PathValue("id"), actjob.Budget{
 		Wall:        time.Duration(req.Budget.WallSeconds) * time.Second,
 		InputTokens: req.Budget.InputTokens,
 		Steps:       req.Budget.Steps,
 	}))
 }
 
-// Answer handles POST /act/{id}/answer with body {"text": string}: the user's reply to the one question a stuck job asked, which is kept with the goal from then on and lets the loop carry on. Output: 204, 400 for a body that will not decode or an empty answer, or 404 when no job with that id is running or it is not waiting on a question.
-func (j *ActJobs) Answer(w http.ResponseWriter, r *http.Request) {
-	var req struct {
-		Text string `json:"text"`
-	}
-	if !DecodeJSON(w, r, &req) {
+// jobControl writes the answer every control route shares: nothing at all when it worked, 409 for an answer to a question the job no longer asks, and 404 with the runner's own sentence otherwise. Every other reason the runner refuses is about the job named not being there to take the call — no such job, not running, not paused, not waiting on a question, already ended — so there is one code to give and the sentence says which it was.
+func jobControl(w http.ResponseWriter, err error) {
+	if errors.Is(err, actjob.ErrQuestionChanged) {
+		http.Error(w, err.Error(), http.StatusConflict)
 		return
 	}
-	if strings.TrimSpace(req.Text) == "" {
-		http.Error(w, "an answer needs some text", http.StatusBadRequest)
-		return
-	}
-	actJobControl(w, j.runner.Answer(r.PathValue("id"), req.Text))
-}
-
-// actJobControl writes the answer every control route shares: nothing at all when it worked, 404 with the runner's own sentence when it did not. Every reason the runner refuses is about the job named not being there to take the call — no such job, not running, not paused, not waiting on a question, already ended — so there is one code to give and the sentence says which it was.
-func actJobControl(w http.ResponseWriter, err error) {
 	if err != nil {
 		http.Error(w, err.Error(), http.StatusNotFound)
 		return

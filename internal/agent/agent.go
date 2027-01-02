@@ -4,6 +4,8 @@ import (
 	"context"
 	"june/internal/act"
 	"june/internal/audio"
+	"june/internal/browser"
+	"june/internal/codejob"
 	"june/internal/db"
 	"june/internal/memory"
 	"june/internal/tracker"
@@ -32,6 +34,10 @@ type ContextReader interface {
 	SetPersonalContext(ctx context.Context, subject, content string) error
 	// DiaryEntry backs the standing-understanding block both ask prompts carry: the diary row with an empty day and kind "understanding", which dreaming and the evening close rewrite. Nothing on the ask paths writes it.
 	DiaryEntry(ctx context.Context, day, kind string) (string, error)
+	// DiaryEntriesThrough backs the moments block of the voice handshake.
+	DiaryEntriesThrough(ctx context.Context, kind, through string) ([]db.DiaryDay, error)
+	// DiaryDays is the daily entries in a period, which branch reads for questions about the user's life.
+	DiaryDays(ctx context.Context, from, to string) ([]db.DiaryDay, error)
 	DeletePersonalContext(ctx context.Context, subject string) error
 	// SetActionStatus backs the "revise" tool's state path (tools.go). An action item is a notes row whose content carries its own status, so a plain content edit could technically reach one — but it would overwrite that structure with prose and silently un-track the item, which is why correcting one goes through here instead. SetActionPriority sets how much an action item matters and is called from the proactive briefing flow, not from any agent tool.
 	SetActionStatus(ctx context.Context, id int64, status string) error
@@ -48,6 +54,10 @@ type ContextReader interface {
 	DeleteUserTask(ctx context.Context, id int64) error
 	// OpenActionItems backs the action_items tool (tools.go). "What do I owe?" is a question about a column, not about meaning: the rows say "[open/normal] Zemna Braxen — check out develop-essentials-api", which shares no words with the question and sits nowhere near it in embedding space. Asked through query_memory it returned ten summaries about attending meetings and not one action item, so the structural query gets its own door.
 	OpenActionItems(ctx context.Context) ([]memory.ActionItem, error)
+	// UserTasks backs action_items too: a task saved with add_task is a row of its own and no action item.
+	UserTasks(ctx context.Context) ([]db.UserTask, error)
+	// ReadMemory backs query_memory's "open": the text behind one hit, a part at a time.
+	ReadMemory(ctx context.Context, source string, id int64, part int) (db.MemoryHit, int, error)
 	// EpisodesForThread backed the retired thread_evidence tool. No tool calls it now; left on the interface rather than rippling its removal into the store.
 	EpisodesForThread(ctx context.Context, threadID int64, limit int) ([]db.Episode, error)
 	// UpdateThreadState backs the "revise" tool's thread path (tools.go). Threads live in their own table with their own semantics — a subject plus a state summary — so a note edit cannot reach them, and a thread whose summary merged two unrelated things was unfixable until this existed.
@@ -55,7 +65,7 @@ type ContextReader interface {
 	ListEpisodes(ctx context.Context, q db.EpisodeQuery) ([]db.Episode, error)
 	// SummaryTimeline backs recall's coverage tier: when a window holds more episodes than one tool result fits, the window's task summaries — bounded per day by construction — answer instead, so a busy stretch cannot scroll the rest of its own day out of the reply.
 	SummaryTimeline(ctx context.Context, since, until time.Time) ([]db.WindowSummary, error)
-	RecallSubject(ctx context.Context, subject string, limit int) ([]string, error)
+	RecallSubject(ctx context.Context, subject string, limit int) ([]db.MemoryHit, error)
 	// HybridSearchWindow fuses lexical (FTS5) and vector search via reciprocal rank fusion, optionally filtered to domainFilter ("work" | "personal" | "" for none) and to items whose timestamp falls in [since, until] (a zero bound is open on that side). The window is enforced store-side, before ranking's top-k, so a sparse window still yields its items. Backs query_memory's "domain" and "since"/"until" params.
 	HybridSearchWindow(ctx context.Context, query, domainFilter string, since, until time.Time, limit int) ([]db.MemoryHit, error)
 	// QueryStore backs the query_store tool (tools.go): one read-only SQL statement run over a separate read-only connection, rendered as a header line plus one line per row. For structural/aggregate questions query_memory's ranking can't answer — "which meetings today", "what hour do I usually stop" — where the model needs to read the schema and write the query itself, not have relevance-ranked rows guessed at it.
@@ -74,6 +84,8 @@ type ResponseChunk struct {
 	Sender string
 	// TurnBoundary marks the end of one model turn (Text is empty on this chunk) — the UI closes the current june message block on receipt so the next june chunk starts a fresh one instead of merging into whatever came before.
 	TurnBoundary bool
+	// Partial marks Text as all the owner's words so far of a sentence still being spoken, for display only.
+	Partial bool
 }
 
 const (
@@ -102,7 +114,12 @@ type ToolActivity struct {
 	Err           bool
 }
 
+// JobRequest is what the owner asked of the job runner: a new job for Goal, about Window when it is something on their own screen, or Answer for the question job ID is waiting on.
+type JobRequest struct{ Goal, Window, ID, Answer string }
+
 type Agent struct {
+	// sends holds the approvedSend of each sending job, by its goal.
+	sends sync.Map
 	// evalWrites lets the eval entry points run write tools; see AllowEvalWrites.
 	evalWrites bool
 	mic        audio.Microphone
@@ -112,10 +129,14 @@ type Agent struct {
 	gate RequestGate
 	// bufferProvider is the source of the handshake's "[working]" current-activity context — nil means skip that part of the handshake entirely. NewAgent seeds it from a non-nil compiler; a caller without one wires its own via SetBufferProvider.
 	bufferProvider func() []tracker.Activity
+	// Browser is June's own browser, where jobs work by default; nil means jobs work on the owner's screen.
+	Browser *browser.Browser
 	// observe reads the window in front for the observe_screen tool: tracker.Observe in production, a fake in tests.
 	observe func(ctx context.Context) (app, title string, nodes []act.Node, err error)
 	// Point draws a ring around a rectangle on the screen with a label beside it, for the point_at tool. The daemon sets it to the overlay hub; nil means this session cannot draw, and point_at says so. It answers an error when the drawing reached no window, which point_at hands back rather than claiming it ringed anything.
 	Point func(x, y, w, h int, label string) error
+	// Hold is Point for a ring that stays up while a walk waits; a width of 0 takes it down.
+	Hold func(x, y, w, h int, label string) error
 	// Tap shows the overlay's pointer flying to a screen point and pressing there, just before the real pointer does the same (see tapAt): ipc.Server.Tap in production, nil when nothing can draw, in which case the press simply happens unseen.
 	Tap func(x, y int, label string) error
 	// desktopEntries lists the installed applications for open_app, path to name: readDesktopEntries in production, a fixed map in tests. launchApp starts one from its entry: gio launch in production, a recorder in tests.
@@ -125,7 +146,17 @@ type Agent struct {
 	Marks func(items []act.Item) error
 	// RunJob hands a whole chain of work to the daemon's job runner and returns when the job has ended, for the do tool. The daemon sets it to the runner (see internal/actjob); nil means this session cannot start a job, and do says so rather than promising one.
 	// A func rather than the runner itself because the runner's own executor is an Agent, so a package-level dependency here would be a cycle. The waiting and the wording of the outcome belong to whoever wires it, which is why this returns the sentence the model reads rather than a job.
-	RunJob func(ctx context.Context, goal string) (string, error)
+	RunJob func(ctx context.Context, job JobRequest) (string, error)
+	// Waits returns what waits for the owner's answer, the one in front first, as the work page orders it; nil when no work list is wired.
+	Waits func(ctx context.Context) []Waiting
+	// SessionEnd returns the last exchange of the session behind a work item, "" for none, for the code_job tool's about action; nil when no work list is wired.
+	SessionEnd func(item string) string
+	// AnswerJob passes the owner's answer to a waiting job of either kind, with the question it answers; nil means only CodeJobs can be answered.
+	AnswerJob func(id, text, question string) error
+	// Review starts a review of the pull request behind a link and returns at once, for the code_job tool's review action; nil means this session cannot review.
+	Review func(link string) error
+	// CodeJobs runs the code_job tool's jobs; nil means this session cannot run them.
+	CodeJobs *codejob.Runner
 	// Draw draws an arrow, line, path, box or circle on the screen with a label beside it, for the draw tool. Points carries the path for arrow/line/path; x, y, w, h carry the rectangle to draw around or inscribe within for box/circle, and are ignored otherwise. The daemon sets it to the overlay hub's Draw method; nil means this session cannot draw, and draw says so. Returns an error naming what was wrong when shape is none of the five.
 	// group names the one draw call every shape of a drawing came from, so the overlay keeps them on screen together instead of each one wiping the last. A drawing is several shapes and the overlay is told them one at a time; without a name shared by all of them the only thing it can do with the second is replace the first, which is why a twenty-shape formula showed up as one stroke on 2026-09-07.
 	Draw func(group, shape string, points [][2]int, x, y, w, h int, label string) error
@@ -142,6 +173,10 @@ type Agent struct {
 	// capture takes the picture the look tool sends the model: tracker.CaptureFront in production, a fake in tests. nil means this session cannot see the screen, and look says so.
 	// What one ask's looks leave behind — the newest picture, whether it has been handed to the model, how many it has taken and what they cost — lives on an askLookState carried on the ask's own context (see withAskLookState in tools.go), not here, so two asks running at once never share one screenshot.
 	capture func(ctx context.Context) (tracker.Capture, error)
+	// windows lists the open windows, and captureWindow and observeWindow are capture and observe for one it listed. windows is nil when nothing can list them.
+	windows       func(ctx context.Context) ([]tracker.OpenWindow, error)
+	captureWindow func(ctx context.Context, w tracker.OpenWindow) (tracker.Capture, error)
+	observeWindow func(ctx context.Context, w tracker.OpenWindow) (app, title string, nodes []act.Node, err error)
 	// doAction and scrollTo act on the screen for the click and scroll_to tools (type_text goes through the input session, see UsePortalInput): the tracker's in production, fakes in tests.
 	doAction func(ctx context.Context, ref string) (string, error)
 	scrollTo func(ctx context.Context, ref string) error
@@ -164,6 +199,18 @@ type Agent struct {
 	ToolActivityChan chan ToolActivity
 	// resumeHandle stores the latest Gemini Live session-resumption handle (from LiveServerSessionResumptionUpdate), so a reconnect can resume via SessionResumptionConfig instead of cold-starting. atomic.Value, same pattern as model/voice above.
 	resumeHandle atomic.Value
+	// ending is true from an accepted end_conversation call until the session closes, or until the user speaks again.
+	ending atomic.Bool
+	// unanswered is the spokenWords June has not answered, so a session that replaces a lost one can be told them (see redeliverQuestion). Unset or empty means there are none.
+	unanswered atomic.Value
+	// words shows the owner's words as they speak, nil when nothing asked for that.
+	words *liveWords
+	// unheard is the speech of the current live session the server has not transcribed or replied to.
+	unheard unheardSpeech
+	cutIn   cutIn
+	// hushed is set from a hush until the user next says something: June listens, and nothing she says is played or shown.
+	hushed atomic.Bool
+	soft   softVoice
 	// voiceUsage holds the Live API token usage of this session's most recently completed voice turn. receiveLoop writes it once per finished turn while whatever goroutine is draining TextResponseChan reads it, so it is an atomic.Value, the same pattern as resumeHandle above; unset means no turn has finished yet. See VoiceUsage in connect.go.
 	voiceUsage atomic.Value
 
@@ -173,6 +220,9 @@ type Agent struct {
 	webAsk func(ctx context.Context, task string) (string, error)
 	// toolResponseAt is the wall-clock time (unix nanoseconds) of the most recent INTERRUPT-scheduled FunctionResponse send, or 0 when none is outstanding. The Live server interrupts its own generation to fold such a result in and reports that with the same ServerContent.Interrupted flag a user barge-in uses; receiveLoop consumes this to tell the two apart. See toolInterruptWindow in connect.go.
 	toolResponseAt atomic.Int64
+
+	// walk stops the point_at wait in progress, nil when there is none.
+	walk atomic.Pointer[func()]
 
 	// agySess is the one live agy process this agent keeps between asks — see agy_session.go.
 	agySess agySessionState
@@ -237,6 +287,9 @@ func (a *Agent) GetVoice() string {
 	return val.(string)
 }
 
+// Hushed reports whether June is listening with nothing she says played or shown.
+func (a *Agent) Hushed() bool { return a.hushed.Load() }
+
 // NewAgent keeps the compiler param for signature compatibility — a non-nil compiler seeds bufferProvider; a caller without one wires its own afterward via SetBufferProvider.
 // RequestGate decides whether one more Gemini request against a model may go out today. It is the same one-method shape memory.GeminiSummarizer takes, so the daemon hands both the one shared daily count.
 type RequestGate interface {
@@ -261,6 +314,9 @@ func NewAgent(mic audio.Microphone, speaker audio.Speaker, brain ContextReader, 
 		brain:            brain,
 		observe:          tracker.Observe,
 		capture:          tracker.CaptureFront,
+		windows:          tracker.OpenWindows,
+		captureWindow:    tracker.CaptureWindow,
+		observeWindow:    tracker.ObserveWindow,
 		desktopEntries:   readDesktopEntries,
 		launchApp:        launchEntry,
 		doAction:         tracker.DoAction,

@@ -345,6 +345,9 @@ type dbusMenuItemProps struct {
 // runDaemonSupervisor on Linux registers an SNI tray icon via D-Bus and provides menu items: Open June, Pause/Resume Tracking, and Quit June.
 // If SNI registration fails it falls back to headless mode.
 func runDaemonSupervisor(ctx context.Context, listener net.Listener) {
+	// A quit from the tray ends the background work before the services stop, as a quit from the window does.
+	ctx, cancel := context.WithCancel(ctx)
+	defer cancel()
 	stop, tracking, err := startDaemonServices(ctx, listener)
 	if err != nil {
 		slog.Error("failed to start daemon services", "error", err)
@@ -364,6 +367,7 @@ func runDaemonSupervisor(ctx context.Context, listener net.Listener) {
 		case <-ctx.Done():
 		case <-quitCh:
 		}
+		cancel()
 		stop()
 		return
 	}
@@ -376,6 +380,7 @@ func runDaemonSupervisor(ctx context.Context, listener net.Listener) {
 	case <-quitCh:
 		slog.Info("Quit requested via System Tray")
 	}
+	cancel()
 	stop()
 }
 
@@ -427,9 +432,10 @@ func registerSNI(ctx context.Context, quitCh chan<- struct{}, tracking *tracker.
 
 	propsSpec := prop.Map{
 		"org.kde.StatusNotifierItem": {
-			"Category":   {Value: "ApplicationStatus", Writable: false, Emit: prop.EmitConst},
-			"Id":         {Value: "june", Writable: false, Emit: prop.EmitConst},
-			"Title":      {Value: "June", Writable: false, Emit: prop.EmitFalse},
+			"Category": {Value: "ApplicationStatus", Writable: false, Emit: prop.EmitConst},
+			"Id":       {Value: "june", Writable: false, Emit: prop.EmitConst},
+			"Title":    {Value: "June", Writable: false, Emit: prop.EmitFalse},
+			// Always active, since a desktop takes the icon away otherwise.
 			"Status":     {Value: "Active", Writable: false, Emit: prop.EmitFalse},
 			"IconName":   {Value: iconName, Writable: false, Emit: prop.EmitFalse},
 			"IconPixmap": {Value: pixmaps, Writable: false, Emit: prop.EmitFalse},

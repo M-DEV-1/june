@@ -133,3 +133,27 @@ func TestLoadConfig_AConfigsBlocklistLeavesTheDefaultAlone(t *testing.T) {
 		t.Errorf("DefaultBlocklist[0] = %q after loading a config with blocklist %v, want %q", DefaultBlocklist[0], cfg.Tracker.Blocklist, first)
 	}
 }
+
+// The "ollama-cli" an earlier June saved is read as the owner's own server, never as Gemini.
+func TestReadConfig_TakesOllamaAsTheOwnServer(t *testing.T) {
+	t.Setenv("JUNE_DATA_DIR", t.TempDir())
+	if err := os.WriteFile(ConfigPath(), []byte(`{"setup_done":true,"brain":{"provider":"ollama-cli","model":"m"},"background_brains":{"dream":{"provider":"ollama-cli"}}}`), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	cfg, err := ReadConfig()
+	if err != nil || cfg.Brain.Provider != BrainServer || cfg.BackgroundBrains["dream"].Provider != BrainServer || cfg.ModelServer != "http://127.0.0.1:11434/v1" {
+		t.Errorf("read %+v, %q, %v", cfg.Brain, cfg.ModelServer, err)
+	}
+}
+
+func TestUsesLocalText(t *testing.T) {
+	for _, provider := range []string{"", BrainGeminiAPI, BrainServer, BrainClaudeCLI, BrainAgyCLI, BrainGrokCLI, BrainCodex} {
+		c := JuneConfig{Brain: BrainConfig{Provider: provider}}
+		if !c.UsesLocalText("") {
+			t.Errorf("%q with no Gemini key must keep the local model", provider)
+		}
+		if got := c.UsesLocalText("key"); got == c.Brain.Subscription() {
+			t.Errorf("%q with a key: UsesLocalText = %v", provider, got)
+		}
+	}
+}

@@ -11,28 +11,34 @@ import (
 	"strings"
 
 	"june/internal/agent"
+	"june/internal/codejob"
 	"june/internal/util"
 
 	"google.golang.org/genai"
 )
 
-// The sentences a failed ask can read as. Each says what happened and, where there is something to do about it, what to do; none carries a URL, a status code or any of the provider's own JSON. Nor does any send the person to a terminal, a file or a variable name: the window has a key box in Settings → Brain and in setup, and a lapsed login is signed back into in the provider's own app, which is where these point.
+// The sentences a failed ask can read as. Each says what happened and, where there is something to do about it, what to do; none carries a URL, a status code or any of the provider's own JSON. Nor does any send the person to a terminal, a file or a variable name: the window has a key box in Settings → Models and accounts and in setup, and a lapsed login is signed back into in the provider's own app, which is where these point.
 const (
 	askQuotaSpent           = "Today's free Gemini requests are used up. It works again tomorrow, or now on another brain."
 	askTooFast              = "That is too many requests in a row. Give it a moment, then ask again."
 	askOverloaded           = "Every model is busy right now. Ask again in a moment."
-	askKeyRefused           = "The key for this brain was refused. Check it in Settings → Brain, then ask again."
-	askNoKey                = "Gemini has no key on this computer. Add a free one in Settings → Brain, or pick another brain."
+	askKeyRefused           = "The key for this brain was refused. Check it in Settings → Models and accounts, then ask again."
+	askNoKey                = "Gemini has no key on this computer. Add a free one in Settings → Models and accounts, or pick another brain."
 	askMalformed            = "The model turned the question down as malformed. Try asking it another way."
 	askTooLong              = "That took too long and was given up on. Ask again, or ask for less at once."
 	askStopped              = "That question was stopped before it was answered."
-	askNoNetwork            = "No network. The model cannot be reached from here."
+	askLocalDown            = "The model server on this computer is not answering. Start it, then ask again."
+	stepNoTool              = "No coding tool is installed that June can use for this."
+	stepNoSandbox           = "This computer blocks June's coding jobs. To fix it: code.claude.com/docs/en/sandbox-troubleshooting"
+	stepBadTool             = "June cannot use the coding tool on this computer as it is. Update it, then try again."
+	stepNoRepo              = "That project's folder is not a repository June can work in."
+	askNoNetwork            = "June cannot reach the model: this computer has no internet, or the model's service is not answering. Check the connection, then ask again."
 	askLoggedOut            = "This brain's login has expired. Open its app and sign in again, or pick another brain."
 	askLoggedOutChatGPT     = "Your ChatGPT login has expired. Open the Codex app and sign in again, or pick another brain."
 	askLoggedOutClaude      = "Your Claude login has expired. Open Claude Code and sign in again, or pick another brain."
 	askLoggedOutAntigravity = "Your Antigravity login has expired. Open Antigravity and sign in again, or pick another brain."
 	askNoAnswer             = "The model ended its turn without an answer. Ask again, or pick another brain."
-	askNoBrain              = "No brain can answer right now. Add a Gemini key or sign in to one in Settings → Brain."
+	askNoBrain              = "No brain can answer right now. Add a Gemini key or sign in to one in Settings → Models and accounts."
 	askNotInstalled         = "June cannot find this brain's program. If you just installed it, quit June and open it again."
 	askUnexplained          = "That ask failed for a reason June did not recognise. Ask again, or pick another brain."
 )
@@ -57,6 +63,10 @@ func AskSentence(err error) string {
 
 // askSentence picks the sentence for one failed call. Input: the error and its text. Output: the sentence. The context cases are read first, because a cancelled or timed-out call can carry a provider's half-written message that would otherwise be read as the reason.
 func askSentence(err error, text string) string {
+	var server *agent.OwnerError
+	if errors.As(err, &server) {
+		return server.Say
+	}
 	switch {
 	case errors.Is(err, context.DeadlineExceeded):
 		return askTooLong
@@ -93,6 +103,9 @@ func askSentence(err error, text string) string {
 		case 400, 404, 422:
 			return askMalformed
 		}
+	}
+	if localRefused(err) {
+		return askLocalDown
 	}
 	if noNetwork(err, text) {
 		return askNoNetwork
@@ -148,6 +161,39 @@ func askStatus(err error, text string) int {
 	return 0
 }
 
+// localRefused reports whether the call was to an address on this computer and found nobody there, which is a model server that is not running and has nothing to do with the internet. Input: the error. Output: true for a dial to a loopback address that failed.
+func localRefused(err error) bool {
+	var op *net.OpError
+	if !errors.As(err, &op) {
+		return false
+	}
+	addr, ok := op.Addr.(*net.TCPAddr)
+	return ok && addr.IP.IsLoopback()
+}
+
+// StepSentence names why a step June took for the owner failed, for the page and the notice. Input: the error of the step's ask or of starting its coding job. Output: one plain sentence, or "" when the failure is of no kind this file knows, so the caller says only that it could not be done. A coding job that cannot start says whether no coding tool is installed, the one there cannot be used or the folder cannot be worked in.
+func StepSentence(err error) string {
+	if err == nil {
+		return ""
+	}
+	if errors.Is(err, codejob.ErrNoSandbox) {
+		return stepNoSandbox
+	}
+	if errors.Is(err, codejob.ErrBadRequest) {
+		if errors.Is(err, exec.ErrNotFound) {
+			return stepNoTool
+		}
+		if errors.Is(err, codejob.ErrTool) {
+			return stepBadTool
+		}
+		return stepNoRepo
+	}
+	if said := AskSentence(err); said != askUnexplained {
+		return said
+	}
+	return ""
+}
+
 // noNetwork reports whether the call never reached the provider at all. Input: the error and its text. Output: true for a dial, DNS or connection failure, whether it arrived as one of net's own types or only as text.
 func noNetwork(err error, text string) bool {
 	var dns *net.DNSError
@@ -155,5 +201,5 @@ func noNetwork(err error, text string) bool {
 	if errors.As(err, &dns) || errors.As(err, &op) {
 		return true
 	}
-	return util.ContainsAny(text, "no such host", "connection refused", "network is unreachable", "no route to host", "dial tcp", "server misbehaving")
+	return util.ContainsAny(text, "no such host", "connection refused", "network is unreachable", "no route to host", "dial tcp", "server misbehaving", "connection error", "fetch failed", "enotfound", "eai_again", "econnrefused", "enetunreach", "getaddrinfo", "could not resolve host", "network error")
 }

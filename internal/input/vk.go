@@ -9,9 +9,18 @@ import (
 // keyName folds the separators a key name is written with, so Page_Down, "Page Down" and PageDown all reach the one "pagedown" the table holds. The X11 keysym spelling is the one a model reaches for first, and it was refused. No name in the table contains an underscore or a space, so nothing is made ambiguous by dropping them; "-" and "minus" are untouched.
 var keyName = strings.NewReplacer("_", "", " ", "")
 
-// keyPart turns one part of a chord as the model wrote it into the lowercase name the key tables hold. Input: one part, such as " Page_Down". Output: "pagedown".
+// keyPart turns one part of a chord as the model wrote it into the lowercase name the key tables hold. Input: one part, such as " Page_Down" or "ArrowLeft". Output: "pagedown" or "left".
 func keyPart(p string) string {
-	return keyName.Replace(strings.ToLower(strings.TrimSpace(p)))
+	return strings.TrimPrefix(keyName.Replace(strings.ToLower(strings.TrimSpace(p))), "arrow")
+}
+
+// KeyNames is every key a chord presses, in the order they go down, by the names the key tables hold. Input: the chord as the model wrote it, such as "Ctrl+ En_ter". Output: "ctrl" and "enter".
+func KeyNames(chord string) []string {
+	names := strings.Split(chord, "+")
+	for i, p := range names {
+		names[i] = keyPart(p)
+	}
+	return names
 }
 
 // Windows virtual-key codes (WinUser.h) that the tables below and the text typing need by name.

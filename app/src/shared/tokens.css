@@ -1,5 +1,11 @@
 /* The raw colour and shadow tokens, shared by src/next/index.css (the main window, Tailwind) and src/styles.css (the hover, plain CSS), so the two windows are built from one ramp rather than two copies that can drift apart. DESIGN.md documents what each token is for and where its numbers came from; nothing outside this file names a colour. */
 
+/* Each family named here that is not installed costs the first drawing up to 20 ms for every size and weight, so there is one of ours and the system's own behind it. */
+:root {
+    --face-sans: "Geist Variable", sans-serif;
+    --face-mono: "DejaVu Sans Mono", monospace;
+}
+
 :root {
     --background: #ffffff;
     --foreground: #17181c;
@@ -16,6 +22,7 @@
     --accent: rgba(0, 0, 0, .045);
     --accent-foreground: #17181c;
     --destructive: #c3372b;
+    --done: #0f8c50;
     /* #a3660a read at 4.40:1 against the sidebar's #f7f7f9, under the 4.5:1 AA floor for normal text; this shade clears it (4.87:1) while staying the same amber. */
     --work: #996009;
     --border: rgba(0, 0, 0, .075);
@@ -56,6 +63,7 @@
     --accent: rgba(255, 255, 255, .06);
     --accent-foreground: #ededf0;
     --destructive: #f08279;
+    --done: #5cd692;
     --work: #e0b341;
     --border: rgba(255, 255, 255, .08);
     --border-strong: rgba(255, 255, 255, .14);
@@ -81,3 +89,7 @@
     --sidebar-border: rgba(255, 255, 255, .08);
     --sidebar-ring: #9d90ff;
 }
+
+/* The colours of the dots the bar, the box and the Work page draw, as red, green and blue. */
+:root { --px-v: 91, 66, 243; --px-tip: 176, 58, 214; --px-you: 13, 116, 144; --px-a: 201, 110, 0; --px-r: 214, 48, 36; --px-dot: 20, 20, 24; --px-s: 226, 188, 64; --px-f: 200, 30, 90; }
+[data-theme="dark"] { --px-v: 157, 144, 255; --px-tip: 216, 160, 255; --px-you: 245, 242, 247; --px-a: 255, 190, 92; --px-r: 255, 98, 86; --px-dot: 245, 242, 247; --px-s: 255, 240, 178; --px-f: 255, 107, 154; }

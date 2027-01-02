@@ -7,6 +7,7 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
+	"slices"
 	"strings"
 	"time"
 
@@ -28,8 +29,14 @@ func (s *Store) AddActionItems(ctx context.Context, items []memory.ActionItem) (
 		if known[key] {
 			continue
 		}
-		if _, err := s.LogNote(ctx, a.Note(), memory.ActionNoteKind); err != nil {
+		id, err := s.LogNote(ctx, a.Note(), memory.ActionNoteKind)
+		if err != nil {
 			return added, fmt.Errorf("file action item: %w", err)
+		}
+		if !a.Raised.IsZero() {
+			if err := s.SetNoteTime(ctx, id, a.Raised); err != nil {
+				return added, err
+			}
 		}
 		known[key] = true
 		added++
@@ -68,6 +75,38 @@ func (s *Store) DeleteMeetingActionItems(ctx context.Context, minutes string, st
 		removed++
 	}
 	return removed, nil
+}
+
+// MeetingActionItems returns the action items named in the minutes of the meeting filed under noteID.
+func (s *Store) MeetingActionItems(ctx context.Context, noteID int64) ([]memory.ActionItem, error) {
+	return s.actionItemsInMinutes(ctx, func(n Note) bool { return n.ID == noteID })
+}
+
+// AllMeetingActionItems returns the action items named in the minutes of any filed meeting.
+func (s *Store) AllMeetingActionItems(ctx context.Context) ([]memory.ActionItem, error) {
+	return s.actionItemsInMinutes(ctx, func(Note) bool { return true })
+}
+
+// actionItemsInMinutes returns the action items named in the minutes that wanted picks. Items are matched on owner and work, the same key AddActionItems files them under.
+func (s *Store) actionItemsInMinutes(ctx context.Context, wanted func(Note) bool) ([]memory.ActionItem, error) {
+	notes, err := s.NotesOfKindSince(ctx, "meeting", time.Time{})
+	if err != nil {
+		return nil, err
+	}
+	keys := map[string]bool{}
+	for _, n := range notes {
+		if !wanted(n) {
+			continue
+		}
+		for _, a := range memory.ParseMinutesActions(n.Content, "", time.Time{}) {
+			keys[actionKey(a)] = true
+		}
+	}
+	all, err := s.actionItems(ctx)
+	if err != nil {
+		return nil, err
+	}
+	return slices.DeleteFunc(all, func(a memory.ActionItem) bool { return !keys[actionKey(a)] }), nil
 }
 
 // OpenActionItems returns the action items still owed by the user, oldest first. Deliberately unwindowed: an owed task does not stop being owed because the meeting that raised it was a while ago, which is the whole reason action items live outside the minutes that mention them.

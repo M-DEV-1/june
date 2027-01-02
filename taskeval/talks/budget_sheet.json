@@ -1,0 +1,60 @@
+{
+ "about": "a plain quick question that needs no tool",
+ "rows": [
+  {
+   "app": "LibreOffice Calc",
+   "title": "Choir trip budget.ods",
+   "copies": 7,
+   "days": 1
+  }
+ ],
+ "windows": [
+  {
+   "app": "LibreOffice Calc",
+   "class": "libreoffice-calc",
+   "title": "Choir trip budget.ods - LibreOffice Calc",
+   "x": 0,
+   "y": 32,
+   "w": 1600,
+   "h": 900,
+   "items": [
+    {
+     "label": "Coach hire 1,180",
+     "x": 60,
+     "y": 120,
+     "w": 500,
+     "h": 34,
+     "role": "table cell",
+     "draw": "text",
+     "color": "#222222"
+    },
+    {
+     "label": "Hostel 2,450",
+     "x": 60,
+     "y": 170,
+     "w": 500,
+     "h": 34,
+     "role": "table cell",
+     "draw": "text",
+     "color": "#222222"
+    },
+    {
+     "label": "Total 3,630",
+     "x": 60,
+     "y": 220,
+     "w": 500,
+     "h": 34,
+     "role": "table cell",
+     "draw": "text",
+     "color": "#222222"
+    }
+   ]
+  }
+ ],
+ "turns": [
+  "Quick one, what's 18 percent of 2,450?"
+ ],
+ "facts": [
+  "18 percent of 2,450 is 441."
+ ]
+}

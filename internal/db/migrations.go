@@ -645,6 +645,117 @@ var migrations = []Migration{
 			return ensureColumnInTx(ctx, tx, "episodes", "url", "TEXT NOT NULL DEFAULT ''")
 		},
 	},
+	{
+		Version: 13,
+		Name:    "0013_add_title_search_vectors_and_work_marks",
+		Up: func(ctx context.Context, tx *sql.Tx) error {
+			// The full-text index is rebuilt from the episodes table, which holds all the text, so no row is touched. The update trigger names its columns so that recording an image path does not index the capture again.
+			// memory_vectors holds one row per embedded passage: source and ref_id name the row it was cut from, chunk is its place in that row's text, and vec is one signed byte per dimension. The text and date stay in the source row, so that a search over every vector reads few pages and neither can go stale.
+			if _, err := tx.ExecContext(ctx, `
+				DROP TRIGGER IF EXISTS episodes_ai;
+				DROP TRIGGER IF EXISTS episodes_ad;
+				DROP TRIGGER IF EXISTS episodes_au;
+				DROP TABLE IF EXISTS episodes_fts;
+				CREATE VIRTUAL TABLE episodes_fts USING fts5(title, screen_text, content = 'episodes', content_rowid = 'id', tokenize = 'unicode61');
+				CREATE TRIGGER episodes_ai AFTER INSERT ON episodes BEGIN
+					INSERT INTO episodes_fts(rowid, title, screen_text) VALUES (NEW.id, NEW.title, NEW.screen_text);
+				END;
+				CREATE TRIGGER episodes_ad AFTER DELETE ON episodes BEGIN
+					INSERT INTO episodes_fts(episodes_fts, rowid, title, screen_text) VALUES ('delete', OLD.id, OLD.title, OLD.screen_text);
+				END;
+				CREATE TRIGGER episodes_au AFTER UPDATE OF title, screen_text ON episodes BEGIN
+					INSERT INTO episodes_fts(episodes_fts, rowid, title, screen_text) VALUES ('delete', OLD.id, OLD.title, OLD.screen_text);
+					INSERT INTO episodes_fts(rowid, title, screen_text) VALUES (NEW.id, NEW.title, NEW.screen_text);
+				END;
+				INSERT INTO episodes_fts(episodes_fts) VALUES ('rebuild');
+
+				CREATE TABLE memory_vectors (
+					source TEXT NOT NULL,
+					ref_id INTEGER NOT NULL,
+					chunk INTEGER NOT NULL,
+					vec BLOB NOT NULL,
+					PRIMARY KEY (source, ref_id, chunk)
+				);
+
+				CREATE TABLE work_marks (item_id TEXT PRIMARY KEY, mark TEXT NOT NULL, at DATETIME NOT NULL)`); err != nil {
+				return err
+			}
+			// A row's vectors go when the row goes or its text changes, and ReconcileVectors embeds what is left without one.
+			for _, t := range []struct{ table, source, columns, changed string }{
+				{"notes", "'note'", "content", "OLD.content IS NOT NEW.content"},
+				{"nodes", "OLD.type", "content", "OLD.content IS NOT NEW.content"},
+				{"threads", "'thread'", "subject, state", "OLD.subject IS NOT NEW.subject OR OLD.state IS NOT NEW.state"},
+				{"episodes", "'episode'", "screen_text, title, app", "OLD.screen_text IS NOT NEW.screen_text OR OLD.title IS NOT NEW.title OR OLD.app IS NOT NEW.app"},
+			} {
+				drop := `BEGIN DELETE FROM memory_vectors WHERE source = ` + t.source + ` AND ref_id = OLD.id; END;`
+				if _, err := tx.ExecContext(ctx, `
+					CREATE TRIGGER `+t.table+`_vectors_ad AFTER DELETE ON `+t.table+` `+drop+`
+					CREATE TRIGGER `+t.table+`_vectors_au AFTER UPDATE OF `+t.columns+` ON `+t.table+` WHEN `+t.changed+` `+drop); err != nil {
+					return err
+				}
+			}
+			return nil
+		},
+	},
+	{
+		Version: 14,
+		Name:    "0014_add_token_use_estimated",
+		Up: func(ctx context.Context, tx *sql.Tx) error {
+			return ensureColumnInTx(ctx, tx, "token_use", "estimated", "INTEGER NOT NULL DEFAULT 0")
+		},
+	},
+	{
+		Version: 15,
+		Name:    "0015_add_drafts",
+		Up: func(ctx context.Context, tx *sql.Tx) error {
+			_, err := tx.ExecContext(ctx, `
+				CREATE TABLE drafts (id INTEGER PRIMARY KEY AUTOINCREMENT, place TEXT NOT NULL, chat TEXT NOT NULL, message TEXT NOT NULL, want TEXT NOT NULL, prepared TEXT NOT NULL DEFAULT '', reply TEXT NOT NULL DEFAULT '', state TEXT NOT NULL, note TEXT NOT NULL DEFAULT '', job TEXT NOT NULL DEFAULT '', updated_at DATETIME NOT NULL)`)
+			return err
+		},
+	},
+	{
+		Version: 16,
+		Name:    "0016_add_presses_and_rules",
+		Up: func(ctx context.Context, tx *sql.Tx) error {
+			// count is how many presses a rule was made from, kept so that its sentence stays the same as they age out.
+			_, err := tx.ExecContext(ctx, `
+				CREATE TABLE presses (id INTEGER PRIMARY KEY, at DATETIME NOT NULL, kind TEXT NOT NULL, key TEXT NOT NULL, press TEXT NOT NULL);
+				CREATE INDEX presses_kind_key_at ON presses (kind, key, at);
+				CREATE TABLE rules (id INTEGER PRIMARY KEY, kind TEXT NOT NULL, key TEXT NOT NULL, state TEXT NOT NULL, made_at DATETIME NOT NULL, count INTEGER NOT NULL, UNIQUE (kind, key))`)
+			return err
+		},
+	},
+	{
+		Version: 17,
+		Name:    "0017_add_habits",
+		Up: func(ctx context.Context, tx *sql.Tx) error {
+			// One of app and place is '': a web page is known by its address alone. A habit has a routine exactly while it is on, so deleting the routine anywhere turns the habit off.
+			_, err := tx.ExecContext(ctx, `
+				CREATE TABLE habits (id INTEGER PRIMARY KEY AUTOINCREMENT, app TEXT NOT NULL, place TEXT NOT NULL, says TEXT NOT NULL, schedule TEXT NOT NULL, state TEXT NOT NULL, routine_id INTEGER NOT NULL DEFAULT 0, told_at DATETIME, UNIQUE (app, place));
+				CREATE UNIQUE INDEX habits_one_offer ON habits (state) WHERE state = 'offered';
+				CREATE TRIGGER habits_routine_ad AFTER DELETE ON routines BEGIN UPDATE habits SET state = 'off', routine_id = 0 WHERE routine_id = OLD.id; END`)
+			return err
+		},
+	},
+	{
+		Version: 18,
+		Name:    "0018_leave_moments_out_of_search",
+		Up: func(ctx context.Context, tx *sql.Tx) error {
+			// Moments retell diary days that are already searchable, so a search must not find the retelling as if it were a record.
+			mirrored := `NEW.kind NOT IN ('` + TaskNoticeWatermarkKind + `', '` + MomentsKind + `') AND NEW.kind NOT LIKE '` + JobMarkerKindPrefix + `%'`
+			_, err := tx.ExecContext(ctx, `
+				DROP TRIGGER IF EXISTS diary_ai;
+				DROP TRIGGER IF EXISTS diary_au;
+				CREATE TRIGGER diary_ai AFTER INSERT ON diary BEGIN
+					INSERT INTO memory_fts(content, source, ref_id) SELECT NEW.content, 'diary', NEW.id WHERE `+mirrored+`;
+				END;
+				CREATE TRIGGER diary_au AFTER UPDATE ON diary BEGIN
+					DELETE FROM memory_fts WHERE source='diary' AND ref_id = OLD.id;
+					INSERT INTO memory_fts(content, source, ref_id) SELECT NEW.content, 'diary', NEW.id WHERE `+mirrored+`;
+				END`)
+			return err
+		},
+	},
 }
 
 // runMigrations applies all pending schema migrations sequentially in transactions.

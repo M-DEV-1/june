@@ -1,29 +1,27 @@
 import { describe, expect, it } from "vitest";
 import {
   CONVERSATION_MS,
+  NO_LINE,
   step,
   themeFromStorage,
+  type Event,
   type JobMeta,
   type Matter,
   type View,
 } from "./state";
-import type { MatterRow } from "./daemon";
 import { THEME_KEY } from "./shared/theme";
 import type { DaemonEvent, Notice } from "./shared/wire";
 
 function matter(partial: Partial<Matter> = {}): Matter {
-  return { id: "m1", title: "m1", context: "ctx", turns: [], ...partial };
+  return { id: "m1", title: "m1", turns: [], ...partial };
 }
 
 function view(partial: Partial<View> = {}): View {
   return {
     matters: [matter()],
     current: 0,
-    evidenceOpen: false,
     input: "",
     state: "empty",
-    contextChip: "",
-    contextText: "",
     dictating: false,
     hint: "",
     voice: "",
@@ -73,35 +71,6 @@ describe("submit", () => {
     expect(next.matters[0].turns[0].job?.question).toBeUndefined();
     expect(next.input).toBe("");
   });
-});
-
-describe("escape", () => {
-  it("closes evidence first and only then signals close", () => {
-    const v = view({ evidenceOpen: true });
-    const { view: v1, effect: e1 } = step(v, { kind: "escape" });
-    expect(v1.evidenceOpen).toBe(false);
-    expect(e1).toBeUndefined();
-
-    const { view: v2, effect: e2 } = step(v1, { kind: "escape" });
-    expect(v2.evidenceOpen).toBe(false);
-    expect(e2).toEqual({ kind: "close" });
-  });
-
-  it("asks for confirmation instead of closing while a job is live, then stops it on the next escape", () => {
-    const job: JobMeta = { id: "act-1", state: "stepping", startedAt: 0 };
-    const v = view({
-      matters: [matter({ turns: [{ q: "reload the page", a: "", job }] })],
-    });
-
-    const { view: v1, effect: e1 } = step(v, { kind: "escape" });
-    expect(v1.confirmStopJob).toBe(true);
-    expect(e1).toBeUndefined();
-
-    const { view: v2, effect: e2 } = step(v1, { kind: "escape" });
-    expect(v2.confirmStopJob).toBe(false);
-    expect(e2).toEqual({ kind: "stopJob", id: "act-1" });
-  });
-
 });
 
 describe("enter", () => {
@@ -212,7 +181,7 @@ describe("daemonEvent", () => {
 });
 
 describe("jobStarted and act daemon events", () => {
-  /** A view holding one turn a "do:" question opened, its job id already attached — the shape the reducer is in once main.ts's POST /act reply lands. */
+  /** A view holding one turn a "do:" question opened, its job id already attached — the shape the reducer is in once the POST /act reply lands. */
   function jobView(job: Partial<JobMeta> = {}): View {
     return view({
       state: "asking",
@@ -335,85 +304,6 @@ describe("jobStarted and act daemon events", () => {
   });
 });
 
-describe("mattersLoaded", () => {
-  function row(partial: Partial<MatterRow> = {}): MatterRow {
-    return {
-      id: "a",
-      title: "a",
-      kind: "action",
-      status: "open",
-      when: "2026-09-04T09:00:00Z",
-      detail: "",
-      ...partial,
-    };
-  }
-
-  it("keeps the current index valid when the list shrinks", () => {
-    const v = view({
-      matters: [matter({ id: "a" }), matter({ id: "b" })],
-      current: 1,
-    });
-    const { view: next } = step(v, {
-      kind: "mattersLoaded",
-      rows: [row({ id: "a" })],
-    });
-    expect(next.current).toBe(0);
-  });
-
-  it("keeps one placeholder matter when the daemon lists none, so the next question still has somewhere to go", () => {
-    const v = view({
-      matters: [matter({ id: "now" })],
-      input: "what changed?",
-    });
-    const { view: emptied } = step(v, { kind: "mattersLoaded", rows: [] });
-    expect(emptied.matters.length).toBe(1);
-    const { view: asked, effect } = step(emptied, { kind: "submit" });
-    expect(asked.matters[0].turns.map((t) => t.q)).toEqual(["what changed?"]);
-    expect(effect?.kind).toBe("ask");
-  });
-
-  // The list is read again every time the hover is shown. It used to keep only questions still waiting for an answer, so asking something, switching to another window to check on it and coming back threw the answer away.
-  it("keeps an answered exchange through a reload", () => {
-    const v = view({
-      matters: [matter({ id: "a", turns: [{ q: "q", a: "an answer" }] })],
-      state: "answered",
-    });
-    const { view: next } = step(v, {
-      kind: "mattersLoaded",
-      rows: [row({ id: "a" })],
-    });
-    expect(next.matters[0].turns).toEqual([{ q: "q", a: "an answer" }]);
-    expect(next.state).toBe("answered");
-  });
-
-  it("keeps the same matter open when the reload returns the list in a different order", () => {
-    // "a" is the one on screen (current points at it by index 1); the reload comes back with "a" first, so a raw index carried across the merge would land on "b" instead.
-    const v = view({
-      matters: [matter({ id: "b" }), matter({ id: "a" })],
-      current: 1,
-    });
-    const { view: next } = step(v, {
-      kind: "mattersLoaded",
-      rows: [row({ id: "a" }), row({ id: "b" })],
-    });
-    expect(next.matters[next.current].id).toBe("a");
-  });
-
-  it("keeps a matter that is mid-question instead of replacing it from the row", () => {
-    const asking = matter({
-      id: "a",
-      title: "a",
-      turns: [{ q: "is the venue sorted?", a: "" }],
-    });
-    const v = view({ matters: [asking], current: 0 });
-    const { view: next } = step(v, {
-      kind: "mattersLoaded",
-      rows: [row({ id: "a", title: "renamed" })],
-    });
-    expect(next.matters).toEqual([asking]);
-  });
-});
-
 describe("dictation", () => {
   it("dictated puts the trimmed text in the input and closes the listening look", () => {
     const held = step(view(), { kind: "dictating" }).view;
@@ -444,27 +334,36 @@ describe("voice", () => {
     expect(v.voiceState).toBe("listening");
   });
 
-  it("a malformed level reading is stored as silence rather than thrown", () => {
-    const v = step(live(), {
-      kind: "voiceEvent",
-      ev: { id: "voice-1", type: "level", detail: "not json" },
-    }).view;
-    expect(v.voiceLevel).toEqual({ mic: 0, speaker: 0 });
-  });
-
-  // The session outlives the window: hiding it is not a way to end it, because the user hides the window to get on with what they were doing while June is still listening.
-  it("escape hides the window and leaves the session running", () => {
-    const { view: next, effect } = step(live(), { kind: "escape" });
-    expect(effect).toEqual({ kind: "close" });
-    expect(next.voice).toBe("voice-1");
-    expect(next.voiceState).toBe("listening");
-  });
-
   // The daemon ends the session itself when the user says "stop", and this event is the only thing that tells the window about it.
   it("an idle state event ends the session", () => {
     const v = say(live(), "state", "idle");
     expect(v.voice).toBe("");
     expect(v.voiceState).toBe("idle");
+  });
+
+  it("keeps how the line and the microphone are, says what became of the words when the line is back, and that it gave up", () => {
+    const ev = (type: string, text = "") => ({ kind: "voiceEvent", ev: { id: "v1", type, text } }) as Event;
+    const run = (...events: Event[]) => events.reduce((v, e) => step(v, e).view, step(view(), { kind: "voiceOn", id: "v1" }).view);
+    expect(run(ev("line", "connecting"), ev("mic", "quiet"))).toMatchObject({ voiceLine: "connecting", voiceMic: "quiet" });
+    expect(run(ev("line", "connecting"), ev("line", "open")).voiceBack).toBeUndefined();
+    const down = [ev("line", "open"), ev("line", "reconnecting")];
+    expect(run(...down, ev("line", "open")).voiceBack).toBe("kept");
+    expect(run(...down, { kind: "voiceLineLate" }, ev("line", "open")).voiceBack).toBe("late");
+    expect(run(ev("line", "open"), { kind: "voiceLineLate" }).voiceLineLate).toBe(false);
+    // The next words June makes out end both.
+    expect(run(...down, ev("line", "open"), ev("nothing_heard"), ev("heard", "hi"))).toMatchObject({ voiceNothingHeard: false, voiceBack: undefined });
+    // Words still being spoken are not filed, and the final ones take their place.
+    const during = run(...down, ev("nothing_heard"), ev("hearing", "what is leaf"), ev("hearing", "what is left"));
+    expect(during).toMatchObject({ voiceHearing: "what is left", voiceNothingHeard: false });
+    expect(during.matters).toEqual(run(...down).matters);
+    const final = run(...down, ev("hearing", "what is left"), ev("heard", "what is left"));
+    expect(final.voiceHearing).toBeUndefined();
+    expect(run(...down, ev("hearing", "what"), ev("state", "speaking")).voiceHearing).toBeUndefined();
+    expect(final.matters[final.matters.length - 1].turns[0].q).toBe("what is left");
+    expect(run(...down, ev("state", "idle"))).toMatchObject({ voice: "", hint: NO_LINE });
+    const why = { kind: "voiceEvent", ev: { id: "v1", type: "state", text: "idle", detail: "Try again in a minute." } } as Event;
+    expect(run(...down, why).hint).toBe("Try again in a minute.");
+    expect(run(ev("line", "open"), ev("state", "idle")).hint).toBe("");
   });
 
   it("heard opens a you turn and said fills its answer", () => {
@@ -480,6 +379,22 @@ describe("voice", () => {
     let v = say(live(), "heard", "is the venue");
     v = say(v, "heard", "sorted?");
     expect(v.matters[0].turns).toEqual([{ q: "is the venue sorted?", a: "" }]);
+  });
+
+  it("a session starts clean, and leaves nothing behind when nothing was said", () => {
+    let v = say(say(live(), "heard", "bye june"), "said", "Goodbye then.");
+    const spoken = v.matters[0].turns;
+    v = step(step(v, { kind: "voiceOff" }).view, { kind: "voiceOn", id: "voice-2" }).view;
+    expect(v.matters[0].turns).toEqual([...spoken, { q: "", a: "" }]);
+    expect(step(v, { kind: "voiceOff" }).view.matters[0].turns).toEqual(spoken);
+    v = say(v, "said", " Hello there.");
+    expect(v.matters[0].turns).toEqual([...spoken, { q: "", a: "Hello there." }]);
+  });
+
+  it("a session started while a typed question waits leaves that question last", () => {
+    const asked = step({ ...view(), input: "who owns it" }, { kind: "submit" }).view;
+    const v = step(asked, { kind: "voiceOn", id: "voice-1" }).view;
+    expect(v.matters[0].turns).toEqual(asked.matters[0].turns);
   });
 
   it("the next heard after an answer starts a new turn", () => {
@@ -516,38 +431,30 @@ describe("notice", () => {
     });
     const { view: next } = step(asking, {
       kind: "notice",
-      notice: brief,
-      hoverOpen: true,
+      notice: brief
     });
     expect(next.state).toBe("asking");
     expect(next.input).toBe("half a thought");
     expect(next.matters).toEqual(asking.matters);
   });
 
-  it("a second notice replaces the first and starts its timer again", () => {
+  it("a second notice replaces the first", () => {
     let v = step(view(), {
       kind: "notice",
-      notice: brief,
-      hoverOpen: false,
+      notice: brief
     }).view;
-    v = step(v, { kind: "noticeHold" }).view;
-    v = step(v, { kind: "notice", notice: close, hoverOpen: false }).view;
+    v = step(v, { kind: "notice", notice: close }).view;
     expect(v.notice).toEqual(close);
-    expect(v.noticeHeld).toBe(false);
   });
 
-  // The six seconds are counted in main.ts, but a timer that fires while the pointer is over the card must not be what takes it away: reading it is the reason it is being held.
-  it("noticeGone leaves a held card up", () => {
-    let v = step(view(), {
-      kind: "notice",
-      notice: brief,
-      hoverOpen: false,
-    }).view;
-    v = step(v, { kind: "noticeHold" }).view;
-    expect(step(v, { kind: "noticeGone" }).view.notice).toEqual(brief);
+  it("the follow-up to a press leaves the card that came after it", () => {
+    const next = step(view(), { kind: "notice", notice: close }).view;
+    const pressed = { ...brief, action: "open" };
+    expect(step(next, { kind: "notice", notice: pressed }).view.notice).toEqual(close);
+    expect(step(next, { kind: "notice", notice: { ...close, action: "open" } }).view.notice).toBeUndefined();
   });
 
-  // The daily stale-task question comes with its own three answers instead of the usual Done/snooze set, so the reducer has to carry them from the wire to the card unchanged, and hand the pressed key back for the POST.
+  // A notice may name its own answers instead of the usual Done/snooze set, so the reducer has to carry them from the wire to the card unchanged, and hand the pressed key back for the POST.
   it("keeps a notice's own actions and sends the pressed key to the daemon", () => {
     const ask: Notice = {
       title: "Still open",
@@ -561,7 +468,7 @@ describe("notice", () => {
         { key: "later", label: "Not urgent" },
       ],
     };
-    const up = step(view(), { kind: "notice", notice: ask, hoverOpen: false })
+    const up = step(view(), { kind: "notice", notice: ask })
       .view;
     expect(up.notice?.actions).toEqual(ask.actions);
     const { view: next, effect } = step(up, {
@@ -684,17 +591,6 @@ describe("the conversation the hover asks in", () => {
     expect(next.conversationId).toBeUndefined();
   });
 
-  it("drops the thread when Tab moves to another matter, because that is another subject", () => {
-    const v = view({
-      matters: [matter({ id: "m1" }), matter({ id: "m2" })],
-      conversationId: "70",
-      conversationAt: T,
-    });
-    expect(
-      step(v, { kind: "tab" }, T + 1000).view.conversationId,
-    ).toBeUndefined();
-  });
-
 });
 
 // The notice card's own buttons: Done and the three snoozes go to the daemon and leave the card standing, because the daemon can refuse them (a locked store answers 500) and a card taken down at the press would show a refusal as done; the daemon's follow-up event, the same notice with its action filled in, is what replaces it with the one-line confirmation. Open is the one that takes the card down at the press, because it leaves for the app window.
@@ -702,11 +598,10 @@ describe("noticeAct", () => {
   const task = { title: "Still open", body: "Send the invoice", place: "tasks", id: "42", kind: "task" };
 
   it("hands Done and the snoozes to the daemon and leaves the card up until the daemon answers", () => {
-    const up = step(view(), { kind: "notice", notice: task, hoverOpen: false }).view;
+    const up = step(view(), { kind: "notice", notice: task }).view;
     const { view: next, effect } = step(up, { kind: "noticeAct", act: "hour" });
     expect(effect).toEqual({ kind: "noticeAct", notice: task, act: "hour" });
     expect(next.notice).toEqual(task);
-    expect(next.noticeAlone).toBe(true);
   });
 
 });

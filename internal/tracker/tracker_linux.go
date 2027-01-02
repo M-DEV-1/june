@@ -6,19 +6,16 @@ import (
 	"context"
 	"encoding/binary"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"net"
 	"os"
 	"time"
-
-	"github.com/jezek/xgb"
-	"github.com/jezek/xgb/xproto"
 )
 
 type linuxTracker struct {
 	getActive func() (*Activity, error)
-	xconn     *xgb.Conn
 }
 
 // backend identifies the active-window detection strategy chosen for this session.
@@ -48,12 +45,8 @@ func selectBackend(haveSway, haveHypr, wayland, haveX11 bool) backend {
 	}
 }
 
-func New() (Tracker, error) {
-	t := &linuxTracker{}
-
-	// Coax GTK3/Qt/VTE apps into exposing their accessibility trees.
-	enableATSPI()
-
+// sessionBackend picks the strategy for the desktop this process runs in.
+func sessionBackend() backend {
 	haveSway := false
 	if sock := os.Getenv("SWAYSOCK"); sock != "" {
 		if _, err := os.Stat(sock); err == nil {
@@ -63,8 +56,16 @@ func New() (Tracker, error) {
 	haveHypr := os.Getenv("HYPRLAND_INSTANCE_SIGNATURE") != ""
 	wayland := os.Getenv("XDG_SESSION_TYPE") == "wayland" || os.Getenv("WAYLAND_DISPLAY") != ""
 	haveX11 := os.Getenv("XDG_SESSION_TYPE") == "x11" || os.Getenv("DISPLAY") != ""
+	return selectBackend(haveSway, haveHypr, wayland, haveX11)
+}
 
-	switch selectBackend(haveSway, haveHypr, wayland, haveX11) {
+func New() (Tracker, error) {
+	t := &linuxTracker{}
+
+	// Coax GTK3/Qt/VTE apps into exposing their accessibility trees.
+	enableATSPI()
+
+	switch sessionBackend() {
 	case backendSway:
 		t.getActive = t.swayWindow
 		return t, nil
@@ -75,13 +76,9 @@ func New() (Tracker, error) {
 		t.getActive = t.atspiWindow
 		return t, nil
 	case backendX11:
-		conn, err := xgb.NewConn()
-		if err == nil {
-			t.xconn = conn
-			t.getActive = t.x11Window
-			return t, nil
-		}
-		// X11 advertised but unreachable — fall through to generic
+		t.getActive = func() (*Activity, error) { return xActivity(false) }
+		windowBehindJune = func() (*Activity, error) { return xActivity(true) }
+		return t, nil
 	}
 
 	t.getActive = func() (*Activity, error) {
@@ -90,123 +87,46 @@ func New() (Tracker, error) {
 	return t, nil
 }
 
-// atspiWindow reports the focused window via AT-SPI over D-Bus — the only pure-Go path that sees native Wayland windows on GNOME/KDE. Falls back to "Unknown" when the accessibility bus is unavailable.
+// atspiWindow reports the focused window via AT-SPI over D-Bus — the only pure-Go path that sees native Wayland windows on GNOME/KDE. Output: the window, "Unknown" when none is in front, or an error when the accessibility bus is unavailable.
 func (t *linuxTracker) atspiWindow() (*Activity, error) {
 	ctx, cancel := context.WithTimeout(context.Background(), 750*time.Millisecond)
 	defer cancel()
 
 	app, title := atspiActiveWindow(ctx)
-	if app == "" && title == "" {
-		return Normalize("Unknown", "Unknown"), nil
+	if app == "" && title == "" && !accessibilityUp() {
+		return nil, errors.New("the accessibility bus is not reachable")
 	}
-	return Normalize(app, title), nil
+	return Normalize(unframed(app, title)), nil
 }
 
 func (t *linuxTracker) GetActiveWindow() (*Activity, error) {
 	return t.getActive()
 }
 
-// x11Window reads _NET_ACTIVE_WINDOW from the root, then fetches title + class.
-func (t *linuxTracker) x11Window() (*Activity, error) {
-	unknown := Normalize("Unknown", "Unknown")
-	conn := t.xconn
-	setup := xproto.Setup(conn)
-	root := setup.DefaultScreen(conn).Root
-
-	activeAtom, err := internAtom(conn, "_NET_ACTIVE_WINDOW")
-	if err != nil {
-		return unknown, nil
-	}
-
-	prop, err := xproto.GetProperty(conn, false, root, activeAtom, xproto.AtomWindow, 0, 1).Reply()
-	if err != nil || prop.ValueLen == 0 {
-		return unknown, nil
-	}
-	activeWin := xproto.Window(binary.LittleEndian.Uint32(prop.Value))
-
-	title := x11StringProp(conn, activeWin, "_NET_WM_NAME", "UTF8_STRING")
-	if title == "" {
-		title = x11StringProp(conn, activeWin, "WM_NAME", "STRING")
-	}
-
-	// WM_CLASS is two null-terminated strings: instance\0class\0
-	classProp := x11RawProp(conn, activeWin, "WM_CLASS", "STRING")
-	app := ""
-	if len(classProp) > 0 {
-		parts := splitNull(classProp)
-		if len(parts) >= 2 {
-			app = parts[1]
-		} else if len(parts) == 1 {
-			app = parts[0]
-		}
-	}
-
-	return Normalize(app, title), nil
-}
-
-func internAtom(conn *xgb.Conn, name string) (xproto.Atom, error) {
-	reply, err := xproto.InternAtom(conn, false, uint16(len(name)), name).Reply()
-	if err != nil {
-		return 0, err
-	}
-	return reply.Atom, nil
-}
-
-func x11StringProp(conn *xgb.Conn, win xproto.Window, atomName, typeName string) string {
-	atom, err := internAtom(conn, atomName)
-	if err != nil {
-		return ""
-	}
-	typeAtom, err := internAtom(conn, typeName)
-	if err != nil {
-		return ""
-	}
-	prop, err := xproto.GetProperty(conn, false, win, atom, typeAtom, 0, (1<<32)-1).Reply()
-	if err != nil || prop.ValueLen == 0 {
-		return ""
-	}
-	return string(prop.Value)
-}
-
-func x11RawProp(conn *xgb.Conn, win xproto.Window, atomName, typeName string) []byte {
-	atom, err := internAtom(conn, atomName)
-	if err != nil {
-		return nil
-	}
-	typeAtom, err := internAtom(conn, typeName)
-	if err != nil {
-		return nil
-	}
-	prop, err := xproto.GetProperty(conn, false, win, atom, typeAtom, 0, (1<<32)-1).Reply()
-	if err != nil {
-		return nil
-	}
-	return prop.Value
-}
-
-func splitNull(b []byte) []string {
-	var parts []string
-	start := 0
-	for i, c := range b {
-		if c == 0 {
-			if i > start {
-				parts = append(parts, string(b[start:i]))
-			}
-			start = i + 1
-		}
-	}
-	if start < len(b) {
-		parts = append(parts, string(b[start:]))
-	}
-	return parts
-}
-
-// swayWindow sends GET_TREE over the sway IPC socket and finds the focused node.
+// swayWindow names the window sway has in focus.
 func (t *linuxTracker) swayWindow() (*Activity, error) {
+	node, err := swayFront()
+	if node == nil || err != nil {
+		return Normalize("Unknown", "Unknown"), nil
+	}
+	app := node.AppID
+	if app == "" {
+		app = node.WindowProperties.Class
+	}
+	return Normalize(app, privateLooks.title(app, windowID{node.Pid, node.ID}, node.Name, func() string {
+		if now, _ := swayFront(); now != nil && now.ID == node.ID {
+			return now.Name
+		}
+		return ""
+	})), nil
+}
+
+// swayFront reads the node sway has in focus, nil when there is none.
+func swayFront() (*swayNode, error) {
 	sock := os.Getenv("SWAYSOCK")
 	conn, err := net.Dial("unix", sock)
 	if err != nil {
-		return Normalize("Unknown", "Unknown"), nil
+		return nil, err
 	}
 	defer conn.Close()
 
@@ -219,31 +139,25 @@ func (t *linuxTracker) swayWindow() (*Activity, error) {
 	binary.LittleEndian.PutUint32(msg[10:], msgGetTree)
 
 	if _, err := conn.Write(msg); err != nil {
-		return Normalize("Unknown", "Unknown"), nil
+		return nil, err
 	}
 
 	header := make([]byte, 14)
 	if _, err := io.ReadFull(conn, header); err != nil {
-		return Normalize("Unknown", "Unknown"), nil
+		return nil, err
 	}
 	bodyLen := binary.LittleEndian.Uint32(header[6:10])
 	body := make([]byte, bodyLen)
 	if _, err := io.ReadFull(conn, body); err != nil {
-		return Normalize("Unknown", "Unknown"), nil
+		return nil, err
 	}
 
-	node := findFocusedSwayNode(body)
-	if node == nil {
-		return Normalize("Unknown", "Unknown"), nil
-	}
-	app := node.AppID
-	if app == "" {
-		app = node.WindowProperties.Class
-	}
-	return Normalize(app, node.Name), nil
+	return findFocusedSwayNode(body), nil
 }
 
 type swayNode struct {
+	ID               int64  `json:"id"`
+	Pid              uint32 `json:"pid"`
 	Focused          bool   `json:"focused"`
 	Name             string `json:"name"`
 	AppID            string `json:"app_id"`
@@ -282,8 +196,29 @@ func walkSwayNodes(n *swayNode) *swayNode {
 // hyprSocketTimeout bounds the dial and the whole exchange with Hyprland's IPC socket, which answers in well under a millisecond when it answers at all.
 const hyprSocketTimeout = time.Second
 
-// hyprWindow queries the active window via Hyprland's IPC socket.
+// hyprWindow names the window Hyprland has in focus.
 func (t *linuxTracker) hyprWindow() (*Activity, error) {
+	win, err := hyprFront()
+	if err != nil {
+		return Normalize("Unknown", "Unknown"), nil
+	}
+	return Normalize(win.Class, privateLooks.title(win.Class, windowID{win.Pid, win.Address}, win.Title, func() string {
+		if now, _ := hyprFront(); now.Address == win.Address {
+			return now.Title
+		}
+		return ""
+	})), nil
+}
+
+type hyprClient struct {
+	Address string `json:"address"`
+	Pid     uint32 `json:"pid"`
+	Class   string `json:"class"`
+	Title   string `json:"title"`
+}
+
+// hyprFront queries the active window via Hyprland's IPC socket.
+func hyprFront() (win hyprClient, err error) {
 	sig := os.Getenv("HYPRLAND_INSTANCE_SIGNATURE")
 	sockPath := fmt.Sprintf("/tmp/hypr/%s/.socket.sock", sig)
 	if _, err := os.Stat(sockPath); err != nil {
@@ -294,27 +229,20 @@ func (t *linuxTracker) hyprWindow() (*Activity, error) {
 
 	conn, err := net.DialTimeout("unix", sockPath, hyprSocketTimeout)
 	if err != nil {
-		return Normalize("Unknown", "Unknown"), nil
+		return win, err
 	}
 	defer conn.Close()
 	// The tracker samples on a fixed interval, so a compositor that stops answering must cost one missed sample, not a hung loop.
 	_ = conn.SetDeadline(time.Now().Add(hyprSocketTimeout))
 
 	if _, err := conn.Write([]byte("j/activewindow")); err != nil {
-		return Normalize("Unknown", "Unknown"), nil
+		return win, err
 	}
 
 	data, err := io.ReadAll(conn)
 	if err != nil {
-		return Normalize("Unknown", "Unknown"), nil
+		return win, err
 	}
 
-	var win struct {
-		Class string `json:"class"`
-		Title string `json:"title"`
-	}
-	if err := json.Unmarshal(data, &win); err != nil {
-		return Normalize("Unknown", "Unknown"), nil
-	}
-	return Normalize(win.Class, win.Title), nil
+	return win, json.Unmarshal(data, &win)
 }

@@ -8,6 +8,7 @@ import (
 	"fmt"
 	"log/slog"
 	"net/http"
+	"regexp"
 	"sort"
 	"strconv"
 	"strings"
@@ -16,9 +17,13 @@ import (
 	"time"
 
 	"june/internal/agent"
+	"june/internal/codejob"
 	"june/internal/db"
+	"june/internal/hide"
 	"june/internal/obs"
+	"june/internal/recorder"
 	"june/internal/tracker"
+	"june/internal/util"
 )
 
 // Asker is the one method /ask needs from an *agent.Agent, narrowed so this package's tests run against a fake instead of the real model and store.
@@ -39,7 +44,7 @@ type ActionItem struct {
 	Key   string `json:"key"`
 }
 
-// Event is one line of the /events SSE stream. Type is one of "status", "tool", "answer", "done", "error". Text carries that type's payload: "Checking." for status, a tool name for tool, the final answer for answer, an error message for error, and is empty for done. Detail is only populated on tool events: a short summary of what that tool call is doing (its args before it runs) or found (its result after), so the window can show live progress while a multi-step turn is still going. Detail also says why on the "idle" state event that ends a voice session the daemon gave up on. Failed is only meaningful on the after-call tool event: true when that tool's result was an error, so the window can show a failed step instead of a done one. Evidence and Actions are only populated on answer events, and so is ConversationID: it names the conversation the answer was stored in, so the window knows which thread to append it to.
+// Event is one line of the /events SSE stream. Type is one of "status", "tool", "propose", "answer", "done", "error". Text carries that type's payload: "Checking." for status, a tool name for tool, the final answer for answer, an error message for error, and is empty for done. Detail is only populated on tool events: a short summary of what that tool call is doing (its args before it runs) or found (its result after), so the window can show live progress while a multi-step turn is still going. On a "propose" event, which the card tool of an ask typed under a card sends, Text is the words for an answer or a reworded reply and Detail is the JSON of agent.Proposal: {"do": "answer", "reword" or "later", "item", "question"}, the item and question as the box showed them; the window shows it on that card and sends nothing until the owner presses. Detail also says why on the "idle" state event that ends a voice session the daemon gave up on. Failed is only meaningful on the after-call tool event: true when that tool's result was an error, so the window can show a failed step instead of a done one. Evidence and Actions are only populated on answer events, and so is ConversationID: it names the conversation the answer was stored in, so the window knows which thread to append it to.
 type Event struct {
 	ID             string         `json:"id"`
 	Type           string         `json:"type"`
@@ -131,8 +136,8 @@ func splitModelSlug(slug string) (provider, model string) {
 	return "", slug
 }
 
-// recordTokenUse files what a finished turn cost in tokens, so the user can see what each model provider is costing them. Input: the finished trace, the bare question the user asked, and the channel the question came in on ("text" for /ask). The question is passed in rather than read off the trace for the same reason recordActRun does it: GET /usage shows this field, and the screen context the trace's own question is prefixed with is not the question. The provider is the one named in front of the model slug, falling back to the provider the trace's own usage names when the slug is a bare model. The counts are the provider's own, summed over the turn's rounds: a call that reported none is filed as zeroes rather than a guess, so it still shows up as a call that happened. The write runs on its own bounded context, and a failure is logged rather than returned: recording usage must never fail the ask.
-func (s *Server) recordTokenUse(trace agent.TurnTrace, question, channel string) {
+// RecordTokenUse files what a finished turn cost in tokens, so the user can see what each model provider is costing them. Input: the finished trace, the bare question the user asked, and the channel the question came in on ("text" for /ask). The question is passed in rather than read off the trace for the same reason recordActRun does it: GET /usage shows this field, and the screen context the trace's own question is prefixed with is not the question. The provider is the one named in front of the model slug, falling back to the provider the trace's own usage names when the slug is a bare model. The counts are the provider's own, summed over the turn's rounds: a call that reported none is filed as zeroes rather than a guess, so it still shows up as a call that happened. The write runs on its own bounded context, and a failure is logged rather than returned: recording usage must never fail the ask.
+func (s *Server) RecordTokenUse(trace agent.TurnTrace, question, channel string) {
 	provider, model := splitModelSlug(trace.Model)
 	if provider == "" {
 		provider = trace.Usage.Provider
@@ -214,6 +219,12 @@ func (s *Server) CloseStreams() {
 	s.hub.closeAll()
 }
 
+// level broadcasts how loud the user's side and the other side are, under the id of whatever is measuring them.
+func (h *hub) level(id string, mic, speaker float64) {
+	detail, _ := json.Marshal(map[string]float64{"mic": mic, "speaker": speaker})
+	h.broadcast(Event{ID: id, Type: levelEventType, Detail: string(detail), Evidence: []EvidenceItem{}, Actions: []ActionItem{}})
+}
+
 // broadcast sends ev to every subscribed client. A client whose buffer is full is dropped (removed and closed) instead of blocking this call, so one slow client cannot stall the rest. A "level" event is the exception: it is skipped for a client that already has levelSkipQueueDepth of them waiting, and never drops anyone. A voice session emits twenty a second for its whole length, so without that a client that stalled its read for a few hundred milliseconds would be dropped mid-conversation over amplitudes it no longer needs, ending its /events stream and making it reconnect and refetch.
 func (h *hub) broadcast(ev Event) {
 	h.mu.Lock()
@@ -245,18 +256,28 @@ func (h *hub) clientCounts(role string) (all, named int) {
 	return len(h.clients), named
 }
 
-// Server holds the state every route shares: the asker that answers questions, the hub that broadcasts their progress, the store the read-only screens are drawn from, the tracker's live activity buffer, and a synchronous read of the window in focus right now.
+// Server holds the state every route shares: the asker that answers questions, the hub that broadcasts their progress, the store the read-only screens are drawn from, the tracker's live activity buffer, and a read of the window the user is in right now.
 type Server struct {
-	asker Asker
+	// Waiting returns the quoted block of what waits for the owner's answer, "" for nothing; nil when no work list is wired.
+	Waiting func(ctx context.Context) string
+	// ItemEnd reads the last turns of the session behind a work item, "" when it has none to read. They go with an ask typed under that item, so a question about it is answered without a tool call first. Nil when no work list is wired.
+	ItemEnd func(item string) string
+	// CodeJobs is handed to each voice session's agent; the daemon sets it before serving.
+	CodeJobs *codejob.Runner
+	// Review is handed to each voice session's agent as CodeJobs is.
+	Review func(link string) error
+	// Prepare asks a habit's question with nothing but reading allowed; the daemon sets it before serving.
+	Prepare func(ctx context.Context, question string, links []string) (agent.TurnTrace, error)
+	// Recordings lists the recordings on disk for GET /meetings; nil lists only the meetings with minutes.
+	Recordings func() []recorder.Recording
+	asker      Asker
 	// brains are the askers a POST /ask can name in its "brain" field (codex, for one); a name not here is refused, and an empty name uses asker.
 	brains  map[string]Asker
 	store   *db.Store
 	screen  func() []tracker.Activity
 	focused func(context.Context) (tracker.Activity, bool)
-	// lastWindow is the tracker's own record of the last window the user was in that is theirs, nil until the daemon wires it (see SetLastWindow). It is what /context names while June, the shell or a blocked application has the focus.
-	lastWindow func() (tracker.Activity, bool)
-	hub        *hub
-	nextID     atomic.Uint64
+	hub     *hub
+	nextID  atomic.Uint64
 	// askMu guards asking.
 	askMu sync.Mutex
 	// say delivers a notice the way the scheduler's own moments go out: the window's card when a window is reading the event stream, and the desktop notification when none is. Nil until the daemon wires it (see SetSay), which is why sayNotice falls back to the plain broadcast.
@@ -267,13 +288,10 @@ type Server struct {
 	use lastUse
 }
 
-// New builds a Server for every route this package serves. Input: the asker that answers /ask, the store the read routes query, screen, which returns the tracker's live activity buffer (the same one /buffer serves) and may be nil when no tracker is wired, and focused, which reads the window in focus at the moment it is called (rather than the last sampled one), takes the request's context so a caller that has given up stops waiting on it, and may also be nil. Output: the server; register its methods on a mux (see cmd/daemon.go for the route names). /context tries focused first, falls back to the tracker's last window when one is wired (see SetLastWindow), then to screen, then to the newest stored episode.
+// New builds a Server for every route this package serves. Input: the asker that answers /ask, the store the read routes query, screen, which returns the tracker's live activity buffer (the same one /buffer serves) and may be nil when no tracker is wired, and focused, which names the window the user is in at the moment it is called for /context (tracker.Daemon.WindowInFront), and may also be nil. Output: the server; register its methods on a mux (see cmd/daemon.go for the route names).
 func New(asker Asker, store *db.Store, screen func() []tracker.Activity, focused func(context.Context) (tracker.Activity, bool)) *Server {
 	return &Server{asker: asker, store: store, screen: screen, focused: focused, hub: newHub(), brains: map[string]Asker{}, asking: map[string]struct{}{}}
 }
-
-// SetLastWindow wires the read /context falls back to when the window in focus is not the user's own: June's window, the Windows shell, or a blocked application. Input: a function answering the last window the tracker's loop saw that it did not skip, and false when it has seen none (tracker.Daemon.LastWindow). Output: none. Left unset, /context falls back to the compiler's buffer alone, which only holds a window once the tracker has dwelt on it, so the window the user left a few seconds before raising June is never in it.
-func (s *Server) SetLastWindow(last func() (tracker.Activity, bool)) { s.lastWindow = last }
 
 // SetSay wires the one surface a notice this package raises should go to. Input: a function that delivers one notice, which the daemon fills in with the scheduler's own say (see proactive.Scheduler.Say) so a moment falls back to a desktop notification when no window is listening. Output: none. Left unset, sayNotice broadcasts on the event stream and a notice raised while no window is there is simply lost.
 func (s *Server) SetSay(say func(Notice)) { s.say = say }
@@ -341,24 +359,48 @@ func (s *Server) newID() string {
 	return fmt.Sprintf("ask-%d", s.nextID.Add(1))
 }
 
-// evidenceFor maps a finished turn's evidence rows to the items carried on its answer event, in the agent's order. Input: the turn trace. Output: one item per evidence row with the title (or the kind when the row has no title), a meta line of kind and date, and the excerpt as the body; an empty non-nil list when there is none so the JSON stays [].
+// evidenceFor maps a finished turn's evidence rows to the items carried on its answer event, in the agent's order. Input: the turn trace. Output: one item per evidence row with the title and a meta line of kind and day, or the kind as the title and the day beside it when the row has none, and the excerpt in plain words as the body; an empty non-nil list when there is none so the JSON stays [].
 func evidenceFor(trace agent.TurnTrace) []EvidenceItem {
 	items := make([]EvidenceItem, 0, len(trace.Evidence))
 	for _, e := range trace.Evidence {
-		title := e.Title
+		title, meta := e.Title, []string{e.Kind}
 		if title == "" {
-			title = e.Kind
+			title, meta = strings.ToUpper(e.Kind[:min(1, len(e.Kind))])+e.Kind[min(1, len(e.Kind)):], nil
 		}
-		meta := e.Kind
-		if e.When != "" {
-			meta += " · " + e.When
+		if at, err := time.Parse(time.RFC3339, e.When); err == nil {
+			meta = append(meta, at.Local().Format("2 Jan 2006"))
+		} else if e.When != "" {
+			meta = append(meta, e.When)
 		}
-		items = append(items, EvidenceItem{Title: title, Meta: meta, Body: e.Excerpt})
+		items = append(items, EvidenceItem{Title: title, Meta: strings.Join(meta, " · "), Body: plainQuote(e.Excerpt, e.Title)})
 	}
 	return items
 }
 
-// Ask handles POST /ask. Input: JSON body {"question": string, "context": string, "conversation_id": string, "brain": string, "go": bool}, everything but the question optional. go carries the user's explicit go-ahead for the one guarded step (a send, a delete, a purchase — see agent.WithGo) this exact question is asking for; it applies to this turn only. Output: 202 with JSON {"id": string, "conversation_id": string} written immediately; the question then runs in the background and its progress and answer arrive on /events tagged with that id. A conversation_id appends this question and its answer to that conversation; without one a conversation is opened, titled from the question's first eight words, and its id comes back in the body. A body that fails to decode as JSON gets 400, and so does a blank question, and so does one naming a brain this daemon has no asker for — the message names the brains it does have — because a question meant for one model answered by another, under the other's name, is not something the window or an eval can see. An empty brain field is not a name and always means the default asker.
+// quoteMarks are the markdown marks a stored note is written with that stand alone, a heading's at the start of a line and a line that fences code, and the pair around bold words. A pair of __ is left, since it also stands around names in code.
+var quoteMarks = regexp.MustCompile("(?m)^[ \\t]*#{1,6}[ \\t]+|^[ \\t]*```[^`\\n]*$|\\B\\*\\*(\\S(?:.*?\\S)?)\\*\\*\\B")
+
+// codeMarks are the pair around code in a line.
+var codeMarks = regexp.MustCompile("`([^`\\n]+)`")
+
+// plainQuote is a row's words as the owner reads them. Input: the stored text and the title shown above it. Output: its lines without markdown marks, without empty lines and without the title said again.
+func plainQuote(text, title string) string {
+	var lines []string
+	for line := range strings.Lines(codeMarks.ReplaceAllString(quoteMarks.ReplaceAllString(text, "$1"), "$1")) {
+		if line = strings.TrimSpace(line); line != "" && line != title {
+			lines = append(lines, line)
+		}
+	}
+	if len(lines) == 0 {
+		return text
+	}
+	return strings.Join(lines, "\n")
+}
+
+// shownBytes caps what the box said, which is a lead, one question and its choices.
+const shownBytes = 1200
+
+// Ask handles POST /ask. Input: JSON body {"question": string, "context": string, "conversation_id": string, "brain": string, "go": bool, "shown": string, "item": string, "item_question": string, "proposes": bool}, everything but the question optional. shown is what the box said when the owner wrote, in plain text, and item and item_question are the work item the owner is talking about and its question as shown, which is the only question an answer of theirs may be passed on to. go carries the user's explicit go-ahead for the one guarded step (a send, a delete, a purchase — see agent.WithGo) this exact question is asking for; it applies to this turn only. Output: 202 with JSON {"id": string, "conversation_id": string} written immediately; the question then runs in the background and its progress and answer arrive on /events tagged with that id. A conversation_id appends this question and its answer to that conversation; without one a conversation is opened, titled from the question's first eight words, and its id comes back in the body. A body that fails to decode as JSON gets 400, and so does a blank question, and so does one naming a brain this daemon has no asker for — the message names the brains it does have — because a question meant for one model answered by another, under the other's name, is not something the window or an eval can see. An empty brain field is not a name and always means the default asker.
 func (s *Server) Ask(w http.ResponseWriter, r *http.Request) {
 	var req struct {
 		Question       string `json:"question"`
@@ -366,6 +408,11 @@ func (s *Server) Ask(w http.ResponseWriter, r *http.Request) {
 		ConversationID string `json:"conversation_id"`
 		Brain          string `json:"brain"`
 		Go             bool   `json:"go"`
+		Shown          string `json:"shown"`
+		Item           string `json:"item"`
+		ItemQuestion   string `json:"item_question"`
+		// Proposes says the asking window shows what the card tool proposes; without it the tool is not offered.
+		Proposes bool `json:"proposes"`
 	}
 	if !DecodeJSON(w, r, &req) {
 		return
@@ -393,6 +440,14 @@ func (s *Server) Ask(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, "no conversation with id "+req.ConversationID, http.StatusNotFound)
 		return
 	}
+	// What the box said is stored once for as long as it stays the same, ahead of the question it was said before, so follow-ups read it as part of the thread.
+	shown := util.UTF8Bytes(strings.TrimSpace(req.Shown), shownBytes)
+	if shown != "" && convID != 0 && shown != s.lastShown(r.Context(), convID) {
+		if _, err := s.store.AddTurn(r.Context(), convID, "june", shown, db.ShownKind, nil, nil); err != nil {
+			slog.Error("ask: could not store what the box showed", "conversation_id", convID, "error", err)
+		}
+	}
+	box := boxAsk{material: shown, item: req.Item, question: req.ItemQuestion, proposes: req.Proposes}
 	// The thread so far is read before this question is stored, so the model is given what was said before rather than a copy of what is being asked right now.
 	history := s.historyFor(r.Context(), convID)
 	if convID != 0 {
@@ -406,7 +461,7 @@ func (s *Server) Ask(w http.ResponseWriter, r *http.Request) {
 	w.WriteHeader(http.StatusAccepted)
 	json.NewEncoder(w).Encode(map[string]string{"id": id, "conversation_id": conversationIDString(convID)})
 
-	go s.run(asker, id, convID, req.Question, req.Context, req.Go, history)
+	go s.run(asker, id, convID, req.Question, req.Context, req.Go, history, box)
 }
 
 // conversationFor decides which conversation this ask belongs to. Input: the request context, the conversation id the caller named (empty when it named none), the question, and the brain the caller asked for. Output: the conversation's row id and true, or 0 and false when the caller named a conversation this daemon does not have — an id that is not a number, or one whose row has since been deleted. A named id is read back from the store before it is used, because AddTurn refuses a turn on a conversation that is not there: without this check the handler would answer 202 with an id the window then draws an answer under and loses on its next reload.
@@ -440,7 +495,7 @@ func conversationIDString(id int64) string {
 	return strconv.FormatInt(id, 10)
 }
 
-// run asks the question through asker (the default, or the brain the request named) and broadcasts its progress under id: a status event first (AskText reports no earlier progress hook, so this is the only point one can fire), then one tool event per tool call as askText's own loop makes it — via the ToolObserver wrapped onto the ask context below, which fires live, twice per hop (once with its argument summary before it runs, once with its result summary after), rather than only after AskText returns — then the answer, then done. allowGo carries the request's "go" flag onto the context (see agent.WithGo) so a guarded click or Enter-with-a-message this question asks for can actually run. A failed AskText stores the failure as an "june" turn of kind "error" (when convID is not 0) and broadcasts error instead of answer and done. When convID is not 0 the answer is also stored as a turn in that conversation, with its evidence and the names of the tools behind it, and the answer event carries the conversation's id. Either way, a trace whose tool hops include a screen tool is also filed as an act run (see recordActRun), win or lose, so the later "watch me once" replay learning has data to study, and what the turn cost in tokens is filed too (see recordTokenUse), win or lose, so the user can see what each provider is costing them. The ask is registered as running for the whole call (see startAsk and DrawingAsk), so any ring or marks its screen tools draw are broadcast under this same id.
+// run asks the question through asker (the default, or the brain the request named) and broadcasts its progress under id: a status event first (AskText reports no earlier progress hook, so this is the only point one can fire), then one tool event per tool call as askText's own loop makes it — via the ToolObserver wrapped onto the ask context below, which fires live, twice per hop (once with its argument summary before it runs, once with its result summary after), rather than only after AskText returns — then the answer, then done. allowGo carries the request's "go" flag onto the context (see agent.WithGo) so a guarded click or Enter-with-a-message this question asks for can actually run. A failed AskText stores the failure as an "june" turn of kind "error" (when convID is not 0) and broadcasts error instead of answer and done. When convID is not 0 the answer is also stored as a turn in that conversation, with its evidence and the names of the tools behind it, and the answer event carries the conversation's id. Either way, a trace whose tool hops include a screen tool is also filed as an act run (see recordActRun), win or lose, so the later "watch me once" replay learning has data to study, and what the turn cost in tokens is filed too (see RecordTokenUse), win or lose, so the user can see what each provider is costing them. The ask is registered as running for the whole call (see startAsk and DrawingAsk), so any ring or marks its screen tools draw are broadcast under this same id.
 // askerWithHistory is an Asker that can also be given the conversation so far. Both production askers have it; the test fakes need not, so it is asked for rather than required.
 type askerWithHistory interface {
 	AskTextWith(ctx context.Context, history agent.History, question string) (agent.TurnTrace, error)
@@ -459,7 +514,25 @@ func (s *Server) historyFor(ctx context.Context, convID int64) agent.History {
 	return agent.HistoryFromTurns(turns)
 }
 
-func (s *Server) run(asker Asker, id string, convID int64, question, screenContext string, allowGo bool, history agent.History) {
+// boxAsk is what the box held when the owner wrote: its text as material for the model, and the work item and question an answer may be passed on to.
+type boxAsk struct {
+	material, item, question string
+	// proposes is true when the asking window shows what the card tool proposes.
+	proposes bool
+}
+
+// lastShown returns the newest stored text of what the box showed in a conversation, "" for none.
+func (s *Server) lastShown(ctx context.Context, convID int64) string {
+	turns, _ := s.store.ConversationTurns(ctx, convID)
+	for i := len(turns) - 1; i >= 0; i-- {
+		if turns[i].Kind == db.ShownKind {
+			return turns[i].Text
+		}
+	}
+	return ""
+}
+
+func (s *Server) run(asker Asker, id string, convID int64, question, screenContext string, allowGo bool, history agent.History, box boxAsk) {
 	// Registered for as long as the turn lasts, so a ring or a set of marks drawn by its point_at or show_marks is stamped with this question's id (see DrawingAsk).
 	s.startAsk(id)
 	defer s.endAsk(id)
@@ -469,8 +542,21 @@ func (s *Server) run(asker Asker, id string, convID int64, question, screenConte
 	freshPath()
 
 	q := question
+	if box.material != "" {
+		material := box.material
+		if s.ItemEnd != nil && box.item != "" {
+			if end := strings.TrimSpace(hide.Secrets(s.ItemEnd(box.item))); end != "" {
+				material += "\n" + agent.ShownEnd + "\n" + end
+			}
+		}
+		q = agent.Shown(material) + q
+	}
+	// What waits for the owner goes ahead of every typed question, so words that answer a waiting job are not taken for new work.
+	if s.Waiting != nil {
+		q = s.Waiting(context.Background()) + q
+	}
 	if screenContext != "" {
-		q = db.ScreenAsk(screenContext, question)
+		q = db.ScreenAsk(screenContext, q)
 	}
 
 	ctx, cancel := context.WithTimeout(context.Background(), askTimeout)
@@ -487,6 +573,16 @@ func (s *Server) run(asker Asker, id string, convID int64, question, screenConte
 	if allowGo {
 		ctx = agent.WithGo(ctx)
 	}
+	ctx = agent.WithTyped(agent.WithShownItem(ctx, box.item, box.question))
+	if box.material != "" && box.proposes {
+		ctx = agent.WithUnderItem(ctx)
+	}
+	// What the card tool proposes is shown on the card by the window, which sends it only when the owner presses.
+	ctx = agent.WithProposer(ctx, func(p agent.Proposal) {
+		detail, _ := json.Marshal(p)
+		s.hub.broadcast(Event{ID: id, Type: "propose", Text: p.Text, Detail: string(detail), Evidence: []EvidenceItem{}, Actions: []ActionItem{}})
+	})
+	ctx = agent.WithOwnWords(ctx, question)
 	// An asker that can read the thread is given it, so a follow-up like "do it again" knows what it refers to.
 	var trace agent.TurnTrace
 	var err error
@@ -504,7 +600,7 @@ func (s *Server) run(asker Asker, id string, convID int64, question, screenConte
 	}
 	if err != nil {
 		s.recordActRun(trace, question, "error", err.Error())
-		s.recordTokenUse(trace, question, "text")
+		s.RecordTokenUse(trace, question, "text")
 		s.afterScreenRun(asker, trace, "error")
 		if convID != 0 {
 			// Filed as June's turn of kind "error" so the thread never shows a question with nothing under it.
@@ -521,7 +617,7 @@ func (s *Server) run(asker Asker, id string, convID int64, question, screenConte
 	}
 
 	s.recordActRun(trace, question, outcome, errMsg)
-	s.recordTokenUse(trace, question, "text")
+	s.RecordTokenUse(trace, question, "text")
 	s.afterScreenRun(asker, trace, outcome)
 	// The tool events themselves already went out live, via the ToolObserver wired onto ctx above — this only rebuilds the list of names for storage, not for broadcast, so they are not shown twice.
 	tools := make([]string, 0, len(trace.ToolHops))

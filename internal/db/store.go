@@ -22,6 +22,8 @@ type Store struct {
 	mu              sync.RWMutex
 	currentParentID int64 // bookmark for session
 	currentTaskID   int64 // bookmark for task
+	// contextReadAt is when GetImplicitContext last ran, in Unix nanoseconds.
+	contextReadAt atomic.Int64
 	// currentTaskName is the content of the node currentTaskID points at, so LogSemanticNode can tell "the same thread as the last write" from "a different thread that happened to be written next". Without it SameTask files a summary under whichever task was touched last.
 	currentTaskName string
 	// userID is the root node every day node hangs off, kept so a day can be created after New has returned.
@@ -31,19 +33,18 @@ type Store struct {
 	// clock is the source of "now" for day resolution, overridable by SetClock so a test can write across a midnight boundary. Nil means time.Now.
 	clock func() time.Time
 
-	// embedder/vectorIndex back HybridSearch's semantic half (see hybrid.go). Both nilable, wired via SetEmbedder/SetVectorIndex — a Store with neither set runs lexical-only.
+	// embedder, vectorDim and vectorFloor back HybridSearch's semantic half, set by SetEmbedder and SetVectorIndex. A Store without them runs lexical-only.
 	embedder    embedder
-	vectorIndex vectorIndex
-	// embedsAreFree is set by SetEmbedsAreFree when the embedder is the local engine rather than a metered API. See reconcileBackfillCandidates.
-	embedsAreFree bool
-	// vectorSimilarityFloor overrides minVectorSimilarity for embedders whose cosine scale differs from Gemini's. Zero means use the default. See SetVectorSimilarityFloor.
-	vectorSimilarityFloor float32
+	vectorDim   int
+	vectorFloor float64
+	// vectorSweep lets one ReconcileVectors run at a time, so two sweeps never embed the same rows.
+	vectorSweep sync.Mutex
 	// actRunSimilarityFloor overrides DefaultActRunSimilarity, the cosine a past screen run's question must reach to be offered as reference. Zero means use the default. See SetActRunSimilarityFloor.
 	actRunSimilarityFloor float64
 	// actRunBackfilling is held for the length of one background pass that embeds act run questions written before they were embedded, so several asks in a row start one pass between them rather than one each. See backfillActRunVectors.
 	actRunBackfilling atomic.Bool
 
-	// framesDir is june-db/frames next to the sqlite file. Empty for :memory: stores — vision JPEGs are skipped.
+	// framesDir is june-db/frames next to the sqlite file. Empty for :memory: stores — there are no pictures to delete.
 	framesDir string
 
 	// path is the sqlite file this store was opened from, "" for :memory:. QueryStore uses it to open a second, read-only connection — see query_store.go.

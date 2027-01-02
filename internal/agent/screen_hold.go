@@ -5,6 +5,8 @@ import (
 	"fmt"
 	"sync"
 	"time"
+
+	"june/internal/tracker"
 )
 
 // screenActions are the tools that move, type into or switch what is on screen, so two tasks running them at once fight over the same windows.
@@ -25,10 +27,13 @@ type screenHold struct {
 	last  time.Time
 }
 
-// screenBusy reports whether another task has the screen, for a screen action about to run: one whose context has not ended and which acted within screenIdleRelease. Input: the call's context and the tool's name. Output: "" when the call may go ahead, or the refusal to hand the model, naming the task that has the screen.
-func (a *Agent) screenBusy(ctx context.Context, name string) string {
-	if !screenActions[name] {
+// screenRefused says why a screen action about to run may not: June is paused, or another task whose context has not ended acted within screenIdleRelease. Input: the call's context and the tool's name. Output: "" when the call may go ahead, which it always may on a job's own browser page, or the refusal to hand the model.
+func (a *Agent) screenRefused(ctx context.Context, name string) string {
+	if !screenActions[name] || a.webTab(ctx) != nil {
 		return ""
+	}
+	if tracker.Paused() {
+		return tracker.ErrPaused.Error()
 	}
 	h := &a.screen
 	h.mu.Lock()
@@ -45,13 +50,18 @@ func (a *Agent) screenBusy(ctx context.Context, name string) string {
 
 // holdScreen gives the screen to the task whose screen action just went through; an action refused or stopped at the stop line claims nothing. Input: the call's context and the tool's name. Output: none.
 func (a *Agent) holdScreen(ctx context.Context, name string) {
-	if !screenActions[name] {
+	if !screenActions[name] || a.webTab(ctx) != nil {
 		return
 	}
 	h := &a.screen
 	h.mu.Lock()
 	defer h.mu.Unlock()
 	h.scope, h.done, h.label, h.last = a.askState(ctx), ctx.Done(), questionFrom(ctx), time.Now()
+}
+
+// ScreenPaused reports whether a job has to wait because June is paused and the job works on the owner's screen. Input: the job's context. Output: false for a job on a page of June's own browser.
+func (a *Agent) ScreenPaused(ctx context.Context) bool {
+	return tracker.Paused() && a.webTab(ctx) == nil
 }
 
 // ended reports whether a context's done channel has closed; a context that can never end has a nil channel and never has.

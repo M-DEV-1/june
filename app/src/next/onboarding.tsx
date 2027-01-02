@@ -38,6 +38,7 @@ import {
   type MicTest,
   type SetupView,
 } from "./api";
+import { ModelServer } from "./model-server";
 import { Face } from "./face";
 import { backgroundFeatures, bytes, hotkeyKeys, keyOnClipboard } from "./format";
 import { FeatureList, restartBlockedLine, useFeaturesUnderWay, useRestartBlocker, type UnderWay } from "./onboarding-features";
@@ -57,8 +58,9 @@ const STEPS: Step[] = ["welcome", "brain", "mic", "features", "done"];
 /** The localStorage key the screen showing is kept under. */
 const STEP_KEY = "june.setup.step";
 
-/** The logins June can answer questions through, under the names a person knows them by: Codex is how ChatGPT's plan is reached, and nobody outside a terminal calls it Codex. In the order the router tries them while none is picked (automaticRank in internal/ipc/brains.go), so the first one signed in is the one that answers. Grok is not here: the router sends it no questions (internal/agent/router.go), and a "Signed in" row for it read as a brain June could answer with. app is where a lapsed login is signed back into, which for ChatGPT's plan is the Codex app and not chatgpt.com: a browser sign-in gives June nothing. */
+/** The brains besides Gemini June can answer questions through, under the names a person knows them by: Codex is how ChatGPT's plan is reached, and nobody outside a terminal calls it Codex. The one GET /brains marks default is the one that answers. Grok is not here: the router sends it no questions (internal/agent/router.go), and a "Signed in" row for it read as a brain June could answer with. app is where a lapsed login is signed back into, which for ChatGPT's plan is the Codex app and not chatgpt.com: a browser sign-in gives June nothing. */
 const LOGINS: { id: string; name: string; app: string }[] = [
+  { id: "server", name: "Your own model server", app: "it" },
   { id: "codex", name: "ChatGPT", app: "Codex" },
   { id: "antigravity", name: "Antigravity", app: "Antigravity" },
   { id: "claude", name: "Claude", app: "Claude Code" },
@@ -210,15 +212,12 @@ export function GeminiKey({ saved, manage = false }: { saved: boolean; manage?: 
       {saved || manage ? (
         <div className="flex items-center justify-between gap-4">
           <div className="min-w-0">
-            <div className="flex items-center gap-1.5 text-ui">
-              {saved ? <Check aria-hidden className="size-3.5 text-primary" /> : null}
-              {saved ? "Gemini key saved" : "No Gemini key"}
-            </div>
-            <div className="mt-0.5 text-meta text-muted-foreground">{saved ? "June can answer, and you can talk to it out loud." : "Free from Google. Also lets you talk to June out loud."}</div>
+            <div className="text-read">{saved ? "Gemini key saved" : "No Gemini key"}</div>
+            <div className="text-ui text-muted-foreground">{saved ? "June can answer, and you can talk to it out loud." : "Free from Google. Also lets you talk to June out loud."}</div>
           </div>
           <div className="flex shrink-0 gap-1">
             {!open ? (
-              <Button variant="ghost" size="sm" onClick={() => setOpen(true)}>
+              <Button variant={saved ? "ghost" : "secondary"} size="sm" onClick={() => setOpen(true)}>
                 {saved ? "Use a different key" : "Add a key"}
               </Button>
             ) : null}
@@ -330,6 +329,7 @@ export function GeminiKey({ saved, manage = false }: { saved: boolean; manage?: 
 /** Every way June can be given a brain on this machine: the logins it found, and a Gemini key. Input: whether a key is saved. Output: the block. Shared by the setup screen and the panels Settings and Chats draw while nothing can answer, so there is one set of instructions, and none of them sends a person to a terminal or a config file. */
 export function BrainChoices({ geminiKey }: { geminiKey: boolean }) {
   const { data, isFetching, refetch } = useFreshBrainsQuery();
+  const { data: setup } = useSetupQuery();
   const openLink = useOpenLink();
   const logins = loginsFound(data?.brains ?? []);
   return (
@@ -370,10 +370,17 @@ export function BrainChoices({ geminiKey }: { geminiKey: boolean }) {
         </Group>
         {/* Said where the key is offered, not only in the installer's notes: the free tier is the one most people will pick, and Google's terms for it ask that nothing personal be sent — which notes about a screen are. */}
         <p className="mt-2 text-meta text-muted-foreground">
-          With a key, Google also gets your voice while you talk to June, screenshots June can't read as text, and June's notes on what you've been doing. On the free tier, Google may use all of it to improve its products, and people at Google may read it. Turning on billing for the key's Google project stops that.{" "}
+          With a key, Google also gets your voice while you talk to June and June's notes on what you've been doing. It gets a picture of your screen only when you ask June something, Gemini answers, and she has to look. On the free tier, Google may use all of it to improve its products, and people at Google may read it. Turning on billing for the key's Google project stops that.{" "}
           <TextLink onClick={() => openLink(GEMINI_TERMS_URL)}>Google's terms</TextLink>
         </p>
       </section>
+      {setup ? (
+        <Group>
+          <div className="px-4 py-3.5">
+            <ModelServer setup={setup} />
+          </div>
+        </Group>
+      ) : null}
       {/* Only the command-line logins count — signing in to claude.ai or chatgpt.com in a browser gives June nothing — so with no row to fix, the line names the apps rather than inviting a sign-in June cannot see. */}
       <p className="text-meta text-muted-foreground">
         {logins.length ? "Fixed a login, or signed in to another? " : "Use Claude Code, Codex or Antigravity on this PC? Sign in to it there, then "}
@@ -437,7 +444,8 @@ function StepFrame({ face, title, lead, children, footer }: { face?: "watching" 
       </h1>
       {lead ? <p className="mt-2 text-read text-muted-foreground">{lead}</p> : null}
       {children ? <div className="mt-8">{children}</div> : null}
-      <div className="mt-10 flex flex-wrap items-center gap-2">{footer}</div>
+      {/* The way on stays in sight at the foot of the window, however long the screen is. */}
+      <div className="sticky bottom-0 -mx-8 mt-6 flex flex-wrap items-center gap-2 border-t bg-background px-8 py-4">{footer}</div>
     </div>
   );
 }
@@ -802,7 +810,7 @@ function DoneStep({ setup, onBack }: { setup: SetupView; onBack: () => void }) {
     try {
       await saveSettings({ allow_fallback: on }).unwrap();
     } catch {
-      setFallbackProblem("That didn't change. You can change it later in Settings → Brain.");
+      setFallbackProblem("That didn't change. You can change it later in Settings → Models and accounts.");
     }
   };
 
@@ -905,7 +913,7 @@ function DoneStep({ setup, onBack }: { setup: SetupView; onBack: () => void }) {
           </button>
         </div>
       ) : (
-        <p className="mt-8 text-ui text-muted-foreground">June starts keeping notes now, but can't answer questions until it has a brain. Add a Gemini key or sign in to one of your AI apps any time in Settings → Brain.</p>
+        <p className="mt-8 text-ui text-muted-foreground">June starts keeping notes now, but can't answer questions until it has a brain. Add a Gemini key or sign in to one of your AI apps any time in Settings → Models and accounts.</p>
       )}
       {failed ? (
         <div role="alert" className="mt-4">
@@ -980,7 +988,7 @@ export function Onboarding({ setup }: { setup: SetupView }) {
         </div>
       </header>
       <div className="min-h-0 flex-1 overflow-y-auto">
-        <main className="mx-auto w-full max-w-[36rem] px-8 pt-14 pb-20">{body}</main>
+        <main className="mx-auto w-full max-w-[36rem] px-8 pt-14">{body}</main>
       </div>
     </div>
   );

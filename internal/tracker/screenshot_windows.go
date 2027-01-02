@@ -1,17 +1,15 @@
 package tracker
 
 import (
-	"bytes"
 	"context"
 	"errors"
 	"fmt"
 	"image"
-	"image/png"
-	"sync"
-	"syscall"
 	"unsafe"
 
 	"golang.org/x/sys/windows"
+
+	"june/internal/util"
 )
 
 var (
@@ -20,8 +18,6 @@ var (
 	procGetSystemMetrics       = shotUser32.NewProc("GetSystemMetrics")
 	procGetDC                  = shotUser32.NewProc("GetDC")
 	procReleaseDC              = shotUser32.NewProc("ReleaseDC")
-	procGetCursorPos           = shotUser32.NewProc("GetCursorPos")
-	procEnumDisplayMonitors    = shotUser32.NewProc("EnumDisplayMonitors")
 	procCreateCompatibleDC     = shotGdi32.NewProc("CreateCompatibleDC")
 	procCreateCompatibleBitmap = shotGdi32.NewProc("CreateCompatibleBitmap")
 	procSelectObject           = shotGdi32.NewProc("SelectObject")
@@ -73,6 +69,9 @@ func virtualDesktop() image.Rectangle {
 
 // grabVirtual captures every monitor at once with GDI. Output: the picture with its own 0,0 at the top-left, and the desktop point that pixel 0,0 is, which callers add back to turn a picture point into a screen point; or an error when any GDI call fails, which is what happens on the lock screen.
 func grabVirtual() (*image.RGBA, image.Point, error) {
+	if util.DesktopOff() {
+		return nil, image.Point{}, util.ErrDesktopOff
+	}
 	desk := virtualDesktop()
 	w, h := desk.Dx(), desk.Dy()
 	if w <= 0 || h <= 0 {
@@ -113,60 +112,4 @@ func grabVirtual() (*image.RGBA, image.Point, error) {
 		return nil, image.Point{}, fmt.Errorf("GetDIBits copied %d of %d rows", lines, h)
 	}
 	return bgraToRGBA(pix, w, h), desk.Min, nil
-}
-
-// grabScreen returns a PNG of every monitor for the vision tier, the same contract as on Linux. Pixel 0,0 is the virtual desktop's top-left corner, which screenLayout accounts for.
-func grabScreen(_ context.Context) ([]byte, error) {
-	defer standAside()()
-	img, _, err := grabVirtual()
-	if err != nil {
-		return nil, err
-	}
-	var buf bytes.Buffer
-	// BestSpeed: this PNG is decoded again in the same process moments later, so smaller bytes buy nothing and the default level costs several times the time on a large desktop.
-	enc := png.Encoder{CompressionLevel: png.BestSpeed}
-	if err := enc.Encode(&buf, img); err != nil {
-		return nil, fmt.Errorf("encode screenshot: %w", err)
-	}
-	return buf.Bytes(), nil
-}
-
-// monitorRects collects the rectangles EnumDisplayMonitors reports. The callback is made once because syscall.NewCallback slots are never freed and the process can hold only about two thousand; the mutex keeps two screenLayout calls from writing into one list.
-var (
-	monitorMu    sync.Mutex
-	monitorRects []image.Rectangle
-	monitorEnum  = syscall.NewCallback(func(_, _ uintptr, rect *windows.Rect, _ uintptr) uintptr {
-		monitorRects = append(monitorRects, image.Rect(int(rect.Left), int(rect.Top), int(rect.Right), int(rect.Bottom)))
-		return 1
-	})
-)
-
-// screenLayout reports the monitor rectangles and a point on the monitor the user is working on, both in the screenshot's own coordinates: the virtual-desktop position minus the desktop's top-left corner, so a monitor left of the primary does not come out negative.
-// The point is the centre of the window in front, which says which monitor the user is on better than the pointer does; the pointer stands in when no window has focus. Output: (nil, (-1,-1)) when no monitor is reported.
-func screenLayout() ([]image.Rectangle, image.Point) {
-	unknown := image.Pt(-1, -1)
-	origin := virtualDesktop().Min
-
-	monitorMu.Lock()
-	monitorRects = nil
-	ok, _, _ := procEnumDisplayMonitors.Call(0, 0, monitorEnum, 0)
-	mons := monitorRects
-	monitorRects = nil
-	monitorMu.Unlock()
-	if ok == 0 || len(mons) == 0 {
-		return nil, unknown
-	}
-	for i := range mons {
-		mons[i] = mons[i].Sub(origin)
-	}
-
-	if frame, ok := windowFrame(windows.GetForegroundWindow()); ok {
-		c := frame.Sub(origin)
-		return mons, image.Pt((c.Min.X+c.Max.X)/2, (c.Min.Y+c.Max.Y)/2)
-	}
-	var p struct{ X, Y int32 }
-	if r, _, _ := procGetCursorPos.Call(uintptr(unsafe.Pointer(&p))); r != 0 {
-		return mons, image.Pt(int(p.X), int(p.Y)).Sub(origin)
-	}
-	return mons, unknown
 }

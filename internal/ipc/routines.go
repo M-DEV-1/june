@@ -10,6 +10,7 @@ import (
 	"strings"
 	"time"
 
+	"june/internal/agent"
 	"june/internal/db"
 	"june/internal/proactive"
 	"june/internal/util"
@@ -42,7 +43,7 @@ func viewRoutine(r db.Routine) RoutineView {
 		Schedule:      r.Schedule,
 		Enabled:       r.Enabled,
 		LastRun:       lastRun,
-		LastAnswer:    r.LastAnswer,
+		LastAnswer:    strings.TrimSpace(strings.TrimPrefix(r.LastAnswer, db.RoutineBlocked)),
 		ScheduleError: scheduleError,
 	}
 }
@@ -148,26 +149,43 @@ func (s *Server) RoutineRun(w http.ResponseWriter, r *http.Request) {
 	w.WriteHeader(http.StatusAccepted)
 	json.NewEncoder(w).Encode(map[string]string{"id": strconv.FormatInt(id, 10)})
 
-	go s.runRoutine(id, routine.Text)
+	go s.runRoutine(routine)
 }
 
-// runRoutine asks one routine's instruction and files what it said, on its own goroutine and its own askTimeout-bounded context. Input: the routine's row id and its instruction. Output: none — the answer is recorded as the routine's last run and, unless it was exactly "NOTHING", delivered as a notice. A failure is logged rather than returned: the caller has already been answered, and the in-flight claim is released either way.
-func (s *Server) runRoutine(id int64, text string) {
+// runRoutine asks one routine's instruction and files what it said, on its own goroutine and its own askTimeout-bounded context. Input: the routine. Output: none — the answer is recorded as the routine's last run and, unless it was exactly "NOTHING", delivered as a notice. A failure is logged rather than returned: the caller has already been answered, and the in-flight claim is released either way.
+func (s *Server) runRoutine(r db.Routine) {
+	id := r.ID
 	defer s.store.Finish(id)
 
 	ctx, cancel := context.WithTimeout(context.Background(), askTimeout)
 	defer cancel()
-	trace, err := s.asker.AskText(ctx, text+db.RoutineSuffix)
+	answer, err := s.AskRoutine(ctx, r, s.asker.AskText)
 	if err != nil {
 		slog.Error("routine: the run-now ask failed", "id", id, "error", err)
 		return
 	}
-	answer := strings.TrimSpace(trace.Answer)
 	if err := s.store.SetRoutineRun(ctx, id, time.Now(), answer); err != nil {
 		slog.Error("routine: could not record the run", "id", id, "error", err)
 		return
 	}
-	if answer != db.RoutineNothing {
-		s.sayNotice(Notice{Title: "Routine", Body: answer, Place: "routine", ID: strconv.FormatInt(id, 10), Kind: "routine"})
+	// They pressed for this run, so a reason they were told before is told again.
+	if news := db.RoutineNews(answer, ""); news != "" {
+		s.sayNotice(Notice{Title: r.Heading(), Body: news, Place: "routine", ID: strconv.FormatInt(id, 10), Kind: "routine"})
 	}
+}
+
+// AskRoutine puts a routine to ask and files the tokens it took. A habit's goes to Prepare instead, since a model wrote its instruction and it must change nothing. Output: the answer.
+func (s *Server) AskRoutine(ctx context.Context, r db.Routine, ask func(context.Context, string) (agent.TurnTrace, error)) (string, error) {
+	question := r.Text + db.RoutineSuffix
+	if r.Habit {
+		var links []string
+		if r.Place != "" {
+			links = []string{"https://" + r.Place}
+			question += "\n\nThe page this is about: " + links[0]
+		}
+		ask = func(ctx context.Context, q string) (agent.TurnTrace, error) { return s.Prepare(ctx, q, links) }
+	}
+	trace, err := ask(ctx, question)
+	s.RecordTokenUse(trace, "", "routine")
+	return strings.TrimSpace(trace.Answer), err
 }

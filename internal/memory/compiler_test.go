@@ -212,6 +212,13 @@ func TestCompiler_Reconcile(t *testing.T) {
 			wantUpdates: []updateCall{{id: 7, content: "user prefers terse and concise responses"}},
 		},
 		{
+			name:      "an update of a note that was not offered is a new note",
+			facts:     []string{"user works in Go"},
+			ops:       []memory.NoteOp{{Action: "update", ID: 8, Content: "user works in Go"}},
+			existing:  []memory.NoteRef{{ID: 7, Content: "user prefers terse responses"}},
+			wantNotes: []noteCall{{content: "user works in Go", kind: "fact"}},
+		},
+		{
 			// A reconciliation the model could not do must still keep the facts: they get logged as new notes rather than dropped.
 			name:   "a failed reconciliation call falls back to logging every fact",
 			facts:  []string{"user prefers terse responses", "user is debugging the React PR"},
@@ -363,5 +370,21 @@ func TestCompiler_ForceFlush_WritesTheFallbackWhenTheDeadlineHits(t *testing.T) 
 	}
 	if !strings.Contains(store.semantic[0].Summary, "VSCode | main.go") {
 		t.Errorf("fallback summary = %q, want it to carry the drained activity's app and title", store.semantic[0].Summary)
+	}
+}
+
+// TestIngest_APictureOfATerminalDoesNotFlushOnEveryRead checks that text read off pictures enters the buffer as its newest words only, so that a dense terminal does not cost one attribution call per read.
+func TestIngest_APictureOfATerminalDoesNotFlushOnEveryRead(t *testing.T) {
+	llm := &fakeSummarizer{}
+	compiler := memory.NewCompiler(llm, &fakeStorage{})
+	for range 5 {
+		compiler.Ingest(t.Context(), tracker.Activity{App: "Terminal", Title: "zsh", FromPicture: true, ScreenText: strings.Repeat("an old line of the log\n", 400) + "the newest line"})
+	}
+	buffer := compiler.GetCurrentBuffer()
+	if len(buffer) != 5 {
+		t.Fatalf("%d of 5 reads are still in the buffer, so the others were sent off", len(buffer))
+	}
+	if text := buffer[0].ScreenText; !strings.HasSuffix(text, "the newest line") || memory.CountWords(text) > 200 {
+		t.Errorf("a read entered the buffer with %d words ending in %q", memory.CountWords(text), text[len(text)-20:])
 	}
 }

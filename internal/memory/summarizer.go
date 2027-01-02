@@ -5,13 +5,18 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"june/internal/util"
+	"maps"
+	"slices"
 	"strings"
 	"sync"
 
 	"google.golang.org/genai"
 
 	"june/internal/config"
+	"june/internal/hide"
 	"june/internal/obs"
+	"june/internal/spend"
 	"june/internal/tracker"
 )
 
@@ -28,7 +33,12 @@ type GeminiSummarizer struct {
 	backgroundFallback TextBackend
 	// gate, when set, is checked before every direct Gemini request this summarizer makes. See SetRequestGate.
 	gate RequestGate
+	// own, when set, returns the owner's own model server while that is their choice, and nil otherwise. See SetOwnServer.
+	own func() TextBackend
 }
+
+// SetOwnServer tells the summarizer how to find the owner's own server. While it returns a backend every text duty is written there and no picture is sent anywhere. It is asked at each call, so a new choice holds from the next one. The daemon sets it before any duty runs.
+func (g *GeminiSummarizer) SetOwnServer(own func() TextBackend) { g.own = own }
 
 // SetIdentity gives the summarizer a way to look up who the user is at prompt time. It is a lookup rather than a string because the entry can be corrected mid-session.
 func (g *GeminiSummarizer) SetIdentity(lookup func(context.Context) string) {
@@ -82,10 +92,16 @@ func (g *GeminiSummarizer) jobBackend(job string) TextBackend {
 	return g.jobBackends[job]
 }
 
-// text answers one background duty's prompt. Input: the config.Job* name the duty runs as, the prompt, and whether the answer must be JSON. Output: the model's text, or an error — errNoModelText when the model answered with nothing, the provider's own error otherwise.
+// text answers one background duty's prompt. Input: the config.Job* name the duty runs as, the prompt, and the shape of the JSON it must answer in, nil for plain text. Output: the model's text, or an error — errNoModelText when the model answered with nothing, the provider's own error otherwise.
 // A duty with a backend installed goes to it and the metered request gate is never consulted, because a backend is by definition not the metered API and reserving a slot for it would spend the allowance the move was meant to protect. A duty with no backend takes the same direct Gemini call every duty took before this existed.
 // A backend cannot be told to answer in JSON the way the SDK can with ResponseMIMEType, so a JSON duty routed to one gets whatever that provider wraps its JSON in; the daemon strips a markdown fence when it installs the backend, which is where the knowledge of that lives.
-func (g *GeminiSummarizer) text(ctx context.Context, job, prompt string, wantJSON bool) (string, error) {
+func (g *GeminiSummarizer) text(ctx context.Context, job, prompt string, shape *genai.Schema) (string, error) {
+	ctx = spend.For(ctx, strings.ReplaceAll(job, "_", " "))
+	if g.own != nil {
+		if own := g.own(); own != nil {
+			return own(ctx, prompt)
+		}
+	}
 	if backend := g.jobBackend(job); backend != nil {
 		return backend(ctx, prompt)
 	}
@@ -97,17 +113,27 @@ func (g *GeminiSummarizer) text(ctx context.Context, job, prompt string, wantJSO
 		return "", err
 	}
 	var cfg *genai.GenerateContentConfig
-	if wantJSON {
-		cfg = &genai.GenerateContentConfig{ResponseMIMEType: "application/json"}
+	if shape != nil {
+		cfg = &genai.GenerateContentConfig{ResponseMIMEType: "application/json", ResponseSchema: shape}
 	}
-	resp, err := g.client.Models.GenerateContent(ctx, model, genai.Text(prompt), cfg)
-	if err != nil {
-		return "", err
-	}
-	if len(resp.Candidates) == 0 || len(resp.Candidates[0].Content.Parts) == 0 {
-		return "", errNoModelText
-	}
-	return resp.Candidates[0].Content.Parts[0].Text, nil
+	return hide.Call(ctx, prompt, func(hidden string) (string, error) { return g.generate(ctx, model, hidden, genai.Text(hidden), cfg) })
+}
+
+// generate makes one direct Gemini request and files its cost. words is the text of contents.
+func (g *GeminiSummarizer) generate(ctx context.Context, model, words string, contents []*genai.Content, cfg *genai.GenerateContentConfig) (string, error) {
+	return spend.Wrap("gemini", model, func(ctx context.Context, _ string) (string, error) {
+		resp, err := g.client.Models.GenerateContent(ctx, model, contents, cfg)
+		if err != nil {
+			return "", err
+		}
+		spend.ReportGemini(ctx, resp.UsageMetadata)
+		// An answer can come in several parts.
+		text := resp.Text()
+		if text == "" {
+			return "", errNoModelText
+		}
+		return text, nil
+	})(ctx, words)
 }
 
 // ErrNoGeminiKey is what a duty with no backend of its own fails with on a summarizer built without a key.
@@ -167,11 +193,11 @@ Candidate facts:
 Return a JSON array with one object per candidate in the same order:
 [{"action":"add"|"update"|"skip","id":<existing_id or 0>,"content":"<text for add/update, empty for skip>"}]
 Be deterministic. Do not invent facts. Merge wording when updating.`,
-		strings.Join(existingLines, "\n"),
-		strings.Join(candidates, "\n"))
+		util.Quote(strings.Join(existingLines, "\n")),
+		util.Quote(strings.Join(candidates, "\n")))
 
 	_, genSpan := tracer.Start(ctx, "Generate.ReconcileNotes")
-	text, err := g.text(ctx, config.JobPersonalContext, prompt, true)
+	text, err := g.text(ctx, config.JobPersonalContext, prompt, noteOpsShape)
 	if err != nil {
 		genSpan.RecordError(err)
 		genSpan.End()
@@ -188,13 +214,45 @@ Be deterministic. Do not invent facts. Merge wording when updating.`,
 
 // attributionRules is the rule block of the attribution prompt. "summary" is the line that ends up in memory as the record of a slice of the day, so it is told to name the activity rather than the application it happened in; "state" is held to the same voice for the same reason.
 const attributionRules = `Rules:
-- Reuse a thread id when the activity continues that throughline; use 0 only for a new one.
+- Say what the activity was first, in "summary" and "subject", and only then choose "id". Reuse an id only when that thread's own subject, before the "::", names this activity. What stands after the "::" is only where it was last seen and can be misfiled, so it is no reason to reuse it. Otherwise use 0 and a subject of its own.
 - Emit MULTIPLE threads for concurrent activities. NEVER collapse entertainment into work or vice-versa.
 - "state" is the SPECIFIC position within the thread, from the screen: the scene of a show, the section of an article, the feature being worked on. Name the thing, not the app; no counts or times.
 - "summary" is what the user did here, in plain words: the activity itself, never the app or site it happened in.
 - "subject" is what the user would call this to a friend: short, stable, plain-spoken; no title case, ampersands, app or file names, or report labels.
 - "novel" is true only if this throughline appears genuinely new.
 - "identity" holds ONLY durable facts about the PERSON (identity, lasting preferences, skills, relationships). Projects and shows are threads, NOT identity. Usually empty.`
+
+// noteOpsShape, mergedNotesShape and attributionShape are the JSON the duties must answer in, field for field what NoteOp, MergedNote and ThreadAttribution read.
+var (
+	word         = &genai.Schema{Type: genai.TypeString}
+	number       = &genai.Schema{Type: genai.TypeInteger}
+	noteOpsShape = listOf(object(map[string]*genai.Schema{
+		"action": {Type: genai.TypeString, Enum: []string{"add", "update", "skip"}}, "id": number, "content": word,
+	}))
+	mergedNotesShape = listOf(object(map[string]*genai.Schema{"text": word, "from": listOf(number)}))
+	attributionShape = object(map[string]*genai.Schema{
+		"threads": listOf(inOrder(object(map[string]*genai.Schema{
+			"id": number, "subject": word, "state": word, "summary": word, "novel": {Type: genai.TypeBoolean},
+			"kind": {Type: genai.TypeString, Enum: []string{"work", "project", "entertainment", "learning", "routine", "person"}},
+		}), "summary", "subject", "id", "kind", "state", "novel")),
+		"identity": listOf(word),
+	})
+)
+
+func listOf(item *genai.Schema) *genai.Schema {
+	return &genai.Schema{Type: genai.TypeArray, Items: item}
+}
+
+// object is a JSON object that must hold every one of its fields.
+func object(fields map[string]*genai.Schema) *genai.Schema {
+	return &genai.Schema{Type: genai.TypeObject, Properties: fields, Required: slices.Sorted(maps.Keys(fields))}
+}
+
+// inOrder makes a model write an object's fields in this order, so that what it wrote first can guide the rest.
+func inOrder(shape *genai.Schema, fields ...string) *genai.Schema {
+	shape.PropertyOrdering = fields
+	return shape
+}
 
 // AttributeThreads maps recent screen activity onto ongoing threads, one update per concurrent throughline (so watching + coding never collapse into one thread) with the SPECIFIC state within each, plus any durable PERSON facts as identity.
 func (g *GeminiSummarizer) AttributeThreads(ctx context.Context, activities []tracker.Activity, existing []Thread) (*ThreadAttribution, error) {
@@ -212,7 +270,12 @@ func (g *GeminiSummarizer) AttributeThreads(ctx context.Context, activities []tr
 	prompt := AttributePrompt(activities, existing, identity)
 
 	_, genSpan := tracer.Start(ctx, "Generate.AttributeThreads")
-	text, err := g.text(ctx, config.JobEpisodeSummary, prompt, true)
+	text, err := g.text(ctx, config.JobEpisodeSummary, prompt, attributionShape)
+	if err != nil {
+		if fallback, ok := g.fallbackText(ctx, err, prompt); ok {
+			text, err = fallback, nil
+		}
+	}
 	if err != nil {
 		genSpan.RecordError(err)
 		genSpan.End()
@@ -225,59 +288,6 @@ func (g *GeminiSummarizer) AttributeThreads(ctx context.Context, activities []tr
 		return nil, fmt.Errorf("parse thread attribution: %w", err)
 	}
 	return &attr, nil
-}
-
-const screenSightPrompt = `You are the eyes of an ambient OS companion. Extract what is on this screen as JSON so it can be searched later.
-Be factual and concise. Present tense. Do not invent.
-
-- user_activity: one short phrase for what the user is doing (editing a file, watching a scene, reading an article).
-- visible_text: the meaningful visible strings as separate items — messages as "Name: text", terminal errors, headings, code symbols. Not chrome (tabs, buttons, cookies).
-- summary: one sentence backup if the lists are thin.
-
-{"user_activity":"","visible_text":[],"summary":""}`
-
-// AnalyzeScreen sends a screenshot to the multimodal model and returns a structured moment (activity + visible chunks). Zero value on any failure so the caller can fall back to accessibility text.
-func (g *GeminiSummarizer) AnalyzeScreen(ctx context.Context, png []byte) ScreenSight {
-	// A picture goes only to the Gemini API, so without a key there is nothing to ask.
-	if len(png) == 0 || g.client == nil {
-		return ScreenSight{}
-	}
-
-	tracer := obs.GetTracer(ctx, "june.memory")
-	ctx, span := tracer.Start(ctx, "GeminiSummarizer.AnalyzeScreen")
-	defer span.End()
-
-	ctx, cancel := context.WithTimeout(ctx, summarizerCallTimeout)
-	defer cancel()
-
-	parts := []*genai.Part{
-		genai.NewPartFromText(screenSightPrompt),
-		genai.NewPartFromBytes(png, "image/png"),
-	}
-	contents := []*genai.Content{genai.NewContentFromParts(parts, genai.RoleUser)}
-
-	model := config.BackgroundModel(config.JobScreenSight)
-	var resp *genai.GenerateContentResponse
-	err := g.allow(model)
-	if err == nil {
-		resp, err = g.client.Models.GenerateContent(ctx, model, contents, &genai.GenerateContentConfig{
-			ResponseMIMEType: "application/json",
-		})
-	}
-	if err != nil {
-		span.RecordError(err)
-		return ScreenSight{}
-	}
-	if len(resp.Candidates) == 0 || len(resp.Candidates[0].Content.Parts) == 0 {
-		return ScreenSight{}
-	}
-	return ParseScreenSight(resp.Candidates[0].Content.Parts[0].Text)
-}
-
-// DescribeScreen is AnalyzeScreen flattened to one string. Kept for callers that only need text.
-func (g *GeminiSummarizer) DescribeScreen(ctx context.Context, png []byte) string {
-	s := g.AnalyzeScreen(ctx, png)
-	return ComposeMoment(s.UserActivity, s.VisibleText, s.Summary)
 }
 
 // AttributePrompt renders the attribution call's prompt. Input: the recent activities, the existing threads, and who the user is ("" when unknown). Output: the prompt text. Exported so the prompt shape is testable without a model.
@@ -314,9 +324,9 @@ RECENT ACTIVITIES:
 %s
 
 Respond strictly as JSON:
-{"threads":[{"id":0,"subject":"","kind":"work|project|entertainment|learning|routine|person","state":"","summary":"","novel":false}],"identity":[]}`,
+{"threads":[{"summary":"","subject":"","id":0,"kind":"work|project|entertainment|learning|routine|person","state":"","novel":false}],"identity":[]}`,
 		who,
 		attributionRules,
-		strings.Join(existingLines, "\n"),
-		strings.Join(activityList, "\n"))
+		util.Quote(strings.Join(existingLines, "\n")),
+		util.Quote(strings.Join(activityList, "\n")))
 }

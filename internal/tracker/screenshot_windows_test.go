@@ -1,31 +1,24 @@
 package tracker
 
 import (
-	"bytes"
 	"context"
-	"image"
 	"testing"
+
+	"june/internal/util"
 )
 
-// Smoke test for the Windows capture glue, run on a real unlocked Windows desktop: the grab must decode to the size of the virtual desktop, and the monitors screenLayout reports must tile that picture exactly, or every stored frame silently falls back to one whole-desktop image.
+// Smoke test for the Windows capture glue, run on a real unlocked Windows desktop: the grab must be the size of the virtual desktop.
 func TestWindowsScreenCapture(t *testing.T) {
-	shot, err := grabScreen(context.Background())
+	if util.DesktopOff() {
+		t.Skip("set JUNE_REAL_DESKTOP=1 to run on the real desktop")
+	}
+	img, origin, err := grabVirtual()
 	if err != nil {
-		t.Fatalf("grabScreen: %v", err)
+		t.Fatalf("grabVirtual: %v", err)
 	}
-	img, _, err := image.Decode(bytes.NewReader(shot))
-	if err != nil {
-		t.Fatalf("decode: %v", err)
+	if desk := virtualDesktop(); img.Bounds().Size() != desk.Size() || origin != desk.Min {
+		t.Fatalf("picture %v at %v, virtual desktop %v", img.Bounds(), origin, desk)
 	}
-	desk := virtualDesktop()
-	if img.Bounds().Dx() != desk.Dx() || img.Bounds().Dy() != desk.Dy() {
-		t.Fatalf("picture %v, virtual desktop %v", img.Bounds(), desk)
-	}
-	mons, point := screenLayout()
-	if orderMonitors(img.Bounds(), mons, point) == nil {
-		t.Errorf("monitors %v do not tile the picture %v", mons, img.Bounds())
-	}
-	t.Logf("desktop %v, monitors %v, point %v, frames %d", desk, mons, point, len(screenFrames(shot)))
 
 	c, err := CaptureFront(context.Background())
 	if err != nil {

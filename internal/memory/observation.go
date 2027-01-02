@@ -6,6 +6,7 @@ package memory
 import (
 	"strings"
 	"unicode"
+	"unicode/utf8"
 
 	"june/internal/util"
 )
@@ -28,13 +29,46 @@ const (
 type SignalKind string
 
 const (
-	SignalVision    SignalKind = "vision"
 	SignalA11y      SignalKind = "a11y"
 	SignalTitleOnly SignalKind = "title_only"
 )
 
-// signalMaxWords caps moment content — better one short observation than a multi-KB accessibility dump that drowns FTS and embeddings.
-const signalMaxWords = 120
+// openingWords is how many words of a capture Opening keeps.
+const openingWords = 120
+
+// Opening is the first openingWords words of a capture, for the prompts that read many captures at once. Input: stored screen text. Output: the text cut after that many words, with its line breaks kept.
+func Opening(text string) string {
+	words, inWord := 0, false
+	for i, r := range text {
+		if unicode.IsSpace(r) {
+			inWord = false
+		} else if !inWord {
+			if inWord = true; words == openingWords {
+				return strings.TrimSpace(text[:i])
+			}
+			words++
+		}
+	}
+	return text
+}
+
+// Closing is the last openingWords words of a capture read off a picture, for the same prompts: in a terminal or a chat the newest lines are at the bottom. Input: the capture's text. Output: the text from that many words before its end, with its line breaks kept.
+func Closing(text string) string {
+	words, inWord := 0, false
+	for i := len(text); i > 0; {
+		r, size := utf8.DecodeLastRuneInString(text[:i])
+		if unicode.IsSpace(r) {
+			inWord = false
+		} else if !inWord {
+			if inWord = true; words == openingWords {
+				return strings.TrimSpace(text[i:])
+			}
+			words++
+		}
+		i -= size
+	}
+	return text
+}
 
 // Context is the framing around content: where/when/what kind of memory.
 type Context struct {
@@ -51,24 +85,13 @@ type Observation struct {
 	Context Context
 }
 
-// Normalize builds an Observation from a raw capture: cleans chrome, caps length at signalMaxWords, classifies domain, and always fills context fields from app/title even when content ends up empty.
-// This is what the compiler and the summaries read, where one short observation really is better than a multi-KB dump.
-func Normalize(app, title, raw string) Observation {
-	return normalize(app, title, raw, signalMaxWords)
-}
-
-// NormalizeFull is Normalize without the word cap — the same chrome-stripping, vision-tail preference and whitespace collapsing, over the whole capture.
-// It exists for the embedding path. The cap was written when a long capture could only be truncated or rejected, and it meant a 96,061-character screen reached the vector index as roughly 700 characters: stored in full, keyword-searchable in full, and semantically searchable for 1% of itself. With a local embedder there is no per-token cost to protect, and chunkText splits a long document into passages rather than dropping its tail, so the reason for the cap no longer holds here.
+// NormalizeFull builds an Observation from a raw capture: it strips window chrome, collapses whitespace, classifies the domain, and fills the context from app and title even when no content is left. The store and the embedder both use it.
 func NormalizeFull(app, title, raw string) Observation {
-	return normalize(app, title, raw, 0)
-}
-
-func normalize(app, title, raw string, maxWords int) Observation {
 	app = strings.TrimSpace(app)
 	title = strings.TrimSpace(title)
 	domain := Classify(app, title)
 
-	content, sk := extractSignal(raw, title, maxWords)
+	content, sk := extractSignal(raw, title)
 	return Observation{
 		Content: content,
 		Context: Context{
@@ -118,7 +141,7 @@ func KindOf(source string) Kind {
 }
 
 // extractSignal cleans raw capture text into primary content.
-func extractSignal(raw, title string, maxWords int) (string, SignalKind) {
+func extractSignal(raw, title string) (string, SignalKind) {
 	raw = stripControls(raw)
 	raw = strings.TrimSpace(raw)
 	if raw == "" {
@@ -127,11 +150,6 @@ func extractSignal(raw, title string, maxWords int) (string, SignalKind) {
 			return "", SignalTitleOnly
 		}
 		return t, SignalTitleOnly
-	}
-
-	// Prefer a trailing vision-like block when a11y chrome was concatenated ahead of DescribeScreen (daemon does text + "\n" + vtext).
-	if preferred := preferVisionTail(raw); preferred != raw {
-		raw = preferred
 	}
 
 	lines := strings.Split(raw, "\n")
@@ -143,14 +161,7 @@ func extractSignal(raw, title string, maxWords int) (string, SignalKind) {
 		}
 		kept = append(kept, line)
 	}
-	text := strings.Join(kept, "\n")
-	// maxWords of 0 means keep everything: the caller is the embedding path, where a capture is split into passages rather than truncated.
-	// capWords splits on whitespace and rejoins with single spaces, so it already flattens the text; running a separate collapsing pass first split and rejoined a hundred-kilobyte capture for nothing.
-	if maxWords > 0 {
-		text = capWords(text, maxWords)
-	} else {
-		text = util.OneLine(text)
-	}
+	text := util.OneLine(strings.Join(kept, "\n"))
 
 	if text == "" {
 		t := strings.TrimSpace(title)
@@ -160,78 +171,7 @@ func extractSignal(raw, title string, maxWords int) (string, SignalKind) {
 		return t, SignalTitleOnly
 	}
 
-	sk := SignalA11y
-	if looksLikeVision(text) {
-		sk = SignalVision
-	}
-	return text, sk
-}
-
-func preferVisionTail(raw string) string {
-	// Split on blank lines; if the last block is short prose and earlier blocks are huge, prefer the last block (typical vision append).
-	blocks := splitBlocks(raw)
-	if len(blocks) < 2 {
-		return raw
-	}
-	last := blocks[len(blocks)-1]
-	lastWords := wordCount(last)
-	// Counted block by block rather than over their join: the separator is a newline, which is whitespace either way, so the totals agree while the whole head no longer has to be copied into a fresh hundred-kilobyte string just to be measured.
-	headWords := 0
-	for _, b := range blocks[:len(blocks)-1] {
-		headWords += wordCount(b)
-	}
-	if lastWords >= 8 && lastWords <= signalMaxWords && headWords > signalMaxWords && looksLikeVision(last) {
-		return last
-	}
-	return raw
-}
-
-func splitBlocks(s string) []string {
-	var blocks []string
-	var cur []string
-	for _, line := range strings.Split(s, "\n") {
-		if strings.TrimSpace(line) == "" {
-			if len(cur) > 0 {
-				blocks = append(blocks, strings.Join(cur, "\n"))
-				cur = nil
-			}
-			continue
-		}
-		cur = append(cur, line)
-	}
-	if len(cur) > 0 {
-		blocks = append(blocks, strings.Join(cur, "\n"))
-	}
-	return blocks
-}
-
-// looksLikeVision: short-ish prose, high letter ratio, few UI glyph runs.
-func looksLikeVision(s string) bool {
-	s = strings.TrimSpace(s)
-	if s == "" {
-		return false
-	}
-	words := wordCount(s)
-	if words < 5 || words > signalMaxWords+20 {
-		return false
-	}
-	letters, glyphs, total := 0, 0, 0
-	for _, r := range s {
-		if unicode.IsSpace(r) {
-			continue
-		}
-		total++
-		switch {
-		case unicode.IsLetter(r):
-			letters++
-		case isUIGlyph(r):
-			glyphs++
-		}
-	}
-	if total == 0 {
-		return false
-	}
-	return float64(letters)/float64(total) >= 0.55 && float64(glyphs)/float64(total) < 0.05
+	return text, SignalA11y
 }
 
 // isChromeLine drops accessibility / TUI noise that is not language content.
@@ -317,32 +257,6 @@ func stripControls(s string) string {
 		}
 		return r
 	}, s)
-}
-
-func capWords(s string, max int) string {
-	if max <= 0 {
-		return s
-	}
-	words := strings.Fields(s)
-	if len(words) <= max {
-		return strings.Join(words, " ")
-	}
-	return strings.Join(words[:max], " ")
-}
-
-// wordCount counts the whitespace-separated words in s. Input: any string. Output: the number of words, counted the same way strings.Fields splits them but without allocating the slice of every word, which on a hundred-kilobyte capture was megabytes of string headers built only to be measured.
-func wordCount(s string) int {
-	n := 0
-	inWord := false
-	for _, r := range s {
-		if unicode.IsSpace(r) {
-			inWord = false
-		} else if !inWord {
-			inWord = true
-			n++
-		}
-	}
-	return n
 }
 
 // isUIGlyph reports braille/box-drawing/block/geometric noise common in TUI and accessibility trees — not natural language content.

@@ -5,37 +5,35 @@ import (
 	"testing"
 )
 
-// Normalize drops braille chrome and the U+FFFC that AT-SPI reports for every image, and caps the moment at signalMaxWords, without losing the real text.
-func TestNormalize_StripsChromeAndCaps(t *testing.T) {
-	raw := strings.Repeat("⣿⣿⣿⣿⣿⣿⣿⣿\n", 40) + "\nActually editing \uFFFC hybrid search in the editor.\n"
-	obs := Normalize("Code", "main.go", raw)
-	if strings.Contains(obs.Content, "⣿") || strings.Contains(obs.Content, "\uFFFC") {
-		t.Fatalf("chrome leaked into content: %q", obs.Content)
+// NormalizeFull drops braille chrome and the U+FFFC that AT-SPI reports for every image, and keeps the real text to its end.
+func TestNormalizeFull_StripsChromeAndKeepsTheRest(t *testing.T) {
+	raw := strings.Repeat("⣿⣿⣿⣿⣿⣿⣿⣿\n", 40) + strings.Repeat("a real sentence about the work. \n", 200) + "Actually editing \uFFFC hybrid search in the editor.\n"
+	got := NormalizeFull("Code", "main.go", raw).Content
+	if strings.ContainsAny(got, "⣿\uFFFC\n") {
+		t.Errorf("chrome or line breaks leaked into the content: %q", got)
 	}
-	if wordCount(obs.Content) > signalMaxWords {
-		t.Fatalf("content not capped: %d words", wordCount(obs.Content))
-	}
-	if !strings.Contains(obs.Content, "hybrid") {
-		t.Fatalf("lost real text: %q", obs.Content)
+	if !strings.HasSuffix(got, "in the editor.") || strings.Count(got, "real sentence") != 200 {
+		t.Errorf("lost real text, %d characters left", len(got))
 	}
 }
 
-// The 120-word cap exists so a multi-KB accessibility dump does not drown FTS and embeddings. With a local embedder and passage-level chunking neither of those costs applies any more, and the cap was discarding 99% of a long capture before anything could index it — a 96,061-character screen reached the vector index as roughly 700 characters. NormalizeFull does the same cleaning without the cap.
-func TestNormalizeFull_KeepsTheWholeCleanedCapture(t *testing.T) {
-	body := strings.Repeat("a real sentence about the work being done. ", 200) // ~8,400 chars
-	raw := "Search\nSettings\n" + body
-
-	capped := Normalize("Code", "search.go", raw).Document()
-	full := NormalizeFull("Code", "search.go", raw).Document()
-
-	if len(full) <= len(capped) {
-		t.Fatalf("full document is %d chars and capped is %d — the cap should be the only difference", len(full), len(capped))
+func TestOpeningAndClosing_CutAtTheWordLimit(t *testing.T) {
+	for _, words := range []int{0, 1, openingWords, openingWords + 1, 5 * openingWords} {
+		got := Opening(strings.Repeat("é\n ", words))
+		if n := CountWords(got); n != min(words, openingWords) {
+			t.Errorf("%d words became %d", words, n)
+		}
+		if got := Closing(strings.Repeat("é\n ", words) + "last"); CountWords(got) != min(words+1, openingWords) || !strings.HasSuffix(got, "last") {
+			t.Errorf("the end of %d words became %q", words+1, got)
+		}
 	}
-	if !strings.Contains(full, "a real sentence") {
-		t.Error("full document lost the content it is meant to keep")
-	}
-	// The cleaning itself is covered by the Normalize tests above; both paths share extractSignal and only the word cap differs.
-	if strings.Contains(full, "\n\n") {
-		t.Error("whitespace collapsing stopped applying — the cleaning must still run, only the cap is dropped")
+}
+
+// TestNormalizeFull_KeepsALongTextWhole checks that a long terminal text that ends in a short paragraph keeps all that came before the paragraph.
+func TestNormalizeFull_KeepsALongTextWhole(t *testing.T) {
+	log := strings.TrimSpace(strings.Repeat("the worker handled one more request from the queue\n", 200))
+	last := "The build is done and every test passed, so the branch can be merged today."
+	if got, want := NormalizeFull("Terminal", "zsh", log+"\n\n"+last).Content, strings.ReplaceAll(log, "\n", " ")+" "+last; got != want {
+		t.Errorf("kept %d of %d characters", len(got), len(want))
 	}
 }

@@ -3,6 +3,7 @@ package cmd
 import (
 	"cmp"
 	"context"
+	"errors"
 	"fmt"
 	"log/slog"
 	"os"
@@ -17,29 +18,10 @@ import (
 	"june/internal/config"
 	"june/internal/db"
 	"june/internal/embed"
+	"june/internal/hide"
 	"june/internal/tracker"
-	"june/internal/vector"
 	"june/internal/window"
 )
-
-// codexFallbackBrain holds the hand-over brain the unattended jobs use when Gemini answers 429 or 503. It is published once the daemon has built the ask agent, which happens after those jobs are wired, so it is read through an atomic rather than captured directly.
-var codexFallbackBrain atomic.Pointer[brain.Brain]
-
-// publishCodexFallback makes b the brain every unattended job hands over to on a quota or overload failure. Input: the Codex-backed brain; called once during startup.
-func publishCodexFallback(b brain.Brain) {
-	codexFallbackBrain.Store(&b)
-}
-
-// backgroundFallbackBrain returns the hand-over brain the unattended jobs should use, resolved at call time. Output: a Brain that answers through Codex once one has been published, and fails with a clear message before that.
-func backgroundFallbackBrain() brain.Brain {
-	return func(ctx context.Context, prompt string) (string, error) {
-		b := codexFallbackBrain.Load()
-		if b == nil {
-			return "", fmt.Errorf("codex fallback is not wired yet")
-		}
-		return (*b)(ctx, prompt)
-	}
-}
 
 // geminiRequestGate adapts brain.WithDailyQuota's Brain-shaped daily quota check into the Allow(model string) error shape memory.GeminiSummarizer's request gate expects, so its direct genai calls are metered against the same shared daily count as every Brain-wrapped call site above. The wrapped primary is a no-op: WithDailyQuota calls it only once its own quota check has already passed, so by the time it runs the count has already advanced and there is nothing left to do.
 type geminiRequestGate struct {
@@ -56,18 +38,19 @@ func (g *geminiRequestGate) Allow(model string) error {
 	return err
 }
 
-// reconcileEmbedCap bounds how many backfill embeds one ReconcileVectors sweep performs, to protect API quota on a large dirty store — the sweep runs again on the next trigger (startup / note consolidation) and picks up where it left off.
-const reconcileEmbedCap = 200
+// vectorSweepEvery is how often saved text is embedded.
+const vectorSweepEvery = 30 * time.Minute
 
-// localReconcileEmbedCap is the same bound when the embedder is the local llama-server rather than a metered API. The cap exists to protect a quota; with a free embedder there is no quota to protect, and a small cap only means a backlog that never drains. Chunking made that backlog real — a store of 4,866 captures needs about 8,800 passage vectors, so at 200 a sweep it would take dozens of restarts to catch up.
-const localReconcileEmbedCap = 5000
-
-// reconcileCap picks the sweep's budget from whether embedding costs money.
-func reconcileCap(embedsFree bool) int {
-	if embedsFree {
-		return localReconcileEmbedCap
+// sweepVectors embeds what is new, then stops the embedding server unless a client is present.
+func sweepVectors(ctx context.Context, store *db.Store, engine *embed.Engine) {
+	stored, err := store.ReconcileVectors(ctx)
+	if err != nil {
+		slog.Error("vector reconciliation failed", "error", err)
 	}
-	return reconcileEmbedCap
+	if stored > 0 {
+		engine.StopIfIdle()
+		slog.Info("vector reconciliation complete", "stored", stored)
+	}
 }
 
 // embedderAdapter adapts an embed.Embedder's Embed (which takes embed.TaskType) to the plain-string task param db.Store.SetEmbedder expects.
@@ -80,46 +63,12 @@ func (e *embedderAdapter) Embed(ctx context.Context, task string, text string) (
 	return e.inner.Embed(ctx, embed.TaskType(task), text)
 }
 
-// vectorIndexAdapter adapts *vector.ChromemIndex to db.Store.SetVectorIndex, translating vector.Result into db.Result field by field.
-type vectorIndexAdapter struct {
-	inner *vector.ChromemIndex
-}
-
-func (v *vectorIndexAdapter) Add(ctx context.Context, id, content string, embedding []float32, metadata map[string]string) error {
-	return v.inner.Add(ctx, id, content, embedding, metadata)
-}
-
-func (v *vectorIndexAdapter) Search(ctx context.Context, queryEmbedding []float32, n int, where map[string]string) ([]db.Result, error) {
-	results, err := v.inner.Search(ctx, queryEmbedding, n, where)
-	if err != nil {
-		return nil, err
-	}
-	out := make([]db.Result, len(results))
-	for i, r := range results {
-		out[i] = db.Result{
-			ID:         r.ID,
-			Content:    r.Content,
-			Metadata:   r.Metadata,
-			Similarity: r.Similarity,
-		}
-	}
-	return out, nil
-}
-
-func (v *vectorIndexAdapter) Delete(ctx context.Context, id string) error {
-	return v.inner.Delete(ctx, id)
-}
-
-func (v *vectorIndexAdapter) IDs() []string { return v.inner.IDs() }
-
-// brainProviderName names a configured brain for the tally counters (see internal/tally.Wrap): the config's own provider constant when it's one of the recognised providers, "gemini" for the default/empty/explicit-Gemini-API case. Codex and Ollama belong here as much as the CLIs do — left out, a machine configured for either filed every counter it kept under gemini.
+// brainProviderName names a configured brain for the tally counters (see internal/tally.Wrap): "gemini" for the Gemini API, and otherwise the provider as the config spells it.
 func brainProviderName(cfg config.BrainConfig) string {
-	switch cfg.Provider {
-	case config.BrainClaudeCLI, config.BrainAgyCLI, config.BrainGrokCLI, config.BrainCodex, config.BrainOllama:
-		return cfg.Provider
-	default:
+	if cfg.Provider == "" || cfg.Provider == config.BrainGeminiAPI {
 		return "gemini"
 	}
+	return cfg.Provider
 }
 
 // drainEpisodes writes every activity the tracker publishes to the store and hands the same activity to the compiler, until events is closed. Input: the daemon's root context (its cancellation is dropped here), the tracker's channel, the store's episode writer, and the compiler's Ingest or nil when no compiler was built. Output: none — a failed write is logged and the next activity is still read.
@@ -139,9 +88,7 @@ func drainEpisodes(ctx context.Context, events <-chan tracker.Activity, write fu
 	}
 	for ev := range events {
 		if _, err := write(ctx, db.EpisodeWrite{
-			App: ev.App, Title: ev.Title, ScreenText: ev.ScreenText,
-			UserActivity: ev.UserActivity, VisibleText: ev.VisibleText, URL: ev.URL, ImageJPEG: ev.ImageJPEG,
-			ExtraJPEG: ev.ExtraJPEG,
+			App: ev.App, Title: ev.Title, ScreenText: ev.ScreenText, FromPicture: ev.FromPicture, URL: ev.URL,
 		}); err != nil {
 			slog.Error("log episode failed", "error", err)
 		}
@@ -320,12 +267,12 @@ func firstRunDelay(lastRun time.Time, interval, floor time.Duration, now time.Ti
 
 // everyMetered is every for a job that spends a model call on every run: same interval, but its last run is remembered in the store, so a restart does not buy another call two minutes in. Input: ctx, the store the marker row lives in, the interval, the job's name, and the job. Output: none — it returns when ctx is done.
 // The plain first run exists because a 12 h or 24 h interval never fires on a machine restarted through the day, and that reasoning holds for the jobs that only read and write the store. For the ones that call the model it inverted the cost: on a day of june-restart cycles the daemon paid for a flush attribution, a note consolidation and a compaction digest on every start.
-func everyMetered(ctx context.Context, store jobMarkerStore, interval time.Duration, name string, fn func()) {
-	everyMeteredAfter(ctx, store, jobFirstRunDelay, interval, name, fn)
+func everyMetered(ctx context.Context, store jobMarkerStore, paused func() bool, interval time.Duration, name string, fn func()) {
+	everyMeteredAfter(ctx, store, paused, jobFirstRunDelay, interval, name, fn)
 }
 
 // everyMeteredAfter is everyMetered with the first run's floor passed in, so a test does not wait out jobFirstRunDelay. Input: ctx, the store, the shortest the first run may be away, the interval, the job's name, and the job.
-func everyMeteredAfter(ctx context.Context, store jobMarkerStore, floor, interval time.Duration, name string, fn func()) {
+func everyMeteredAfter(ctx context.Context, store jobMarkerStore, paused func() bool, floor, interval time.Duration, name string, fn func()) {
 	delay := floor
 	last, err := lastJobRun(ctx, store, name)
 	if err != nil {
@@ -334,6 +281,10 @@ func everyMeteredAfter(ctx context.Context, store jobMarkerStore, floor, interva
 		delay = firstRunDelay(last, interval, floor, time.Now())
 	}
 	everyAfter(ctx, delay, interval, name, func() {
+		// A run left out while June is paused is not remembered as one.
+		if paused() {
+			return
+		}
 		fn()
 		if err := store.SetDiaryEntry(ctx, "", jobMarkerKind(name), time.Now().Format(time.RFC3339)); err != nil {
 			slog.Warn("could not record a background job's last run", "job", name, "error", err)
@@ -357,6 +308,13 @@ func within(name string, bound time.Duration, step func()) {
 	}
 }
 
+// redact drops the secret-naming lines from each string before it is sent to a cloud brain.
+func redact(lines []string) {
+	for i, line := range lines {
+		lines[i] = agent.RedactBlock(line)
+	}
+}
+
 // fallThrough answers from primary, and from fallback when primary fails for any reason. It is for a job the user started and is watching: unlike the unattended duties, which hand over only on a spent allowance, a job that cannot get a plan out of its brain is a job that has visibly died, and on 2026-09-08 three died in a row because the Codex chain was spent while Claude sat idle. Input: the two brains. Output: one brain.
 // A primary asked under a deadline gets half of what is left of it, and the fallback gets the rest,, so a primary that runs out its time cannot leave the fallback an expired context.
 // A caller that has stopped is not handed on: the fallback would be started only to be killed, and its failure would be what the stopped job reported. When both fail the error names both, since the first is usually the one that explains the job — a failed job said only "claude -p failed (success)" while the reason sat in a warn line (2026-10-03).
@@ -368,7 +326,7 @@ func fallThrough(primary, fallback brain.Brain) brain.Brain {
 		if err == nil {
 			return out, nil
 		}
-		if ctx.Err() != nil {
+		if ctx.Err() != nil || errors.Is(err, hide.ErrNotSent) {
 			return "", err
 		}
 		slog.Warn("the default brain failed, asking the fallback", "error", err)
@@ -387,16 +345,6 @@ func halfOfBudget(ctx context.Context) (context.Context, context.CancelFunc) {
 		return ctx, func() {}
 	}
 	return context.WithTimeout(ctx, time.Until(deadline)/2)
-}
-
-// whenUsable asks b only while the router would offer provider id at all, so a fallback asked directly rather than through the router does not spend a run on a login the router already knows is dead or an allowance it knows is spent. Input: the router id and the brain. Output: the brain, failing at once with a sentence saying why when the provider is not usable.
-func whenUsable(id string, b brain.Brain) brain.Brain {
-	return func(ctx context.Context, prompt string) (string, error) {
-		if !agent.ProviderUsable(id) {
-			return "", fmt.Errorf("%s is signed out, out of allowance or not installed on this machine, so it was not asked", id)
-		}
-		return b(ctx, prompt)
-	}
 }
 
 // answererKey carries, on one job round's context, the record of which provider answered it.

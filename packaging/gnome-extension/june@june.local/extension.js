@@ -133,14 +133,15 @@ export default class JuneWindowRaiserExtension extends Extension {
         invocation.return_value(new GLib.Variant('(b)', [raised]));
     }
 
-    // Lists every open window. Actors whose meta_window is null — one mid-creation, or a helper the compositor owns — are left out, because reading one would throw and take Available, which calls this, down with it. Input: the invocation. Output: none; a JSON string encoding an array of {id, pid, wm_class, title, focused, x, y, width, height}, the last four being the window's frame in logical screen pixels, one entry per open window, is returned over the bus if the caller is allowed.
+    // Lists every open window. Actors whose meta_window is null — one mid-creation, or a helper the compositor owns — are left out, because reading one would throw and take Available, which calls this, down with it. Input: the invocation. Output: none; a JSON string encoding an array of {id, pid, wm_class, wm_class_instance, title, focused, x, y, width, height, showing}, x to height being the window's frame in logical screen pixels and showing whether it is on the workspace in view and not minimised, one entry per open window from the bottom up, is returned over the bus if the caller is allowed.
     ListAsync(params, invocation) {
         if (!callerIsJune(invocation)) {
             return;
         }
-        const windows = global.get_window_actors()
+        const open = global.get_window_actors()
             .map(actor => actor.meta_window)
-            .filter(win => win)
+            .filter(win => win);
+        const windows = global.display.sort_windows_by_stacking(open)
             .map(win => {
                 // The frame rectangle is the one thing nothing else on a Wayland desk can say: a client on the accessibility bus reports its widgets relative to its window and its window at 0,0, so the daemon needs this to turn a listing into screen pixels.
                 const frame = win.get_frame_rect();
@@ -148,12 +149,14 @@ export default class JuneWindowRaiserExtension extends Extension {
                     id: win.get_id(),
                     pid: win.get_pid(),
                     wm_class: win.get_wm_class(),
+                    wm_class_instance: win.get_wm_class_instance(),
                     title: win.get_title(),
                     focused: win.has_focus(),
                     x: frame.x,
                     y: frame.y,
                     width: frame.width,
                     height: frame.height,
+                    showing: !win.minimized && win.located_on_workspace(global.workspace_manager.get_active_workspace()),
                 };
             });
         invocation.return_value(new GLib.Variant('(s)', [JSON.stringify(windows)]));

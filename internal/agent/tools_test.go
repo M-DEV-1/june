@@ -14,6 +14,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"regexp"
 	"slices"
 	"strings"
 	"sync"
@@ -29,11 +30,17 @@ type toolTestBrain struct {
 	addedTasks      []string
 	addTaskErr      error
 	convTitles      []string
+	userTasks       []db.UserTask
 	openActions     []memory.ActionItem
 	openActionsErr  error
 	windowEpisodes  []db.Episode
 	windowSummaries []db.WindowSummary
-	subjectRecall   []string
+	subjectRecall   []db.MemoryHit
+	// diaryDays is what DiaryDays returns, and diaryFrom/diaryTo the period it was asked for.
+	diaryDays          []db.DiaryDay
+	diaryFrom, diaryTo string
+	// momentSets is what DiaryEntriesThrough returns.
+	momentSets []db.DiaryDay
 	// understanding is what DiaryEntry("", "understanding") returns, the doc both ask prompts carry.
 	understanding string
 
@@ -160,6 +167,9 @@ func (b *toolTestBrain) DiaryEntry(ctx context.Context, day, kind string) (strin
 	}
 	return "", nil
 }
+func (b *toolTestBrain) DiaryEntriesThrough(context.Context, string, string) ([]db.DiaryDay, error) {
+	return b.momentSets, nil
+}
 func (b *toolTestBrain) PersonalContext(ctx context.Context) ([]db.PersonalEntry, error) {
 	if b.personalErr != nil {
 		return nil, b.personalErr
@@ -237,6 +247,14 @@ func (b *toolTestBrain) OpenActionItems(ctx context.Context) ([]memory.ActionIte
 	return b.openActions, b.openActionsErr
 }
 
+func (b *toolTestBrain) UserTasks(ctx context.Context) ([]db.UserTask, error) {
+	return b.userTasks, nil
+}
+
+func (b *toolTestBrain) ReadMemory(ctx context.Context, source string, id int64, part int) (db.MemoryHit, int, error) {
+	return db.MemoryHit{}, 0, nil
+}
+
 func (b *toolTestBrain) SetActionStatus(ctx context.Context, id int64, status string) error {
 	b.actionID, b.actionStatus = id, status
 	return b.actionErr
@@ -281,7 +299,7 @@ func (b *toolTestBrain) ListEpisodes(ctx context.Context, q db.EpisodeQuery) ([]
 	}
 	return out, nil
 }
-func (b *toolTestBrain) RecallSubject(ctx context.Context, subject string, limit int) ([]string, error) {
+func (b *toolTestBrain) RecallSubject(ctx context.Context, subject string, limit int) ([]db.MemoryHit, error) {
 	return b.subjectRecall, nil
 }
 
@@ -390,9 +408,9 @@ func TestExecuteTool_Recall_TimestampsRenderInLocalTime(t *testing.T) {
 // TestExecuteTool_Recall_SubjectPath verifies that calling the "recall" tool with a "subject" arg surfaces the brain's canned RecallSubject lines (thread + episode fusion) rather than the window timeline.
 func TestExecuteTool_Recall_SubjectPath(t *testing.T) {
 	brain := &toolTestBrain{
-		subjectRecall: []string{
-			"[thread] DeepSeek — studying post-training",
-			"[episode] reading the DeepSeek post-training paper introduction",
+		subjectRecall: []db.MemoryHit{
+			{Source: "thread", Content: "DeepSeek — studying post-training"},
+			{Source: "episode", Content: "reading the DeepSeek post-training paper introduction"},
 		},
 	}
 	a := NewAgent(nil, nil, brain, nil, "FAKE_API_KEY")
@@ -409,7 +427,7 @@ func TestExecuteTool_Recall_SubjectPath(t *testing.T) {
 
 // TestExecuteTool_QueryMemory_HitFormatting verifies that query_memory formats hits consistently (including source tags, note ref_ids, excerpt truncation, and empty result sentinels).
 func TestExecuteTool_QueryMemory_HitFormatting(t *testing.T) {
-	overlong := strings.Repeat("x", 2000)
+	overlong := strings.Repeat("x", queryMemoryRunes+1)
 	cases := []struct {
 		name         string
 		hits         []db.MemoryHit
@@ -726,6 +744,89 @@ func TestExecuteTool_ActionItemsListsWhatIsOwed(t *testing.T) {
 	}
 }
 
+// A task saved with add_task is on the list action_items reads until it is ticked done.
+func TestExecuteTool_ActionItemsListsAddedTasks(t *testing.T) {
+	ctx, store := context.Background(), dbtest.Open(t)
+	a := NewAgent(nil, nil, store, nil, "")
+	a.AllowEvalWrites()
+	a.executeTool(ctx, "add_task", map[string]any{"title": "Order new clay"})
+	tasks, err := store.UserTasks(ctx)
+	if err != nil || len(tasks) != 1 {
+		t.Fatalf("tasks %v, %v", tasks, err)
+	}
+	if got, want := a.executeTool(ctx, "action_items", nil), fmt.Sprintf("[task#%d] Order new clay", tasks[0].ID); got != want {
+		t.Errorf("got %q, want %q", got, want)
+	}
+	if err := store.SetUserTaskDone(ctx, tasks[0].ID, true); err != nil {
+		t.Fatal(err)
+	}
+	if got := a.executeTool(ctx, "action_items", nil); strings.Contains(got, "clay") {
+		t.Errorf("a done task is still listed: %q", got)
+	}
+}
+
+// However many tasks and meeting items are open, the newest of both are listed and the rest are counted.
+func TestExecuteTool_ActionItemsShowsTheNewestOfBoth(t *testing.T) {
+	now := time.Now()
+	for _, n := range []int{1, 20, 21, 60} {
+		brain := &toolTestBrain{}
+		for i := range n {
+			at := now.Add(-time.Duration(i) * time.Hour)
+			brain.userTasks = append(brain.userTasks, db.UserTask{ID: int64(i), Title: "task", Created: at})
+			brain.openActions = append(brain.openActions, memory.ActionItem{NoteID: int64(i), Text: "item", Created: at})
+		}
+		got := NewAgent(nil, nil, brain, nil, "").executeTool(context.Background(), "action_items", nil)
+		shown := min(2*n, maxToolRows)
+		if tasks, items := strings.Count(got, "[task#"), strings.Count(got, "[note#"); tasks != shown/2 || items != shown/2 {
+			t.Errorf("%d of each: %d tasks and %d items shown", n, tasks, items)
+		}
+		if left := fmt.Sprintf("(%d older", 2*n-shown); strings.Contains(got, left) != (2*n > shown) {
+			t.Errorf("%d of each: the rest is not counted right: %.60q", n, got[max(0, len(got)-60):])
+		}
+	}
+}
+
+// Every reference a search shows opens the text behind it, and each part of a long one names the next.
+func TestExecuteTool_QueryMemory_OpensWhatASearchShowed(t *testing.T) {
+	ctx, store := context.Background(), dbtest.Open(t)
+	a := NewAgent(nil, nil, store, nil, "")
+	if _, err := store.LogEpisode(ctx, "Browser", "Kiln", strings.Repeat("the kiln is being fired today. ", 380)+"last words"); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := store.LogNote(ctx, "the kiln is ours", "fact"); err != nil {
+		t.Fatal(err)
+	}
+	refs := regexp.MustCompile(`(?m)^\[(\w+#\d+)`).FindAllStringSubmatch(a.executeTool(ctx, "query_memory", map[string]any{"query": "kiln"}), -1)
+	if len(refs) != 2 {
+		t.Fatalf("references %v, want two", refs)
+	}
+	if got := resultSummary("query_memory", a.executeTool(ctx, "query_memory", map[string]any{"query": "kiln"})); got != "2 hits" {
+		t.Errorf("a search of two hits is said to have %s", got)
+	}
+	next := regexp.MustCompile(`the next is (\S+)\)`)
+	for _, ref := range refs {
+		var all string
+		for open := ref[1]; open != ""; {
+			got := a.executeTool(ctx, "query_memory", map[string]any{"open": open})
+			all, open = all+got, ""
+			if summary := resultSummary("query_memory", got); summary != "1 hits" {
+				t.Errorf("a part of %s is said to have %s", ref[1], summary)
+			}
+			if m := next.FindStringSubmatch(got); m != nil {
+				open = m[1]
+			}
+		}
+		if !strings.Contains(all, "last words") && !strings.Contains(all, "the kiln is ours") {
+			t.Errorf("%s does not open to its end: %.200q", ref[1], all)
+		}
+	}
+	for _, bad := range []any{"kiln", "episode#1/9", "episode#1/x", "episode#99", "nothing#1", 4.0} {
+		if got := a.executeTool(ctx, "query_memory", map[string]any{"open": bad}); !strings.HasPrefix(got, "error: ") {
+			t.Errorf("open %v gave %.80q", bad, got)
+		}
+	}
+}
+
 // "What were my meetings about yesterday" ranked screens of the user reading transcripts above the minutes themselves on 2026-09-02, because the summaries literally contain "meeting minutes" and the minutes do not. kind='meeting' skips the ranking and lists the minutes in the window, newest first.
 func TestExecuteTool_QueryMemory_KindMeetingListsMinutes(t *testing.T) {
 	day := time.Date(2026, 9, 1, 10, 0, 0, 0, time.Local)
@@ -793,7 +894,7 @@ func TestExecuteTool_PointAt_RingsWhereTheElementIsNow(t *testing.T) {
 	a, f := ringingAgent(t, act.Node{Role: "push button", Label: "Merge", X: 10, Y: 20, W: 80, H: 30, Showing: true, Ref: "r-merge"})
 	a.executeTool(context.Background(), "observe_screen", map[string]any{})
 	f.at.X, f.at.Y = 14, 24
-	got := a.executeTool(context.Background(), "point_at", map[string]any{"n": float64(1), "label": "here"})
+	got := a.executeTool(context.Background(), "point_at", map[string]any{"commits": "nothing", "n": float64(1), "label": "here"})
 	if len(f.rings) != 1 || f.rings[0] != "here 14,24 80x30" {
 		t.Errorf("rings = %v, want one ring where the element is now (14,24), not where the list left it (10,20); result %q", f.rings, got)
 	}
@@ -804,7 +905,7 @@ func TestExecuteTool_PointAt_RefusesWhenTheElementHasMoved(t *testing.T) {
 	a, f := ringingAgent(t, act.Node{Role: "push button", Label: "Merge", X: 10, Y: 20, W: 80, H: 30, Showing: true, Ref: "r-merge"})
 	a.executeTool(context.Background(), "observe_screen", map[string]any{})
 	f.stale = errors.New("it is now at 10,420 80x30, not 10,20 80x30")
-	got := a.executeTool(context.Background(), "point_at", map[string]any{"n": float64(1), "label": "here"})
+	got := a.executeTool(context.Background(), "point_at", map[string]any{"commits": "nothing", "n": float64(1), "label": "here"})
 	if len(f.rings) != 0 {
 		t.Errorf("rings = %v, want nothing drawn once the element has moved out from under its number", f.rings)
 	}
@@ -894,7 +995,7 @@ func TestExecuteTool_Click_PointerFallbackUsesTheFreshRectangle(t *testing.T) {
 	tapLead = 0
 	a.executeTool(context.Background(), "observe_screen", map[string]any{})
 	f.at.X, f.at.Y = 14, 24
-	got := a.executeTool(context.Background(), "click", map[string]any{"n": float64(1)})
+	got := a.executeTool(context.Background(), "click", map[string]any{"commits": "nothing", "n": float64(1)})
 	if len(in.calls) != 1 || in.calls[0] != "click 54,39" {
 		t.Errorf("pointer = %v, want one click at the fresh centre (54,39), not the listed one (50,35)", in.calls)
 	}
@@ -950,7 +1051,7 @@ func TestExecuteTool_Look_TwoConcurrentAsksDoNotShareAPicture(t *testing.T) {
 func TestExecuteTool_Draw_RefusesRawCoordinatesWithoutALook(t *testing.T) {
 	for name, args := range map[string]map[string]any{
 		"free points":           {"shape": "arrow", "points": []any{[]any{10.0, 20.0}, []any{30.0, 40.0}}},
-		"an explicit rectangle": {"shape": "box", "rect": map[string]any{"x": 10.0, "y": 20.0, "w": 30.0, "h": 40.0}},
+		"an explicit rectangle": {"shape": "box", "rect": map[string]any{"commits": "nothing", "x": 10.0, "y": 20.0, "w": 30.0, "h": 40.0}},
 	} {
 		t.Run(name, func(t *testing.T) {
 			a, drawn, _ := lookingAgent(t)
@@ -965,19 +1066,46 @@ func TestExecuteTool_Draw_RefusesRawCoordinatesWithoutALook(t *testing.T) {
 	}
 }
 
-// A point the model reads off the picture is in the picture's own pixels; the screen is somewhere else entirely, and draw is what maps one to the other.
+// A point the model reads off the picture runs from 0 to 1000 across and down; the screen is somewhere else entirely, and draw is what maps one to the other.
 func TestExecuteTool_Draw_MapsPicturePointsToTheScreen(t *testing.T) {
 	a, drawn, _ := lookingAgent(t)
 	ctx := lookedAt(t, a)
 	a.executeTool(ctx, "draw", map[string]any{"shape": "arrow", "points": []any{[]any{100.0, 100.0}, []any{200.0, 300.0}}, "label": "Stewie"})
-	want := `arrow [[200 232] [400 632]] 0,0,0,0 "Stewie"`
+	want := `arrow [[256 172] [512 454]] 0,0,0,0 "Stewie"`
 	if len(*drawn) != 1 || (*drawn)[0] != want {
-		t.Errorf("drawn = %v, want %q: 2 screen pixels to a picture pixel, from 0,32 down", *drawn, want)
+		t.Errorf("drawn = %v, want %q: the picture shows 2560 by 1408 screen pixels, from 0,32 down", *drawn, want)
 	}
 	*drawn = nil
-	a.executeTool(ctx, "draw", map[string]any{"shape": "box", "rect": map[string]any{"x": 100.0, "y": 100.0, "w": 50.0, "h": 25.0}})
-	if len(*drawn) != 1 || !strings.Contains((*drawn)[0], "200,232,100,50") {
+	a.executeTool(ctx, "draw", map[string]any{"shape": "box", "rect": map[string]any{"commits": "nothing", "x": 100.0, "y": 100.0, "w": 50.0, "h": 25.0}})
+	if len(*drawn) != 1 || !strings.Contains((*drawn)[0], "256,172,128,36") {
 		t.Errorf("drawn = %v, want the rectangle scaled and moved onto the screen too", *drawn)
+	}
+}
+
+// A model often fills in both ways of saying where, one of them made up, so the one that can be a place decides, and a refused number names the other way.
+func TestExecuteTool_Draw_NumberBesideAPicturePlace(t *testing.T) {
+	a, drawn, _ := lookingAgent(t)
+	ctx := lookedAt(t, a)
+	rect := func(x, y, w, h float64) map[string]any { return map[string]any{"x": x, "y": y, "w": w, "h": h} }
+	check := func(name string, args map[string]any, place, says string) {
+		t.Helper()
+		*drawn = nil
+		got := a.executeTool(ctx, "draw", args)
+		if place == "" && len(*drawn) != 0 || place != "" && (len(*drawn) != 1 || !strings.Contains((*drawn)[0], place)) {
+			t.Errorf("%s: drawn = %v, want %q", name, *drawn, place)
+		}
+		if !strings.Contains(got, says) {
+			t.Errorf("%s: result = %q, want it to say %q", name, got, says)
+		}
+	}
+	for _, listed := range []string{"no list", "a list"} {
+		if listed == "a list" {
+			a.executeTool(ctx, "observe_screen", map[string]any{})
+			check("a real number beside an empty rect", map[string]any{"shape": "box", "on": 1.0, "rect": rect(0, 0, 0, 0)}, "10,20,80,30", "Compose")
+		}
+		check(listed+", a rect beside a number", map[string]any{"shape": "box", "on": 1.0, "rect": rect(100, 100, 50, 25)}, "256,172,128,36", "")
+		check(listed+", a made-up number", map[string]any{"shape": "box", "on": 226.0}, "", "give rect")
+		check(listed+", an arrow between made-up numbers", map[string]any{"shape": "arrow", "from": 227.0, "to": 510.0}, "", "give points")
 	}
 }
 
@@ -1028,7 +1156,7 @@ func typingAgent(t *testing.T) (a *Agent, in *fakeInput) {
 // A key press is the only way to reach Enter, Escape, Tab or a chord: nothing in the accessibility list offers them.
 func TestExecuteTool_PressKey_PressesTheKey(t *testing.T) {
 	a, in := typingAgent(t)
-	got := a.executeTool(context.Background(), "press_key", map[string]any{"keys": "Ctrl+L"})
+	got := a.executeTool(context.Background(), "press_key", map[string]any{"commits": "nothing", "keys": "Ctrl+L"})
 	if len(in.calls) != 1 || in.calls[0] != "press Ctrl+L" {
 		t.Errorf("keyboard = %v, want the chord pressed once", in.calls)
 	}
@@ -1041,11 +1169,11 @@ func TestExecuteTool_PressKey_PressesTheKey(t *testing.T) {
 func TestExecuteTool_ClickAt_MapsThePictureCoordinatesOntoTheScreen(t *testing.T) {
 	a, in := typingAgent(t)
 	ctx := lookedAt(t, a)
-	got := a.executeTool(ctx, "click_at", map[string]any{"x": 10.0, "y": 20.0})
-	if len(in.calls) != 1 || in.calls[0] != "click 20,72" {
+	got := a.executeTool(WithGo(ctx), "click_at", map[string]any{"commits": "nothing", "x": 10.0, "y": 20.0})
+	if len(in.calls) != 1 || in.calls[0] != "click 25,60" {
 		t.Errorf("pointer = %v, want the picture point mapped onto the screen", in.calls)
 	}
-	if !strings.Contains(got, "20,72") {
+	if !strings.Contains(got, "25,60") {
 		t.Errorf("result = %q, want it to say where it clicked", got)
 	}
 }
@@ -1053,7 +1181,7 @@ func TestExecuteTool_ClickAt_MapsThePictureCoordinatesOntoTheScreen(t *testing.T
 // A coordinate with no picture behind it is a guess, and a guessed click lands on whatever happens to be there.
 func TestExecuteTool_ClickAt_RefusesWithoutALook(t *testing.T) {
 	a, in := typingAgent(t)
-	got := a.executeTool(withAskLookState(context.Background()), "click_at", map[string]any{"x": 10.0, "y": 20.0})
+	got := a.executeTool(withAskLookState(context.Background()), "click_at", map[string]any{"commits": "nothing", "x": 10.0, "y": 20.0})
 	if len(in.calls) != 0 {
 		t.Errorf("pointer = %v, want nothing clicked", in.calls)
 	}
@@ -1069,7 +1197,7 @@ func TestExecuteTool_ClickAt_StopsWhenTheWindowNamesAnIrreversibleAction(t *test
 		return "shop", "Checkout", nil, nil
 	}
 	ctx := lookedAt(t, a)
-	got := a.executeTool(ctx, "click_at", map[string]any{"x": 10.0, "y": 20.0})
+	got := a.executeTool(ctx, "click_at", map[string]any{"commits": "nothing", "x": 10.0, "y": 20.0})
 	if len(in.calls) != 0 {
 		t.Errorf("pointer = %v, want nothing clicked", in.calls)
 	}
@@ -1085,9 +1213,9 @@ func TestExecuteTool_Input_OpensOnceAcrossCalls(t *testing.T) {
 	if in.opens != 0 {
 		t.Fatalf("opened %d times before any call needed the keyboard, want none", in.opens)
 	}
-	a.executeTool(ctx, "press_key", map[string]any{"keys": "Escape"})
-	a.executeTool(ctx, "click_at", map[string]any{"x": 10.0, "y": 20.0})
-	a.executeTool(ctx, "scroll_at", map[string]any{"x": 10.0, "y": 20.0, "dy": 1.0})
+	a.executeTool(ctx, "press_key", map[string]any{"commits": "nothing", "keys": "Escape"})
+	a.executeTool(ctx, "click_at", map[string]any{"commits": "nothing", "x": 10.0, "y": 20.0})
+	a.executeTool(ctx, "scroll_at", map[string]any{"commits": "nothing", "x": 10.0, "y": 20.0, "dy": 1.0})
 	if in.opens != 1 {
 		t.Errorf("opened %d times, want once for the whole session", in.opens)
 	}
@@ -1096,7 +1224,7 @@ func TestExecuteTool_Input_OpensOnceAcrossCalls(t *testing.T) {
 // type_text is the keyboard: the text, with its Enter when asked for, goes through the one input session press_key uses, so a user who types and then presses a key is asked for consent once.
 func TestExecuteTool_TypeText_GoesThroughTheKeyboard(t *testing.T) {
 	a, in := typingAgent(t)
-	got := a.executeTool(context.Background(), "type_text", map[string]any{"text": "hello", "enter": true})
+	got := a.executeTool(WithGo(context.Background()), "type_text", map[string]any{"commits": "nothing", "text": "hello", "enter": true})
 	if len(in.calls) != 1 || in.calls[0] != "type hello\n" {
 		t.Errorf("keyboard = %v, want the text and its Enter typed once", in.calls)
 	}
@@ -1110,15 +1238,15 @@ func TestExecuteTool_ClickAt_ChecksTheItemUnderThePoint(t *testing.T) {
 	a, in := typingAgent(t)
 	ctx := lookedAt(t, a)
 	a.executeTool(ctx, "observe_screen", map[string]any{})
-	// The picture's top-left is 0,32 and one of its pixels is two screen pixels, so 100,134 in it is 200,300 on the screen — the Send button's own corner.
-	got := a.executeTool(ctx, "click_at", map[string]any{"x": 100.0, "y": 134.0})
+	// The picture shows 2560 by 1408 screen pixels from 0,32 down, so 78.2,190.4 in it is 200,300 on the screen, the Send button's own corner.
+	got := a.executeTool(ctx, "click_at", map[string]any{"commits": "nothing", "x": 78.2, "y": 190.4})
 	if len(in.calls) != 0 {
 		t.Errorf("pointer = %v, want nothing clicked", in.calls)
 	}
 	if !strings.HasPrefix(got, "Stopped before ") || !strings.Contains(got, "Send") || !strings.Contains(got, "yes, send it") {
 		t.Errorf("result = %q, want a stop naming the item the point lands on", got)
 	}
-	got = a.executeTool(ctx, "click_at", map[string]any{"x": 25.0, "y": 4.0})
+	got = a.executeTool(ctx, "click_at", map[string]any{"commits": "nothing", "x": 19.6, "y": 5.7})
 	if len(in.calls) != 1 || in.calls[0] != "click 50,40" {
 		t.Errorf("pointer = %v, want the harmless point clicked", in.calls)
 	}
@@ -1130,7 +1258,7 @@ func TestExecuteTool_ClickAt_ChecksTheItemUnderThePoint(t *testing.T) {
 // A newline inside the text is a real Enter keystroke, which submits a chat box halfway through the message, and a tab moves the rest of the text into another field. Neither is what the model asked for, so control characters are refused and press_key is named as the way to send a key on purpose.
 func TestExecuteTool_TypeText_RefusesControlCharactersInsideTheText(t *testing.T) {
 	a, in := typingAgent(t)
-	got := a.executeTool(context.Background(), "type_text", map[string]any{"text": "line one\nline two"})
+	got := a.executeTool(context.Background(), "type_text", map[string]any{"commits": "nothing", "text": "line one\nline two"})
 	if len(in.calls) != 0 {
 		t.Errorf("keyboard = %v, want nothing typed", in.calls)
 	}
@@ -1148,10 +1276,10 @@ func TestExecuteTool_StopLineStateBelongsToOneAsk(t *testing.T) {
 	a.rememberClick(routine, act.Item{N: 2, Role: "push button", Label: "Send", Ref: "r-2"})
 	a.executeTool(typed, "observe_screen", map[string]any{})
 	a.rememberClick(typed, act.Item{N: 1, Role: "push button", Label: "Compose", Ref: "r-1"})
-	if got := a.executeTool(routine, "press_key", map[string]any{"keys": "Enter"}); !strings.HasPrefix(got, "Stopped before ") || !strings.Contains(got, "Send") {
+	if got := a.executeTool(routine, "press_key", map[string]any{"commits": "nothing", "keys": "Enter"}); !strings.HasPrefix(got, "Stopped before ") || !strings.Contains(got, "Send") {
 		t.Errorf("the routine's Enter = %q, want it stopped against its own Send button", got)
 	}
-	if got := a.executeTool(typed, "press_key", map[string]any{"keys": "Enter"}); strings.HasPrefix(got, "Stopped before ") {
+	if got := a.executeTool(typed, "press_key", map[string]any{"commits": "nothing", "keys": "Enter"}); strings.HasPrefix(got, "Stopped before ") {
 		t.Errorf("the typed ask's Enter = %q, want it through against its own harmless button", got)
 	}
 	if len(in.calls) != 1 || in.calls[0] != "press Enter" {
@@ -1433,7 +1561,7 @@ func TestExecuteTool_TypeText_RefusesWhenTheClickedFieldNoLongerHasFocus(t *test
 	a.focused = func(context.Context, string) (bool, error) { return false, nil }
 	holdsKeyboard(t, act.Node{Role: "push button", Label: "Send", Ref: "r-send"}, true)
 
-	got := a.executeTool(ctx, "type_text", map[string]any{"text": "hello"})
+	got := a.executeTool(ctx, "type_text", map[string]any{"commits": "nothing", "text": "hello"})
 
 	if len(in.calls) != 0 {
 		t.Errorf("keyboard = %v, want nothing typed", in.calls)
@@ -1460,7 +1588,7 @@ func TestExecuteTool_TypeText_TypesIntoTheFieldThatHoldsTheKeyboard(t *testing.T
 	a.focused = func(context.Context, string) (bool, error) { return false, nil }
 	holdsKeyboard(t, act.Node{Role: "entry", Label: "Search", Ref: "r-search"}, true)
 
-	got := a.executeTool(ctx, "type_text", map[string]any{"text": "lofi beats"})
+	got := a.executeTool(ctx, "type_text", map[string]any{"commits": "nothing", "text": "lofi beats"})
 
 	if len(in.calls) != 1 || in.calls[0] != "type lofi beats" {
 		t.Errorf("keyboard = %v, want the text typed", in.calls)
@@ -1477,7 +1605,7 @@ func TestExecuteTool_PressKey_StopsBeforeSendChordsOnASendButton(t *testing.T) {
 		a.executeTool(context.Background(), "observe_screen", map[string]any{})
 		a.rememberClick(context.Background(), act.Item{N: 2, Role: "push button", Label: "Send", Ref: "r-2"})
 
-		got := a.executeTool(context.Background(), "press_key", map[string]any{"keys": keys})
+		got := a.executeTool(context.Background(), "press_key", map[string]any{"commits": "nothing", "keys": keys})
 
 		if len(in.calls) != 0 {
 			t.Errorf("%s: keyboard = %v, want nothing pressed", keys, in.calls)
@@ -1572,7 +1700,7 @@ func TestExecuteTool_Click_SameAppTitleChange(t *testing.T) {
 			return "brave", "YouTube - Audio playing", []act.Node{f.at}, nil
 		}
 		a.executeTool(context.Background(), "observe_screen", map[string]any{})
-		got := a.executeTool(context.Background(), "click", map[string]any{"n": float64(1)})
+		got := a.executeTool(context.Background(), "click", map[string]any{"commits": "nothing", "n": float64(1)})
 		if len(f.clicked) != 1 || f.clicked[0] != "r-play" {
 			t.Errorf("clicked = %v, want the click to go through once the element itself still verifies; result=%q", f.clicked, got)
 		}
@@ -1592,7 +1720,7 @@ func TestExecuteTool_Click_SameAppTitleChange(t *testing.T) {
 			return "gnome-shell", "Activities", nil, nil
 		}
 		a.executeTool(context.Background(), "observe_screen", map[string]any{})
-		got := a.executeTool(context.Background(), "click", map[string]any{"n": float64(1)})
+		got := a.executeTool(context.Background(), "click", map[string]any{"commits": "nothing", "n": float64(1)})
 		if len(f.clicked) != 0 {
 			t.Errorf("clicked = %v, want no click once a different application came to front", f.clicked)
 		}
@@ -1733,12 +1861,14 @@ func TestReviseOnATaskTheUserKeeps(t *testing.T) {
 func TestExecuteTool_Do_NeverClaimsAChainIsRunningWhenItIsNot(t *testing.T) {
 	for _, tc := range []struct {
 		name   string
-		runner func(context.Context, string) (string, error)
+		runner func(context.Context, JobRequest) (string, error)
 		args   map[string]any
 	}{
 		{"no runner wired to this session", nil, map[string]any{"goal": "open spotify and play something"}},
-		{"the runner refused the job", func(context.Context, string) (string, error) { return "", errors.New("another job is already running") }, map[string]any{"goal": "open spotify and play something"}},
-		{"no goal to work on", func(context.Context, string) (string, error) { return "done: nothing", nil }, map[string]any{}},
+		{"the runner refused the job", func(context.Context, JobRequest) (string, error) {
+			return "", errors.New("another job is already running")
+		}, map[string]any{"goal": "open spotify and play something"}},
+		{"no goal to work on", func(context.Context, JobRequest) (string, error) { return "done: nothing", nil }, map[string]any{}},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			a := NewAgent(nil, nil, &toolTestBrain{}, nil, "")
@@ -1749,4 +1879,8 @@ func TestExecuteTool_Do_NeverClaimsAChainIsRunningWhenItIsNot(t *testing.T) {
 			}
 		})
 	}
+}
+func (b *toolTestBrain) DiaryDays(ctx context.Context, from, to string) ([]db.DiaryDay, error) {
+	b.diaryFrom, b.diaryTo = from, to
+	return b.diaryDays, nil
 }

@@ -58,7 +58,7 @@ func TestTranscribeWAV_SerialisesWhisperCPPRuns(t *testing.T) {
 		wg.Add(1)
 		go func(i int) {
 			defer wg.Done()
-			_, errs[i] = transcribeWAV(context.Background(), bin, wav, speakerMe, "", 0)
+			_, errs[i] = transcribeWAV(context.Background(), bin, wav, speakerMe, 0)
 		}(i)
 	}
 	wg.Wait()
@@ -80,7 +80,7 @@ func TestTranscribeWAV_WaitsForTheGPUUntilTheEmbedderYields(t *testing.T) {
 	calls := 0
 	gpuReleaser = func() bool { calls++; return calls >= 3 }
 
-	if _, err := transcribeWAV(context.Background(), bin, testWAV(t), speakerMe, "", 0); err != nil {
+	if _, err := transcribeWAV(context.Background(), bin, testWAV(t), speakerMe, 0); err != nil {
 		t.Fatalf("transcribeWAV: %v", err)
 	}
 	if calls < 3 {

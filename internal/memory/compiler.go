@@ -6,9 +6,11 @@ import (
 	"june/internal/tracker"
 	"june/internal/util"
 	"log/slog"
+	"slices"
 	"strings"
 	"sync"
 	"time"
+	"unicode"
 )
 
 type TaskSummary struct {
@@ -130,6 +132,8 @@ type Compiler struct {
 	buffer    []tracker.Activity
 	wordCount int
 	lastFlush time.Time
+	// lastSeen is when the newest activity in buffer arrived or was seen again.
+	lastSeen time.Time
 }
 
 func NewCompiler(llm Summarizer, store Storage) *Compiler {
@@ -146,6 +150,10 @@ func (c *Compiler) Ingest(ctx context.Context, act tracker.Activity) {
 		return
 	}
 
+	// A picture of a terminal gives thousands of words, which would fill the buffer and cost an attribution call on every read.
+	if act.FromPicture {
+		act.ScreenText = Closing(act.ScreenText)
+	}
 	incoming := CountWords(act.ScreenText)
 
 	// snapshot-and-reset happens under the lock; processFlush runs after, on the local copy, without holding c.mu — so slow LLM/store calls never block concurrent Ingest/GetCurrentBuffer/ForceFlush.
@@ -165,6 +173,7 @@ func (c *Compiler) Ingest(ctx context.Context, act tracker.Activity) {
 
 	c.wordCount += incoming
 	c.buffer = append(c.buffer, act)
+	c.lastSeen = time.Now()
 	c.mu.Unlock()
 
 	if flushedBuf != nil {
@@ -202,8 +211,27 @@ func CountWords(s string) int {
 	return n
 }
 
-// fallbackSummaryMaxRunes caps processFlush's LLM-failure fallback ("Raw Activity Log") — this path stores raw app|title lines with no summarization, so an unbounded buffer (or a burst of long titles) would otherwise create a node the same size class as the tens-of-KB junk rows excerptContent/truncateUTF8 exist to defend against reading back.
+// fallbackSummaryMaxRunes caps processFlush's LLM-failure fallback ("Raw Activity Log") — this path stores raw app|title lines with no summarization, so an unbounded buffer (or a burst of long titles) would otherwise create a node the same size class as the tens-of-KB junk rows db.MemoryHit.Excerpt and truncateUTF8 exist to defend against reading back.
 const fallbackSummaryMaxRunes = 2000
+
+// sameThroughline reports whether an update may go into the thread it names: the two subjects share a word, by its first letters. A model picks a thread too readily, and one wrong pick draws the next one after it. An id of no known thread is left for the store to judge.
+func sameThroughline(u ThreadUpdate, threads []Thread) bool {
+	i := slices.IndexFunc(threads, func(t Thread) bool { return t.ID == u.ID })
+	if i < 0 {
+		return true
+	}
+	stems := func(subject string) []string {
+		var out []string
+		for _, w := range strings.FieldsFunc(strings.ToLower(subject), func(r rune) bool { return !unicode.IsLetter(r) && !unicode.IsMark(r) && !unicode.IsNumber(r) }) {
+			if r := []rune(w); len(r) > 3 {
+				out = append(out, string(r[:min(len(r), 5)]))
+			}
+		}
+		return out
+	}
+	theirs, ours := stems(threads[i].Subject), stems(u.Subject)
+	return len(theirs) == 0 || len(ours) == 0 || slices.ContainsFunc(ours, func(w string) bool { return slices.Contains(theirs, w) })
+}
 
 // processFlush does the slow LLM/store work for a flushed buffer. Operates only on the local buf snapshot — never touches c.buffer/c.wordCount/c.lastFlush, which are already reset by resetBufferLocked. Never called while holding c.mu.
 func (c *Compiler) processFlush(ctx context.Context, buf []tracker.Activity, since, until time.Time) {
@@ -243,10 +271,15 @@ func (c *Compiler) processFlush(ctx context.Context, buf []tracker.Activity, sin
 	attr, err := c.llm.AttributeThreads(attrCtx, buf, existingThreads)
 	cancelAttr()
 	if err != nil || attr == nil || len(attr.Threads) == 0 {
+		// Its captures stay without a thread, so the reason is kept.
+		slog.Warn("flush: no thread for this stretch, keeping it raw", "captures", len(buf), "error", err)
 		c.writeFallbackNode(ctx, buf, since)
 	} else {
 		// one update per concurrent thread: refresh its state and log an episodic summary node so history, FTS, and compaction keep working unchanged.
 		for _, u := range attr.Threads {
+			if !sameThroughline(u, existingThreads) {
+				u.ID = 0
+			}
 			id, err := c.store.UpsertThread(ctx, u)
 			if err != nil {
 				slog.Error("flush: UpsertThread failed", "subject", u.Subject, "err", err)
@@ -280,6 +313,10 @@ func (c *Compiler) processFlush(ctx context.Context, buf []tracker.Activity, sin
 				}
 			} else {
 				for _, op := range ops {
+					// The model can name an id it was not shown, and that may be a meeting's minutes, so what it has to say is kept as a new note.
+					if op.Action == "update" && !slices.ContainsFunc(existing, func(n NoteRef) bool { return n.ID == op.ID }) {
+						op.Action = "add"
+					}
 					switch op.Action {
 					case "add":
 						if _, err := c.store.LogNote(ctx, op.Content, "fact"); err != nil {
@@ -297,7 +334,7 @@ func (c *Compiler) processFlush(ctx context.Context, buf []tracker.Activity, sin
 }
 
 // writeFallbackNode records a drained buffer as one "Raw Activity Log" node, the record kept when no summary could be made of it. Input: ctx, the drained activities, and the start of the stretch they cover. Output: none; a write failure is logged.
-// App and title lines only, no ScreenText: this path runs when there was no summarization at all, and dumping every activity's full capture would create exactly the tens-of-KB junk row other code (truncateUTF8, excerptContent) already defends against reading back out.
+// App and title lines only, no ScreenText: this path runs when there was no summarization at all, and dumping every activity's full capture would create exactly the tens-of-KB junk row other code (truncateUTF8, db.MemoryHit.Excerpt) already defends against reading back out.
 func (c *Compiler) writeFallbackNode(ctx context.Context, buf []tracker.Activity, since time.Time) {
 	var fallbackText strings.Builder
 	for _, act := range buf {
@@ -338,10 +375,22 @@ func (c *Compiler) ForceFlush(ctx context.Context) {
 	}
 }
 
-// GetCurrentBuffer returns a copy so callers (the /buffer HTTP handler, Agent.Connect) never read a slice that Ingest/flush might be mutating concurrently.
+// SeenAgain records that the window of the newest activity was read again and had not changed, which keeps the buffer current. Input: the window's app and title.
+func (c *Compiler) SeenAgain(app, title string) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	if n := len(c.buffer); n > 0 && c.buffer[n-1].App == app && c.buffer[n-1].Title == title {
+		c.lastSeen = time.Now()
+	}
+}
+
+// GetCurrentBuffer returns what the user is working on now: a copy of the buffer, or nothing when its newest activity was last seen longer ago than tracker.RecentCapture, since the buffer is only flushed when another activity arrives.
 func (c *Compiler) GetCurrentBuffer() []tracker.Activity {
 	c.mu.Lock()
 	defer c.mu.Unlock()
+	if time.Since(c.lastSeen) > tracker.RecentCapture {
+		return nil
+	}
 	buf := make([]tracker.Activity, len(c.buffer))
 	copy(buf, c.buffer)
 	return buf

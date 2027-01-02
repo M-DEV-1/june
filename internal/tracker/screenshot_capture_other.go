@@ -5,9 +5,15 @@ package tracker
 import (
 	"context"
 	"errors"
+	"image"
 )
 
-// CaptureFront has no screenshot path off Linux, so a look says so rather than returning an empty picture.
-func CaptureFront(ctx context.Context) (Capture, error) {
-	return Capture{}, errors.New("looking at the screen is not supported on this platform")
+// frontOnScreen has no window list to ask on this platform, so every picture is refused with a reason.
+var frontOnScreen = func(context.Context) (string, image.Rectangle, error) {
+	return "", image.Rectangle{}, errors.New("looking at the screen is not supported on this platform")
+}
+
+// grabDesktop has no screenshot path on this platform.
+var grabDesktop = func(context.Context) (image.Image, image.Point, float64, error) {
+	return nil, image.Point{}, 0, errors.New("looking at the screen is not supported on this platform")
 }

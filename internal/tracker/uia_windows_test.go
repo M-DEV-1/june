@@ -8,10 +8,14 @@ import (
 	"time"
 
 	"june/internal/act"
+	"june/internal/util"
 )
 
 // TestUIAReadsTheWindowInFront is a smoke test to run on a Windows desktop: it reads the window in front (the terminal running the test), checks that a listed element can be verified and measured through its ref, and that a capture returns text.
 func TestUIAReadsTheWindowInFront(t *testing.T) {
+	if util.DesktopOff() {
+		t.Skip("set JUNE_REAL_DESKTOP=1 to run on the real desktop")
+	}
 	// The first call also starts PowerShell, which can take longer than one Observe's budget, so it is retried for a while.
 	var (
 		app, title string

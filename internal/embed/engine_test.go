@@ -6,8 +6,8 @@ import (
 	"fmt"
 	"net"
 	"net/http"
-
 	"os"
+	"os/signal"
 	"slices"
 	"strconv"
 	"testing"
@@ -37,6 +37,17 @@ func TestEngineHelperProcess(t *testing.T) {
 		if a == "--device" && os.Getenv("EMBED_HELPER_GPU_FREE") == "" {
 			os.Exit(1)
 		}
+	}
+
+	// A real server takes a moment to stop and answers until then.
+	if ms, err := strconv.Atoi(os.Getenv("EMBED_HELPER_STOP_MS")); err == nil {
+		stop := make(chan os.Signal, 1)
+		signal.Notify(stop, os.Interrupt)
+		go func() {
+			<-stop
+			time.Sleep(time.Duration(ms) * time.Millisecond)
+			os.Exit(0)
+		}()
 	}
 
 	started := time.Now()
@@ -133,12 +144,12 @@ func TestEngineColdStartSurvivesACallerDeadline(t *testing.T) {
 	}
 	pidWhileLoading := e.pid()
 
-	// MarkClientPresence and running are called by the daemon's auth wrapper on every authenticated request, including /buffer with its 300ms client budget, so neither may wait on the spawn and model load still in flight.
+	// The daemon calls MarkClientPresence inside requests a person is waiting on, so neither it nor running may wait on the spawn and model load still in flight.
 	start := time.Now()
 	e.MarkClientPresence(context.Background())
 	e.running()
 	if elapsed := time.Since(start); elapsed > 100*time.Millisecond {
-		t.Fatalf("MarkClientPresence+running blocked for %v during a cold start; every authenticated IPC request pays that", elapsed)
+		t.Fatalf("MarkClientPresence+running blocked for %v during a cold start; every question pays that", elapsed)
 	}
 
 	if err := e.ensureUp(context.Background()); err != nil {

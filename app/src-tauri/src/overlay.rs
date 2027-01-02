@@ -6,25 +6,53 @@
 
 use std::io::{BufRead, BufReader, Read, Write};
 use std::net::TcpStream;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::mpsc;
-use std::time::Duration;
-use tauri::{AppHandle, Emitter};
+use std::time::{Duration, Instant};
+use tauri::{AppHandle, Emitter, Manager};
 
-/// Where the daemon listens. The same address every other June client uses.
+/// Where the daemon listens.
 const DAEMON_HOST: &str = "127.0.0.1";
-const DAEMON_PORT: u16 = 6942;
 
-/// The Tauri event the overlay page listens for. Its payload is the text of one event off the daemon's stream, exactly as the daemon wrote it.
+/// The port the daemon listens on: JUNE_PORT, which the daemon reads too and hands on to this window (DaemonPort in cmd/daemon.go), or 6942.
+pub fn daemon_port() -> u16 {
+    std::env::var("JUNE_PORT")
+        .ok()
+        .and_then(|port| port.parse().ok())
+        .unwrap_or(6942)
+}
+
+/// The Tauri event the overlay page and the hover listen for. Its payload is the text of one event off the daemon's stream, exactly as the daemon wrote it.
 pub const PAGE_EVENT: &str = "june://daemon-event";
-
-/// The window the events are handed to.
-const OVERLAY_LABEL: &str = "overlay";
 
 /// How long a dropped or refused connection waits before being dialled again.
 const RECONNECT: Duration = Duration::from_secs(2);
 
 /// How long to wait for the daemon to accept a connection before giving up and trying again.
 const CONNECT_TIMEOUT: Duration = Duration::from_secs(5);
+
+/// Set by the overlay page once it is listening for events.
+pub static PAGE_READY: AtomicBool = AtomicBool::new(false);
+
+/// How long the overlay window is kept after the last drawing. It must be longer than the longest drawing stays up.
+const OVERLAY_IDLE: Duration = Duration::from_secs(60);
+
+/// How long a new overlay page is given to start listening.
+const OVERLAY_START: Duration = Duration::from_secs(3);
+
+/// Creates the overlay window if there is none and waits until its page is listening.
+fn wake_overlay(app: &AppHandle) {
+    if app.get_webview_window("overlay").is_some() {
+        return;
+    }
+    PAGE_READY.store(false, Ordering::SeqCst);
+    let handle = app.clone();
+    let _ = app.run_on_main_thread(move || crate::arm_overlay(&handle));
+    let started = Instant::now();
+    while !PAGE_READY.load(Ordering::SeqCst) && started.elapsed() < OVERLAY_START {
+        std::thread::sleep(Duration::from_millis(10));
+    }
+}
 
 /// The "type" field of one daemon event, for the log line. Input: the JSON text of the event. Output: the type, or "?" when the payload is not an object with a string type.
 fn payload_kind(payload: &str) -> String {
@@ -69,10 +97,26 @@ fn push(tx: &mpsc::SyncSender<String>, payload: String, dropping: &mut bool) -> 
 fn hand_over(app: AppHandle) -> mpsc::SyncSender<String> {
     let (tx, rx) = mpsc::sync_channel::<String>(HANDOVER_QUEUE);
     std::thread::spawn(move || {
-        for payload in rx {
-            crate::window_command(&app, &payload);
-            if let Err(e) = app.emit_to(OVERLAY_LABEL, PAGE_EVENT, payload) {
-                eprintln!("june: overlay could not hand an event to the page: {e}");
+        let mut drawn = Instant::now();
+        loop {
+            match rx.recv_timeout(Duration::from_secs(10)) {
+                Ok(payload) => {
+                    crate::window_command(&app, &payload);
+                    if worth_logging(&payload) && payload_kind(&payload) == "overlay" {
+                        wake_overlay(&app);
+                        drawn = Instant::now();
+                    }
+                    if let Err(e) = app.emit(PAGE_EVENT, payload) {
+                        eprintln!("june: overlay could not hand an event to the page: {e}");
+                    }
+                }
+                Err(mpsc::RecvTimeoutError::Timeout) => {}
+                Err(mpsc::RecvTimeoutError::Disconnected) => return,
+            }
+            if drawn.elapsed() > OVERLAY_IDLE {
+                if let Some(w) = app.get_webview_window("overlay") {
+                    let _ = w.destroy();
+                }
             }
         }
     });
@@ -140,9 +184,9 @@ fn read_token() -> Option<String> {
     }
 }
 
-/// Opens the daemon's /events stream and reads it until it ends, handing every event to the overlay window. Input: the app handle and the IPC token. Output: Ok when the stream closed cleanly, an error when it could not be opened or the connection broke; either way the caller dials again.
+/// Opens the daemon's /events stream and reads it until it ends, handing every event to the pages. Input: the app handle and the IPC token. Output: Ok when the stream closed cleanly, an error when it could not be opened or the connection broke; either way the caller dials again.
 fn read_stream(app: &AppHandle, token: &str) -> std::io::Result<()> {
-    let address = format!("{DAEMON_HOST}:{DAEMON_PORT}");
+    let address = format!("{DAEMON_HOST}:{}", daemon_port());
     let target = address
         .parse()
         .map_err(|_| std::io::Error::new(std::io::ErrorKind::InvalidInput, "bad daemon address"))?;
@@ -191,6 +235,8 @@ fn read_stream(app: &AppHandle, token: &str) -> std::io::Result<()> {
     let mut buffer = String::new();
     // Whether the queue was full the last time an event was pushed, so a run of drops is logged once (see push).
     let mut dropping = false;
+    // The page reads everything again, since nothing it heard before a daemon started anew still holds.
+    push(&handing, r#"{"id":"","type":"connected"}"#.to_string(), &mut dropping)?;
     loop {
         let bytes = if chunked {
             match read_chunk(&mut reader)? {

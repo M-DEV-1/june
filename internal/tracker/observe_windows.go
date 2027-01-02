@@ -19,6 +19,9 @@ const (
 
 // Observe reads the window in front (the one behind it when June's own window is in front) into the nodes a model can act on. Input: a context. Output: the executable's name without ".exe", the window's title, one act.Node per element with an actionable role in tree order, with rectangles in physical virtual-desktop pixels, and an error when no window is in front, its application is on the blocklist, or UI Automation could not read it.
 func Observe(ctx context.Context) (app, title string, nodes []act.Node, err error) {
+	if Paused() {
+		return "", "", nil, ErrPaused
+	}
 	ctx, cancel := context.WithTimeout(ctx, uiaObserveTimeout)
 	defer cancel()
 	w, ok := frontWindow()
@@ -26,8 +29,8 @@ func Observe(ctx context.Context) (app, title string, nodes []act.Node, err erro
 		return "", "", nil, errors.New("no window is in front to read")
 	}
 	app = trimExe(w.exe)
-	if Blocklisted(app) {
-		return "", "", nil, fmt.Errorf("%s is on this machine's blocklist, so its windows are not read or pictured", app)
+	if err := blockedErr(app, w.title); err != nil {
+		return "", "", nil, err
 	}
 	r, err := uiaCall(ctx, uiaRequest{Op: "walk", Hwnd: int64(w.hwnd), MS: uiaObserveWalkMS})
 	if err != nil {

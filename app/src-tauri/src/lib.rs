@@ -1,7 +1,8 @@
 mod overlay;
 
 use std::path::PathBuf;
-use tauri::{AppHandle, Emitter, Manager};
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
+use tauri::{utils::config::Csp, AppHandle, Emitter, Manager};
 
 /// The WM_CLASS instance name the overlay window carries. It has to be the StartupWMClass of the hidden june-overlay.desktop entry the daemon writes (overlayDesktopEntry in cmd/desktop_entry_linux.go), because that match is what files the overlay under an application of its own instead of under June's dock entry.
 #[cfg(target_os = "linux")]
@@ -38,93 +39,6 @@ fn ipc_token() -> Result<String, String> {
     let dir = data_dir().ok_or("could not determine june data directory")?;
     let contents = std::fs::read_to_string(dir.join("ipc-token")).map_err(|e| e.to_string())?;
     Ok(contents.trim().to_string())
-}
-
-/// Where the desktop's dock sits and how much room the hover has to leave for it. `edge` is "bottom", "left", "right" or "top"; `clearance` is in logical pixels and is 0 when the dock reserves screen space, because a dock that reserves space is already cut out of the monitor's work area and the hover only has to keep clear of the work area's edge.
-#[derive(serde::Serialize)]
-struct DockAnchor {
-    edge: String,
-    clearance: f64,
-}
-
-/// Reads one gsettings key. Input: the schema and key names. Output: the value with gsettings' quoting stripped, or None when gsettings is missing, the schema is not installed, or the key does not exist.
-#[cfg(target_os = "linux")]
-fn gsetting(schema: &str, key: &str) -> Option<String> {
-    let out = std::process::Command::new("gsettings")
-        .args(["get", schema, key])
-        .output()
-        .ok()?;
-    if !out.status.success() {
-        return None;
-    }
-    Some(
-        String::from_utf8_lossy(&out.stdout)
-            .trim()
-            .trim_matches('\'')
-            .to_string(),
-    )
-}
-
-/// How long a dock reading is reused before gsettings is asked again. Reading the dock takes two schemas and three keys, which is up to six forked processes, and it runs at the front of every show and every notice; a dock does not move between one keypress and the next, so the answer is held for this long.
-const DOCK_CACHE_FOR: std::time::Duration = std::time::Duration::from_secs(30);
-
-/// The last dock reading and when it was taken, or None before the first one.
-static DOCK_CACHE: std::sync::Mutex<Option<(std::time::Instant, String, f64)>> =
-    std::sync::Mutex::new(None);
-
-/// Tauri command: the dock anchor, read from gsettings at most once every DOCK_CACHE_FOR. Input: none. Output: as read_dock_anchor, from the cache when the last reading is still fresh. A poisoned lock simply reads gsettings again, because a stale-cache miss costs a few forks and nothing else.
-#[tauri::command]
-fn dock_anchor() -> DockAnchor {
-    let now = std::time::Instant::now();
-    if let Ok(cache) = DOCK_CACHE.lock() {
-        if let Some((at, edge, clearance)) = cache.as_ref() {
-            if now.duration_since(*at) < DOCK_CACHE_FOR {
-                return DockAnchor {
-                    edge: edge.clone(),
-                    clearance: *clearance,
-                };
-            }
-        }
-    }
-    let fresh = read_dock_anchor();
-    if let Ok(mut cache) = DOCK_CACHE.lock() {
-        *cache = Some((now, fresh.edge.clone(), fresh.clearance));
-    }
-    fresh
-}
-
-/// Works out which edge the dock is on so the hover can be anchored against it instead of floating in the middle of the screen. Off Linux there are no dock settings to read, and the answer is always the fallback below, which on Windows puts the hover along the bottom of the work area, above the taskbar. Input: none; it reads the dash-to-dock and ubuntu-dock GNOME extension settings, which are where a GNOME desktop keeps the dock's position. Output: the edge and the clearance to leave. An auto-hiding dock reserves no screen space, so its own thickness is reported as clearance and estimated from the configured icon size plus the padding dash-to-dock draws around it. When no dock extension answers — a plain GNOME session, a different desktop, or no gsettings at all — this falls back to a bottom edge with no clearance, which puts the hover along the bottom of the work area, clear of whatever panel the desktop did reserve space for.
-fn read_dock_anchor() -> DockAnchor {
-    #[cfg(target_os = "linux")]
-    for schema in [
-        "org.gnome.shell.extensions.dash-to-dock",
-        "org.gnome.shell.extensions.ubuntu-dock",
-    ] {
-        let Some(position) = gsetting(schema, "dock-position") else {
-            continue;
-        };
-        let edge = match position.to_ascii_lowercase().as_str() {
-            "left" => "left",
-            "right" => "right",
-            "top" => "top",
-            _ => "bottom",
-        };
-        let fixed = gsetting(schema, "dock-fixed")
-            .map(|v| v == "true")
-            .unwrap_or(false);
-        let icon = gsetting(schema, "dash-max-icon-size")
-            .and_then(|v| v.parse::<f64>().ok())
-            .unwrap_or(48.0);
-        let clearance = if fixed { 0.0 } else { icon + 16.0 };
-        return DockAnchor {
-            edge: edge.to_string(),
-            clearance,
-        };
-    }
-    DockAnchor {
-        edge: "bottom".to_string(),
-        clearance: 0.0,
-    }
 }
 
 /// Tauri command: reads GNOME's dark-mode preference so the webview can match the desktop theme, because WebKitGTK's own prefers-color-scheme media query does not follow the desktop's gsettings value. Input: none. Output: on Linux, "dark" or "light", read from `gsettings get org.gnome.desktop.interface color-scheme` when that subprocess succeeds, otherwise from the GTK gtk-application-prefer-dark-theme setting, otherwise "light". Elsewhere an error, which sends the page to its prefers-color-scheme fallback (systemTheme in app/src/shared/theme.ts); WebView2 on Windows answers that query from the Windows app theme.
@@ -167,34 +81,37 @@ fn linux_theme() -> String {
     "light".to_string()
 }
 
+/// The X display and window id behind a realised GTK window, or None off X11.
+#[cfg(target_os = "linux")]
+fn x_window(gtk_win: &gtk::ApplicationWindow) -> Option<(*mut x11::xlib::Display, u64)> {
+    use gtk::glib::translate::ToGlibPtr;
+    use gtk::glib::Cast;
+    use gtk::prelude::WidgetExt;
+
+    let gdk_win = gtk_win.window()?;
+    gdk_win.clone().downcast::<gdkx11::X11Window>().ok()?;
+    let raw: *mut gtk::gdk::ffi::GdkWindow = gdk_win.to_glib_none().0;
+    // SAFETY: raw is the live X11 GdkWindow checked above.
+    let (display, xid) = unsafe {
+        let gdk_display = gtk::gdk::ffi::gdk_window_get_display(raw);
+        (
+            gdkx11::ffi::gdk_x11_display_get_xdisplay(gdk_display as *mut gdkx11::ffi::GdkX11Display),
+            gdkx11::ffi::gdk_x11_window_get_xid(raw as *mut gdkx11::ffi::GdkX11Window),
+        )
+    };
+    (!display.is_null()).then_some((display as *mut x11::xlib::Display, xid))
+}
+
 /// Tells the window manager that the overlay is not asking for the user's attention, by removing the _NET_WM_STATE_DEMANDS_ATTENTION state from it. Input: the GTK window behind the overlay. Output: nothing; there is nothing to do before the window has been realised, or when the session is not on X11.
 /// Mapping a window that refuses focus while another window has it is what makes mutter mark that window as demanding attention, and the mark never comes off by itself, because a window stops demanding attention when it is focused and this one never is. The urgency hint in WM_HINTS is a different flag, and clearing that leaves this state set, so the state itself is removed the way the EWMH spec says to: a _NET_WM_STATE message to the root window carrying _NET_WM_STATE_REMOVE, sent once the window is mapped and the window manager has had its say.
 /// Everything here goes through Xlib and GDK's ffi rather than the gdkx11 crate's wrappers, because those wrappers assert that the process called gtk::init itself, which a Tauri app does not.
 #[cfg(target_os = "linux")]
 fn drop_attention_demand(gtk_win: &gtk::ApplicationWindow) {
-    use gtk::glib::translate::ToGlibPtr;
-    use gtk::glib::Cast;
-    use gtk::prelude::WidgetExt;
     use x11::xlib;
 
-    let Some(gdk_win) = gtk_win.window() else {
+    let Some((xdisplay, xid)) = x_window(gtk_win) else {
         return;
     };
-    if gdk_win.clone().downcast::<gdkx11::X11Window>().is_err() {
-        return;
-    }
-    let raw: *mut gtk::gdk::ffi::GdkWindow = gdk_win.to_glib_none().0;
-    let gdk_display = unsafe { gtk::gdk::ffi::gdk_window_get_display(raw) };
-    if gdk_display.is_null() {
-        return;
-    }
-    let xdisplay = unsafe {
-        gdkx11::ffi::gdk_x11_display_get_xdisplay(gdk_display as *mut gdkx11::ffi::GdkX11Display)
-    };
-    if xdisplay.is_null() {
-        return;
-    }
-    let xid = unsafe { gdkx11::ffi::gdk_x11_window_get_xid(raw as *mut gdkx11::ffi::GdkX11Window) };
     let Ok(state) = std::ffi::CString::new("_NET_WM_STATE") else {
         return;
     };
@@ -239,21 +156,155 @@ fn raise(app: AppHandle) {
     let Some(w) = app.get_webview_window("main") else {
         return;
     };
+    remember(app);
+    to_front(&w);
+}
+
+/// Tauri command: notes the window that has the keyboard, if it is not the hover, for `release` and `back`. Output: whether there is a window to go back to, which only X11 can say.
+#[tauri::command]
+fn remember(app: AppHandle) -> bool {
+    #[cfg(target_os = "linux")]
+    if let Some((display, own)) = app.get_webview_window("main").and_then(|w| w.gtk_window().ok()).as_ref().and_then(x_window) {
+        let active = active_window(display);
+        if active != own {
+            PREVIOUS.store(active, Ordering::SeqCst);
+        }
+        return PREVIOUS.load(Ordering::SeqCst) != 0;
+    }
+    let _ = app;
+    false
+}
+
+/// Tauri command: brings the window noted last to the front, whichever window is there now.
+#[tauri::command]
+fn back(app: AppHandle) {
+    #[cfg(target_os = "linux")]
+    if let Some((display, _)) = app.get_webview_window("main").and_then(|w| w.gtk_window().ok()).as_ref().and_then(x_window) {
+        activate(display, PREVIOUS.load(Ordering::SeqCst));
+    }
+    let _ = app;
+}
+
+/// Asks the window manager to bring a window to the front with the keyboard. Does nothing for 0.
+#[cfg(target_os = "linux")]
+fn activate(display: *mut x11::xlib::Display, window: u64) {
+    use x11::xlib;
+    if window == 0 {
+        return;
+    }
+    // SAFETY: a plain client message on GDK's live connection. Source 2 is a pager, which the window manager obeys without a user time.
+    unsafe {
+        let mut event: xlib::XEvent = std::mem::zeroed();
+        let client = &mut event.client_message;
+        client.type_ = xlib::ClientMessage;
+        client.window = window;
+        client.message_type = xlib::XInternAtom(display, c"_NET_ACTIVE_WINDOW".as_ptr(), xlib::False);
+        client.format = 32;
+        client.data = xlib::ClientMessageData::from([2 as std::os::raw::c_long, 0, 0, 0, 0]);
+        let mask = xlib::SubstructureRedirectMask | xlib::SubstructureNotifyMask;
+        xlib::XSendEvent(display, xlib::XDefaultRootWindow(display), xlib::False, mask, &mut event);
+        xlib::XFlush(display);
+    }
+}
+
+/// Shows a window and gives it the keyboard. On X11 it asks with the server's time now, and before the window is on the screen when it is new, since a request without one counts as older than the owner's last key and the desktop only says that the window is ready.
+fn to_front(w: &tauri::WebviewWindow) {
     #[cfg(target_os = "linux")]
     {
         use gtk::glib::Cast;
         use gtk::prelude::{GtkWindowExt, WidgetExt};
         if let Ok(gtk_win) = w.gtk_window() {
-            if let Some(gdk_win) = gtk_win.window() {
-                if let Ok(x11_win) = gdk_win.downcast::<gdkx11::X11Window>() {
-                    let time = gdkx11::functions::x11_get_server_time(&x11_win);
-                    gtk_win.present_with_time(time);
-                    return;
-                }
+            gtk_win.realize();
+            if let Some(Ok(x11_win)) = gtk_win.window().map(|g| g.downcast::<gdkx11::X11Window>()) {
+                gtk_win.present_with_time(gdkx11::functions::x11_get_server_time(&x11_win));
+                return;
             }
         }
     }
     let _ = w.set_focus();
+}
+
+/// The window that had the keyboard before the last `raise`, or 0.
+#[cfg(target_os = "linux")]
+static PREVIOUS: AtomicU64 = AtomicU64::new(0);
+
+/// The window the window manager calls active, or 0 when there is none.
+#[cfg(target_os = "linux")]
+fn active_window(display: *mut x11::xlib::Display) -> u64 {
+    use x11::xlib;
+    let (mut kind, mut format, mut count, mut after) = (0, 0, 0, 0);
+    let mut data: *mut u8 = std::ptr::null_mut();
+    // SAFETY: the display is GDK's live connection, and the returned buffer holds `count` longs and is freed here.
+    unsafe {
+        let name = xlib::XInternAtom(display, c"_NET_ACTIVE_WINDOW".as_ptr(), xlib::False);
+        let root = xlib::XDefaultRootWindow(display);
+        let status = xlib::XGetWindowProperty(display, root, name, 0, 1, xlib::False, 0, &mut kind, &mut format, &mut count, &mut after, &mut data);
+        if status != 0 || data.is_null() {
+            return 0;
+        }
+        let window = if count == 1 { *data.cast::<u64>() } else { 0 };
+        xlib::XFree(data.cast());
+        window
+    }
+}
+
+/// Runs a program and kills it if it outlives the limit. A missing or failing program is ignored.
+#[cfg(target_os = "linux")]
+fn run_limited(mut command: std::process::Command, limit: std::time::Duration) {
+    use std::process::Stdio;
+    let Ok(mut child) = command.stdin(Stdio::null()).stdout(Stdio::null()).stderr(Stdio::null()).spawn() else { return };
+    let end = std::time::Instant::now() + limit;
+    while std::time::Instant::now() < end {
+        if !matches!(child.try_wait(), Ok(None)) {
+            return;
+        }
+        std::thread::sleep(std::time::Duration::from_millis(50));
+    }
+    let _ = child.kill();
+    let _ = child.wait();
+}
+
+/// Tauri command: a soft sound for the moments June has something for the user. It plays outside the web page and returns at once.
+#[tauri::command]
+fn chime() {
+    #[cfg(target_os = "linux")]
+    std::thread::spawn(|| {
+        let mut play = std::process::Command::new("paplay");
+        play.arg("/usr/share/sounds/freedesktop/stereo/message.oga");
+        run_limited(play, std::time::Duration::from_secs(3));
+    });
+    #[cfg(windows)]
+    {
+        #[link(name = "user32")]
+        extern "system" {
+            fn MessageBeep(kind: u32) -> i32;
+        }
+        // MB_ICONASTERISK, which Windows queues and returns from at once.
+        unsafe { MessageBeep(0x40) };
+    }
+}
+
+/// Tauri command: gives the keyboard back to the window that had it before `raise`, if the hover still has it. Where that window is unknown, as for a native Wayland one, the hover is unmapped and mapped again so the window manager picks the previous window itself.
+#[tauri::command]
+fn release(app: AppHandle) {
+    #[cfg(target_os = "linux")]
+    if let Some(gtk_win) = app.get_webview_window("main").and_then(|w| w.gtk_window().ok()) {
+        let Some((display, own)) = x_window(&gtk_win) else {
+            return;
+        };
+        if active_window(display) != own {
+            return;
+        }
+        let previous = PREVIOUS.load(Ordering::SeqCst);
+        if previous == 0 {
+            use gtk::prelude::WidgetExt;
+            gtk_win.hide();
+            gtk_win.show();
+            return;
+        }
+        activate(display, previous);
+    }
+    let _ = app;
 }
 
 /// Asks the page to run its show/hide sequence, the same event the hotkey's SIGHUP sends. Showing the window from here instead would skip the page's placement and paint the hover wherever the window manager last left it, so every way of showing the hover deliberately shares one path. Input: the app handle. Output: nothing; a failed emit only means the page has not loaded yet.
@@ -261,14 +312,97 @@ fn toggle(app: &AppHandle) {
     let _ = app.emit("june://toggle", ());
 }
 
-/// Shows the main app window and puts the focus on it, whether it was hidden or merely behind something. Input: the app handle. Output: nothing; a missing window only means the app is shutting down.
+/// Returns the window with this label, creating it from tauri.conf.json when it does not exist. Must run on the main thread.
+fn ensure_window(app: &AppHandle, label: &str) -> Option<tauri::WebviewWindow> {
+    if let Some(w) = app.get_webview_window(label) {
+        return Some(w);
+    }
+    let config = app.config().app.windows.iter().find(|w| w.label == label)?;
+    let builder = tauri::WebviewWindowBuilder::from_config(app, config).ok()?;
+    builder.build().map_err(|e| eprintln!("june: could not create the {label} window: {e}")).ok()
+}
+
+/// How long a new main window waits for its page to place it before it is shown as it is.
+const PLACED_WITHIN: std::time::Duration = std::time::Duration::from_secs(1);
+
+/// Whether a new main window is still to be shown. Its page also loads out of sight, after the window was closed, and must not show it then.
+static OPENING: AtomicBool = AtomicBool::new(false);
+
+/// Whether the main window asks for the keyboard again when it comes on the screen.
+static ASKS: AtomicBool = AtomicBool::new(false);
+
+/// How long a closed main window is kept ready out of sight before its memory is given back.
+const KEPT_FOR: std::time::Duration = std::time::Duration::from_secs(600);
+
+/// How long a closed main window keeps the page it was closed with. An answer pressed just before waits 3 seconds for Undo and then for the daemon, which gives a call to GitHub a minute, and both the wait and the refusal are in that page.
+const ANSWERED_WITHIN: std::time::Duration = std::time::Duration::from_secs(65);
+
+/// How many times the main window was closed, so that only what the last closing began is done to it.
+static CLOSED: AtomicU64 = AtomicU64::new(0);
+
+/// Keeps a closed main window ready, so opening it again shows it at once: its page is loaded afresh after ANSWERED_WITHIN, and the window is destroyed after KEPT_FOR. Neither is done once it was opened again.
+fn keep_ready(window: &tauri::Window) {
+    OPENING.store(false, Ordering::SeqCst);
+    let closing = CLOSED.fetch_add(1, Ordering::SeqCst) + 1;
+    let app = window.app_handle().clone();
+    std::thread::spawn(move || {
+        for (wait, last) in [(ANSWERED_WITHIN, false), (KEPT_FOR - ANSWERED_WITHIN, true)] {
+            std::thread::sleep(wait);
+            let handle = app.clone();
+            let _ = app.run_on_main_thread(move || {
+                if let Some(w) = handle.get_webview_window("app").filter(|w| CLOSED.load(Ordering::SeqCst) == closing && !w.is_visible().unwrap_or(true)) {
+                    let _ = if last { w.destroy() } else { w.reload() };
+                }
+            });
+        }
+    });
+}
+
+/// Shows the main app window and puts the focus on it, creating it first if it is not there. A new one is shown by `placed`, or after PLACED_WITHIN. Input: the app handle. Output: nothing.
 fn open_app(app: &AppHandle) {
-    let Some(w) = app.get_webview_window("app") else {
+    let new = app.get_webview_window("app").is_none();
+    let Some(w) = ensure_window(app, "app") else {
         return;
     };
-    let _ = w.show();
+    // A key pressed while the window is on its way makes the desktop refuse it the keyboard, so it asks again once it is on the screen, and never on a later return to it.
+    ASKS.store(!w.is_visible().unwrap_or(false), Ordering::SeqCst);
+    #[cfg(target_os = "linux")]
+    if let (true, Ok(gtk_win)) = (new, w.gtk_window()) {
+        use gtk::prelude::WidgetExtManual;
+        let shown = w.clone();
+        gtk_win.connect_map_event(move |_, _| {
+            if ASKS.swap(false, Ordering::SeqCst) {
+                to_front(&shown);
+            }
+            gtk::glib::Propagation::Proceed
+        });
+    }
+    if !new {
+        return reveal(&w);
+    }
+    OPENING.store(true, Ordering::SeqCst);
+    let app = app.clone();
+    std::thread::spawn(move || {
+        std::thread::sleep(PLACED_WITHIN);
+        let handle = app.clone();
+        let _ = app.run_on_main_thread(move || placed(handle, None));
+    });
+}
+
+/// Puts the main window on the screen with the keyboard.
+fn reveal(w: &tauri::WebviewWindow) {
     let _ = w.unminimize();
-    let _ = w.set_focus();
+    to_front(w);
+    let _ = w.show();
+}
+
+/// Tauri command: the main window's page has put the window where it was, so it can be seen. Input: the page's background, which the window has until the page is drawn. One that is on the screen already, or was closed, is left alone.
+#[tauri::command]
+fn placed(app: AppHandle, background: Option<tauri::window::Color>) {
+    if let Some(w) = app.get_webview_window("app").filter(|_| OPENING.swap(false, Ordering::SeqCst)) {
+        let _ = w.set_background_color(background);
+        reveal(&w);
+    }
 }
 
 /// Where this process records its pid for the desktop hotkey. Input: none. Output: <data dir>/window.pid, or None when no data directory could be resolved.
@@ -423,6 +557,8 @@ fn monitor_rects(app: &AppHandle) -> Vec<(i32, i32, u32, u32)> {
 /// Tauri command: tells the overlay page where its own window sits on the desktop and where the monitors are, so it can place a rectangle the daemon gave it in global screen pixels. Input: the app handle. Output: the layout. The origin is the overlay window's own outer position, falling back to the corner of the smallest rectangle covering every monitor when the window cannot be asked; a window sitting anywhere other than that corner, or sized differently from that rectangle, is logged, because either one offsets every shape the page draws. When no monitor can be enumerated the origin is 0,0 at scale 1 and the monitor list is empty, which makes the page draw nothing rather than draw in the wrong place.
 #[tauri::command]
 fn overlay_layout(app: AppHandle) -> OverlayLayout {
+    // The overlay page listens for events before it asks for the layout, so this call means it is ready.
+    overlay::PAGE_READY.store(true, std::sync::atomic::Ordering::SeqCst);
     let monitors = app.available_monitors().unwrap_or_default();
     let rects: Vec<(i32, i32, u32, u32)> = monitors
         .iter()
@@ -472,7 +608,7 @@ fn overlay_layout(app: AppHandle) -> OverlayLayout {
     }
 }
 
-/// Sizes the overlay window to cover every monitor, makes it ignore the mouse, and shows it. Input: the app handle. Output: nothing; every step is best effort, because a window call that fails only means the app is shutting down.
+/// Creates the overlay window, sizes it to cover every monitor, makes it ignore the mouse, and shows it. Input: the app handle. Output: nothing; every step is best effort, because a window call that fails only means the app is shutting down.
 /// Stacks the hover above ordinary windows and keeps it there, without the flag that breaks focus elsewhere.
 /// Clicking anything else used to put that window in front of the hover, which read as the hover vanishing: it carried no stacking hint at all. Always-on-top is not the answer — mutter refuses focus to any newly opened window that an `_NET_WM_STATE_ABOVE` window would cover (window_would_be_covered in window.c reads that state alone), which is what made every app open unfocused. The dock type hint stacks a window over ordinary ones without setting that state, which is why the drawing overlay already uses it (see arm_overlay).
 /// Unlike the overlay this one must still take the keyboard, so accept_focus is left alone. Mutter never focuses a dock of its own accord and a click on one moves no focus, so the page calls `raise` on every press inside the hover, and the hotkey path already did; present_with_time works on a dock.
@@ -485,6 +621,11 @@ fn arm_hover(app: &AppHandle) {
     if let Ok(gtk_win) = w.gtk_window() {
         use gtk::prelude::GtkWindowExt;
         gtk_win.set_type_hint(gtk::gdk::WindowTypeHint::Dock);
+        // The bar is shown while the user works elsewhere, so mapping the window must not take the keyboard; `raise` asks for it.
+        gtk_win.set_focus_on_map(false);
+        // The page asks for a click region before it first shows the bar, which needs a realised window.
+        gtk::prelude::WidgetExt::realize(&gtk_win);
+        tell_leaving(app);
     }
     // A question asked, then a switch to another window to check on something, then a switch back: the hover is on whichever workspace the user is on rather than the one it opened on.
     let _ = w.set_visible_on_all_workspaces(true);
@@ -495,7 +636,10 @@ fn arm_hover(app: &AppHandle) {
 
 /// The order matters. The window is created hidden so it is never mapped at the placeholder size tauri.conf.json gives it, and set_ignore_cursor_events comes after show() because the GTK call behind it needs a realised GDK window; both travel down the same ordered request channel, so by the time the shape is applied the window exists.
 fn arm_overlay(app: &AppHandle) {
-    let Some(w) = app.get_webview_window("overlay") else {
+    if app.get_webview_window("overlay").is_some() {
+        return;
+    }
+    let Some(w) = ensure_window(app, "overlay") else {
         return;
     };
     // The type hint has to be set while the window is still unmapped, because the window manager reads it once, when the window is first put on screen.
@@ -519,6 +663,8 @@ fn arm_overlay(app: &AppHandle) {
     // On Windows topmost stands in for the dock type hint, for the reason given in arm_hover.
     #[cfg(windows)]
     let _ = w.set_always_on_top(true);
+    #[cfg(target_os = "linux")]
+    hush_overlay(app);
     let _ = w.show();
     let _ = w.set_ignore_cursor_events(true);
 }
@@ -529,8 +675,6 @@ fn arm_overlay(app: &AppHandle) {
 /// The matched entry is hidden and its only window skips the taskbar, so that application never reaches the running state and never gets a dock entry of its own.
 #[cfg(target_os = "linux")]
 fn set_overlay_wm_class(gtk_win: &gtk::ApplicationWindow) {
-    use gtk::glib::translate::ToGlibPtr;
-    use gtk::glib::Cast;
     use gtk::prelude::WidgetExt;
     use x11::xlib;
 
@@ -538,24 +682,9 @@ fn set_overlay_wm_class(gtk_win: &gtk::ApplicationWindow) {
     if gtk_win.window().is_none() {
         gtk_win.realize();
     }
-    let Some(gdk_win) = gtk_win.window() else {
+    let Some((xdisplay, xid)) = x_window(gtk_win) else {
         return;
     };
-    if gdk_win.clone().downcast::<gdkx11::X11Window>().is_err() {
-        return;
-    }
-    let raw: *mut gtk::gdk::ffi::GdkWindow = gdk_win.to_glib_none().0;
-    let gdk_display = unsafe { gtk::gdk::ffi::gdk_window_get_display(raw) };
-    if gdk_display.is_null() {
-        return;
-    }
-    let xdisplay = unsafe {
-        gdkx11::ffi::gdk_x11_display_get_xdisplay(gdk_display as *mut gdkx11::ffi::GdkX11Display)
-    };
-    if xdisplay.is_null() {
-        return;
-    }
-    let xid = unsafe { gdkx11::ffi::gdk_x11_window_get_xid(raw as *mut gdkx11::ffi::GdkX11Window) };
     let (Ok(instance), Ok(class)) = (
         std::ffi::CString::new(OVERLAY_WM_CLASS_INSTANCE),
         std::ffi::CString::new("June"),
@@ -590,6 +719,20 @@ fn drop_pointer_input(window: &tauri::Window) {
     drop_attention_demand(&gtk_win);
 }
 
+/// Tauri command: lets only one rectangle of the hover window take clicks, or the whole window when none is given. Input: x, y, width and height in the page's pixels. Output: false where the system cannot do this, so the page shows no bar.
+#[tauri::command]
+fn input_region(app: AppHandle, rect: Option<[i32; 4]>) -> bool {
+    #[cfg(target_os = "linux")]
+    if let Some(gdk_win) = app.get_webview_window("main").and_then(|w| w.gtk_window().ok()).and_then(|w| gtk::prelude::WidgetExt::window(&w)) {
+        let [x, y, width, height] = rect.unwrap_or([0, 0, i16::MAX.into(), i16::MAX.into()]);
+        let region = gtk::cairo::Region::create_rectangle(&gtk::cairo::RectangleInt::new(x, y, width, height));
+        gdk_win.input_shape_combine_region(&region, 0, 0);
+        return true;
+    }
+    let _ = (app, rect);
+    false
+}
+
 /// Keeps the overlay from telling the desktop it wants the user's attention. Input: the app handle. Output: nothing; a missing window only means the app is shutting down.
 /// The state is dropped when the window manager reports the window mapped, which is just after the window manager set it, and again a second later because those two are a race with no signal to wait on.
 #[cfg(target_os = "linux")]
@@ -609,6 +752,150 @@ fn hush_overlay(app: &AppHandle) {
     gtk::glib::timeout_add_local_once(std::time::Duration::from_secs(1), move || {
         drop_attention_demand(&later)
     });
+}
+
+/// Tells the hover's page each time the pointer leaves its window. Input: the app handle. Output: nothing.
+/// WebKit sends the page no pointerleave when what was under the pointer has just been redrawn, and the box then stayed open.
+#[cfg(target_os = "linux")]
+fn tell_leaving(app: &AppHandle) {
+    use gtk::prelude::{WidgetExt, WidgetExtManual};
+    let Some(gtk_win) = app.get_webview_window("main").and_then(|w| w.gtk_window().ok()) else {
+        return;
+    };
+    let app = app.clone();
+    // Counts the crossings, so a leaving that is followed at once by a return, as when the window changes its size under the pointer, is not told.
+    let crossings = std::rc::Rc::new(std::cell::Cell::new(0u32));
+    let entered = crossings.clone();
+    gtk_win.add_events(gtk::gdk::EventMask::ENTER_NOTIFY_MASK | gtk::gdk::EventMask::LEAVE_NOTIFY_MASK);
+    gtk_win.connect_enter_notify_event(move |_, _| {
+        entered.set(entered.get().wrapping_add(1));
+        gtk::glib::Propagation::Proceed
+    });
+    gtk_win.connect_leave_notify_event(move |_, e| {
+        // Going from the window into the page inside it is no leaving, and neither is a menu taking the pointer.
+        if e.detail() != gtk::gdk::NotifyType::Inferior && e.mode() == gtk::gdk::CrossingMode::Normal {
+            let this = crossings.get().wrapping_add(1);
+            crossings.set(this);
+            let (app, crossings) = (app.clone(), crossings.clone());
+            gtk::glib::timeout_add_local_once(std::time::Duration::from_millis(60), move || {
+                if crossings.get() == this {
+                    let _ = app.emit("june://left", ());
+                }
+            });
+        }
+        gtk::glib::Propagation::Proceed
+    });
+}
+
+#[cfg(target_os = "linux")]
+thread_local! {
+    /// The connection and the main loop's source of a running `watch_presses`.
+    static PRESSES: std::cell::RefCell<Option<(*mut x11::xlib::Display, gtk::glib::SourceId)>> = const { std::cell::RefCell::new(None) };
+}
+
+/// Tauri command: tells the hover's page of each mouse press outside June's windows, from when it is called with true until it is called with false. The page asks for it only while the bar has the keyboard.
+/// On X11 a press on the bare desktop or the top bar gives the keyboard to nobody, so no window hears of it. The X server's raw presses are read on a connection of their own, which grabs nothing and keeps nothing from the window under the pointer. On Windows such a press takes the keyboard, so the page's own blur tells it, and nothing is watched there.
+#[tauri::command]
+fn watch_presses(app: AppHandle, on: bool) {
+    #[cfg(target_os = "linux")]
+    PRESSES.with_borrow_mut(|running| {
+        use x11::xlib;
+        if on == running.is_some() {
+            return;
+        }
+        if let Some((display, source)) = running.take() {
+            source.remove();
+            // SAFETY: opened below, and its one reader was just removed.
+            unsafe { xlib::XCloseDisplay(display) };
+            return;
+        }
+        // Only where the hover is an X11 window are there X windows to tell apart.
+        if app.get_webview_window("main").and_then(|w| w.gtk_window().ok()).as_ref().and_then(x_window).is_none() {
+            return;
+        }
+        let Some((display, opcode)) = raw_presses() else {
+            return;
+        };
+        // SAFETY: the display stays open for as long as this source runs.
+        let socket = unsafe { xlib::XConnectionNumber(display) };
+        let source = gtk::glib::source::unix_fd_add_local(socket, gtk::glib::IOCondition::IN, move |_, _| {
+            while unsafe { xlib::XPending(display) } > 0 {
+                if unsafe { pressed_outside(display, opcode) } {
+                    let _ = app.emit("june://pressed-outside", ());
+                }
+            }
+            gtk::glib::ControlFlow::Continue
+        });
+        *running = Some((display, source));
+    });
+    #[cfg(not(target_os = "linux"))]
+    let _ = (app, on);
+}
+
+/// Opens a connection to the X server that is told of every raw button press. Output: the connection and the number XInput's events carry, or None where there is no X server with XInput 2.
+#[cfg(target_os = "linux")]
+fn raw_presses() -> Option<(*mut x11::xlib::Display, i32)> {
+    use x11::{xinput2, xlib};
+    // SAFETY: plain Xlib calls on a connection nobody else has.
+    unsafe {
+        let display = xlib::XOpenDisplay(std::ptr::null());
+        if display.is_null() {
+            return None;
+        }
+        let (mut opcode, mut event, mut error) = (0, 0, 0);
+        // From 2.1 on raw events also come while a program has grabbed the pointer.
+        let (mut major, mut minor) = (2, 2);
+        if xlib::XQueryExtension(display, c"XInputExtension".as_ptr(), &mut opcode, &mut event, &mut error) == 0
+            || xinput2::XIQueryVersion(display, &mut major, &mut minor) != i32::from(xlib::Success)
+        {
+            xlib::XCloseDisplay(display);
+            return None;
+        }
+        let mut bits = [0u8; 4];
+        xinput2::XISetMask(&mut bits, xinput2::XI_RawButtonPress);
+        let mut mask = xinput2::XIEventMask { deviceid: xinput2::XIAllMasterDevices, mask_len: bits.len() as i32, mask: bits.as_mut_ptr() };
+        xinput2::XISelectEvents(display, xlib::XDefaultRootWindow(display), &mut mask, 1);
+        xlib::XFlush(display);
+        Some((display, opcode))
+    }
+}
+
+/// Reads one event off the connection of `raw_presses`. Output: whether it is a press outside June's windows, of which a text field's menu is one. The wheel, which X counts as buttons 4 to 7, is no press.
+/// SAFETY: the display has to be open and have an event waiting.
+#[cfg(target_os = "linux")]
+unsafe fn pressed_outside(display: *mut x11::xlib::Display, opcode: i32) -> bool {
+    use x11::{xinput2, xlib};
+    let mut event: xlib::XEvent = std::mem::zeroed();
+    xlib::XNextEvent(display, &mut event);
+    let cookie = &mut event.generic_event_cookie;
+    if cookie.type_ != xlib::GenericEvent || cookie.extension != opcode || xlib::XGetEventData(display, cookie) == 0 {
+        return false;
+    }
+    let button = (*(cookie.data as *const xinput2::XIRawEvent)).detail;
+    xlib::XFreeEventData(display, cookie);
+    if (4..=7).contains(&button) {
+        return false;
+    }
+    let gdk = gtk::gdk::ffi::gdk_display_get_default() as *mut gdkx11::ffi::GdkX11Display;
+    // The pointer is asked for on GDK's own connection, where GDK can trap the error for a window that is gone by then. On any other that error ends the process.
+    let shared = gdkx11::ffi::gdk_x11_display_get_xdisplay(gdk) as *mut xlib::Display;
+    let mut window = xlib::XDefaultRootWindow(shared);
+    gdkx11::ffi::gdk_x11_display_error_trap_push(gdk);
+    // Some window managers put a frame around every window, so what lies in the frame is looked at too.
+    let outside = loop {
+        let (mut root, mut under) = (0, 0);
+        let (mut x, mut y, mut in_x, mut in_y, mut held) = (0, 0, 0, 0, 0);
+        let found = xlib::XQueryPointer(shared, window, &mut root, &mut under, &mut x, &mut y, &mut in_x, &mut in_y, &mut held);
+        if found == 0 || under == 0 {
+            break true;
+        }
+        if !gdkx11::ffi::gdk_x11_window_lookup_for_display(gdk, under).is_null() {
+            break false;
+        }
+        window = under;
+    };
+    gdkx11::ffi::gdk_x11_display_error_trap_pop_ignored(gdk);
+    outside
 }
 
 /// The type of the daemon event that asks this window to show something. The daemon's tray is the only menu June has, so the items that used to sit in this app's own tray reach the window as events on the stream it already reads.
@@ -651,23 +938,79 @@ pub(crate) fn window_command(app: &AppHandle, payload: &str) -> bool {
     }
 }
 
+/// How long after a page has crashed it is loaded again. The wait doubles, up to the second value, each time a page dies within that long of the last one.
+#[cfg(target_os = "linux")]
+const REVIVED_AFTER: [std::time::Duration; 2] = [std::time::Duration::from_secs(1), std::time::Duration::from_secs(60)];
+
+/// Loads a window's page again when the process that draws it has died, since the window otherwise keeps its last picture and takes no press. Input: the window's page, as it is made. Only on Linux.
+fn revive(webview: tauri::Webview) {
+    #[cfg(target_os = "linux")]
+    let app = webview.app_handle().clone();
+    #[cfg(target_os = "linux")]
+    let _ = webview.with_webview(move |page| {
+        use gtk::glib::object::ObjectExt;
+        use webkit2gtk::WebViewExt;
+        let [first, longest] = REVIVED_AFTER;
+        let last = std::cell::Cell::new(None::<(std::time::Instant, std::time::Duration)>);
+        page.inner().connect_web_process_terminated(move |page, why| {
+            eprintln!("june: a page has died and is loaded again: {why:?}");
+            let wait = last.get().filter(|(died, waited)| died.elapsed() < longest + *waited).map_or(first, |(_, waited)| (waited * 2).min(longest));
+            last.set(Some((std::time::Instant::now(), wait)));
+            // The bar can have died with the keyboard, which nothing on the new page would give back.
+            release(app.clone());
+            // The window can be closed for good before then.
+            let page = page.downgrade();
+            gtk::glib::timeout_add_local_once(wait, move || {
+                if let Some(page) = page.upgrade() {
+                    page.reload();
+                }
+            });
+        });
+    });
+    #[cfg(not(target_os = "linux"))]
+    let _ = webview;
+}
+
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
     // Wayland lets a client neither place its own window nor grab a global key, so the process asks for the X11 backend in main() before GTK has chosen one; see prefer_x11_backend there. Setting it at this point would be too late.
+    let port = overlay::daemon_port();
+    let mut context = tauri::generate_context!();
+    // The pages may talk to the daemon's port and to no other.
+    if let Some(Csp::DirectiveMap(rules)) = &mut context.config_mut().app.security.csp {
+        if let Some(connect) = rules.get_mut("connect-src") {
+            connect.push(format!("http://127.0.0.1:{port}"));
+        }
+    }
     tauri::Builder::default()
+        .plugin(tauri::plugin::Builder::<tauri::Wry>::new("revive").on_webview_ready(revive).build())
+        .plugin(
+            tauri::plugin::Builder::<tauri::Wry>::new("daemon-port")
+                .js_init_script(format!("window.JUNE_PORT = {port}"))
+                .build(),
+        )
         .invoke_handler(tauri::generate_handler![
             ipc_token,
             system_theme,
             raise,
-            dock_anchor,
+            watch_presses,
+            release,
+            placed,
+            remember,
+            back,
+            chime,
+            input_region,
             overlay_layout,
             hotkey_status
         ])
-        // Closing a window hides it instead of quitting: June keeps running under the daemon, and the same window comes back with its state when the daemon's tray asks for it again.
+        // Closing a window hides it, and the app window is destroyed later to free its memory.
         .on_window_event(|window, event| {
             if let tauri::WindowEvent::CloseRequested { api, .. } = event {
                 api.prevent_close();
                 let _ = window.hide();
+                if window.label() == "app" {
+                    keep_ready(window);
+                }
             }
             // A resize is the first moment the drawing layer has a real window behind it, and it is also every moment GTK could have handed the layer an input region back, so the region is emptied again each time.
             #[cfg(target_os = "linux")]
@@ -679,10 +1022,6 @@ pub fn run() {
         })
         .setup(|app| {
             // There is no tray icon here. The daemon has one of its own (see cmd/tray_linux.go) and it is the supervisor, so a second icon beside it was two icons for one program; the items that used to be here reach this window as daemon events instead, see window_command.
-            // The drawing layer covers the whole desk from the moment the app starts and shows nothing until the daemon says otherwise, so a ring never waits on a window being created.
-            arm_overlay(app.handle());
-            #[cfg(target_os = "linux")]
-            hush_overlay(app.handle());
             // The daemon's stream is read here rather than in the page, because this app's WebKit holds a trickle of response body back long enough to lose a three second ring; see overlay.rs.
             overlay::stream_events(app.handle().clone());
             arm_hover(app.handle());
@@ -693,7 +1032,7 @@ pub fn run() {
             register_toggle_hotkey(app.handle());
             Ok(())
         })
-        .build(tauri::generate_context!())
+        .build(context)
         .expect("error while running tauri application")
         .run(|_app, _event| {
             // The pid file is removed on the way out, because the hotkey sends SIGHUP to whatever pid it names and SIGHUP's default disposition is terminate: a file left behind by a window that has gone aims that signal at whichever unrelated process the kernel later gives that number to. A kill -9 still leaves the file behind, so the shortcut should also check /proc/<pid>/cmdline before signalling.
@@ -708,6 +1047,18 @@ pub fn run() {
 
 #[cfg(test)]
 mod tests {
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn a_player_that_hangs_is_killed_and_a_missing_one_is_ignored() {
+        let limit = std::time::Duration::from_millis(200);
+        let start = std::time::Instant::now();
+        let mut hangs = std::process::Command::new("sleep");
+        hangs.arg("30");
+        super::run_limited(hangs, limit);
+        super::run_limited(std::process::Command::new("/nonexistent"), limit);
+        assert!(start.elapsed() < std::time::Duration::from_secs(5));
+    }
+
     use super::{union_bounds, window_action};
 
     #[test]

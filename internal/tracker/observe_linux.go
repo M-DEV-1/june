@@ -7,6 +7,7 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
+	"slices"
 	"strings"
 	"time"
 
@@ -18,11 +19,29 @@ import (
 // stateShowing is the AtspiStateType bit for STATE_SHOWING: the node and every ancestor are visible, so it is on screen or scrolled just off it.
 const stateShowing uint = 25
 
+// stateIsDefault is the AtspiStateType bit for STATE_IS_DEFAULT, the button a dialog presses on Enter.
+const stateIsDefault uint = 39
+
+// markKind records what the toolkit itself says about a node: whether it is showing, a dialog's default button, or a search field. It reads the node's states once for all of them.
+func markKind(ctx context.Context, conn *dbus.Conn, ref aref, n *act.Node) {
+	states := readStates(ctx, conn, ref)
+	n.Showing, n.Default = stateSet(states, stateShowing), stateSet(states, stateIsDefault)
+	if n.Role == "entry" {
+		var attrs map[string]string
+		if conn.Object(ref.Name, ref.Path).CallWithContext(ctx, "org.a11y.atspi.Accessible.GetAttributes", 0).Store(&attrs) == nil {
+			n.Search = attrs["xml-roles"] == "searchbox" || attrs["text-input-type"] == "search"
+		}
+	}
+}
+
 // observeTimeout bounds one read of a window; a page that has not finished in this time is answered with what was read so far.
 const observeTimeout = 4 * time.Second
 
 // Observe reads the window that has focus (the last one before June took it, when June has it) into the nodes a model can act on. Input: a context. Output: the app's name, the window's title, one act.Node per node with an actionable role (see act.Actionable) in tree order, and an error when the accessibility bus is unreachable, the focused window has gone, the application in front is on the blocklist, or nothing on the desktop publishes an actionable node. When no window has taken focus since the daemon started it walks the desktop instead (see observeDesktop).
 func Observe(ctx context.Context) (app, title string, nodes []act.Node, err error) {
+	if Paused() {
+		return "", "", nil, ErrPaused
+	}
 	w := focus()
 	if w == nil {
 		return "", "", nil, errors.New("the accessibility bus is not reachable")
@@ -38,13 +57,13 @@ func Observe(ctx context.Context) (app, title string, nodes []act.Node, err erro
 		// The watcher only learns focus from activation events after the daemon starts, so a fresh daemon, or one that has only seen June's own hover come and go, has nothing to walk. Fall back to the desktop tree and take the window with the most actionable nodes.
 		return observeDesktop(ctx, w.conn)
 	}
-	if Blocklisted(app) {
-		return "", "", nil, blockedRead(app)
-	}
 	title, err = readName(ctx, w.conn, ref)
 	if err != nil {
 		w.state.clear(ref)
 		return "", "", nil, fmt.Errorf("the focused window is gone: %w", err)
+	}
+	if err := blockedErr(unframed(app, title)); err != nil {
+		return "", "", nil, err
 	}
 	visited := 0
 	nodes = observeWalk(ctx, w.conn, ref, 0, &visited, nil)
@@ -95,7 +114,7 @@ func observeWalk(ctx context.Context, conn *dbus.Conn, ref aref, depth int, visi
 		if r, err := readPlace(ctx, conn, ref); err == nil {
 			n.X, n.Y, n.W, n.H = r.X, r.Y, r.W, r.H
 		}
-		n.Showing = hasState(ctx, conn, ref, stateShowing)
+		markKind(ctx, conn, ref, &n)
 		out = append(out, n)
 	}
 	children, err := getChildren(ctx, conn, ref)
@@ -168,15 +187,10 @@ func observeDesktop(ctx context.Context, conn *dbus.Conn) (app, title string, no
 	return app, title, nodes, nil
 }
 
-// skipWindow reports whether observeDesktop should leave a window out of the running: the shell's own windows, June's, which must never be what June describes back to the user, and any application on the blocklist, whose contents — a password manager's entry names reach the listing as ordinary list item labels — must not go to a brain.
+// skipWindow reports whether observeDesktop should leave a window out of the running: the shell's own windows, June's, which must never be what June describes back to the user, and any window that is off limits, whose contents — a password manager's entry names reach the listing as ordinary list item labels — must not go to a brain.
 // The title has to be part of the decision. On this desktop June's window reaches the accessibility bus twice over: once as the application "june", and once as "mutter-x11-frames" — the compositor's frame process — with "June" as the title. The application name alone identifies only the first of those. Pass "" for the title to make the cheap application-level check before any window is read.
 func skipWindow(app, title string) bool {
-	return app == "gnome-shell" || IsJuneWindow(app, title) || Blocklisted(app)
-}
-
-// blockedRead is the refusal a read of a blocklisted application answers with. Input: the application's name. Output: an error saying that application is not read, the same refusal the capture loop's skipReason gives when it answers "blocked".
-func blockedRead(app string) error {
-	return fmt.Errorf("%s is on this machine's blocklist, so its windows are not read or pictured", app)
+	return app == "gnome-shell" || IsJuneWindow(app, title) || offLimits(app, title) != ""
 }
 
 // typableRoles mirrors the roles act.Filter keeps without a label, because an empty box to type in is still a target. Kept here because act does not export it.
@@ -204,7 +218,7 @@ var focusReader func(ctx context.Context) (pid uint32, title string, ok bool)
 // UseFocusReader wires in the reader of the compositor's focused window. Input: a function answering that window's pid and title, false when there is none or nothing can say. Output: none.
 func UseFocusReader(f func(ctx context.Context) (pid uint32, title string, ok bool)) { focusReader = f }
 
-// compositorFront finds, on the accessibility bus, the window the compositor says is in front. Input: a context and the bus connection. Output: that window's ref and its application's name, and true; false when no reader is wired, it has no answer, or no accessible window belongs to that process with that title. The process is matched through the bus's own record of which connection belongs to which pid, and the window by title among that process's windows, exact first and then by containment, since Chromium titles its window after the active tab and the shell reports the same string.
+// compositorFront finds, on the accessibility bus, the window the compositor says is in front. Input: a context and the bus connection. Output: that window's ref and its application's name, and true; false when no reader is wired, it has no answer, or no accessible window belongs to that process with that title.
 func compositorFront(ctx context.Context, conn *dbus.Conn) (aref, string, bool) {
 	if focusReader == nil {
 		return aref{}, "", false
@@ -213,9 +227,15 @@ func compositorFront(ctx context.Context, conn *dbus.Conn) (aref, string, bool) 
 	if !ok || title == "" {
 		return aref{}, "", false
 	}
+	ref, app, _, found := onBus(ctx, conn, pid, title)
+	return ref, app, found
+}
+
+// onBus finds a window on the accessibility bus. Input: a context, the bus connection, and the window's process and title. Output: its ref and its application's name, whether no other window of the process fits as well, and false when none does. The process is matched through the bus's own record of which connection belongs to which pid, and the window by title among that process's windows, exact first and then by containment, since Chromium titles its window after the active tab and the shell reports the same string.
+func onBus(ctx context.Context, conn *dbus.Conn, pid uint32, title string) (ref aref, app string, alone, ok bool) {
 	apps, err := getChildren(ctx, conn, registryRoot)
 	if err != nil {
-		return aref{}, "", false
+		return aref{}, "", false, false
 	}
 	for _, app := range apps {
 		var appPid uint32
@@ -230,24 +250,22 @@ func compositorFront(ctx context.Context, conn *dbus.Conn) (aref, string, bool) 
 		for i, win := range windows {
 			names[i] = getName(ctx, conn, win)
 		}
-		if i := pickByTitle(names, title); i >= 0 {
-			return windows[i], getName(ctx, conn, app), true
+		if i, alone := pickByTitle(names, title); i >= 0 {
+			return windows[i], getName(ctx, conn, app), alone, true
 		}
 	}
-	return aref{}, "", false
+	return aref{}, "", false, false
 }
 
-// pickByTitle chooses the window whose name is the compositor's title. Input: the names of one application's windows and the title. Output: the index of the exact match, else of the first name containing the title or contained by it, else -1.
-func pickByTitle(names []string, title string) int {
-	for i, n := range names {
-		if n == title {
-			return i
+// pickByTitle chooses the window whose name is the compositor's title. Input: the names of one application's windows and the title. Output: the index of the exact match, else of the first name containing the title or contained by it, else -1; and whether no other name fits as well.
+func pickByTitle(names []string, title string) (at int, alone bool) {
+	for _, fits := range []func(string) bool{
+		func(n string) bool { return n == title },
+		func(n string) bool { return n != "" && (strings.Contains(n, title) || strings.Contains(title, n)) },
+	} {
+		if i := slices.IndexFunc(names, fits); i >= 0 {
+			return i, !slices.ContainsFunc(names[i+1:], fits)
 		}
 	}
-	for i, n := range names {
-		if n != "" && (strings.Contains(n, title) || strings.Contains(title, n)) {
-			return i
-		}
-	}
-	return -1
+	return -1, false
 }

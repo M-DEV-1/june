@@ -4,9 +4,12 @@ import (
 	"context"
 	"database/sql"
 	"encoding/json"
+	"errors"
 	"io"
+	"slices"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -267,7 +270,7 @@ func TestRunner_StuckThenAnswered(t *testing.T) {
 		t.Error("the stuck question never went out as an event")
 	}
 
-	if err := r.Answer(id, "it is under season 16, scroll further"); err != nil {
+	if err := r.Answer(id, "it is under season 16, scroll further", ""); err != nil {
 		t.Fatalf("Answer: %v", err)
 	}
 	job = waitState(t, r, id, Done, Failed)
@@ -400,6 +403,153 @@ func TestRunner_PauseAndResume(t *testing.T) {
 	}
 	if job := waitState(t, r, id, Done, Failed, Stuck); job.State != Done {
 		t.Fatalf("state = %q, want done once resumed", job.State)
+	}
+}
+
+// A pause ends a row of actions after the one that is running.
+func TestRunner_APauseEndsABurst(t *testing.T) {
+	exec := &fakeExec{block: make(chan struct{}), blockTool: "click"}
+	r, _, _ := newRunner(t, exec, script(burstReply("S16 E8", "click", "press_key", "press_key"), doneReply("Playing.")))
+	id, err := r.Start(t.Context(), "play S16 E8", Opts{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	for !slices.Contains(exec.names(), "click") {
+		time.Sleep(time.Millisecond)
+	}
+	if err := r.Pause(id); err != nil {
+		t.Fatal(err)
+	}
+	close(exec.block)
+	waitState(t, r, id, Paused)
+	if got := exec.names(); slices.Contains(got, "press_key") {
+		t.Errorf("went on after the pause: %v", got)
+	}
+}
+
+// pausedExec is an executor whose owner can pause June.
+type pausedExec struct {
+	fakeExec
+	paused atomic.Bool
+}
+
+func (p *pausedExec) ScreenPaused(context.Context) bool { return p.paused.Load() }
+
+// TestRunner_WaitsWhileJuneIsPaused checks that a job runs no tool and spends none of its time while June is paused, says why, still honours its own pause, and carries on by itself once both are over.
+func TestRunner_WaitsWhileJuneIsPaused(t *testing.T) {
+	// Long enough for a slow machine, and the pause below outlasts it.
+	const wall = 3 * time.Second
+	exec := &pausedExec{}
+	thinking, think := make(chan struct{}, 9), make(chan struct{})
+	next := script(stepReply("click", "S16 E8"), stepReply("click", "S16 E8"), doneReply("Playing."))
+	r, _, events := newRunner(t, exec, func(ctx context.Context, prompt string) (string, Usage, error) {
+		thinking <- struct{}{}
+		<-think
+		return next(ctx, prompt)
+	})
+	id, err := r.Start(context.Background(), "play S16 E8", Opts{Budget: Budget{Wall: wall}})
+	if err != nil {
+		t.Fatalf("Start: %v", err)
+	}
+	// June is paused while the model thinks, so the action it names must not run.
+	<-thinking
+	exec.paused.Store(true)
+	close(think)
+	waitState(t, r, id, Paused)
+	time.Sleep(wall + 200*time.Millisecond)
+	if got := exec.names(); !slices.Equal(got, []string{"observe_screen"}) {
+		t.Errorf("tools run while June was paused: %v, want only the reading from before", got)
+	}
+	if err := r.Resume(context.Background(), id, Budget{}); err == nil || !strings.Contains(err.Error(), "June is paused") {
+		t.Errorf("resuming the job itself = %v, want to be told that June is paused", err)
+	}
+	if err := r.Pause(id); err != nil {
+		t.Fatalf("Pause: %v", err)
+	}
+	exec.paused.Store(false)
+	time.Sleep(2 * screenPausePoll)
+	if job := mustJob(t, r, id); job.State != Paused {
+		t.Errorf("state = %q, want the job's own pause to outlast June's", job.State)
+	}
+	if err := r.Resume(context.Background(), id, Budget{}); err != nil {
+		t.Fatalf("Resume: %v", err)
+	}
+	if job := waitState(t, r, id, Done, Failed, Stuck, Stopped); job.State != Done {
+		t.Fatalf("state = %q (%s), want done once June is back", job.State, job.Err)
+	}
+	told := 0
+	for _, ev := range events() {
+		if ev.Kind == "paused" && strings.Contains(ev.Text, "June is paused") {
+			told++
+		}
+	}
+	if told != 1 {
+		t.Errorf("said %d times that June is paused, want once", told)
+	}
+}
+
+// gatedExec is an executor whose click needs a yes, which it uses up.
+type gatedExec struct {
+	fakeExec
+	allowed atomic.Bool
+	sent    atomic.Int64
+}
+
+func (g *gatedExec) Approve(_ context.Context, answer string) { g.allowed.Store(answer == "yes") }
+
+func (g *gatedExec) ExecuteAskTool(ctx context.Context, name string, args map[string]any) string {
+	if name == "click" {
+		if !g.allowed.Swap(false) {
+			return stopLineRefusal + "clicking Send"
+		}
+		g.sent.Add(1)
+	}
+	return g.fakeExec.ExecuteAskTool(ctx, name, args)
+}
+
+// TestRunner_APauseSpendsTheOwnersYes checks that a pause of the job after a yes, even one that ends while the model still thinks, has the owner asked again, that the new yes runs the step once, and that a pause over before the yes does not count.
+func TestRunner_APauseSpendsTheOwnersYes(t *testing.T) {
+	exec := &gatedExec{}
+	thinking, think := make(chan struct{}), make(chan struct{})
+	next := script(stepReply("click", "sent"), stepReply("click", "sent"), stepReply("click", "sent"), doneReply("Sent."))
+	r, _, _ := newRunner(t, exec, func(ctx context.Context, prompt string) (string, Usage, error) {
+		thinking <- struct{}{}
+		<-think
+		return next(ctx, prompt)
+	})
+	id, err := r.Start(context.Background(), "send it", Opts{})
+	if err != nil {
+		t.Fatalf("Start: %v", err)
+	}
+	pauseAndResume := func() {
+		if err := errors.Join(r.Pause(id), r.Resume(context.Background(), id, Budget{})); err != nil {
+			t.Fatal(err)
+		}
+	}
+	answerYes := func() {
+		waitState(t, r, id, Stuck)
+		if err := r.Answer(id, "yes", ""); err != nil {
+			t.Fatal(err)
+		}
+		<-thinking
+	}
+	<-thinking
+	think <- struct{}{}
+	answerYes()
+	pauseAndResume()
+	think <- struct{}{}
+	waitState(t, r, id, Stuck)
+	if n := exec.sent.Load(); n != 0 {
+		t.Fatalf("sent %d times on a yes from before the pause", n)
+	}
+	pauseAndResume()
+	r.find(id).set(func(j *Job) { j.State = Stuck })
+	answerYes()
+	think <- struct{}{}
+	<-thinking
+	think <- struct{}{}
+	if job := waitState(t, r, id, Done, Failed, Stuck, Stopped); job.State != Done || exec.sent.Load() != 1 {
+		t.Errorf("state %q, sent %d times, want done and sent once on the new yes", job.State, exec.sent.Load())
 	}
 }
 
@@ -565,7 +715,7 @@ func TestRunner_TimeWaitingOnTheUserDoesNotSpendTheWallBudget(t *testing.T) {
 	if job, err := r.Job(context.Background(), id); err != nil || job.State != Stuck {
 		t.Fatalf("after waiting past the wall budget the job is %q (%v), want it still stuck on its question", job.State, err)
 	}
-	if err := r.Answer(id, "season 16"); err != nil {
+	if err := r.Answer(id, "season 16", ""); err != nil {
 		t.Fatalf("Answer: %v", err)
 	}
 	if job := waitState(t, r, id, Done, Failed, Stopped); job.State != Done {
@@ -666,6 +816,8 @@ func TestRunner_ARunningJobCanBeReadWhileItWorks(t *testing.T) {
 				return
 			default:
 			}
+			// A pause between reads leaves a machine with few cores time for the job itself.
+			time.Sleep(time.Millisecond)
 			job, err := r.Job(context.Background(), id)
 			if err != nil {
 				continue
@@ -800,7 +952,7 @@ func TestRunner_OutOfRoomAsksRatherThanFailing(t *testing.T) {
 		t.Errorf("the question %q does not mention the steps it has taken", job.Question)
 	}
 	before := job.Budget.Steps
-	if err := r.Answer(id, "yes, keep going"); err != nil {
+	if err := r.Answer(id, "yes, keep going", ""); err != nil {
 		t.Fatalf("Answer: %v", err)
 	}
 	job = waitState(t, r, id, Done, Failed)
@@ -952,10 +1104,27 @@ func TestRunner_SlowStuckCheckpointDoesNotSpendTheWallBudget(t *testing.T) {
 	if job, err := r.Job(context.Background(), id); err != nil || job.State != Stuck {
 		t.Fatalf("after a slow stuck checkpoint the job is %q (%v), want it still stuck on its question", job.State, err)
 	}
-	if err := r.Answer(id, "season 16"); err != nil {
+	if err := r.Answer(id, "season 16", ""); err != nil {
 		t.Fatalf("Answer: %v", err)
 	}
 	if job := waitState(t, r, id, Done, Failed, Stopped); job.State != Done {
 		t.Fatalf("state after the answer = %q (%s), want done", job.State, job.Err)
+	}
+}
+
+// What a job says to the owner names no tool and gives no instructions meant for the model.
+func TestWordsForTheOwnerNameNoTool(t *testing.T) {
+	for _, d := range []decision{{Tool: "observe_screen"}, {Tool: "click", Args: map[string]any{"n": 4.0}}, {Tool: "press_key", Args: map[string]any{"keys": "ctrl+l"}}} {
+		result := "error: [4] Send is no longer on the page; call observe_screen again"
+		s := Step{N: 1, Tool: d.Tool, Text: describeAction(d), Outcome: "fail", Result: result, Why: failedWhy([]action{{Tool: d.Tool}}, 0, result)}
+		if isRead(d.Tool) {
+			s.Outcome, s.Why = "read", "a read, nothing to check"
+		}
+		j := Job{Goal: "Send it.\n1. Use open_app.", Steps: []Step{s}}
+		for _, said := range []string{summarise(j, "I ran out of time"), stuckQuestion(j), outOfRoomQuestion(j), stoppedSay(j)} {
+			if strings.ContainsAny(said, "_{") || strings.Contains(said, "nothing to check") {
+				t.Errorf("%s: %q", d.Tool, said)
+			}
+		}
 	}
 }

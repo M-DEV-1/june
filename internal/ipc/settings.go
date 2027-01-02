@@ -2,18 +2,22 @@
 package ipc
 
 import (
+	"cmp"
 	"context"
 	"net/http"
 	"os"
 	"os/exec"
 	"path/filepath"
 	"runtime"
+	"slices"
 	"strings"
 	"sync"
 	"time"
 
 	"june/internal/agent"
+	"june/internal/codejob"
 	"june/internal/config"
+	"june/internal/hide"
 	"june/internal/util"
 )
 
@@ -51,8 +55,14 @@ type SettingsView struct {
 	UpdateCheck bool `json:"update_check"`
 	// AllowFallback mirrors config.BrainConfig.FallbackAllowed: whether background work may go to another signed-in brain when the one it was meant for fails.
 	AllowFallback bool `json:"allow_fallback"`
+	// HidePrivate mirrors config.BrainConfig.HidesPrivate. It covers background text only: asks, their tool results, voice and screen pictures still leave as they are. HidesNames is false while the local model that finds names is not installed, and names then leave with background text.
+	HidePrivate bool `json:"hide_private"`
+	HidesNames  bool `json:"hides_names"`
 	// MeetingsOffer is "ask" when June offers to record a call it notices and "off" when it says nothing (config.MeetingsConfig.Offer). The meeting watcher reads the file again each time something takes the microphone, so "off" holds at once, and so does "ask" while meetings_enabled is true. meetings_enabled false means no watcher was started with this daemon, so "ask" then holds from the next start.
 	MeetingsOffer string `json:"meetings_offer"`
+	// CodeTool mirrors config.JuneConfig.CodeTool, and CodeTools are the installed ones to choose from.
+	CodeTool  string   `json:"code_tool"`
+	CodeTools []string `json:"code_tools"`
 }
 
 // The two words meetings_offer takes.
@@ -63,20 +73,22 @@ const (
 
 // FirstRunView is SettingsView's "first_run" field: which of the ways June can answer text are already set up on this machine, and — only when none of them are — plain one-line steps to fix that. Every signal is read live off the machine (an env var, a login file, the config) rather than a stored "setup complete" flag, so a first run that was interrupted keeps asking.
 type FirstRunView struct {
-	GeminiKey  bool     `json:"gemini_key"`
-	CodexLogin bool     `json:"codex_login"`
-	ClaudeCLI  bool     `json:"claude_cli"`
-	LocalModel bool     `json:"local_model"`
-	Steps      []string `json:"steps"`
+	GeminiKey   bool     `json:"gemini_key"`
+	CodexLogin  bool     `json:"codex_login"`
+	ClaudeCLI   bool     `json:"claude_cli"`
+	LocalModel  bool     `json:"local_model"`
+	ModelServer bool     `json:"model_server"`
+	Steps       []string `json:"steps"`
 }
 
 // firstRun builds FirstRunView for cfg, reading login files under home (os.UserHomeDir() at the call site; a parameter here so a test can point it at a temporary directory instead of this machine's real one — the same pattern brainList uses).
 func firstRun(cfg config.JuneConfig, home string) FirstRunView {
 	v := FirstRunView{
-		GeminiKey:  os.Getenv("GEMINI_API_KEY") != "",
-		CodexLogin: util.Exists(agent.CodexAuthPath(home)),
-		ClaudeCLI:  loggedIn("claude", home, onPath),
-		LocalModel: cfg.LocalText.Enabled(cfg),
+		GeminiKey:   os.Getenv("GEMINI_API_KEY") != "",
+		CodexLogin:  util.Exists(agent.CodexAuthPath(home)),
+		ClaudeCLI:   loggedIn("claude", home, onPath),
+		LocalModel:  cfg.LocalText.Enabled(cfg),
+		ModelServer: cfg.ModelServer != "",
 	}
 	v.Steps = firstRunSteps(v)
 	return v
@@ -84,14 +96,15 @@ func firstRun(cfg config.JuneConfig, home string) FirstRunView {
 
 // firstRunSteps names what is missing, one plain sentence per way of answering text, only when none of them works yet — June needs just one, not all four. Each names a place in the window or an app the person already has, never a file or a command.
 func firstRunSteps(v FirstRunView) []string {
-	if v.GeminiKey || v.CodexLogin || v.ClaudeCLI || v.LocalModel {
+	if v.ModelServer || v.GeminiKey || v.CodexLogin || v.ClaudeCLI || v.LocalModel {
 		return []string{}
 	}
 	return []string{
-		"Add a free Gemini key in Settings → Brain.",
+		"Add a free Gemini key in Settings → Models and accounts.",
+		"Or set your own model server in Settings → Models and accounts.",
 		"Or sign in to Claude Code on this computer.",
 		"Or sign in to the Codex app with your ChatGPT account.",
-		"Or set up On-device summaries in Settings → Local features.",
+		"Or set up On-device summaries in Settings → What runs on this computer.",
 	}
 }
 
@@ -134,6 +147,7 @@ func Settings(dataDir string, cfg *LiveConfig, meetingsEnabled bool, capturePaus
 				UpdateCheck          *bool   `json:"update_check"`
 				AllowFallback        *bool   `json:"allow_fallback"`
 				MeetingsOffer        *string `json:"meetings_offer"`
+				CodeTool             *string `json:"code_tool"`
 			}
 			if !DecodeJSON(w, r, &req) {
 				return
@@ -151,7 +165,11 @@ func Settings(dataDir string, cfg *LiveConfig, meetingsEnabled bool, capturePaus
 					return
 				}
 			}
-			if req.ClaudeUsageFromLogin != nil || req.UpdateCheck != nil || req.AllowFallback != nil || offer != nil {
+			if req.CodeTool != nil && *req.CodeTool != "" && !slices.Contains(codejob.Names(), *req.CodeTool) {
+				http.Error(w, "code_tool must be empty or one of "+strings.Join(codejob.Names(), ", "), http.StatusBadRequest)
+				return
+			}
+			if req.ClaudeUsageFromLogin != nil || req.UpdateCheck != nil || req.AllowFallback != nil || offer != nil || req.CodeTool != nil {
 				// One Update for all of them, so a form sent back whole is one save rather than one per field. The pointers are the request's own and never written again, so the file's copy and the daemon's sharing them is safe.
 				err := cfg.Update(func(c *config.JuneConfig) {
 					if req.ClaudeUsageFromLogin != nil {
@@ -162,6 +180,9 @@ func Settings(dataDir string, cfg *LiveConfig, meetingsEnabled bool, capturePaus
 					}
 					if req.AllowFallback != nil {
 						c.Brain.AllowFallback = req.AllowFallback
+					}
+					if req.CodeTool != nil {
+						c.CodeTool = *req.CodeTool
 					}
 					if offer != nil {
 						c.Meetings.Offer = offer
@@ -213,7 +234,11 @@ func writeSettings(ctx context.Context, w http.ResponseWriter, dataDir string, c
 		ClaudeUsageFromLogin: cfg.ClaudeUsageFromLoginEnabled(),
 		UpdateCheck:          cfg.UpdateCheckEnabled(),
 		AllowFallback:        cfg.Brain.FallbackAllowed(),
+		HidePrivate:          cfg.Brain.HidesPrivate(),
+		HidesNames:           cfg.Brain.HidesPrivate() && hide.Ready(cfg),
 		MeetingsOffer:        meetingsOffer(cfg.Meetings),
+		CodeTool:             cfg.CodeTool,
+		CodeTools:            codejob.Installed(),
 	})
 }
 
@@ -362,17 +387,10 @@ func describeBrain(cfg config.JuneConfig, auto string) string {
 // describeProvider names one configured backend. Input: a brain config with its provider set. Output: "<provider> <model>" for every provider but the Gemini API (or just the provider name when no model is pinned), and for the Gemini API the model name that will actually be called (the configured one, or config.TextModel when none is set).
 func describeProvider(cfg config.BrainConfig) string {
 	switch cfg.Provider {
-	case config.BrainClaudeCLI, config.BrainAgyCLI, config.BrainGrokCLI, config.BrainCodex, config.BrainOllama:
-		if cfg.Model == "" {
-			return cfg.Provider
-		}
-		return cfg.Provider + " " + cfg.Model
-	default:
-		if cfg.Model != "" {
-			return cfg.Model
-		}
-		return config.TextModel
+	case "", config.BrainGeminiAPI:
+		return cmp.Or(cfg.Model, config.TextModel)
 	}
+	return strings.TrimSpace(cfg.Provider + " " + cfg.Model)
 }
 
 // embedModelName names the model backing hybrid search's semantic half. Input: the embed config. Output: config.LocalEmbedModel when a local embedder is configured, or noEmbedModel when hybrid search has no embedder at all and runs lexical-only.

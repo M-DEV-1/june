@@ -4,6 +4,7 @@ import (
 	"context"
 	"fmt"
 	"june/internal/config"
+	"june/internal/util"
 	"log/slog"
 	"strings"
 	"time"
@@ -132,7 +133,7 @@ func (g *GeminiSummarizer) Digest(ctx context.Context, prior string, summaries [
 
 	priorBlock := ""
 	if strings.TrimSpace(prior) != "" {
-		priorBlock = fmt.Sprintf("\nWhat is already recorded for this day (keep what it says and fold the summaries below into it):\n%s\n", prior)
+		priorBlock = fmt.Sprintf("\nWhat is already recorded for this day (keep what it says and fold the summaries below into it):\n%s", util.Quote(prior))
 	}
 
 	prompt := fmt.Sprintf(`You are a memory compaction engine for an OS companion.
@@ -142,10 +143,10 @@ important technical details (project names, tools, outcomes). Remove redundancy.
 Do not invent facts. Plain text only — no JSON, no bullet points.
 %s
 Summaries:
-%s`, priorBlock, strings.Join(numbered, "\n"))
+%s`, priorBlock, util.Quote(strings.Join(numbered, "\n")))
 
 	// The daily request gate is asked inside text before the call, so a spent Gemini allowance refuses there and falls through to the fallback text path like a real 429 would.
-	text, err := g.text(ctx, config.JobEpisodicCompaction, prompt, false)
+	text, err := g.text(ctx, config.JobEpisodicCompaction, prompt, nil)
 	if err != nil {
 		if fallback, ok := g.fallbackText(ctx, err, prompt); ok {
 			return fallback, nil

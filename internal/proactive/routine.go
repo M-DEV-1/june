@@ -2,10 +2,12 @@
 package proactive
 
 import (
+	"cmp"
 	"context"
 	"fmt"
 	"log/slog"
 	"regexp"
+	"slices"
 	"strconv"
 	"strings"
 	"time"
@@ -26,7 +28,7 @@ type Schedule struct {
 // The four forms ParseSchedule accepts. Anything else is an error.
 var (
 	dailyRe    = regexp.MustCompile(`(?i)^every day at (.+)$`)
-	weekdaysRe = regexp.MustCompile(`(?i)^weekdays at (.+)$`)
+	weekdaysRe = regexp.MustCompile(`(?i)^(?:on )?weekdays at (.+)$`)
 	intervalRe = regexp.MustCompile(`(?i)^every (\d+) hours?$`)
 	whenRe     = regexp.MustCompile(`(?i)^when (.+)$`)
 )
@@ -34,7 +36,7 @@ var (
 // maxIntervalHours is the largest "every N hours" a routine may ask for: a year. Past this the number is a typo or a model's invention rather than a schedule, and large enough values overflow the time.Duration multiplication in Due.
 const maxIntervalHours = 24 * 366
 
-// ParseSchedule reads a routine's schedule text. Input: "every day at H[:MM][am/pm]", "weekdays at H[:MM][am/pm]", "every N hours", or "when <condition>" (the condition kept verbatim, for the model to judge). Output: the parsed Schedule, or an error naming what could not be read.
+// ParseSchedule reads a routine's schedule text. Input: "every day at H[:MM][am/pm]", "weekdays at H[:MM][am/pm]" with or without "on" before it, "every N hours", or "when <condition>" (the condition kept verbatim, for the model to judge). Output: the parsed Schedule, or an error naming what could not be read.
 func ParseSchedule(s string) (Schedule, error) {
 	s = strings.TrimSpace(s)
 	if m := dailyRe.FindStringSubmatch(s); m != nil {
@@ -135,10 +137,100 @@ func sameLocalDay(a, b time.Time) bool {
 	return a.Local().Format(time.DateOnly) == b.Local().Format(time.DateOnly)
 }
 
-// SetRoutineAsk wires the daemon's own ask path — the same one POST /ask answers through, tools included — that a due routine's instruction is put to. Unset, routines are never checked; cmd/daemon.go is the only production caller, wired once the ask agent exists.
-func (s *Scheduler) SetRoutineAsk(fn func(ctx context.Context, question string) (string, error)) {
+// SetRoutineAsk wires the daemon's own ask path — the same one POST /ask answers through, tools included — that a due routine is put to. Unset, routines are never checked; cmd/daemon.go is the only production caller, wired once the ask agent exists.
+func (s *Scheduler) SetRoutineAsk(fn func(ctx context.Context, r db.Routine) (string, error)) {
 	s.routineAsk = fn
 }
+
+const (
+	habitKind = "habit"
+	actionYes = "yes"
+	actionNo  = "no"
+	// maxHabitsADay caps the habits that run in a day, since each is a full ask.
+	maxHabitsADay = 3
+	// habitRetry is how long a habit that failed waits before it is asked again.
+	habitRetry = 4 * time.Hour
+)
+
+// maybeOffer tells the owner once of a habit June found overnight, when they are at the computer, not in a call, and nothing else needs them.
+func (s *Scheduler) maybeOffer(ctx context.Context) {
+	if s.inCall() {
+		return
+	}
+	last, err := s.store.MemoryAsOf(ctx, "episode:recent")
+	if err != nil || last.IsZero() || s.now().Sub(last) > activityWindow {
+		return
+	}
+	h, ok, err := s.store.UntoldOffer(ctx)
+	if err != nil {
+		slog.Warn("habits: reading the offer failed", "error", err)
+	}
+	if !ok || s.Waits != nil && s.Waits(ctx) {
+		return
+	}
+	if h.ID != s.offerShown {
+		n := Notice{
+			Title:   "I could do this for you",
+			Body:    fmt.Sprintf("%s\nYou use %s often. Shall I do it %s?", h.Says, h.Where(), h.Schedule),
+			ID:      strconv.FormatInt(h.ID, 10),
+			Kind:    habitKind,
+			Actions: []Action{{actionYes, "Yes"}, {actionNo, "No"}},
+		}
+		// Not through say, whose last resort has no buttons and whose rules could mute an offer.
+		if !sendNotice(n) && !s.banner(n) {
+			return
+		}
+		s.offerShown = h.ID
+	}
+	if err := s.store.MarkOfferTold(ctx, h.ID, s.now()); err != nil {
+		slog.Warn("habits: could not record that the offer was told", "error", err)
+	}
+}
+
+// habitsToday picks the habits that may run today: those that did, then of all that are due at some time today the ones waiting longest, up to maxHabitsADay.
+func (s *Scheduler) habitsToday(routines []db.Routine, now time.Time) map[int64]bool {
+	today := map[int64]bool{}
+	var waiting []db.Routine
+	endOfDay := atHour(db.DayStart(now), 23).Add(59 * time.Minute)
+	for _, r := range routines {
+		if !r.Habit || !r.Enabled {
+			continue
+		}
+		if sameLocalDay(s.lastRunOf(r), now) {
+			today[r.ID] = true
+		} else if sched, err := ParseSchedule(r.Schedule); err == nil && sched.Due(endOfDay, s.lastRunOf(r)) {
+			waiting = append(waiting, r)
+		}
+	}
+	since := func(r db.Routine) time.Time {
+		return slices.MaxFunc([]time.Time{r.Created, s.lastRunOf(r), s.failedAt(r.ID)}, time.Time.Compare)
+	}
+	slices.SortFunc(waiting, func(a, b db.Routine) int { return cmp.Or(since(a).Compare(since(b)), cmp.Compare(a.ID, b.ID)) })
+	for _, r := range waiting[:min(len(waiting), max(0, maxHabitsADay-len(today)))] {
+		today[r.ID] = true
+	}
+	return today
+}
+
+// pressHabit applies a button of the offer from the stored habit, so it works hours later and after a restart, for as long as the offer stands.
+func (s *Scheduler) pressHabit(ctx context.Context, id, action string) error {
+	switch action {
+	case actionYes, actionNo:
+		n, err := strconv.ParseInt(id, 10, 64)
+		if err != nil {
+			return ErrBadNoticeAction
+		}
+		return s.store.AnswerOffer(ctx, n, action == actionYes)
+	case actionOpen:
+		if s.openWindow != nil {
+			s.openWindow()
+		}
+		return nil
+	}
+	return ErrBadNoticeAction
+}
+
+func (s *Scheduler) inCall() bool { return s.InCall != nil && s.InCall() }
 
 // maybeRoutines checks every enabled routine and runs the ones whose schedule says they are due. A routine whose schedule fails to parse is skipped and logged, not treated as due.
 func (s *Scheduler) maybeRoutines(ctx context.Context) {
@@ -151,8 +243,10 @@ func (s *Scheduler) maybeRoutines(ctx context.Context) {
 		return
 	}
 	now := s.now()
+	habits := s.habitsToday(routines, now)
 	for _, r := range routines {
-		if !r.Enabled {
+		// A habit's routine that waits for a call to end stays due.
+		if !r.Enabled || r.Habit && (!habits[r.ID] || s.inCall()) {
 			continue
 		}
 		sched, err := ParseSchedule(r.Schedule)
@@ -160,7 +254,7 @@ func (s *Scheduler) maybeRoutines(ctx context.Context) {
 			slog.Warn("routines: schedule does not parse, skipping", "id", r.ID, "schedule", r.Schedule, "error", err)
 			continue
 		}
-		if !sched.Due(now, s.lastRunOf(r)) {
+		if !sched.Due(now, s.lastRunOf(r)) || now.Sub(s.failedAt(r.ID)) < habitRetry {
 			continue
 		}
 		// One run goes through the whole tool loop, which the tick must not wait for: several due routines used to run one after another and hold up every duty on the next tick. TryStart inside runRoutine is what stops two runs of the same routine overlapping.
@@ -186,6 +280,13 @@ func (s *Scheduler) lastRunOf(r db.Routine) time.Time {
 	return r.LastRun
 }
 
+// failedAt is when a habit last failed, zero when it has not.
+func (s *Scheduler) failedAt(id int64) time.Time {
+	s.lastRunMu.Lock()
+	defer s.lastRunMu.Unlock()
+	return s.failedRun[id]
+}
+
 // markRun records in memory that a routine ran at the given moment. Input: the routine's id and when its ask returned. Output: nothing.
 func (s *Scheduler) markRun(id int64, at time.Time) {
 	s.lastRunMu.Lock()
@@ -193,7 +294,7 @@ func (s *Scheduler) markRun(id int64, at time.Time) {
 	s.lastRun[id] = at
 }
 
-// runRoutine puts one routine's instruction to the daemon's ask path, records the answer as its last run, and posts a notice for anything but an exact "NOTHING" answer.
+// runRoutine puts one routine's instruction to the daemon's ask path, records the answer as its last run, and posts a notice for what db.RoutineNews finds worth telling.
 // The run is stamped with the clock as it stands once the ask returns, not the moment the tick started: a "when" routine whose ask took longer than its own throttle used to come back due the instant it returned, and asked continuously from then on.
 // A run the store will not record is still posted and still remembered in memory — the answer has already been paid for, and re-asking every minute while the disk is full costs a full tool-loop ask each time.
 // TryStart/Finish stop this from overlapping a POST /routines/{id}/run for the same routine: if one is already in flight (either path), this tick skips the routine silently rather than asking and recording its result a second time.
@@ -204,8 +305,13 @@ func (s *Scheduler) runRoutine(ctx context.Context, r db.Routine) error {
 		return nil
 	}
 	defer s.store.Finish(r.ID)
-	answer, err := s.routineAsk(ctx, r.Text+db.RoutineSuffix)
+	answer, err := s.routineAsk(ctx, r)
 	if err != nil {
+		if r.Habit {
+			s.lastRunMu.Lock()
+			s.failedRun[r.ID] = s.now()
+			s.lastRunMu.Unlock()
+		}
 		return err
 	}
 	answer = strings.TrimSpace(answer)
@@ -214,8 +320,8 @@ func (s *Scheduler) runRoutine(ctx context.Context, r db.Routine) error {
 	if err := s.store.SetRoutineRun(ctx, r.ID, ranAt, answer); err != nil {
 		slog.Warn("routines: could not record a routine's run, posting its answer anyway", "id", r.ID, "error", err)
 	}
-	if answer != db.RoutineNothing {
-		s.say(Notice{Title: "Routine", Body: answer, Place: "routine", ID: strconv.FormatInt(r.ID, 10), Kind: "routine"})
+	if news := db.RoutineNews(answer, r.LastAnswer); news != "" {
+		s.say(Notice{Title: r.Heading(), Body: news, Place: "routine", ID: strconv.FormatInt(r.ID, 10), Kind: "routine"})
 	}
 	return nil
 }

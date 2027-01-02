@@ -7,11 +7,14 @@ import (
 	"context"
 	"fmt"
 	"os/exec"
+	"reflect"
 	"sync"
 	"testing"
 	"time"
 
 	"github.com/godbus/dbus/v5"
+
+	_ "june/internal/util" // keeps the tests off the real desktop
 )
 
 // fakeExtension stands in for the june@june.local shell extension on a private test bus: it records each call it receives and answers with a canned bool, so the test can prove the Raiser sends the right method name and argument without a real gnome-shell.
@@ -172,10 +175,10 @@ func TestRaiser_NoExtensionMeansUnavailable(t *testing.T) {
 	}
 }
 
-// TestRaiser_ListParsesTheWindowsTheExtensionReports proves List turns the extension's JSON string into the Window slice the caller reads: every field named, in the order the extension put them in.
+// TestRaiser_ListParsesTheWindowsTheExtensionReports proves List turns the extension's JSON string into the Window slice the caller reads: every field named, the top one first, which the extension puts last.
 func TestRaiser_ListParsesTheWindowsTheExtensionReports(t *testing.T) {
 	addr := startPrivateBus(t)
-	ext := &fakeExtension{listJSON: `[{"id":1,"pid":1234,"wm_class":"brave-browser","title":"Brave · News","focused":true},{"id":2,"pid":5678,"wm_class":"Slack","title":"Slack · General","focused":false}]`}
+	ext := &fakeExtension{listJSON: `[{"id":1,"pid":1234,"wm_class":"brave-browser","title":"Brave · News","focused":true},{"id":2,"pid":5678,"wm_class":"Slack","title":"Slack · General","focused":false,"showing":true}]`}
 	serveFakeExtension(t, addr, ext)
 	t.Setenv("DBUS_SESSION_BUS_ADDRESS", addr)
 	r, err := New()
@@ -189,16 +192,12 @@ func TestRaiser_ListParsesTheWindowsTheExtensionReports(t *testing.T) {
 	if err != nil {
 		t.Fatalf("List: %v", err)
 	}
+	yes := true
 	want := []Window{
+		{ID: 2, Pid: 5678, WmClass: "Slack", Title: "Slack · General", Focused: false, Showing: &yes},
 		{ID: 1, Pid: 1234, WmClass: "brave-browser", Title: "Brave · News", Focused: true},
-		{ID: 2, Pid: 5678, WmClass: "Slack", Title: "Slack · General", Focused: false},
 	}
-	if len(got) != len(want) {
-		t.Fatalf("List = %+v, want %+v", got, want)
-	}
-	for i := range want {
-		if got[i] != want[i] {
-			t.Errorf("List[%d] = %+v, want %+v", i, got[i], want[i])
-		}
+	if !reflect.DeepEqual(got, want) {
+		t.Errorf("List = %+v, want %+v", got, want)
 	}
 }

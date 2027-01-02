@@ -145,10 +145,11 @@ func symlinkEntries(src, dst string, except ...string) error {
 	return nil
 }
 
-// agyEnv is the environment one agy run gets: the daemon's own environment with HOME replaced by the throwaway mirror, so agy reads its login and June's grants from tempHome while everything else about the process (PATH included) stays normal. USERPROFILE is replaced too, because agy is a Go program and Go's home directory on Windows is USERPROFILE, not HOME — with HOME alone the run read the user's real ~/.gemini and never saw June's tool server. Windows matches variable names without regard to case, so the old values are dropped the same way.
+// agyEnv is the environment one agy run gets: util.ToolEnviron with HOME replaced by the throwaway mirror, so agy reads its login and June's grants from tempHome while everything else about the process (PATH included) stays normal. USERPROFILE is replaced too, because agy is a Go program and Go's home directory on Windows is USERPROFILE, not HOME — with HOME alone the run read the user's real ~/.gemini and never saw June's tool server. Windows matches variable names without regard to case, so the old values are dropped the same way.
 func agyEnv(tempHome string) []string {
-	env := make([]string, 0, len(os.Environ())+2)
-	for _, e := range os.Environ() {
+	own := util.ToolEnviron("agy")
+	env := make([]string, 0, len(own)+3)
+	for _, e := range own {
 		name, _, _ := strings.Cut(e, "=")
 		if strings.EqualFold(name, "HOME") || strings.EqualFold(name, "USERPROFILE") {
 			continue
@@ -222,6 +223,10 @@ func agyCredentialFile(name string) bool {
 
 // scrubAgyCredentials removes the credential files copied into one throwaway HOME's .gemini. Only regular files are removed: a symlink there is the real file under a second name, and removing the link would leave the file alone anyway, but nothing here goes near what a link points at. Input: the HOME's .gemini directory. Output: none — a file that will not go is logged.
 func scrubAgyCredentials(gemini string) {
+	// Another user of the machine can put a link here that points at the owner's own files.
+	if info, err := os.Lstat(gemini); err != nil || !info.IsDir() {
+		return
+	}
 	entries, err := os.ReadDir(gemini)
 	if err != nil {
 		return
@@ -271,6 +276,15 @@ func AgyDutyHome() (env []string, dir string, remove func(), err error) {
 // AgyLoginExpired reports whether the reason an agy run gave for failing is its own login having expired, for internal/brain's duty path to wrap ErrLoggedOut the same way an ask does. Input: the run's error text. Output: see loggedOut.
 func AgyLoginExpired(reason string) bool { return loggedOut(reason) }
 
+// AgyUsage is what agy says a run cost. InputTokens leaves out CacheReadTokens.
+type AgyUsage struct {
+	InputTokens     int `json:"input_tokens"`
+	OutputTokens    int `json:"output_tokens"`
+	ThinkingTokens  int `json:"thinking_tokens"`
+	CacheReadTokens int `json:"cache_read_tokens"`
+	TotalTokens     int `json:"total_tokens"`
+}
+
 // agyResult is the object agy's "result" event carries when a turn is over.
 type agyResult struct {
 	Status   string `json:"status"`
@@ -278,14 +292,8 @@ type agyResult struct {
 	// Error is where agy puts the reason a run failed, and on a failure Response is empty. Reading only Response reported every failure as "agy: the run failed (ERROR):" with nothing after the colon (2026-09-15).
 	Error string `json:"error"`
 	// NumTurns is how many rounds the CLI took, and Usage what they cost. Both are reported by agy and were being thrown away, so every Antigravity answer showed in the usage table as a row of zeroes.
-	NumTurns int `json:"num_turns"`
-	Usage    struct {
-		InputTokens     int `json:"input_tokens"`
-		OutputTokens    int `json:"output_tokens"`
-		ThinkingTokens  int `json:"thinking_tokens"`
-		CacheReadTokens int `json:"cache_read_tokens"`
-		TotalTokens     int `json:"total_tokens"`
-	} `json:"usage"`
+	NumTurns int      `json:"num_turns"`
+	Usage    AgyUsage `json:"usage"`
 	// DeniedActions names the tools agy refused without asking anybody, which is the only trace a soft-denied tool leaves: the turn itself ends SUCCESS with an empty response.
 	DeniedActions []struct {
 		Action      string `json:"action"`
@@ -349,16 +357,10 @@ func (a *Agent) askAgy(ctx context.Context, newProc func() agySessionRunner, mod
 	defer span.End()
 	// The question, the look allowance, the picture draw maps coordinates against, and what the pictures cost all belong to one ask, carried on ctx from here on so the session's tool server runs each call under them and a concurrent ask never shares this one's screenshot.
 	ctx = withAsk(ctx, question)
-	instruction := a.LeanPrompt(ctx, start)
+	instruction := a.LeanPrompt(ctx)
 	var handshake []string
 
-	recallCtx, cancelRecall := context.WithTimeout(ctx, recallTimeout)
-	injected, err := a.brain.RetrieveRelevant(recallCtx, question, 2)
-	cancelRecall()
-	if err != nil {
-		slog.Warn("AskAgy retrieve relevant failed, continuing without inject", "error", err)
-		injected = nil
-	}
+	injected := a.recalled(ctx)
 
 	modelLabel := ProviderAgy
 	if model != "" {
@@ -367,13 +369,13 @@ func (a *Agent) askAgy(ctx context.Context, newProc func() agySessionRunner, mod
 	tr := TurnTrace{
 		Channel:   ChannelText,
 		Model:     modelLabel,
-		Question:  question,
+		Question:  ownWords(ctx),
 		Handshake: handshake,
 		Injected:  injected,
 		Usage:     TokenUsage{Provider: ProviderAgy},
 	}
 
-	reference, shownLessons := a.actReference(ctx, question, start)
+	reference, shownLessons := a.actReference(ctx, questionFrom(ctx), start)
 	tr.LessonsShown = shownLessons
 	runCtx, runSpan := obs.StartSpan(ctx, "Ask.Run", attribute.String("ask.brain", ProviderAgy))
 	res, hops, capped, err := a.runAgyTurn(runCtx, newProc, model, instruction, history, start, injected, reference, question)

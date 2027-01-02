@@ -10,6 +10,7 @@ import (
 	"os/exec"
 	"path/filepath"
 	"runtime"
+	"strconv"
 	"strings"
 	"time"
 
@@ -36,7 +37,7 @@ var exeSuffix = func() string {
 	return ""
 }()
 
-// windowBinary finds the desktop window to run. Input: none; it reads JUNE_WINDOW, the daemon's own location, and the current working directory. Output: the path to run, the full list of candidates it checked (so a caller with nothing to run can tell the user exactly where it looked), and errNoWindow when there is none. It looks at JUNE_WINDOW first so a developer can point at any build, then beside the daemon binary as an installed copy would sit, then at the two paths a checkout builds into, then at those same two paths under the working directory — `go build -o june . && ./june` from the repo root leaves the daemon binary sitting next to nothing, but app/src-tauri/target still hangs off the checkout's own working directory.
+// windowBinary finds the desktop window to run. Input: none; it reads JUNE_WINDOW and the daemon's own location. Output: the path to run, the full list of candidates it checked (so a caller with nothing to run can tell the user exactly where it looked), and errNoWindow when there is none. It looks at JUNE_WINDOW first so a developer can point at any build, then beside the daemon binary as an installed copy would sit, then at the two paths a checkout builds into. The working directory is never looked in, since June may be started from a folder somebody else filled.
 func windowBinary() (string, []string, error) {
 	var candidates []string
 	seen := map[string]bool{}
@@ -55,15 +56,6 @@ func windowBinary() (string, []string, error) {
 		add(filepath.Join(dir, "june-window"+exeSuffix))
 		add(filepath.Join(dir, "app", "src-tauri", "target", "release", "june"+exeSuffix))
 		add(filepath.Join(dir, "app", "src-tauri", "target", "debug", "june"+exeSuffix))
-	}
-	if cwd, err := os.Getwd(); err == nil {
-		add(filepath.Join(cwd, "app", "src-tauri", "target", "release", "june"+exeSuffix))
-		add(filepath.Join(cwd, "app", "src-tauri", "target", "debug", "june"+exeSuffix))
-		if matches, err := filepath.Glob(filepath.Join(cwd, "dist", "*", "june-window"+exeSuffix)); err == nil {
-			for _, m := range matches {
-				add(m)
-			}
-		}
 	}
 	for _, path := range candidates {
 		info, err := os.Stat(path)
@@ -119,10 +111,11 @@ func startWindow(ctx context.Context, path string) (*exec.Cmd, error) {
 	} else {
 		slog.Warn("window log not opened, output dropped", "err", err)
 	}
+	// A window that outlives a daemon that crashed or was killed holds the show-window hotkey and draws a second bar beside the next daemon's.
+	util.DieWithDaemon(cmd)
 	if err := cmd.Start(); err != nil {
 		return nil, err
 	}
-	// Windows has no parent-death signal, so a daemon that crashed or was ended with taskkill /F left the window running, holding the show-window hotkey and drawing a second overlay beside the next daemon's.
 	util.KillWithDaemon(cmd)
 	return cmd, nil
 }
@@ -132,11 +125,24 @@ func windowLog(dir string) (*os.File, error) {
 	if err := os.MkdirAll(dir, 0755); err != nil {
 		return nil, err
 	}
-	return os.OpenFile(filepath.Join(dir, "window.log"), os.O_APPEND|os.O_CREATE|os.O_WRONLY, 0600)
+	path := filepath.Join(dir, "window.log")
+	// ponytail: the size is checked only when a window starts, so one long-running window can pass the cap until its next start.
+	if info, err := os.Stat(path); err == nil && info.Size() > maxWindowLogBytes {
+		if err := os.Rename(path, path+".1"); err != nil {
+			slog.Warn("window log not rolled aside", "err", err)
+		}
+	}
+	return os.OpenFile(path, os.O_APPEND|os.O_CREATE|os.O_WRONLY, 0600)
 }
+
+// maxWindowLogBytes is how large window.log may be at a window start before it replaces window.log.1.
+const maxWindowLogBytes = 10 << 20
 
 // superviseWindow keeps the desktop window running for as long as the daemon does, restarting it when it exits on its own. Input: the context that ends when the daemon stops, the binary to run, and the function that starts it (a parameter so a test can stand in for a real process). Output: none; it returns when the context ends or the restart policy gives up.
 func superviseWindow(ctx context.Context, path string, start func(context.Context, string) (*exec.Cmd, error)) {
+	// The parent-death signal follows the thread that started the window, so this goroutine keeps its thread.
+	runtime.LockOSThread()
+	defer runtime.UnlockOSThread()
 	failures := 0
 	for {
 		began := time.Now()
@@ -148,6 +154,7 @@ func superviseWindow(ctx context.Context, path string, start func(context.Contex
 		slog.Info("desktop window started", "path", path, "pid", cmd.Process.Pid)
 
 		waitErr := cmd.Wait()
+		forgetWindowPid(config.DataDir(), cmd.Process.Pid)
 		if ctx.Err() != nil {
 			slog.Info("desktop window stopped with the daemon")
 			return
@@ -171,6 +178,14 @@ func superviseWindow(ctx context.Context, path string, start func(context.Contex
 		case <-ctx.Done():
 			return
 		}
+	}
+}
+
+// forgetWindowPid removes window.pid, which the desktop's shortcut signals, once the window it names has ended however it ended. Input: June's data directory and the ended window's process id. A file that names another window is left.
+func forgetWindowPid(dir string, pid int) {
+	path := filepath.Join(dir, "window.pid")
+	if b, err := os.ReadFile(path); err == nil && strings.TrimSpace(string(b)) == strconv.Itoa(pid) {
+		_ = os.Remove(path)
 	}
 }
 

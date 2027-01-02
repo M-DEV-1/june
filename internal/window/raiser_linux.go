@@ -5,6 +5,7 @@ package window
 import (
 	"context"
 	"encoding/json"
+	"slices"
 
 	"github.com/godbus/dbus/v5"
 )
@@ -45,7 +46,7 @@ func (r *Raiser) Available(ctx context.Context) (bool, error) {
 	return err == nil, err
 }
 
-// List asks the extension for every open window. Input: a context bounding the D-Bus round trip. Output: one Window per open window the extension reported, or an error if the D-Bus call itself failed or its JSON could not be parsed.
+// List asks the extension for every open window. Input: a context bounding the D-Bus round trip. Output: one Window per open window, the top one first (the shell counts from the bottom), or an error if the D-Bus call itself failed or its JSON could not be parsed.
 func (r *Raiser) List(ctx context.Context) ([]Window, error) {
 	call := r.object().CallWithContext(ctx, ifaceName+".List", 0)
 	if call.Err != nil {
@@ -59,6 +60,7 @@ func (r *Raiser) List(ctx context.Context) ([]Window, error) {
 	if err := json.Unmarshal([]byte(raw), &windows); err != nil {
 		return nil, err
 	}
+	slices.Reverse(windows)
 	return windows, nil
 }
 

@@ -180,10 +180,13 @@ func launchEntry(entry string) error {
 	cmd := execOf(entry)
 	if len(cmd) > 0 && isChromium(cmd[0]) {
 		c := exec.Command(cmd[0], append(cmd[1:], accessibilityFlag)...)
+		c.Env = util.StartupEnviron()
 		util.Detach(c)
 		return c.Start()
 	}
-	return exec.Command("gio", "launch", entry).Run()
+	c := exec.Command("gio", "launch", entry)
+	c.Env = util.StartupEnviron()
+	return c.Run()
 }
 
 // processArgs is the command line of a running process, for treelessNote: /proc in production, a stub in tests.

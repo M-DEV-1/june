@@ -1785,7 +1785,7 @@ dependencies = [
 
 [[package]]
 name = "june"
-version = "0.2.1"
+version = "0.3.0-beta.1"
 dependencies = [
  "gdkx11",
  "gtk",
@@ -1795,6 +1795,7 @@ dependencies = [
  "tauri",
  "tauri-build",
  "tauri-plugin-global-shortcut",
+ "webkit2gtk",
  "x11",
 ]
 

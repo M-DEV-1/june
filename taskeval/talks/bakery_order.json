@@ -1,0 +1,97 @@
+{
+ "about": "what somebody said, and the answer is in a long chat capture",
+ "rows": [
+  {
+   "app": "Google Chrome",
+   "title": "Orla Finnimore | Parley",
+   "days": 1,
+   "length": 9000,
+   "lines": [
+    "Orla Finnimore 10:12: ok so the cake for Saturday. Lemon with raspberry, not the chocolate one, Hanneke changed her mind",
+    "You 10:13: noted. how many people?",
+    "Orla Finnimore 10:14: feeds forty. and no nuts anywhere near it, two of the kids are allergic",
+    "Orla Finnimore 10:16: collect it from the side door at half past nine, the shop itself opens at ten"
+   ]
+  },
+  {
+   "app": "Google Chrome",
+   "title": "Hanneke Tolliver | Parley",
+   "days": 3,
+   "length": 5500,
+   "lines": [
+    "Hanneke Tolliver 16:40: I was thinking chocolate for the cake but let me sleep on it"
+   ]
+  },
+  {
+   "app": "Google Chrome",
+   "title": "Orla Finnimore | Parley",
+   "copies": 12,
+   "days": 1
+  },
+  {
+   "app": "Google Chrome",
+   "title": "Orders - Crumb & Kettle bakery",
+   "copies": 5,
+   "days": 2
+  }
+ ],
+ "notes": [
+  {
+   "text": "The Saturday party is for the end of the pottery course.",
+   "kind": "fact",
+   "days": 4
+  }
+ ],
+ "windows": [
+  {
+   "app": "Google Chrome",
+   "title": "Hanneke Tolliver | Parley",
+   "x": 0,
+   "y": 32,
+   "w": 1600,
+   "h": 900,
+   "items": [
+    {
+     "label": "Hanneke Tolliver: see you Saturday!",
+     "x": 360,
+     "y": 120,
+     "w": 1000,
+     "h": 34,
+     "role": "text",
+     "draw": "text",
+     "color": "#222222"
+    },
+    {
+     "label": "You: see you there",
+     "x": 360,
+     "y": 190,
+     "w": 1000,
+     "h": 34,
+     "role": "text",
+     "draw": "text",
+     "color": "#222222"
+    },
+    {
+     "label": "Type a message",
+     "x": 360,
+     "y": 820,
+     "w": 1000,
+     "h": 44,
+     "role": "entry",
+     "draw": "box",
+     "color": "#888888"
+    }
+   ],
+   "class": "google-chrome"
+  }
+ ],
+ "turns": [
+  "What did Orla settle on for the party?",
+  "And when do we pick it up?"
+ ],
+ "facts": [
+  "The cake is lemon with raspberry, not chocolate.",
+  "The pickup is at half past nine, from the side door."
+ ],
+ "others": 1000
+}

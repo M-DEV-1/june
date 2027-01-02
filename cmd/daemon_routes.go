@@ -17,21 +17,31 @@ import (
 	"june/internal/components"
 	"june/internal/config"
 	"june/internal/db"
+	"june/internal/inbox"
 	"june/internal/ipc"
 	"june/internal/proactive"
+	"june/internal/pulls"
 	"june/internal/recorder"
+	"june/internal/rules"
+	"june/internal/tabs"
 	"june/internal/tracker"
 	"june/internal/update"
 	"june/internal/util"
+	"june/internal/work"
 )
 
 type routeDependencies struct {
 	// ctx is the daemon's own context, which the update checker runs on.
 	ctx             context.Context
 	auth            func(http.HandlerFunc) http.HandlerFunc
+	authAsking      func(http.HandlerFunc) http.HandlerFunc
 	daemon          *tracker.Daemon
 	ipcServer       *ipc.Server
 	actJobs         *ipc.ActJobs
+	work            *work.Service
+	inbox           *inbox.Service
+	reviews         *pulls.Reviewer
+	rules           *rules.Rules
 	store           *db.Store
 	apiKey          string
 	meetingRecorder *recorder.Recorder
@@ -87,7 +97,7 @@ func withPreflight(mux *http.ServeMux, auth func(http.HandlerFunc) http.HandlerF
 
 // registerDaemonRoutes wires up the HTTP routes on mux for IPC communication.
 func registerDaemonRoutes(mux *http.ServeMux, d routeDependencies) {
-	auth := d.auth
+	auth, authAsking := d.auth, d.authAsking
 	daemon := d.daemon
 	ipcServer := d.ipcServer
 	actJobs := d.actJobs
@@ -109,7 +119,7 @@ func registerDaemonRoutes(mux *http.ServeMux, d routeDependencies) {
 			openWhenListening(d.ctx, ipcServer)
 		}
 	}
-	mux.HandleFunc("/window", auth(windowRoute(ipcServer.Window, keepOpen)))
+	mux.HandleFunc("/window", authAsking(windowRoute(ipcServer.Window, keepOpen)))
 
 	// pause/resume tracking. These two, /ask, /dictate/start and /dictate/stop and /overlay name their method in the pattern, so a GET (a link, a prefetch, a probe) never pauses tracking, starts an ask or opens the microphone; the mux answers any other method 405 with an Allow header, and withPreflight still answers the CORS preflight in front of it. The window and the hover POST to these, and the tray does too (authedDaemonPost). The routes further down that change something check their method inside the handler instead, and the rest only read; /window above checks none, because the tray's Open item, a notice's "Open in June" and the CLI's own launch all open the window with authedDaemonGet.
 	// Both are kept on disk as well, so the user's pause outlasts the restarts June now makes on its own account (see pauseControl).
@@ -158,19 +168,22 @@ func registerDaemonRoutes(mux *http.ServeMux, d routeDependencies) {
 	}))
 
 	// /ask and /events let the desktop window pose a question about what's on screen and stream the answer as it comes together — see internal/ipc for the route bodies.
-	mux.HandleFunc("POST /ask", auth(ipcServer.Ask))
+	mux.HandleFunc("POST /ask", authAsking(ipcServer.Ask))
 	mux.HandleFunc("GET /events", auth(ipcServer.Events))
 
 	// A reply's link posts here instead of the webview's own window.open, which WebKitGTK does not reliably hand off to the system browser; the daemon opens it the same way the open_url tool does. See internal/ipc/open.go.
 	mux.HandleFunc("POST /open", auth(ipc.Open(ipc.OpenCommand)))
 
-	// A long computer-use goal: POST /act starts one and returns its id, GET /act/{id} is its whole record, and the four control routes stop it, hold it, carry it on and answer the one question a stuck job asks. Progress rides the same /events stream as an ask, tagged type "act" with the job's id.
-	mux.HandleFunc("POST /act", auth(actJobs.Start))
+	// A long computer-use goal: POST /act starts one and returns its id, GET /act/{id} is its whole record, and pause and resume hold it and carry it on. Progress rides the same /events stream as an ask, tagged type "act" with the job's id.
+	// Code jobs: POST /code starts one and GET /code/{id} reads it (internal/ipc/codejob.go).
+	if ipcServer.CodeJobs != nil {
+		ipc.CodeRoutes(mux, auth, ipcServer.CodeJobs)
+	}
+	mux.HandleFunc("POST /act", authAsking(actJobs.Start))
 	mux.HandleFunc("GET /act/{id}", auth(actJobs.Get))
-	mux.HandleFunc("POST /act/{id}/stop", auth(actJobs.Stop))
 	mux.HandleFunc("POST /act/{id}/pause", auth(actJobs.Pause))
 	mux.HandleFunc("POST /act/{id}/resume", auth(actJobs.Resume))
-	mux.HandleFunc("POST /act/{id}/answer", auth(actJobs.Answer))
+	ipc.JobRoutes(mux, auth, actJobs, ipcServer.CodeJobs)
 
 	// Hold-to-talk dictation: /dictate/start opens the microphone, /dictate/stop transcribes what was said with the same local whisper.cpp build the meeting recorder uses and hands the text back for the window to put in its input. Route bodies are in internal/ipc/dictate.go.
 	dictation := ipc.NewDictation(ipcServer)
@@ -179,32 +192,52 @@ func registerDaemonRoutes(mux *http.ServeMux, d routeDependencies) {
 	mux.HandleFunc("POST /dictate/stop", auth(dictateStop))
 
 	// The window's read-only screens: what is on screen now, what is outstanding, what happened today, the meetings, a memory search and the people. Route bodies are in internal/ipc/reads.go.
-	// While June's own window or the shell has the focus, /context names the window the tracker last saw the user in rather than the last one it captured, which is only filed after the dwell.
-	ipcServer.SetLastWindow(daemon.LastWindow)
 	mux.HandleFunc("/context", auth(ipcServer.Context))
+	mux.HandleFunc("GET /presence", auth(ipc.Presence(tracker.InputIdle, tracker.FullScreen, d.work.Hush)))
 	mux.HandleFunc("/matters", auth(ipcServer.Matters))
 	mux.HandleFunc("/today", auth(ipcServer.Today))
 	mux.HandleFunc("/meetings", auth(ipcServer.Meetings))
 	mux.HandleFunc("/meetings/{id}", auth(ipcServer.Meeting)) // DELETE removes a meeting whose write-up is not worth keeping
 	mux.HandleFunc("/meetings/live", auth(ipc.MeetingLive(meetingRecorder)))
-	mux.HandleFunc("/memory/search", auth(ipcServer.MemorySearch))
+	mux.HandleFunc("/meetings/live/stop", auth(ipc.MeetingStop(meetingRecorder)))
+	ipc.RecordingRoutes(d.ctx, mux, auth, meetingRecorder, audio.HasOutput)
+	mux.HandleFunc("/memory/search", authAsking(ipcServer.MemorySearch))
 	mux.HandleFunc("/people", auth(ipcServer.People))
 	mux.HandleFunc("/people/{name}", auth(ipcServer.Person)) // DELETE takes a person out of personal context
 
 	// The window's voice: the daemon runs the Gemini Live loop, and what the session hears, says and calls rides the /events stream above. Route bodies are in internal/ipc/voice.go.
 	voiceSession := ipc.NewVoice(ipcServer, store, apiKey, actJobs.Spoken)
+	voiceSession.Settings = liveConfig
 	d.busy.watchVoice(voiceSession)
-	mux.HandleFunc("/voice/start", auth(voiceSession.Start))
+	mux.HandleFunc("/voice/start", authAsking(voiceSession.Start))
 	mux.HandleFunc("/voice/stop", auth(voiceSession.Stop))
 	mux.HandleFunc("/voice/status", auth(voiceSession.Status))
-	// Which voice that session speaks in, and hearing one before adopting it. The preview is a one-shot TTS call played through a speaker opened for it alone, so it works whether or not a session is running. Route bodies are in internal/ipc/voices.go.
+	// Which voice that session speaks in, and hearing one before adopting it. The preview plays through a speaker opened for it alone, one at a time and never during a talk. Route bodies are in internal/ipc/voices.go.
 	mux.HandleFunc("/voices", auth(ipc.Voices(liveConfig, nil)))
-	mux.HandleFunc("/voices/preview", auth(ipc.VoicePreview(liveConfig, previewVoice(apiKey))))
+	mux.HandleFunc("GET /voices/library", auth(ipc.VoiceLibrary(apiKey)))
+	mux.HandleFunc("/voices/preview", auth(ipc.VoicePreview(liveConfig, previewVoice(apiKey), voiceSession.Talking)))
 
 	// The window's own record: the conversations it keeps and the turns inside them, the one list of work (action items plus the tasks the user typed in), the day pages, and which brains this machine is signed in to. Route bodies are in internal/ipc/conversations.go, tasks.go, days.go and brains.go.
 	mux.HandleFunc("/conversations", auth(ipcServer.Conversations))
 	mux.HandleFunc("/conversations/{id}", auth(ipcServer.Conversation)) // GET reads it, DELETE removes it
 	mux.HandleFunc("/conversations/{id}/title", auth(ipcServer.ConversationTitle))
+	mux.HandleFunc("GET /work", auth(ipc.Work(d.work)))
+	mux.HandleFunc("POST /tabs", tabsRoute(func(site string) bool { return daemon.IsPaused() || tracker.Blocklisted(site) }, func(n tabs.News) { d.inbox.Add(d.ctx, n) }))
+	mux.HandleFunc("POST /work/{id}/mark", auth(ipc.WorkMark(d.work)))
+	mux.HandleFunc("POST /work/{id}/step", auth(ipc.WorkStep(d.work)))
+	mux.HandleFunc("POST /work/goals/{id}/name", auth(ipc.WorkGoalName(d.work)))
+	mux.HandleFunc("POST /work/{id}/open", auth(ipc.WorkOpen(d.work)))
+	mux.HandleFunc("GET /work/{id}/recent", auth(ipc.WorkRecent(d.work)))
+	mux.HandleFunc("POST /work/{id}/say", auth(ipc.WorkSay(d.work)))
+	mux.HandleFunc("POST /work/{id}/allow", auth(ipc.WorkAllow(d.work)))
+	drafts := auth(ipc.Drafts(d.inbox))
+	mux.HandleFunc("GET /drafts/{id}", drafts)
+	mux.HandleFunc("POST /drafts/{id}/{action}", drafts)
+	reviews := auth(ipc.Reviews(d.reviews))
+	mux.HandleFunc("GET /reviews/{id}", reviews)
+	mux.HandleFunc("POST /reviews/{id}/{action}", reviews)
+	registerRoutes(mux, auth, ipc.Rules(d.rules))
+	registerRoutes(mux, auth, ipc.Habits(d.store))
 	mux.HandleFunc("/tasks", auth(ipcServer.Tasks))
 	mux.HandleFunc("/tasks/{id}/done", auth(ipcServer.TaskDone))
 	mux.HandleFunc("/tasks/{id}", auth(ipcServer.TaskOwner)) // PATCH corrects whose task it is, by hand

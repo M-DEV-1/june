@@ -1,0 +1,65 @@
+{
+ "about": "a review's state is shown in a terminal and not in a chat",
+ "windows": [
+  {
+   "app": "Terminal",
+   "class": "org.gnome.Ptyxis",
+   "title": "reviews: ~/orchard-map",
+   "x": 0,
+   "y": 32,
+   "w": 1600,
+   "h": 900,
+   "items": [
+    {
+     "label": "$ reviews list",
+     "x": 60,
+     "y": 80,
+     "w": 1200,
+     "h": 34,
+     "role": "text",
+     "draw": "text",
+     "color": "#222222"
+    },
+    {
+     "label": "212  map legend colours      approved, not merged",
+     "x": 60,
+     "y": 140,
+     "w": 1200,
+     "h": 34,
+     "role": "text",
+     "draw": "text",
+     "color": "#222222"
+    },
+    {
+     "label": "214  path labels on the map  changes requested by Perpetua Lindqvist",
+     "x": 60,
+     "y": 200,
+     "w": 1200,
+     "h": 34,
+     "role": "text",
+     "draw": "text",
+     "color": "#222222"
+    },
+    {
+     "label": "214  2 comments open, newest: the label font is too thin",
+     "x": 60,
+     "y": 260,
+     "w": 1200,
+     "h": 34,
+     "role": "text",
+     "draw": "text",
+     "color": "#222222"
+    }
+   ]
+  }
+ ],
+ "turns": [
+  "Where did my path labels change get to?",
+  "What's the hold-up?"
+ ],
+ "sees": "reviews: ~/orchard-map",
+ "facts": [
+  "Perpetua requested changes on the path labels change.",
+  "The newest comment says the label font is too thin."
+ ]
+}

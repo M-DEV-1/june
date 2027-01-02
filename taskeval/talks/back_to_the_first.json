@@ -1,0 +1,72 @@
+{
+ "about": "five turns, and the last one is about the first",
+ "rows": [
+  {
+   "app": "Google Chrome",
+   "title": "Ingram Fairweather | Parley",
+   "days": 2,
+   "length": 10000,
+   "lines": [
+    "Ingram Fairweather 19:01: for Sunday bring water, a hat and something to sit on",
+    "Ingram Fairweather 19:03: boots, no trainers, the lower path is a bog"
+   ]
+  }
+ ],
+ "notes": [
+  {
+   "text": "The spare tent is at Ingram's house.",
+   "kind": "fact",
+   "days": 20
+  }
+ ],
+ "tasks": [
+  "Buy lamp oil"
+ ],
+ "windows": [
+  {
+   "app": "Text Editor",
+   "class": "org.gnome.TextEditor",
+   "title": "shopping.txt",
+   "x": 0,
+   "y": 32,
+   "w": 1600,
+   "h": 900,
+   "items": [
+    {
+     "label": "oats, lentils, a new sponge",
+     "x": 60,
+     "y": 80,
+     "w": 1200,
+     "h": 34,
+     "role": "text",
+     "draw": "text",
+     "color": "#222222"
+    },
+    {
+     "label": "ask about the blue paint",
+     "x": 60,
+     "y": 140,
+     "w": 1200,
+     "h": 34,
+     "role": "text",
+     "draw": "text",
+     "color": "#222222"
+    }
+   ]
+  }
+ ],
+ "turns": [
+  "What do I need for the walk with Ingram?",
+  "What's 12 times 14?",
+  "Where's our spare tent?",
+  "What have I got written down in front of me?",
+  "Back to the walk, did he say anything on footwear?"
+ ],
+ "sees": "shopping.txt",
+ "facts": [
+  "Water, a hat and something to sit on are needed for the walk.",
+  "12 times 14 is 168.",
+  "The spare tent is at Ingram's house.",
+  "Boots and not trainers, because the lower path is a bog."
+ ]
+}

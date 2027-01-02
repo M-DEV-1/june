@@ -1,6 +1,7 @@
 package util
 
 import (
+	"errors"
 	"fmt"
 	"log/slog"
 	"os/exec"
@@ -191,3 +192,9 @@ func newKillOnCloseJob() (windows.Handle, error) {
 	}
 	return job, nil
 }
+
+// StartInScope fails on Windows, which has no systemd scopes.
+func StartInScope(cmd *exec.Cmd, name string) error { return errors.ErrUnsupported }
+
+// KillScope fails on Windows, which has no systemd scopes.
+func KillScope(name string) error { return errors.ErrUnsupported }

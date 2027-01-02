@@ -5,12 +5,13 @@ import { createRoot } from "react-dom/client";
 import { Provider } from "react-redux";
 
 import App from "./App";
-import { devToken } from "./api";
+import { devToken, juneApi } from "./api";
 import "./index.css";
-import { progress, settings, store, ui, type Place, type Theme } from "./store";
+import { progress, settings, store, ui, type OldPlace, type Place, type Theme } from "./store";
 import { applyTheme, readTheme, storeTheme } from "../shared/theme";
 import { installMock } from "./mock";
 import { rememberWindow } from "./window";
+import { WEEK } from "./work";
 
 // A page opened with ?mock=1 answers itself instead of the daemon, so the window can be looked at in a plain browser tab with nothing running behind it. Installed before anything reads, and on any other URL it does nothing.
 const mocked = installMock();
@@ -41,11 +42,14 @@ store.subscribe(() => {
 // The window comes back the size it was and where it was, and keeps recording where it goes; nothing happens on the first run, because there is nothing stored yet, and a mock page never places a window at all.
 if (!mocked) void rememberWindow();
 
-if (place) store.dispatch(ui.placeShown(place as Place));
+if (place) store.dispatch(ui.placeShown(place as Place | OldPlace));
 if (chat) store.dispatch(ui.conversationOpened(chat));
 
 // One SSE connection for the whole window; the middleware in store.ts owns it and feeds every message into the progress slice.
 store.dispatch(progress.streamOpened());
+
+// What the window opens on is read before it is drawn, so its first drawing has it.
+store.dispatch(juneApi.util.prefetch("work", WEEK, {}));
 
 const root = document.getElementById("next");
 if (root) {
@@ -57,3 +61,6 @@ if (root) {
     </StrictMode>,
   );
 }
+
+// The reply renderer is fetched once the page has settled, so the first chat opened does not show its plain text first.
+setTimeout(() => void import("./chat-markdown").catch(() => {}), 2000);

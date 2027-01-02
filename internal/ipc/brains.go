@@ -18,16 +18,12 @@ import (
 	"time"
 
 	"june/internal/agent"
-	"june/internal/util"
-
 	"june/internal/brain"
 	"june/internal/config"
+	"june/internal/util"
 )
 
-// ollamaListTimeout bounds the `ollama list` call this route makes, so a wedged local server cannot hang the window's settings screen.
-const ollamaListTimeout = 3 * time.Second
-
-// agyModelsTimeout is how long `agy models` is given. It is not the three seconds a local Ollama gets, because agy fetches its roster over the network: measured 6.5 seconds on 2026-09-07, so a three-second deadline killed every call and the Antigravity row published an empty model list for as long as it existed. The read runs in the background off a ten-minute cache, so a generous deadline costs a request nothing.
+// agyModelsTimeout is how long `agy models` is given. It is long because agy fetches its roster over the network: measured 6.5 seconds on 2026-09-07, so a three-second deadline killed every call and the Antigravity row published an empty model list for as long as it existed. The read runs in the background off a ten-minute cache, so a generous deadline costs a request nothing.
 const agyModelsTimeout = 30 * time.Second
 
 // BrainView is one backend on GET or POST /brains. SignedIn says whether this machine can actually call it; Account is what the login file plainly says about the account (a plan name, a mode), never a token; Models are the models the user may pick, empty for a CLI that exposes no choice; Model is the one currently chosen for this brain, "" when none has ever been picked; Note is one sentence about why this brain is here; Default marks the one the daemon is configured to use.
@@ -83,6 +79,7 @@ func (c *LiveConfig) Update(fn func(*config.JuneConfig)) error {
 		return err
 	}
 	fn(c.cfg)
+	agent.UseConfig(*c.cfg)
 	return nil
 }
 
@@ -193,7 +190,7 @@ func reloadRoster(ctx context.Context, c *modelCache, read func() []string) {
 	}
 }
 
-// Brains builds the /brains handler. GET answers {"brains": [...], "automatic": bool} — the brains June knows about, and whether none is picked so the router chooses; GET ?refresh=1 runs the login checks first (see refreshLogins). POST {"brain": id, "model": string} picks one as the default and remembers its model, persists that to disk so it survives a restart, and answers with the same body GET would; with "default": false as well it only remembers the model, and the default brain stays where it was. POST {"brain": "auto"} (or "") picks none again: the configured brain and its model are cleared, each brain's remembered model is kept, and the router goes back to its own rank order; with "default": false it is 400, as there is no brain to keep that model for. An id outside the known ones is 400 and changes nothing, and so is an id whose provider has no backend in internal/brain, with the reason in the body. Input: the config accessor shared with the rest of the daemon, so a POST's change is visible everywhere and no two request goroutines touch the struct at once, and the usage lookup for the rows' limit bars. Output: the handler.
+// Brains builds the /brains handler. GET answers {"brains": [...], "automatic": bool} — the brains June knows about, and whether none is picked so the router chooses; GET ?refresh=1 runs the login checks first (see refreshLogins). POST {"brain": id, "model": string} picks one as the default and remembers its model, persists that to disk so it survives a restart, and answers with the same body GET would; with "default": false as well it only remembers the model, and the default brain stays where it was. POST {"brain": "auto"} (or "") picks none again: the configured brain and its model are cleared, each brain's remembered model is kept, and the router goes back to its own rank order; with "default": false it is 400, as there is no brain to keep that model for. An id outside the known ones is 400 and changes nothing. Input: the config accessor shared with the rest of the daemon, so a POST's change is visible everywhere and no two request goroutines touch the struct at once, and the usage lookup for the rows' limit bars. Output: the handler.
 func Brains(cfg *LiveConfig, limitsFor BrainLimits) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
 		switch r.Method {
@@ -226,18 +223,12 @@ func Brains(cfg *LiveConfig, limitsFor BrainLimits) http.HandlerFunc {
 					http.Error(w, err.Error(), http.StatusInternalServerError)
 					return
 				}
-				agent.SetPreferredProvider("")
 				writeBrains(r.Context(), w, cfg.Get(), limitsFor)
 				return
 			}
 			provider, ok := providerForBrainID(req.Brain)
 			if !ok {
 				http.Error(w, "unknown brain: "+req.Brain, http.StatusBadRequest)
-				return
-			}
-			// A brain internal/brain has no code to answer with is refused here, not merely greyed out in the list GET returns. Accepting it persisted the provider and FromConfig then failed every call to it with ErrNoBackend, so every duty pinned to it was answered by whichever provider the router offered next, which is a provider the user did not choose.
-			if note := brain.NoBackendNote(provider); note != "" {
-				http.Error(w, "cannot pick "+req.Brain+": "+note, http.StatusBadRequest)
 				return
 			}
 			makeDefault := req.Default == nil || *req.Default
@@ -261,10 +252,6 @@ func Brains(cfg *LiveConfig, limitsFor BrainLimits) http.HandlerFunc {
 				http.Error(w, err.Error(), http.StatusInternalServerError)
 				return
 			}
-			if makeDefault {
-				// The router answers a question with the picked brain first from this moment, not from the next daemon start — and only once the pick is on disk, so a save that failed leaves the router on the brain the config still names.
-				agent.SetPreferredProvider(provider)
-			}
 			writeBrains(r.Context(), w, cfg.Get(), limitsFor)
 		default:
 			http.Error(w, "method not allowed", http.StatusMethodNotAllowed)
@@ -278,7 +265,7 @@ func writeBrains(ctx context.Context, w http.ResponseWriter, cfg config.JuneConf
 	util.WriteJSON(w, map[string]any{"brains": brainList(ctx, cfg, home, onPath, limitsFor), "automatic": cfg.Brain.Provider == ""})
 }
 
-// providerForBrainID maps a brain id to the BrainConfig provider that should answer June's one-shot duties when that brain is picked as the default, using only the provider constants config.go declares. Every id gets its own distinct provider, so POST /brains never persists a different brain's provider under this one's name — codex's row answers for real once internal/brain.FromConfig is given an asker to call, and ollama's has no backend at all, which is why brainList marks that row unavailable rather than letting a pick land on a provider that cannot answer. ok is false when id names none of the brains June knows about, and the caller must leave the config untouched in that case.
+// providerForBrainID maps a brain id to the BrainConfig provider that should answer June's one-shot duties when that brain is picked as the default, using only the provider constants config.go declares. Every id gets its own distinct provider, so POST /brains never persists a different brain's provider under this one's name. ok is false when id names none of the brains June knows about, and the caller must leave the config untouched in that case.
 func providerForBrainID(id string) (provider string, ok bool) {
 	switch id {
 	case "claude":
@@ -287,8 +274,8 @@ func providerForBrainID(id string) (provider string, ok bool) {
 		return config.BrainGrokCLI, true
 	case "codex":
 		return config.BrainCodex, true
-	case "ollama":
-		return config.BrainOllama, true
+	case agent.ProviderServer:
+		return config.BrainServer, true
 	case "gemini":
 		return config.BrainGeminiAPI, true
 	case "antigravity":
@@ -300,7 +287,7 @@ func providerForBrainID(id string) (provider string, ok bool) {
 
 // brainIDs are the brains June knows about, in the order the picker draws them. GET /usage keys its per-provider allowance windows by the same ids, so the settings page and the picker name a brain the same way.
 // Claude is last on purpose: that subscription is the user's own coding workhorse, so June treats it as the fallback the ask path already makes it (Gemini, then Codex, then Claude — see internal/agent/ask.go), not as the brain a picker offers first.
-var brainIDs = []string{"antigravity", "gemini", "codex", "grok", "ollama", "claude"}
+var brainIDs = []string{"antigravity", "gemini", "codex", "grok", agent.ProviderServer, "claude"}
 
 // onPath reports whether a binary of that name can be run from this process's PATH.
 func onPath(name string) bool {
@@ -315,9 +302,9 @@ func brainList(ctx context.Context, cfg config.JuneConfig, home string, has func
 	codexAccount := plainField(agent.CodexAuthPath(home), "", "auth_mode")
 
 	// Both rosters come out of the cache rather than off the command line: `agy models` takes about three and a half seconds, and this route runs on every settings render and again after every pick.
-	ollamaModels := []string{}
-	if has("ollama") {
-		ollamaModels, _ = ollamaCache.get(ollamaList)
+	serverModels := []string{}
+	if cfg.ModelServer != "" {
+		serverModels, _ = serverCache.get(serverModelList)
 	}
 	agyList := []string{}
 	if has("agy") {
@@ -333,7 +320,7 @@ func brainList(ctx context.Context, cfg config.JuneConfig, home string, has func
 	list := []BrainView{
 		{
 			ID:         "antigravity",
-			Name:       "Antigravity",
+			Name:       brainNames["antigravity"],
 			SignedIn:   loggedIn("antigravity", home, has),
 			Models:     agyList,
 			LimitsNote: agyNote,
@@ -341,14 +328,14 @@ func brainList(ctx context.Context, cfg config.JuneConfig, home string, has func
 		},
 		{
 			ID:       "gemini",
-			Name:     "Gemini",
+			Name:     brainNames["gemini"],
 			SignedIn: os.Getenv("GEMINI_API_KEY") != "",
 			Models:   geminiModels(cfg.Brain),
 			Note:     "Gemini answers with your Gemini key. A free key allows a set number of questions a day, which a busy day can use up.",
 		},
 		{
 			ID:       "codex",
-			Name:     "Codex",
+			Name:     brainNames["codex"],
 			SignedIn: loggedIn("codex", home, has),
 			Account:  codexAccount,
 			Models:   []string{"gpt-5.5", "gpt-5.6-luna"},
@@ -356,21 +343,22 @@ func brainList(ctx context.Context, cfg config.JuneConfig, home string, has func
 		},
 		{
 			ID:       "grok",
-			Name:     "Grok",
+			Name:     brainNames["grok"],
 			SignedIn: has("grok"),
 			Models:   []string{},
 			Note:     "Grok answers under the plan you already pay for. It offers no choice of model, so there is nothing to pick here.",
 		},
 		{
-			ID:       "ollama",
-			Name:     "Ollama",
-			SignedIn: has("ollama"),
-			Models:   ollamaModels,
-			Note:     "Ollama runs a model on this computer, so nothing leaves it. The models are the ones Ollama has installed.",
+			ID:       agent.ProviderServer,
+			Name:     brainNames[agent.ProviderServer],
+			SignedIn: cfg.ModelServer != "",
+			Account:  cfg.ModelServer,
+			Models:   serverModels,
+			Note:     "Answers on the server you set. June hands its questions and notes to no other AI while it is chosen, but voice conversations still go to Gemini.",
 		},
 		{
 			ID:       "claude",
-			Name:     "Claude",
+			Name:     brainNames["claude"],
 			SignedIn: loggedIn("claude", home, has),
 			Account:  claudeAccount,
 			Models:   []string{"haiku", "sonnet", "opus"},
@@ -380,13 +368,6 @@ func brainList(ctx context.Context, cfg config.JuneConfig, home string, has func
 
 	for i := range list {
 		list[i].Limits = []brain.UsageLimit{}
-		// A brain internal/brain has no code to answer with is never offered as pickable, whatever the machine says about it: internal/brain.FromConfig fails every call to it with ErrNoBackend, and before that it answered on the Gemini API instead, which spent the metered free tier the user picked another brain to avoid.
-		if provider, ok := providerForBrainID(list[i].ID); ok {
-			if note := brain.NoBackendNote(provider); note != "" {
-				list[i].SignedIn = false
-				list[i].LimitsNote = note
-			}
-		}
 		// The claude row's own usage bars come from an undocumented Anthropic endpoint (see internal/agent's RefreshClaudeUsage), which the user may turn off in Settings; when they have, no fetch runs and this says why rather than leaving the row looking like nothing has been read yet.
 		if list[i].ID == "claude" && !cfg.ClaudeUsageFromLoginEnabled() {
 			list[i].LimitsNote = "turned off in Settings"
@@ -427,14 +408,36 @@ func brainList(ctx context.Context, cfg config.JuneConfig, home string, has func
 	return list
 }
 
-// automaticRank is the order the router tries the subscription brains in when none is picked and there is no Gemini key (see the cards in internal/agent/router.go), by the ids this file uses. Grok answers no ask, so it is not in it.
-var automaticRank = []string{"codex", "antigravity", "claude"}
+// brainNames is what the window calls each brain, by its id.
+var brainNames = map[string]string{"antigravity": "Antigravity", "gemini": "Gemini", "codex": "Codex", "grok": "Grok", agent.ProviderServer: "Your own model server", "claude": "Claude"}
 
-// automaticBrainID is the brain the router answers on while none is picked, so GET /brains and GET /settings name the same one. Input: whether a brain, by id, is signed in on this machine. Output: "gemini" while there is a key, since the router ranks it first; otherwise the first signed-in brain of automaticRank; "" when nothing can answer at all.
-func automaticBrainID(signedIn func(id string) bool) string {
-	if os.Getenv("GEMINI_API_KEY") != "" {
-		return "gemini"
+// SecondBrain finds the brain that can look at a coding tool's stuck session: the first that background work could use now and that is neither the tool's own nor set to one of its models, on the model the owner picked for it. Grok is used only when it is the picked brain. Input: the config and the tool, "claude" or "codex". Output: the brain and the name the window gives it, "" when there is none.
+func SecondBrain(cfg config.JuneConfig, tool string) (config.BrainConfig, string) {
+	for _, id := range agent.RouteDuty(agent.Need{}) {
+		if id == tool || id == agent.ProviderGrok && agent.PreferredProvider() != id || id == agent.ProviderAgy && agyRefused.Load() {
+			continue
+		}
+		provider := agent.ConfigProvider(id)
+		row := defaultBrainID(provider)
+		model := modelFor(row, cfg, defaultBrainID(cfg.Brain.Provider))
+		if strings.Contains(strings.ToLower(model), tool) {
+			continue
+		}
+		name := brainNames[row]
+		// This name stands inside a sentence there.
+		if id == agent.ProviderServer {
+			name = "your own model server"
+		}
+		return config.BrainConfig{Provider: provider, Model: model}, name
 	}
+	return config.BrainConfig{}, ""
+}
+
+// automaticRank is the order the router tries the brains in when none is picked (see the cards in internal/agent/router.go), by the ids this file uses. Grok answers no ask, so it is not in it.
+var automaticRank = []string{agent.ProviderServer, "gemini", "codex", "antigravity", "claude"}
+
+// automaticBrainID is the brain the router answers on while none is picked, so GET /brains and GET /settings name the same one. Input: whether a brain, by id, is signed in on this machine. Output: the first signed-in brain of automaticRank; "" when nothing can answer at all.
+func automaticBrainID(signedIn func(id string) bool) string {
 	for _, id := range automaticRank {
 		if signedIn(id) {
 			return id
@@ -446,6 +449,10 @@ func automaticBrainID(signedIn func(id string) bool) string {
 // loggedIn is what this machine itself says about a subscription brain's login, read the same way for its /brains row and for the Settings line naming the brain that answers: a login file for Codex, for Antigravity its binary on PATH unless the last roster read was refused, and for Claude both, since an ask runs the claude command and a login file left behind by an uninstall, or one written before June's PATH could see the program, answered nothing. Input: the brain id, the home directory the login files live under, and the PATH check. Output: false for any other id.
 func loggedIn(id, home string, has func(string) bool) bool {
 	switch id {
+	case agent.ProviderServer:
+		return agent.ConfiguredServer().Address != ""
+	case "gemini":
+		return os.Getenv("GEMINI_API_KEY") != ""
 	case "codex":
 		return util.Exists(agent.CodexAuthPath(home))
 	case "antigravity":
@@ -480,7 +487,7 @@ func modelFor(id string, cfg config.JuneConfig, def string) string {
 	return ""
 }
 
-// defaultBrainID maps a configured provider to one of the five ids. Input: config.BrainConfig.Provider. Output: the id of the brain that answers today — "gemini" for the Gemini API, for the Antigravity CLI (the same model family), and for any provider string this switch does not recognise.
+// defaultBrainID maps a configured provider to one of the five ids. Input: config.BrainConfig.Provider. Output: the id of the brain that answers today — "gemini" for the Gemini API, for the Antigravity CLI (the same model family), and "" for a name June does not know.
 func defaultBrainID(provider string) string {
 	switch provider {
 	case config.BrainClaudeCLI:
@@ -489,19 +496,20 @@ func defaultBrainID(provider string) string {
 		return "grok"
 	case config.BrainCodex:
 		return "codex"
-	case config.BrainOllama:
-		return "ollama"
+	case config.BrainServer:
+		return agent.ProviderServer
 	case config.BrainAgyCLI:
 		return "antigravity"
-	default:
+	case "", config.BrainGeminiAPI:
 		return "gemini"
 	}
+	return ""
 }
 
-// geminiModels is the Gemini models the window may offer: the one the config pins, when it pins one, and the model the daemon otherwise calls. A model pinned while a non-Gemini provider is configured belongs to that provider's own namespace (a Claude model alias, a Grok or Codex model name, an Ollama tag), not Gemini's, so it is left out here.
+// geminiModels is the Gemini models the window may offer: the one the config pins, when it pins one, and the model the daemon otherwise calls. A model pinned while a non-Gemini provider is configured belongs to that provider's own namespace (a Claude model alias, a Grok or Codex model name, a model server's name), not Gemini's, so it is left out here.
 func geminiModels(cfg config.BrainConfig) []string {
 	models := []string{config.TextModel}
-	nonGemini := cfg.Provider == config.BrainClaudeCLI || cfg.Provider == config.BrainGrokCLI || cfg.Provider == config.BrainCodex || cfg.Provider == config.BrainOllama
+	nonGemini := cfg.Provider == config.BrainClaudeCLI || cfg.Provider == config.BrainGrokCLI || cfg.Provider == config.BrainCodex || cfg.Provider == config.BrainServer
 	if cfg.Model != "" && cfg.Model != config.TextModel && !nonGemini {
 		models = append([]string{cfg.Model}, models...)
 	}
@@ -538,6 +546,7 @@ func agyModels() []string {
 	ctx, cancel := context.WithTimeout(context.Background(), agyModelsTimeout)
 	defer cancel()
 	cmd := exec.CommandContext(ctx, "agy", "models")
+	cmd.Env = util.StartupEnviron()
 	// In a process group (a Job Object on Windows) of its own, so a timeout ends the helpers agy starts along with agy itself: killed alone, agy left them running, outside any job, past the daemon's own exit. internal/agent/agy.go runs agy the same way.
 	util.OwnProcessGroup(cmd)
 	cmd.Cancel = func() error { return util.KillProcessGroup(cmd) }
@@ -559,14 +568,14 @@ func agyModels() []string {
 		return []string{}
 	}
 	// Every line is "id\tLabel"; the ids carry the effort agy will run at, as a -high, -medium or -low suffix, so picking a model here is also picking the effort.
-	return firstFields(out, false)
+	return firstFields(out)
 }
 
-// firstFields reads one id per line off a command's table output. Input: the output, and whether its first line is a header to skip. Output: the first whitespace-separated field of every other non-blank line.
-func firstFields(out string, header bool) []string {
+// firstFields reads one id per line off a command's table output. Input: the output. Output: the first whitespace-separated field of every non-blank line.
+func firstFields(out string) []string {
 	ids := []string{}
-	for i, line := range strings.Split(out, "\n") {
-		if (header && i == 0) || strings.TrimSpace(line) == "" {
+	for _, line := range strings.Split(out, "\n") {
+		if strings.TrimSpace(line) == "" {
 			continue
 		}
 		ids = append(ids, strings.Fields(line)[0])
@@ -574,16 +583,13 @@ func firstFields(out string, header bool) []string {
 	return ids
 }
 
-// ollamaList asks the local Ollama for its installed models. Output: the model names in the order it lists them, or an empty list when the command fails or reports none.
-func ollamaList() []string {
-	ctx, cancel := context.WithTimeout(context.Background(), ollamaListTimeout)
+// serverModelList asks the owner's model server for its models. Output: their names, or an empty list when it does not say.
+func serverModelList() []string {
+	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 	defer cancel()
-	cmd := exec.CommandContext(ctx, "ollama", "list")
-	util.HideConsole(cmd)
-	out, err := cmd.Output()
+	models, err := agent.ConfiguredServer().Models(ctx)
 	if err != nil {
-		return []string{}
+		slog.Info("could not list the model server's models", "error", err)
 	}
-	// The first line is the header row ("NAME  ID  SIZE  MODIFIED"); every later line starts with the model's name.
-	return firstFields(string(out), true)
+	return models
 }

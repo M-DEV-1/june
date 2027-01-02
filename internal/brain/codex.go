@@ -4,8 +4,10 @@ package brain
 import (
 	"context"
 	"fmt"
+	"strings"
 
 	"june/internal/agent"
+	"june/internal/spend"
 )
 
 // CodexAsker is what an already-built *agent.Agent offers through its CodexBrain wrapper: ask one question, get back the full turn trace. FromConfig accepts one of these as an optional argument because building an *agent.Agent needs a microphone, a speaker and a memory compiler that FromConfig's own inputs (a BrainConfig and a Gemini API key) do not carry — only a caller that already holds an *Agent, such as the daemon, can supply one.
@@ -17,6 +19,7 @@ type CodexAsker interface {
 func FromAsker(a CodexAsker) Brain {
 	return func(ctx context.Context, prompt string) (string, error) {
 		tr, err := a.AskText(ctx, prompt)
+		spend.Report(ctx, strings.TrimPrefix(tr.Model, "codex/"), tr.Usage.InputTokens, tr.Usage.CachedInputTokens, tr.Usage.OutputTokens)
 		if err != nil {
 			return "", err
 		}

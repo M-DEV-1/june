@@ -22,81 +22,6 @@ func (fakeEmbed) Embed(ctx context.Context, task, text string) ([]float32, error
 	return v, nil
 }
 
-type memIndex struct {
-	mu   sync.Mutex
-	docs map[string]struct {
-		content string
-		meta    map[string]string
-		emb     []float32
-	}
-}
-
-func newMemIndex() *memIndex {
-	return &memIndex{docs: make(map[string]struct {
-		content string
-		meta    map[string]string
-		emb     []float32
-	})}
-}
-
-func (m *memIndex) Add(ctx context.Context, id, content string, embedding []float32, metadata map[string]string) error {
-	m.mu.Lock()
-	defer m.mu.Unlock()
-	meta := make(map[string]string, len(metadata))
-	for k, v := range metadata {
-		meta[k] = v
-	}
-	emb := append([]float32(nil), embedding...)
-	m.docs[id] = struct {
-		content string
-		meta    map[string]string
-		emb     []float32
-	}{content, meta, emb}
-	return nil
-}
-
-func (m *memIndex) Search(ctx context.Context, queryEmbedding []float32, n int, where map[string]string) ([]db.Result, error) {
-	m.mu.Lock()
-	defer m.mu.Unlock()
-	var out []db.Result
-	for id, d := range m.docs {
-		if where != nil {
-			skip := false
-			for k, v := range where {
-				if d.meta[k] != v {
-					skip = true
-					break
-				}
-			}
-			if skip {
-				continue
-			}
-		}
-		out = append(out, db.Result{ID: id, Content: d.content, Metadata: d.meta, Similarity: 0.5})
-		if len(out) >= n {
-			break
-		}
-	}
-	return out, nil
-}
-
-func (m *memIndex) Delete(ctx context.Context, id string) error {
-	m.mu.Lock()
-	defer m.mu.Unlock()
-	delete(m.docs, id)
-	return nil
-}
-
-func (m *memIndex) IDs() []string {
-	m.mu.Lock()
-	defer m.mu.Unlock()
-	ids := make([]string, 0, len(m.docs))
-	for id := range m.docs {
-		ids = append(ids, id)
-	}
-	return ids
-}
-
 // TestConcurrentLogEpisodeAndHybridSearch hammers write + search under -race. Catches unlocked embedder field access and map races in the vector half.
 func TestConcurrentLogEpisodeAndHybridSearch(t *testing.T) {
 	// File-backed DB (not :memory:): each pool connection must see the same schema under concurrent LogEpisode + HybridSearch. Plain :memory: is per-connection in database/sql + modernc/sqlite.
@@ -110,13 +35,15 @@ func TestConcurrentLogEpisodeAndHybridSearch(t *testing.T) {
 	store.DB().SetMaxOpenConns(1)
 
 	store.SetEmbedder(fakeEmbed{})
-	store.SetVectorIndex(newMemIndex())
+	if err := store.SetVectorIndex(context.Background(), 8, 0.4); err != nil {
+		t.Fatal(err)
+	}
 
 	ctx := context.Background()
 	var wg sync.WaitGroup
 	errCh := make(chan error, 64)
 
-	// Writers: many LogEpisode (each spawns async embed).
+	// Writers: many LogEpisode while sweeps run.
 	for i := 0; i < 20; i++ {
 		wg.Add(1)
 		go func(i int) {
@@ -143,7 +70,7 @@ func TestConcurrentLogEpisodeAndHybridSearch(t *testing.T) {
 		}()
 	}
 
-	// notes + summaries in parallel (summary embed path was unlocked before)
+	// notes + summaries in parallel
 	for i := 0; i < 5; i++ {
 		wg.Add(1)
 		go func(i int) {
@@ -153,6 +80,16 @@ func TestConcurrentLogEpisodeAndHybridSearch(t *testing.T) {
 			}
 		}(i)
 	}
+
+	wg.Add(1)
+	go func() {
+		defer wg.Done()
+		for i := 0; i < 5; i++ {
+			if _, err := store.ReconcileVectors(ctx); err != nil {
+				errCh <- err
+			}
+		}
+	}()
 
 	done := make(chan struct{})
 	go func() {
@@ -172,7 +109,4 @@ func TestConcurrentLogEpisodeAndHybridSearch(t *testing.T) {
 			t.Errorf("concurrent op: %v", err)
 		}
 	}
-
-	// Drain async embed goroutines spawned by LogEpisode/LogNote so -race doesn't observe them after the test returns.
-	time.Sleep(200 * time.Millisecond)
 }

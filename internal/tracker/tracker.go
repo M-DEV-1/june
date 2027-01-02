@@ -1,6 +1,7 @@
 package tracker
 
 import (
+	"errors"
 	"regexp"
 	"strings"
 	"sync"
@@ -8,37 +9,13 @@ import (
 )
 
 type Activity struct {
-	App          string
-	Title        string
-	ScreenText   string
-	UserActivity string
-	VisibleText  []string
-	// ImageJPEG is the frame for the monitor the user is on, and ExtraJPEG holds one frame per other monitor at the same moment — a meeting on one screen while notes sit on the other is one activity, not two.
-	// Both persist: writeEpisodeJPEG stores the primary as frames/{id}.jpg and each extra as frames/{id}-b.jpg, {id}-c.jpg (internal/db/image.go), read back with Store.EpisodeExtraImages. The vision call sees the whole canvas, not the primary monitor: tieredCapture in internal/tracker/daemon.go passes visionFn the one PNG grabScreen returned, which spans every monitor, and screenFrames only splits that same PNG per monitor afterwards for storage. What is captured is gated by the blocklist and by June's own window, not by which monitor a window sits on — skipReason runs before any capture starts, so it covers the vision tier and the accessibility tier alike.
-	ImageJPEG []byte
-	ExtraJPEG [][]byte
+	App        string
+	Title      string
+	ScreenText string
+	// FromPicture is whether OCR read ScreenText off a picture of the window, so its newest lines are at the end.
+	FromPicture bool
 	// URL is the address of the web page the focused window shows, without query string or fragment, or "" when it shows none or the browser publishes no address.
 	URL string
-}
-
-// Sight is the structured vision extract for one capture.
-type Sight struct {
-	UserActivity string
-	VisibleText  []string
-	Summary      string
-}
-
-// Text is the searchable description for a vision capture: activity, then visible chunks, then summary. Never accessibility chrome — if vision ran, a11y is discarded.
-func (s Sight) Text() string {
-	var parts []string
-	if s.UserActivity != "" {
-		parts = append(parts, s.UserActivity)
-	}
-	parts = append(parts, s.VisibleText...)
-	if s.Summary != "" && !strings.Contains(strings.Join(parts, "\n"), s.Summary) {
-		parts = append(parts, s.Summary)
-	}
-	return strings.TrimSpace(strings.Join(parts, "\n"))
 }
 
 // defines standard interface for all os implementations
@@ -51,7 +28,7 @@ type Tracker interface {
 // June looking at June is never the user's activity, so this is the one rule the tracker, the capture loop and the /context reads all filter by.
 func IsJuneWindow(app, title string) bool {
 	app = strings.TrimSpace(app)
-	return strings.EqualFold(app, "june") || strings.EqualFold(app, "june-window") || strings.EqualFold(app, "junew") || (app == "mutter-x11-frames" && strings.TrimSpace(title) == "June")
+	return strings.EqualFold(app, "june") || strings.EqualFold(app, "june-window") || strings.EqualFold(app, "junew") || (app == x11Frames && strings.TrimSpace(title) == "June")
 }
 
 // storeApps holds, lowercased, every application name a window has been read for inside a Windows store app's frame (see winPid). Only the Windows readers fill it; nothing on Linux is framed this way.
@@ -74,6 +51,26 @@ func SetBlocklist(list []string) { blocklist.Store(&list) }
 func Blocklisted(app string) bool {
 	list := blocklist.Load()
 	return list != nil && MatchesBlocklist(app, *list)
+}
+
+// ErrPaused is the answer to every read of the screen while the user has June paused.
+var ErrPaused = errors.New("June is paused, so she is not looking at the screen; tell the user she is paused and that Resume Observation in the tray turns it back on")
+
+// watching is the daemon in this process, kept for the same reason as blocklist.
+var watching atomic.Pointer[Daemon]
+
+// Paused reports whether the user has observation paused in this process.
+func Paused() bool {
+	d := watching.Load()
+	return d != nil && d.IsPaused()
+}
+
+// PauseChanges counts the pauses and resumes in this process so far, so that a caller can tell whether June was paused since it last asked, however briefly.
+func PauseChanges() uint64 {
+	if d := watching.Load(); d != nil {
+		return d.pauseChanges.Load()
+	}
+	return 0
 }
 
 func Normalize(app, title string) *Activity {

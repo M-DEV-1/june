@@ -102,8 +102,17 @@ func newDictationTest(t *testing.T, mic micSource, tx *fakeTranscriber) (*Dictat
 	srv := httptest.NewServer(mux)
 	t.Cleanup(srv.Close)
 
-	events := s.hub.subscribe()
-	t.Cleanup(func() { s.hub.unsubscribe(events) })
+	all := s.hub.subscribe()
+	t.Cleanup(func() { s.hub.unsubscribe(all) })
+	// The loudness ticks only move the windows' dots, so the tests read every other event.
+	events := make(chan Event, clientBufferSize)
+	go func() {
+		for ev := range all {
+			if ev.Type != levelEventType {
+				events <- ev
+			}
+		}
+	}()
 	return d, srv, events
 }
 
@@ -295,6 +304,9 @@ func TestDictationIntoAQuietRoomKeepsListening(t *testing.T) {
 	defer resp.Body.Close()
 	if resp.StatusCode != http.StatusOK {
 		t.Fatalf("stop after silence alone = %d, want 200", resp.StatusCode)
+	}
+	if tx.callCount() != 0 {
+		t.Error("whisper was given a recording of nothing")
 	}
 }
 

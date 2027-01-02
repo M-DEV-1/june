@@ -31,7 +31,7 @@ const (
 
 // enableATSPI makes GTK3/Qt/VTE apps build and expose their accessibility trees, by setting org.a11y.Status.IsEnabled only.
 // Does NOT touch ScreenReaderEnabled — that flag turns on Orca and narrates keystrokes aloud, we just want the trees. Best-effort, failures ignored.
-// Chromium still needs --force-renderer-accessibility at launch, so in-page browser content isn't covered here (vision tier handles that).
+// Chromium still needs --force-renderer-accessibility at launch, so in-page browser content isn't covered here (OCR reads that off the picture).
 func enableATSPI() {
 	sess, err := dbus.SessionBus()
 	if err != nil {
@@ -275,4 +275,30 @@ func buildA11yTree(ctx context.Context, conn *dbus.Conn, ref aref, depth int, vi
 		node.Children = append(node.Children, buildA11yTree(ctx, conn, child, depth+1, visited))
 	}
 	return node
+}
+
+func init() {
+	var mu sync.Mutex
+	var asked time.Time
+	var up bool
+	accessibilityUp = func() bool {
+		mu.Lock()
+		defer mu.Unlock()
+		// Asked at most once per sightCheckEvery, because a Wayland desktop with no window in front asks on every tick.
+		if time.Since(asked) < sightCheckEvery-time.Second {
+			return up
+		}
+		ctx, cancel := context.WithTimeout(context.Background(), dbusProbeTimeout)
+		defer cancel()
+		up = withBudget(ctx, func() bool {
+			conn, err := dialTheBus(ctx)
+			if err != nil {
+				return false
+			}
+			conn.Close()
+			return true
+		})
+		asked = time.Now()
+		return up
+	}
 }

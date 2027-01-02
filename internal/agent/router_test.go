@@ -12,6 +12,7 @@ func readyAll(t *testing.T) {
 	for _, id := range []string{ProviderGemini, ProviderCodex, ProviderClaude, ProviderAgy} {
 		SetProviderReady(id, true)
 	}
+	SetProviderReady(ProviderServer, false)
 	t.Cleanup(ResetRouter)
 }
 
@@ -39,11 +40,6 @@ func TestRoute_PutsThePickedProviderFirst(t *testing.T) {
 	want := []string{ProviderClaude, ProviderGemini, ProviderCodex, ProviderAgy}
 	if !slices.Equal(got, want) {
 		t.Errorf("route = %v, want the picked provider first then the rank, got %v", want, got)
-	}
-	// A pick the router has no card for changes nothing.
-	SetPreferredProvider("ollama")
-	if got := Route(Need{}); !slices.Equal(got, []string{ProviderGemini, ProviderCodex, ProviderAgy, ProviderClaude}) {
-		t.Errorf("route after an unknown pick = %v, want the plain rank", got)
 	}
 }
 

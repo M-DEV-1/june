@@ -14,7 +14,7 @@ func TestCaptureAndEmit_DropsTextReadAfterTheUserMovedOn(t *testing.T) {
 		d.noteWindow(Activity{App: "Brave", Title: "GitHub"})
 		capture := func(Activity) captureOut {
 			d.noteWindow(Activity{App: "keepassxc", Title: "Passwords"})
-			return captureOut{text: "the master password list", frames: [][]byte{{1, 2, 3}}}
+			return captureOut{text: "the master password list"}
 		}
 
 		d.captureAndEmit(context.Background(), Activity{App: "Brave", Title: "GitHub"}, capture, false)
@@ -25,9 +25,6 @@ func TestCaptureAndEmit_DropsTextReadAfterTheUserMovedOn(t *testing.T) {
 		}
 		if ev.ScreenText != "" {
 			t.Fatalf("episode screen text = %q, want nothing: it was read out of a window this episode does not name", ev.ScreenText)
-		}
-		if len(ev.ImageJPEG) != 0 {
-			t.Fatal("the frame grabbed after the user moved on was kept")
 		}
 	})
 

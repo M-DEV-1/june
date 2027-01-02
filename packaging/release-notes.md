@@ -17,7 +17,12 @@ Portable: unzip `june-windows-x86_64.zip` anywhere and run `junew.exe`. It needs
 curl -fsSL https://raw.githubusercontent.com/{{REPO}}/main/install.sh | bash
 ```
 
-The two one-line installers always fetch the newest full release, never a pre-release.
+The two one-line installers always fetch the newest full release, never a pre-release. To install exactly this version on Linux:
+
+```sh
+curl -fLO https://github.com/{{REPO}}/releases/download/v{{VERSION}}/june-linux-x86_64.tar.gz
+tar -xzf june-linux-x86_64.tar.gz && june-{{VERSION}}/install.sh
+```
 
 <!-- unsigned:start -->
 ### This Windows build is not code-signed yet

@@ -218,13 +218,18 @@ type Executor interface {
 
 // ScreenScope creates a fresh screen-tool namespace so concurrent jobs do not stomp on each other's numbered lists or focus state. Optional: when the executor implements it, NewScreenScope is called once per job run.
 type ScreenScope interface {
-	NewScreenScope(ctx context.Context) context.Context
+	NewScreenScope(ctx context.Context, goal, window string, resumed bool) context.Context
 }
 
 // Referencer supplies what this machine did the last few times it was asked something like this goal. Optional: when the executor implements it, it is called once per run and the block goes in every round's prompt.
 // The one caller of this block used to be the ask path (agent/ask.go), so a one-shot screen question planned against its own history and a forty-step job planned against nothing. A task done yesterday was re-derived from scratch today, which is the whole of why a known task was no faster the second time.
 type Referencer interface {
 	ActReferenceFor(ctx context.Context, goal string, now time.Time) string
+}
+
+// ScreenPauser says whether the owner has paused June while this job works on their screen. Optional: when missing, a job waits only when it is paused itself.
+type ScreenPauser interface {
+	ScreenPaused(ctx context.Context) bool
 }
 
 // PreChecker tests whether an expected change already holds on the screen before the action runs, off a single reading. Optional: when missing, HeldBefore stays false.
@@ -375,6 +380,9 @@ func (r *Runner) Resume(ctx context.Context, id string, budget Budget) error {
 	l, claimed := r.claim(id)
 	if !claimed {
 		if !l.paused.Load() {
+			if l.snapshot().State == Paused {
+				return errors.New("June is paused; the job carries on when she is resumed")
+			}
 			return fmt.Errorf("job %s is not paused", id)
 		}
 		l.paused.Store(false)
@@ -398,6 +406,10 @@ func (r *Runner) Resume(ctx context.Context, id string, budget Budget) error {
 // resumable reads a job's checkpoint and says whether it may be started again, and on what budget. Input: a context for the store read, the id and the budget asked for. Output: the job to launch, or the reason it may not be.
 // A job the user stopped and a job that reached its goal stay ended. One that ran out of budget comes back only when the caller raises that budget, and its old failure is cleared so the resumed run does not carry the last one's words.
 func (r *Runner) resumable(ctx context.Context, id string, budget Budget) (Job, error) {
+	// A code job shares the act_runs table, and reading one here would run its goal on the screen.
+	if strings.HasPrefix(id, db.CodeJobPrefix) {
+		return Job{}, fmt.Errorf("%s is a code job", id)
+	}
 	stored, err := r.store.ActJob(ctx, id)
 	if err != nil {
 		if db.NoActJob(err) {
@@ -468,33 +480,49 @@ func (r *Runner) Pause(id string) error {
 		return fmt.Errorf("job %s is not running", id)
 	}
 	l.paused.Store(true)
+	l.spent.Store(true)
 	// The pause goes to disk as well as to the window: a daemon that stops here comes back knowing the job was being held, instead of resuming it into the screen the user had just asked it to leave alone.
 	r.save(l, l.set(func(j *Job) { j.State = Paused }))
 	r.emit(Event{Job: id, Kind: "paused", State: Paused})
 	return nil
 }
 
-// Answer gives a stuck job the user's reply to the one question it asked, which is added to the goal context and lets the loop carry on. Input: the id and the answer. Output: an error when there is no such job running, or when it is not waiting on a question.
-// A job that asked nothing refuses the answer rather than holding it: a buffered answer would be drained by whatever question the job asks next, steps later and about something else, as though the user had answered that one.
-func (r *Runner) Answer(id, text string) error {
+// ErrQuestionChanged is what both kinds of job refuse an answer with when it was written for a question they no longer ask.
+var ErrQuestionChanged = errors.New("the job is asking something else now")
+
+// Answer gives a stuck job the user's reply to the one question it asked, which is added to the goal context and lets the loop carry on. Input: the id, the answer, and the question it was written for, or "" when the caller does not know it. Output: an error when there is no such job running, when it is not waiting on a question, or when it asks a different one.
+// Taking the answer clears the question under the same lock, so a second answer is refused rather than kept for whatever the job asks next.
+func (r *Runner) Answer(id, text, question string) error {
 	l := r.find(id)
-	if l == nil {
+	// The live slot outlives the end of a job by as long as its last checkpoint takes to write, and an answer dropped into it then is never read by anyone.
+	if l == nil || l.ctx.Err() != nil {
 		return fmt.Errorf("job %s is not running", id)
 	}
-	// The live slot outlives the end of a job by as long as its last checkpoint takes to write, and an answer dropped into it then is never read by anyone, so a job whose context is done refuses it rather than reporting that it landed.
-	if l.ctx.Err() != nil {
-		return fmt.Errorf("job %s is not running", id)
-	}
+	l.mu.Lock()
+	defer l.mu.Unlock()
 	// The gate is the question itself rather than the state word: a job that is stuck and then paused is still sitting in the same select waiting for this answer, and gating on the state would leave it unanswerable and unresumable both.
-	if l.snapshot().Question == "" {
+	if l.job.Question == "" {
 		return fmt.Errorf("job %s is not waiting on a question", id)
 	}
-	select {
-	case l.answers <- text:
-	default:
-		return fmt.Errorf("job %s already has an answer waiting", id)
+	if question != "" && question != l.job.Question {
+		return ErrQuestionChanged
 	}
+	l.job.Question = ""
+	l.answers <- text
 	return nil
+}
+
+// Waiting returns the running jobs that have a question for the owner.
+func (r *Runner) Waiting() []Job {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	var out []Job
+	for _, l := range r.live {
+		if job := l.snapshot(); job.Question != "" && !finished(job.State) {
+			out = append(out, job)
+		}
+	}
+	return out
 }
 
 // find returns the live job with this id, or nil.
@@ -511,7 +539,8 @@ func (r *Runner) loop(ctx context.Context, l *live) {
 
 	// Every tool call of this job runs in its own screen scope, so two jobs never share one numbered list, one screenshot or one record of what has keyboard focus.
 	if scoped, ok := r.exec.(ScreenScope); ok {
-		ctx = scoped.NewScreenScope(ctx)
+		job := l.snapshot()
+		ctx = scoped.NewScreenScope(ctx, job.Goal, job.Window, len(job.Steps) > 0)
 	}
 	if r.jobCtx != nil {
 		ctx = r.jobCtx(ctx, l.snapshot().ID)
@@ -531,7 +560,7 @@ func (r *Runner) loop(ctx context.Context, l *live) {
 	}
 
 	for {
-		if !l.waitWhilePaused(ctx) {
+		if !r.waitWhileHeld(ctx, l) {
 			r.endedWaiting(ctx, l)
 			return
 		}
@@ -609,7 +638,7 @@ func (r *Runner) loop(ctx context.Context, l *live) {
 		if d.Done {
 			// The goal is only reached once something checked that it was: a model may end a job on the step it just watched come true, never on its own say-so before anything has been verified.
 			// A step whose check already held before its action is not something that checked out, so it cannot carry a done either.
-			if n := len(job.Steps); n == 0 || !checkedOut(job.Steps[n-1]) {
+			if !lastActionCheckedOut(job.Steps) {
 				l.set(func(j *Job) {
 					j.Results = pushCapped(j.Results, "you said the goal was reached, but nothing has checked out yet; take the action that would make it true and let the check confirm it before you set done", keptResults, resultCap)
 				})
@@ -650,7 +679,7 @@ func (r *Runner) loop(ctx context.Context, l *live) {
 		if r.ended(ctx, l) {
 			return
 		}
-		if l.paused.Load() {
+		if l.paused.Load() || r.screenPaused(ctx) {
 			continue
 		}
 		l.set(func(j *Job) { j.State = Stepping })
@@ -670,6 +699,9 @@ func (r *Runner) loop(ctx context.Context, l *live) {
 		// failedAt is the action that came back refused or with an error, which ends the burst, and -1 when every action went through.
 		failedAt := -1
 		for i, a := range actions {
+			if l.spent.Swap(false) {
+				r.approve(ctx, "")
+			}
 			result = r.exec.ExecuteAskTool(ctx, a.Tool, a.Args)
 			if len(actions) > 1 {
 				step.Tried = i + 1
@@ -681,8 +713,8 @@ func (r *Runner) loop(ctx context.Context, l *live) {
 				failedAt = i
 				break
 			}
-			// A stop that came while this action ran ends the burst here, and the step is still recorded below: the action reached the screen whether or not anything checks it now.
-			if ctx.Err() != nil {
+			// A stop or a pause that came while this action ran ends the burst here, and the step is still recorded below: the action reached the screen whether or not anything checks it now.
+			if ctx.Err() != nil || l.paused.Load() || r.screenPaused(ctx) {
 				break
 			}
 		}
@@ -691,9 +723,8 @@ func (r *Runner) loop(ctx context.Context, l *live) {
 		stopLine := strings.HasPrefix(result, stopLineRefusal)
 
 		// Nothing was clicked, typed or pressed, and no rewording of the same action gets past the stop line, so the refusal goes to the user as the job's one question rather than back to the model as a result to try around — which is what the ask loop does with the same sentinel (see ask.go).
-		// ponytail: the user's answer is kept with the goal and shown to the model, but it is not put on the context the next tool call runs with, so a guarded control still cannot be clicked and the job will ask again; carrying agent.WithGo through the Executor seam is the upgrade path.
 		if stopLine && failedAt == 0 {
-			if !r.askUser(ctx, l, result) {
+			if !r.askApproval(ctx, l, result) {
 				r.endedWaiting(ctx, l)
 				return
 			}
@@ -764,7 +795,7 @@ func (r *Runner) loop(ctx context.Context, l *live) {
 
 		// The stop line refused an action part way through a burst, after the ones before it had gone out: those are on record above, and the refusal goes to the user as it would have on its own.
 		if stopLine {
-			if !r.askUser(ctx, l, result) {
+			if !r.askApproval(ctx, l, result) {
 				r.endedWaiting(ctx, l)
 				return
 			}
@@ -803,6 +834,29 @@ func (r *Runner) endedWaiting(ctx context.Context, l *live) {
 		return
 	}
 	r.end(l, Stopped, "", stoppedSay(l.snapshot()))
+}
+
+// askApproval puts a stopped step to the user and passes the answer to the executor, so a yes lets that step run once. A pause that ended before the answer does not count against it.
+func (r *Runner) askApproval(ctx context.Context, l *live, question string) bool {
+	if !r.askUser(ctx, l, question) {
+		return false
+	}
+	l.spent.Store(false)
+	if l.paused.Load() {
+		l.spent.Store(true)
+	}
+	answers := l.snapshot().Answers
+	r.approve(ctx, answers[len(answers)-1])
+	return true
+}
+
+// approve tells the executor what the owner answered about a stopped step. "" takes back what they allowed before.
+func (r *Runner) approve(ctx context.Context, answer string) {
+	if gate, ok := r.exec.(interface {
+		Approve(context.Context, string)
+	}); ok {
+		gate.Approve(ctx, answer)
+	}
 }
 
 // askUser puts the job in stuck with one plain question and waits for the answer, which is kept with the goal so every later round sees it. Input: the job's context, the live job and the question. Output: true when an answer came, false when the job was stopped or its time ran out while waiting.
@@ -845,10 +899,10 @@ func (r *Runner) end(l *live, state State, errText, say string) {
 	r.emit(Event{Job: job.ID, Kind: "done", State: state, Step: len(job.Steps), Text: say, Spend: &spend})
 }
 
-// isRead reports whether a tool only reads the screen. Input: the tool's name. Output: true for look, observe_screen and point_at.
+// isRead reports whether a tool only reads the screen. Input: the tool's name. Output: true for look, observe_screen, point_at and scroll.
 func isRead(tool string) bool {
 	switch tool {
-	case "look", "observe_screen", "point_at":
+	case "look", "observe_screen", "point_at", "scroll":
 		return true
 	// A lookup changes nothing on the screen, so there is nothing for wait_for to wait for. Without this, every search a job ran would be checked against a screen change that was never coming, three in a row would trip the stuck counter, and the job would stop to ask the user why its own research had not moved the page.
 	case "branch", "query_memory", "recall":

@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"june/internal/config"
 	"june/internal/obs"
+	"june/internal/util"
 	"log/slog"
 	"sort"
 	"strings"
@@ -25,6 +26,8 @@ const StateSummaryThreshold = 5
 // The rule is that a derive needs both a passed time floor and changed material: at least StateInterval since the last derive, and either a different set of apps and window titles or at least StateSummaryThreshold new summaries since then.
 type StateGate struct {
 	mu sync.Mutex
+	// LastRead, when set, holds back a derive until the last one has been read.
+	LastRead func() time.Time
 	// lastDerive is when the last derive ran, zero before the first one.
 	lastDerive time.Time
 	// lastSignature is the set of apps and window titles the last derive saw, as EpisodeSignature rendered it.
@@ -41,6 +44,9 @@ func (g *StateGate) ShouldDerive(now time.Time, signature string, summaries int)
 
 	if g.lastDerive.IsZero() {
 		return true
+	}
+	if g.LastRead != nil && g.LastRead().Before(g.lastDerive) {
+		return false
 	}
 	if now.Sub(g.lastDerive) < StateInterval {
 		return false
@@ -163,10 +169,10 @@ func (g *GeminiSummarizer) DeriveState(ctx context.Context, recentSummaries []st
 	}
 
 	// Every pending summary goes into this one prompt, so a batch of new material costs one call rather than one call each.
-	prompt := fmt.Sprintf("%s\n\n%s", stateInstruction, strings.Join(parts, "\n\n"))
+	prompt := fmt.Sprintf("%s\n\n%s", stateInstruction, util.Quote(strings.Join(parts, "\n\n")))
 
 	_, genSpan := tracer.Start(ctx, "Generate.DeriveState")
-	text, err := g.text(ctx, config.JobWorkingState, prompt, false)
+	text, err := g.text(ctx, config.JobWorkingState, prompt, nil)
 	if err != nil {
 		genSpan.RecordError(err)
 		genSpan.End()

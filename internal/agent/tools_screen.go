@@ -16,6 +16,9 @@ import (
 	"unicode"
 
 	"june/internal/act"
+	"june/internal/browser"
+	"june/internal/db"
+	"june/internal/input"
 	"june/internal/tracker"
 	"june/internal/window"
 )
@@ -118,6 +121,23 @@ func withReviseHint(result string) string {
 		return result
 	}
 	return result + reviseHint
+}
+
+// openWindowNote follows an empty memory search, so that it is not told as news that nothing is there now.
+const openWindowNote = "\n(this is only what June kept from the screen; observe_screen reads a window that is open now.)"
+
+// seenNote follows memory hits taken from the screen, saying what they are and how old the newest is. Output: "" when every hit is a note.
+func seenNote(hits []db.MemoryHit) string {
+	var last time.Time
+	for _, h := range hits {
+		if h.Source != "note" && h.CreatedAt.After(last) {
+			last = h.CreatedAt
+		}
+	}
+	if last.IsZero() {
+		return ""
+	}
+	return "\n(what June saw on the screen up to " + last.Local().Format(db.SeenLayout) + ", not the messages themselves; observe_screen reads a window that is open now.)"
 }
 
 // browserKeysHint is appended to an observe_screen result when the window in front is a browser. A browser's tab strip and address bar are chrome, not page content, so the Linux walk never lists them (the Windows walk lists the address bar, which is why the hint says "may not" rather than "never": a hint that contradicts the lines above it is one the model stops trusting), and a model that only knows what the listing holds reads that absence as "there is nothing here to close a tab with" and says out loud that it cannot. On 2026-09-12 that happened three times in one session — refusing to switch a tab, refusing to close tabs, refusing to open a link — with press_key available the whole time.
@@ -253,6 +273,20 @@ type askLookState struct {
 	acted string
 	// job marks the state of a computer-use job (see NewScreenScope) rather than of an ask: its brain reads text only, so no picture can be shown to it, and its own prompt offers it branch, which an ask is not offered (see jobAllowedTools).
 	job bool
+	// asked is the step the owner was last asked to OK, approved their yes to it, and spent the turn whose up-front OK has been used.
+	asked    askedStep
+	approved yes
+	spent    string
+	// tab is a job's page in June's own browser, and nil once the job works on the owner's screen.
+	tab *browser.Tab
+	// limits is set when other people's words are part of the task.
+	limits *limits
+	// loginTried is the site whose Brave login this job has already asked about or used, so that asking again goes to the sign-in window.
+	loginTried string
+	// private is where the private things this job has read came from: memorySource, or a signed-in site.
+	private map[string]bool
+	// addressBar is the keyboard being in a browser's address bar.
+	addressBar bool
 }
 
 // maxBranchesPerAsk is how many background web searches one ask may run. The old cap went when the Gemini-subtask engine it guarded was retired, and nothing replaced it, so an agentic loop could call branch as often as it liked. It no longer spends the daily Gemini allowance, but it does spend a real search allowance — Tavily's free tier is a thousand calls a month, which one determined session could make a dent in.
@@ -313,13 +347,29 @@ type askLookStateKey struct{}
 
 // withAskLookState attaches a fresh, empty look state to ctx, one per ask, so the picture draw maps coordinates against and what the pictures cost belong to the ask now starting rather than to whatever ask ran before it. Input: the ask's own context. Output: a context carrying the new state, to use for every tool call the ask makes.
 func withAskLookState(ctx context.Context) context.Context {
-	return context.WithValue(ctx, askLookStateKey{}, &askLookState{})
+	s := &askLookState{}
+	if l, _ := ctx.Value(limitsKey{}).(*limits); l != nil {
+		s.limits, s.tab, s.private = l, l.tab, map[string]bool{memorySource: true}
+	}
+	return context.WithValue(ctx, askLookStateKey{}, s)
 }
 
 // NewScreenScope gives one caller its own screen state — the numbered list observe_screen produced, the picture look took and what the pictures cost, and which control the last click focused — in place of the agent-wide state a directly driven tool call would otherwise read and write. A long-running computer-use job (internal/actjob) calls it once and makes every tool call of that job with the context it returns, so two jobs never resolve a number against each other's window or each other's pictures. Input: the job's own context. Output: a context carrying fresh screen state.
 // The state is marked as a job's (see inJob). A job's brain is text in, text out (actjob.Model), so a look it takes is a picture nobody can show it: look said "here is the picture" and then every point read off it was refused, a round apiece. Marked, look and a click at a point say at once that this brain cannot see pictures.
-func (a *Agent) NewScreenScope(ctx context.Context) context.Context {
-	return context.WithValue(ctx, askLookStateKey{}, &askLookState{job: true})
+// The job starts on a page of its own in June's browser when there is one, and goal is the owner's words for the task. A job the owner asked for about a window of their own starts on their screen, since that request is their OK. A resumed job may already hold something from the owner's memory, so it counts as having read it.
+func (a *Agent) NewScreenScope(ctx context.Context, goal, window string, resumed bool) context.Context {
+	s := &askLookState{job: true, private: map[string]bool{}}
+	if p, ok := a.sends.Load(goal); ok {
+		s.limits = &limits{tools: sendTools, send: p.(*approvedSend)}
+	}
+	if resumed {
+		s.private[memorySource] = true
+	}
+	if a.Browser != nil && window == "" {
+		s.tab = a.Browser.NewTab(goal)
+		context.AfterFunc(ctx, s.tab.Close)
+	}
+	return context.WithValue(ctx, askLookStateKey{}, s)
 }
 
 // inJob reports whether a tool call belongs to a computer-use job, whose screen state NewScreenScope made. Input: the call's context. Output: true for a job's call, false for an ask's or a directly driven one.
@@ -411,6 +461,7 @@ func (a *Agent) focusHeld(ctx context.Context, it act.Item) (held, read bool) {
 
 // rememberClick records the item a numbered click just acted on as the control the keyboard is now pointing at. Input: the call's context and the clicked item. Output: none.
 func (a *Agent) rememberClick(ctx context.Context, it act.Item) {
+	a.askState(ctx).addressBar = false
 	s := a.askState(ctx)
 	s.mu.Lock()
 	defer s.mu.Unlock()
@@ -438,14 +489,6 @@ func recordLook(ctx context.Context, c tracker.Capture) bool {
 	return true
 }
 
-// markLookDelivered records that the model has been shown the newest picture, for a channel that had to push it out of band rather than return it with the tool result (see deliverPicture). Input: the ask's context. Output: none.
-func markLookDelivered(ctx context.Context) {
-	s := lookStateFrom(ctx)
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	s.lookUndelivered = false
-}
-
 // takeLook hands the newest picture to whichever brain is assembling the request, once. Output: the capture and true the first time it is called after a look, false every other time — the picture goes to the model with the tool result that produced it and never again.
 func takeLook(ctx context.Context) (tracker.Capture, bool) {
 	s := lookStateFrom(ctx)
@@ -458,7 +501,7 @@ func takeLook(ctx context.Context) (tracker.Capture, bool) {
 	return *s.look, true
 }
 
-// lookSeen returns the newest picture this ask took and actually showed the model, which is the one draw maps coordinates against, plus the reason a refusal happened. Delivery is the test, not the taking: a channel with no way to carry an image — the Live voice session, which takes tool results as text — leaves every picture undelivered, and a point read off a picture nobody saw is a guess like any other. Output: the capture and true when a picture was taken and handed over; otherwise false, with blind=true when a picture was taken but this channel could not carry it to the model, which no number of further looks will change.
+// lookSeen returns the newest picture this ask took and actually showed the model, which is the one draw maps coordinates against, plus the reason a refusal happened. Delivery is the test, not the taking: a point read off a picture nobody saw is a guess like any other. Output: the capture and true when a picture was taken and handed over; otherwise false, with blind=true when a picture was taken but this channel could not carry it to the model, which no number of further looks will change.
 func lookSeen(ctx context.Context) (capture tracker.Capture, ok bool, blind bool) {
 	s := lookStateFrom(ctx)
 	s.mu.Lock()
@@ -481,13 +524,13 @@ func lookTokensSpent(ctx context.Context) int {
 }
 
 // needLookFirst is what draw says when it is given coordinates with no picture behind them. It names the tool to call, because the refusal is only useful if the model's next move is the look it should have made.
-const needLookFirst = "I need to look at the screen first, call look, then give me points in that picture's own coordinates"
+const needLookFirst = "I need to look at the screen first, call look, then give me points in that picture"
 
-// cannotSeePictures is what draw says when the picture was taken but this session had no way to show it. A Live voice session takes tool results as text, so every look it makes is undelivered and no further look will change that: telling it to look again sends it round the same loop until it gives up and reports that its screen tools are broken, which is what happened on 2026-09-07 against an Electron window. The refusal therefore names the path that does work — the numbered list — and says plainly that this one never will.
+// cannotSeePictures is what draw says when the picture was taken but this session had no way to show it. No further look will change that: telling it to look again sends it round the same loop until it gives up and reports that its screen tools are broken, which is what happened on 2026-09-07 against an Electron window. The refusal therefore names the path that does work — the numbered list — and says plainly that this one never will.
 const cannotSeePictures = "I took the picture but this session cannot show it to me, so I have no coordinates to work from and looking again will not help. Use observe_screen and act on an item by its number instead; if observe_screen lists nothing, this window does not expose its contents and I should say so rather than keep trying."
 
-// toScreen turns a point the model read off the last look into the point on the screen it names. Input: the point in the picture's own pixels. Output: the screen point, or a tool error when this ask has not looked or the point is outside the picture, which is the shape a guessed coordinate takes.
-func (a *Agent) toScreen(ctx context.Context, x, y int) (int, int, string) {
+// toScreen turns a point the model read off the last look into the point on the screen it names. Input: the point on the picture's scale (see tracker.PlaceScale). Output: the screen point, or a tool error when this ask has not looked or the point is outside the picture, which is the shape a guessed coordinate takes.
+func (a *Agent) toScreen(ctx context.Context, x, y float64) (int, int, string) {
 	if inJob(ctx) {
 		return 0, 0, toolError(jobSeesNoPictures)
 	}
@@ -499,28 +542,28 @@ func (a *Agent) toScreen(ctx context.Context, x, y int) (int, int, string) {
 		return 0, 0, toolError(needLookFirst)
 	}
 	if !c.Holds(x, y) {
-		return 0, 0, toolError(fmt.Sprintf("%d,%d is not inside the picture the last look took, which is %d wide and %d high, give me a point in it", x, y, c.W, c.H))
+		return 0, 0, toolError(fmt.Sprintf("%g,%g is not inside the picture the last look took, whose places run from 0 to %d both ways, give me a point in it", x, y, tracker.PlaceScale))
 	}
 	sx, sy := c.ToScreen(x, y)
 	return sx, sy, ""
 }
 
-// toScreenForDraw turns a point the model worked out from the last look into the point on the screen it names, for drawing only. Input: the call's context and the point in the picture's own pixels. Output: the screen point, or a tool error when no look has been taken or the point is outside the picture.
-// It differs from toScreen in one way: it maps the point even when the picture was never delivered to the model. A live voice session takes tool results as text, so it never sees the image — but it is told the frame in words ("here is the picture, 1280 wide and 698 high … one of its pixels is 1.50 screen pixels"), which is everything needed to place a shape. The rule toScreen enforces, that a point read off a picture nobody saw is a guess, is right for clicking and wrong for drawing: a guessed click presses the wrong control, where a guessed line lands in the wrong place and nothing happens. Refusing both is why a session asked to draw an octopus on 2026-09-07 sent a nine-point path, was refused, and told the user it could not draw at all.
-func (a *Agent) toScreenForDraw(ctx context.Context, x, y int) (int, int, string) {
+// toScreenForDraw turns a point the model worked out from the last look into the point on the screen it names, for drawing only. Input: the call's context and the point on the picture's scale. Output: the screen point, or a tool error when no look has been taken or the point is outside the picture.
+// It differs from toScreen in one way: it maps the point even when the picture was never delivered to the model. A session that cannot show pictures is still told the scale in words, which is everything needed to place a shape. The rule toScreen enforces, that a point read off a picture nobody saw is a guess, is right for clicking and wrong for drawing: a guessed click presses the wrong control, where a guessed line lands in the wrong place and nothing happens. Refusing both is why a session asked to draw an octopus on 2026-09-07 sent a nine-point path, was refused, and told the user it could not draw at all.
+func (a *Agent) toScreenForDraw(ctx context.Context, x, y float64) (int, int, string) {
 	c, ok := lookFrame(ctx)
 	if !ok {
 		return 0, 0, toolError(needLookFirst)
 	}
 	if !c.Holds(x, y) {
-		return 0, 0, toolError(fmt.Sprintf("%d,%d is not inside the picture the last look took, which is %d wide and %d high, give me a point in it", x, y, c.W, c.H))
+		return 0, 0, toolError(fmt.Sprintf("%g,%g is not inside the picture the last look took, whose places run from 0 to %d both ways, give me a point in it", x, y, tracker.PlaceScale))
 	}
 	sx, sy := c.ToScreen(x, y)
 	return sx, sy, ""
 }
 
 // lookFrame returns the newest picture this session took, whether or not the model was ever shown it. Output: the capture and true when a look has been taken, the zero value and false when none has.
-// Only the frame is used — the size, the origin and the scale — so a session that cannot be shown images can still place a shape by the description it was given in words.
+// Only the size, the origin and the scale are used, so a session that cannot be shown images can still place a shape.
 func lookFrame(ctx context.Context) (tracker.Capture, bool) {
 	s := lookStateFrom(ctx)
 	s.mu.Lock()
@@ -700,28 +743,17 @@ func (a *Agent) inputDevice(ctx context.Context) (InputDevice, string) {
 	return dev, ""
 }
 
-// pressesFocused reports whether a key press acts on the control that has keyboard focus rather than moving around or editing text. Input: the key or chord press_key was given. Output: true for Enter or Return with any modifiers or none, and for a bare Space, all of which press what is focused and so go through the click's stop line; false for everything else.
+// pressesFocused reports whether a key press acts on the control that has keyboard focus rather than moving around or editing text. Input: the key or chord press_key was given. Output: true for Enter, Return or Space with any modifiers or none, all of which press what is focused and so go through the click's stop line; false for everything else.
 // Enter carrying a modifier counts because Ctrl+Enter is Send in Slack, Teams and Gmail, which are the applications this engine is most likely to be driving; a chord this is wrong about costs a consent question, and one it misses sends a message nothing checked.
-func pressesFocused(keys string) bool {
-	parts := strings.Split(strings.ToLower(strings.TrimSpace(keys)), "+")
-	switch strings.TrimSpace(parts[len(parts)-1]) {
-	case "enter", "return":
-		return true
-	case "space":
-		return len(parts) == 1
-	}
-	return false
+func pressesFocused(keys string) bool { return presses(keys, "enter", "return", "space") }
+
+// presses reports whether a key or chord presses one of the named keys, wherever in it they stand, since "Enter+Shift" presses Enter too.
+func presses(keys string, names ...string) bool {
+	return slices.ContainsFunc(input.KeyNames(keys), func(k string) bool { return slices.Contains(names, k) })
 }
 
 // movesFocus reports whether a key press moves keyboard focus off whatever the last click focused: Tab, Shift+Tab and the arrows, whatever modifiers they carry. Input: the key or chord press_key was given. Output: true for those keys, which leave this session unable to say what is focused, false for everything else.
-func movesFocus(keys string) bool {
-	parts := strings.Split(strings.ToLower(strings.TrimSpace(keys)), "+")
-	switch strings.TrimSpace(parts[len(parts)-1]) {
-	case "tab", "up", "down", "left", "right":
-		return true
-	}
-	return false
-}
+func movesFocus(keys string) bool { return presses(keys, "tab", "up", "down", "left", "right") }
 
 // picturePoint reads the x and y a click_at or scroll_at was given and turns them into the point on the screen they name. Input: the tool's arguments, whose x and y are coordinates in the picture the last look took. Output: the screen point, or a tool error when either is missing or no look stands behind them.
 func (a *Agent) picturePoint(ctx context.Context, args map[string]any) (int, int, string) {
@@ -730,7 +762,7 @@ func (a *Agent) picturePoint(ctx context.Context, args map[string]any) (int, int
 	if !xOK || !yOK {
 		return 0, 0, toolError("this tool needs x and y, read off the picture the last look took")
 	}
-	return a.toScreen(ctx, int(x), int(y))
+	return a.toScreen(ctx, x, y)
 }
 
 // frontWindow names the window in front right now, read fresh rather than from the last observe_screen answer, because a click at a coordinate is checked against the window's own title and looks and clicks can have moved the front window on since that list was made. Output: the "app · title" form currentWindow uses, falling back to the last observed window when the walk fails.
@@ -884,7 +916,7 @@ func (a *Agent) drawPoints(ctx context.Context, args map[string]any, allowFromTo
 			if !xOK || !yOK {
 				return nil, toolError("each point must be [x, y]")
 			}
-			sx, sy, errText := a.toScreenForDraw(ctx, int(x), int(y))
+			sx, sy, errText := a.toScreenForDraw(ctx, x, y)
 			if errText != "" {
 				return nil, errText
 			}
@@ -904,11 +936,11 @@ func (a *Agent) drawPoints(ctx context.Context, args map[string]any, allowFromTo
 	items := a.seen(ctx)
 	fromItem, errText := itemByNumber(items, int(from))
 	if errText != "" {
-		return nil, errText
+		return nil, errText + "; for places in a look's picture give points instead"
 	}
 	toItem, errText := itemByNumber(items, int(to))
 	if errText != "" {
-		return nil, errText
+		return nil, errText + "; for places in a look's picture give points instead"
 	}
 	fromPoint, errText := a.livePoint(ctx, fromItem)
 	if errText != "" {
@@ -934,13 +966,17 @@ func (a *Agent) livePoint(ctx context.Context, it act.Item) ([2]int, string) {
 	return [2]int{x + w/2, y + h/2}, ""
 }
 
-// drawRect resolves the draw tool's arguments into the rectangle to draw around, for shapes box and circle. Input: the tool's arguments, carrying either "on" (an element number from the latest observe_screen list) or "rect" ({"x":,"y":,"w":,"h":} read off the picture the last look took). Output: the rectangle in screen pixels, the item it was resolved from when "on" named one (nil for the "rect" form, which names no item), or all zero and a tool error when neither is present, the element number is not in the last list, rect is missing a numeric field, no look has been taken this turn, or the rectangle falls outside that picture.
+// drawRect resolves the draw tool's arguments into the rectangle to draw around, for shapes box and circle. Input: the tool's arguments, carrying either "on" (an element number from the latest observe_screen list) or "rect" ({"x":,"y":,"w":,"h":} read off the picture the last look took), which is used when both are there and it has a size. Output: the rectangle in screen pixels, the item it was resolved from when "on" named one (nil for the "rect" form, which names no item), or all zero and a tool error when neither is present, the element number is not in the last list, rect is missing a numeric field, no look has been taken this turn, or the rectangle falls outside that picture.
 func (a *Agent) drawRect(ctx context.Context, args map[string]any) (x, y, w, h int, it *act.Item, errText string) {
-	if on, ok := args["on"].(float64); ok {
+	rect, ok := args["rect"].(map[string]any)
+	width, _ := rect["w"].(float64)
+	height, _ := rect["h"].(float64)
+	// A rect with a size wins over "on", because a model that read a place off the picture often fills in "on" with a made-up number.
+	if on, hasOn := args["on"].(float64); hasOn && (width <= 0 || height <= 0) {
 		items := a.seen(ctx)
 		resolved, errText := itemByNumber(items, int(on))
 		if errText != "" {
-			return 0, 0, 0, 0, nil, errText
+			return 0, 0, 0, 0, nil, errText + "; for a place in a look's picture give rect instead"
 		}
 		resolved, errText = a.stillThere(ctx, resolved)
 		if errText != "" {
@@ -949,7 +985,6 @@ func (a *Agent) drawRect(ctx context.Context, args map[string]any) (x, y, w, h i
 		x, y, w, h, errText := a.freshRect(ctx, resolved)
 		return x, y, w, h, &resolved, errText
 	}
-	rect, ok := args["rect"].(map[string]any)
 	if !ok {
 		return 0, 0, 0, 0, nil, toolError(`box and circle say where with rect {"x":..,"y":..,"w":..,"h":..} in the last look's coordinates, or with on (an element number from observe_screen); points is only for arrow, line and path`)
 	}
@@ -960,12 +995,12 @@ func (a *Agent) drawRect(ctx context.Context, args map[string]any) (x, y, w, h i
 	if !xOK || !yOK || !wOK || !hOK {
 		return 0, 0, 0, 0, nil, toolError("rect needs x, y, w and h")
 	}
-	farX, farY, errText := a.toScreenForDraw(ctx, int(rx)+int(rw), int(ry)+int(rh))
+	farX, farY, errText := a.toScreenForDraw(ctx, rx+rw, ry+rh)
 	if errText != "" {
 		return 0, 0, 0, 0, nil, errText
 	}
 	// Both corners are mapped, so a rectangle that starts inside the picture and runs off its edge is refused rather than drawn half over something the model never saw.
-	x, y, errText = a.toScreenForDraw(ctx, int(rx), int(ry))
+	x, y, errText = a.toScreenForDraw(ctx, rx, ry)
 	if errText != "" {
 		return 0, 0, 0, 0, nil, errText
 	}
@@ -980,8 +1015,8 @@ func labelNote(label string) string {
 	return fmt.Sprintf(" labelled %q", label)
 }
 
-// stopBeforeClick refuses to click an element that trips the stop-line rule (irreversible) without the user's explicit go-ahead for this exact step. It rings the element first when this session can draw, so the user sees exactly what would have been clicked before being asked to say go — and the ring goes around where the element is now, since that ring is the whole of what the user is answering. Input: a context, the observed item that tripped irreversible, and the window it sits in. Output: a result beginning "Stopped before " naming the control and window plus the one-line question to unlock it; when the element cannot be read the refusal is replaced by the error telling the model to look again, and either way the click does not happen.
-func (a *Agent) stopBeforeClick(ctx context.Context, it act.Item, window string) string {
+// stopBeforeClick refuses to click an element the gate stopped (see mayAct) without the user's explicit go-ahead for this exact step. It rings the element first when this session can draw, so the user sees exactly what would have been clicked before being asked to say go — and the ring goes around where the element is now, since that ring is the whole of what the user is answering. Input: a context, the observed item that tripped irreversible, and the window it sits in. Output: a result beginning "Stopped before " naming the control and window plus the one-line question to unlock it; when the element cannot be read the refusal is replaced by the error telling the model to look again, and either way the click does not happen.
+func (a *Agent) stopBeforeClick(ctx context.Context, it act.Item, window, why string) string {
 	unseen := ""
 	if a.Point != nil {
 		x, y, w, h, errText := a.freshRect(ctx, it)
@@ -993,7 +1028,7 @@ func (a *Agent) stopBeforeClick(ctx context.Context, it act.Item, window string)
 			unseen = " I could not ring it: " + err.Error() + "."
 		}
 	}
-	return fmt.Sprintf("Stopped before clicking [%d] %s %q in %q.%s %s", it.N, it.Role, it.Label, window, unseen, consentPrompt(matchedVerb(it, window)))
+	return fmt.Sprintf("Stopped before clicking [%d] %s %q in %q.%s %s", it.N, it.Role, it.Label, window, unseen, why)
 }
 
 // stillThere runs the staleness check on an element the model named by number, before anything is drawn around it or done to it. Input: a context and the item observe_screen listed. Output: the item to act on, and "" when the element is still what the list showed, or the tool error to hand back when it is not.
@@ -1021,10 +1056,10 @@ func (a *Agent) freshRect(ctx context.Context, it act.Item) (x, y, w, h int, err
 	}
 	x, y, w, h, err := a.extents(ctx, it.Ref)
 	if err != nil {
-		return 0, 0, 0, 0, toolError(fmt.Sprintf("could not read where [%d] %s %q is on the screen, so I won't ring it; look again with observe_screen: %v", it.N, it.Role, it.Label, err))
+		return 0, 0, 0, 0, toolError(fmt.Sprintf("could not read where [%d] %s %q is on the screen, so I did nothing there; look again with observe_screen: %v", it.N, it.Role, it.Label, err))
 	}
 	if w <= 0 || h <= 0 {
-		return 0, 0, 0, 0, toolError(fmt.Sprintf("[%d] %s %q is not showing on the screen now, so there is nothing to ring; look again with observe_screen", it.N, it.Role, it.Label))
+		return 0, 0, 0, 0, toolError(fmt.Sprintf("[%d] %s %q is not showing on the screen now, so I did nothing there; look again with observe_screen", it.N, it.Role, it.Label))
 	}
 	return x, y, w, h, ""
 }
@@ -1253,8 +1288,7 @@ func (a *Agent) frontWindowChanged(ctx context.Context) string {
 	}
 	app, title, _, err := a.observe(ctx)
 	if err != nil {
-		// The real error, if there is one, surfaces from stillThere or the click itself right after this.
-		return ""
+		return toolError("I cannot read which window is in front, so I did not click; call observe_screen again")
 	}
 	if app == last.app {
 		return ""

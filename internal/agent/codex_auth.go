@@ -45,14 +45,7 @@ func CodexAuthPath(home string) string {
 
 // codexAuthPath returns where Codex CLI keeps its login: $CODEX_HOME/auth.json when set, else ~/.codex/auth.json.
 func codexAuthPath() string {
-	if home := os.Getenv("CODEX_HOME"); home != "" {
-		return filepath.Join(home, "auth.json")
-	}
-	home, err := os.UserHomeDir()
-	if err != nil {
-		return ""
-	}
-	return CodexAuthPath(home)
+	return filepath.Join(util.CodexHome(), "auth.json")
 }
 
 // loadCodexAuth reads the Codex CLI auth file at path. Output: the parsed file, or an error when it is missing, malformed, or holds no access token.
@@ -292,7 +285,7 @@ func codexLoginCheck(ctx context.Context, client *http.Client, url, authPath str
 	}
 	req.Header.Set("Authorization", "Bearer "+tok.Tokens.AccessToken)
 	req.Header.Set("ChatGPT-Account-Id", tok.Tokens.accountID())
-	req.Header.Set("User-Agent", fmt.Sprintf("%s/%s (%s; %s)", codexOriginator, codexClientVersion, runtime.GOOS, runtime.GOARCH))
+	req.Header.Set("User-Agent", fmt.Sprintf("%s/%s (%s; %s)", codexOriginator, codexDefaultVersion, runtime.GOOS, runtime.GOARCH))
 	req.Header.Set("Accept", "application/json")
 	resp, err := client.Do(req)
 	if err != nil {

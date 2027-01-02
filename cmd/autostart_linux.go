@@ -42,7 +42,7 @@ func autostartSystemChoice() (on, ok bool) { return false, false }
 
 // setAutostart writes the autostart .desktop entry when on is true, and removes it when false.
 // Removing an entry that isn't there is not an error.
-// Exec= uses the absolute path from os.Executable and Path= pins the working directory to the binary's own directory, because June loads .env relative to the working directory and a session manager launches autostart entries from an arbitrary one. (The database, vector index, config and IPC token no longer depend on cwd — see config.DataDir.)
+// Exec= uses the absolute path from os.Executable and Path= pins the working directory to the binary's own directory, because a session manager launches autostart entries from an arbitrary one. (The database, vector index, config and IPC token no longer depend on cwd — see config.DataDir.)
 func setAutostart(on bool) error {
 	path := autostartDesktopPath()
 	if path == "" {

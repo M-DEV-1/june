@@ -383,7 +383,7 @@ func monitorAt(x, y int, mons []rect) (rect, bool) {
 
 // desktopBounds reads the desktop's work area and the whole screen in real screen pixels. Input: none; it reads _NET_WORKAREA off the X root window, which under Wayland answers through XWayland — mutter keeps that in step with the real layout, the same way screenLayout reads the monitors. Output: the work area, the screen, and false when X is unreachable or publishes no work area.
 func desktopBounds() (work, screen rect, ok bool) {
-	conn, err := xgb.NewConn()
+	conn, err := dialX()
 	if err != nil {
 		return rect{}, rect{}, false
 	}
@@ -475,6 +475,9 @@ func RefWindow(string) string { return "" }
 
 // focusedElement is FocusedElement and FocusedContents. Input: a context, and whether a box's text is read. Output: the element.
 func focusedElement(ctx context.Context, contents bool) (act.Node, bool) {
+	if Paused() {
+		return act.Node{}, false
+	}
 	w := focus()
 	if w == nil {
 		return act.Node{}, false
@@ -495,6 +498,7 @@ func focusedElement(ctx context.Context, contents bool) (act.Node, bool) {
 		hit, role = kid, kidRole
 	}
 	n := act.Node{Role: role, Label: getName(ctx, w.conn, hit), Ref: refString(hit)}
+	markKind(ctx, w.conn, hit, &n)
 	if contents && typableRoles[role] && role != "password text" {
 		n.Value = getText(ctx, w.conn, hit)
 	}

@@ -10,6 +10,7 @@ import (
 	"june/internal/memory"
 	"june/internal/obs"
 	"log/slog"
+	"strconv"
 	"strings"
 	"time"
 )
@@ -67,7 +68,7 @@ func (s *Store) UpsertThread(ctx context.Context, u memory.ThreadUpdate) (int64,
 }
 
 // UpdateThreadState overwrites an existing thread's state — the one-line summary of where that throughline stands — leaving its subject and kind alone. This is the repair path for a thread whose summary merged two unrelated things or recorded a wrong fact; the model can see that from a "[thread#N]" hit but had no way to act on it, since revise's note path only reaches the notes table.
-// The FTS5 mirror is kept in sync by the threads_au trigger. The stale vector is deleted and the corrected text re-embedded async/best-effort, same non-blocking pattern as UpdateNote — a vector-index error never fails the SQL update. The embed text is "subject — state", matching the threads_ai trigger so both halves of hybrid search see the same thread.
+// The FTS5 mirror is kept in sync by the threads_au trigger.
 // Input: the thread's id and the corrected state. Output: an error if no thread carries that id.
 func (s *Store) UpdateThreadState(ctx context.Context, id int64, state string) error {
 	tracer := obs.GetTracer(ctx, "june.db")
@@ -75,56 +76,19 @@ func (s *Store) UpdateThreadState(ctx context.Context, id int64, state string) e
 	defer span.End()
 	span.SetAttributes(attribute.Int64("db.thread_id", id))
 
-	var subject string
-	// A no-op UPDATE is not success: the model can hand us an id it invented, and reporting the fix as done throws the user's correction away. Reading the subject first both catches that and gives the re-embed its text.
-	if err := s.db.QueryRowContext(ctx, `SELECT subject FROM threads WHERE id = ?`, id).Scan(&subject); err != nil {
-		if err == sql.ErrNoRows {
-			return fmt.Errorf("no thread with id %d", id)
-		}
+	res, err := s.db.ExecContext(ctx,
+		`UPDATE threads SET state = ?, last_seen_at = CURRENT_TIMESTAMP WHERE id = ?`, state, id)
+	if err != nil {
 		span.RecordError(err)
 		return fmt.Errorf("update thread state: %w", err)
 	}
-	if _, err := s.db.ExecContext(ctx,
-		`UPDATE threads SET state = ?, last_seen_at = CURRENT_TIMESTAMP WHERE id = ?`, state, id); err != nil {
-		span.RecordError(err)
+	// A no-op UPDATE is not success: the model can hand us an id it invented.
+	if n, err := res.RowsAffected(); err != nil {
 		return fmt.Errorf("update thread state: %w", err)
+	} else if n == 0 {
+		return fmt.Errorf("no thread with id %d", id)
 	}
 
-	s.mu.RLock()
-	emb, vidx := s.embedder, s.vectorIndex
-	s.mu.RUnlock()
-	if vidx == nil {
-		return nil
-	}
-	text := subject
-	if strings.TrimSpace(state) != "" {
-		text = subject + " — " + state
-	}
-	go func(id int64, text string) {
-		vecCtx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
-		defer cancel()
-
-		vecID := fmt.Sprintf("thread:%d", id)
-		if err := vidx.Delete(vecCtx, vecID); err != nil {
-			slog.Error("async thread vector delete (pre-update) failed", "thread_id", id, "error", err)
-		}
-		if emb == nil {
-			return
-		}
-		vec, err := emb.Embed(vecCtx, "RETRIEVAL_DOCUMENT", text)
-		if err != nil {
-			slog.Error("async thread re-embed failed", "thread_id", id, "error", err)
-			return
-		}
-		meta := map[string]string{
-			"source":     "thread",
-			"kind":       string(memory.KindArc),
-			"created_at": nowStamp(),
-		}
-		if err := vidx.Add(vecCtx, vecID, text, vec, meta); err != nil {
-			slog.Error("async thread vector re-add failed", "thread_id", id, "error", err)
-		}
-	}(id, text)
 	return nil
 }
 
@@ -147,6 +111,18 @@ func (s *Store) ActiveThreads(ctx context.Context, limit int) ([]memory.Thread, 
 
 	return s.queryThreads(ctx, span,
 		`SELECT id,subject,kind,IFNULL(state,''),salience,times_seen,last_seen_at,status FROM threads WHERE status = 'active' ORDER BY last_seen_at DESC LIMIT ?`,
+		limit)
+}
+
+// WorkThreads returns up to limit active threads the compiler filed as work, most recently seen first, for the writer of the main page's goals. A thread with more than half of its captures from personal apps, such as a private chat, is left out.
+func (s *Store) WorkThreads(ctx context.Context, limit int) ([]memory.Thread, error) {
+	ctx, span := obs.GetTracer(ctx, "june.db").Start(ctx, "DB.WorkThreads")
+	defer span.End()
+
+	return s.queryThreads(ctx, span,
+		`SELECT id,subject,kind,IFNULL(state,''),salience,times_seen,last_seen_at,status FROM threads WHERE status = 'active' AND kind IN ('work','project','learning')
+		 AND IFNULL((SELECT AVG(IFNULL(e.domain,'') = 'personal') FROM episode_threads et JOIN episodes e ON e.id = et.episode_id WHERE et.thread_id = threads.id), 0) <= 0.5
+		 ORDER BY last_seen_at DESC LIMIT ?`,
 		limit)
 }
 
@@ -210,7 +186,7 @@ func (s *Store) EpisodesForThread(ctx context.Context, threadID int64, limit int
 		return nil, nil
 	}
 	rows, err := s.db.QueryContext(ctx, `
-		SELECT e.id, e.created_at, e.app, e.title, e.screen_text, e.importance, e.domain,
+		SELECT e.id, e.created_at, e.app, e.title, e.screen_text, e.domain,
 		       e.user_activity, e.visible_text, e.image_path, e.url
 		FROM episodes e
 		JOIN episode_threads et ON et.episode_id = e.id
@@ -225,7 +201,7 @@ func (s *Store) EpisodesForThread(ctx context.Context, threadID int64, limit int
 	var out []Episode
 	for rows.Next() {
 		var e Episode
-		if err := rows.Scan(&e.ID, &e.CreatedAt, &e.App, &e.Title, &e.ScreenText, &e.Importance,
+		if err := rows.Scan(&e.ID, &e.CreatedAt, &e.App, &e.Title, &e.ScreenText,
 			&e.Domain, &e.UserActivity, &e.VisibleText, &e.ImagePath, &e.URL); err != nil {
 			return nil, fmt.Errorf("scan episode for thread: %w", err)
 		}
@@ -301,4 +277,37 @@ func (s *Store) CountThreadEdges(ctx context.Context) (int, error) {
 		return 0, fmt.Errorf("count thread edges: %w", err)
 	}
 	return n, nil
+}
+
+// EpisodeMoment is when one capture was made and the threads it belongs to.
+type EpisodeMoment struct {
+	At      time.Time
+	Threads []int64
+}
+
+// episodeMomentsQuery walks the captures by the index on their time and looks up each one's threads by the link table's key.
+const episodeMomentsQuery = `SELECT e.created_at, IFNULL((SELECT GROUP_CONCAT(thread_id) FROM episode_threads WHERE episode_id = e.id), '') FROM episodes e WHERE e.created_at >= ? AND e.created_at <= ? ORDER BY e.created_at`
+
+// EpisodeMoments returns when each capture in [from, to] was made and the threads the compiler filed it under, oldest first. It reads no app, title or text.
+func (s *Store) EpisodeMoments(ctx context.Context, from, to time.Time) ([]EpisodeMoment, error) {
+	rows, err := s.db.QueryContext(ctx, episodeMomentsQuery, sqliteUTC(from), sqliteUTC(to))
+	if err != nil {
+		return nil, fmt.Errorf("episode moments: %w", err)
+	}
+	defer rows.Close()
+	var out []EpisodeMoment
+	for rows.Next() {
+		var at, ids string
+		if err := rows.Scan(&at, &ids); err != nil {
+			return nil, fmt.Errorf("episode moments: %w", err)
+		}
+		m := EpisodeMoment{At: parseSQLiteTime(at)}
+		for _, id := range strings.Split(ids, ",") {
+			if n, err := strconv.ParseInt(id, 10, 64); err == nil {
+				m.Threads = append(m.Threads, n)
+			}
+		}
+		out = append(out, m)
+	}
+	return out, rows.Err()
 }

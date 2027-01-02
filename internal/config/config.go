@@ -2,12 +2,14 @@ package config
 
 import (
 	"bytes"
+	"cmp"
 	"encoding/json"
 	"errors"
 	"fmt"
 	"log/slog"
 	"os"
 	"path/filepath"
+	"regexp"
 	"runtime"
 	"slices"
 	"strings"
@@ -26,11 +28,17 @@ type JuneConfig struct {
 	// SetupDone is set when the user finishes the window's first-run setup. Until then the tracker stays paused, so nothing on the screen is observed before the user has been told what June keeps.
 	// Never omitted, so every file this version writes answers it one way or the other: a file without the key was written by a June from before setup existed, and that is the one case readConfig decides it for (see storeExists).
 	SetupDone bool `json:"setup_done"`
+	// Review sets how June reviews pull requests.
+	Review ReviewConfig `json:"review,omitzero"`
+	// CodeTool is the coding tool that code jobs run on, by its command, or "" for the one used last.
+	CodeTool string `json:"code_tool,omitempty"`
 	// UpdateCheck turns the daily check for a new June release on or off. nil means on. SignPath's terms ask for a way to turn off anything that contacts a server the user did not choose, and GitHub's release API is one.
 	UpdateCheck *bool `json:"update_check,omitempty"`
 	// Voice is the Gemini Live prebuilt voice name used for the assistant's spoken output (see AvailableVoices).
 	// Defaults to DefaultVoice when unset.
 	Voice string `json:"voice"`
+	// VoiceSoftness is how many steps softer than normal the user last asked June to sound, kept for the next talk.
+	VoiceSoftness int `json:"voice_softness,omitempty"`
 	// LiveModel is the bidirectional Live API model the voice session dials, one of config.LiveVoiceModels. Empty, or a name June does not know, runs on DefaultVoiceModel. It is a choice rather than a constant because the two models trade tone against latency and neither answer is right for everyone: see LiveVoiceModels in gemini.go for the measured numbers.
 	LiveModel string `json:"live_model,omitempty"`
 	// Autostart is whether the daemon should be launched when the user logs in. Defaults to false — an upgrading user must opt in to a screen-recording daemon starting at login, not get one installed silently — and the daemon reconciles the on-disk autostart entry to match this field on every startup.
@@ -52,8 +60,10 @@ type JuneConfig struct {
 	Dream DreamConfig `json:"dream"`
 	// Meetings sets what June does when it notices a call. Zero value means it offers to record and never records on its own.
 	Meetings MeetingsConfig `json:"meetings"`
-	// BrainModels remembers the model last picked for each brain from POST /brains (see internal/ipc/brains.go), keyed by brain id ("claude", "codex", "gemini", "grok", "ollama"). It lives here rather than inside BrainConfig because BrainConfig is compared with == in tests, which a map field would break.
+	// BrainModels remembers the model last picked for each brain from POST /brains (see internal/ipc/brains.go), keyed by brain id ("claude", "codex", "gemini", "grok", "server"). It lives here rather than inside BrainConfig because BrainConfig is compared with == in tests, which a map field would break.
 	BrainModels map[string]string `json:"brain_models,omitempty"`
+	// ModelServer is the address of the owner's own chat-completions server, such as "http://127.0.0.1:11434/v1" for Ollama, "" for none. Its model is BrainModels["server"] and its key is ModelServerKeyVar in <data>/env.
+	ModelServer string `json:"model_server,omitempty"`
 	// BackgroundModels pins a Gemini model per unattended job, keyed by the Job* names in gemini.go ("working_state", "meeting_minutes", ...). A job with no entry runs on DefaultBackgroundModel. It exists so the model each background duty spends the free tier's per-day request allowance on is named in the config rather than buried in code; the daemon installs it with SetBackgroundModels at startup.
 	BackgroundModels map[string]string `json:"background_models,omitempty"`
 	// BackgroundBrains names which provider answers each unattended job, keyed by the same Job* names as BackgroundModels. A job with no entry stays on the Gemini API, which is what every job did before this existed, so a config file written without this block behaves exactly as it did. It is what lets the memory duties run on a CLI login — the user's own Antigravity or Claude plan — and spend no metered request at all.
@@ -104,6 +114,16 @@ func (cfg JuneConfig) DailyTokenBudgetFor(provider string) int {
 	return cfg.DailyTokenBudget[provider]
 }
 
+// ReviewConfig sets how June reviews pull requests. Model and Effort are the coding tool's own names, "" for its usual ones.
+type ReviewConfig struct {
+	// Tool is the coding tool Model belongs to, "" for the usual one.
+	Tool   string `json:"tool,omitempty"`
+	Model  string `json:"model,omitempty"`
+	Effort string `json:"effort,omitempty"`
+	// Guide is the path of a text file with the owner's own way of reviewing, "" for none.
+	Guide string `json:"guide,omitempty"`
+}
+
 // MeetingsConfig sets how June reacts to another application taking the microphone, which is how it notices a call is happening.
 type MeetingsConfig struct {
 	// Offer is whether June asks "in a meeting?" when another application has held the microphone long enough to be a call. Defaults to on, since noticing a call and then saying nothing about it is no use.
@@ -116,25 +136,20 @@ type MeetingsConfig struct {
 // OfferEnabled reports whether the prompt should be shown, treating an absent setting as on.
 func (m MeetingsConfig) OfferEnabled() bool { return m.Offer == nil || *m.Offer }
 
-// DreamConfig sets when the overnight dreaming loop may run, and reserves the knobs the later local-model slice will need.
+// DreamConfig sets when the overnight dreaming loop may run.
 type DreamConfig struct {
 	// Hour is the local hour after which a night may be dreamt; a night the machine slept through is dreamt the next day instead, whenever it sits idle on mains. Zero means DefaultDreamHour, negative disables dreaming.
 	Hour int `json:"hour"`
-	// ModelPath is the GGUF the future local dreaming model loads. Unused this slice.
+	// ModelPath is the GGUF the local text model loads when the local_text block names none.
 	ModelPath string `json:"model_path"`
-	// Port is the loopback port reserved for the future local dreaming model server.
-	Port int `json:"port"`
 	// Brain overrides which backend dreams. An empty provider means the main Brain block — but a dream brain that is not claude-cli is exempt from the Claude window curfew, which is the point of setting one: the other paid CLIs can dream all night without touching the user's Claude usage windows.
 	Brain BrainConfig `json:"brain"`
-	// Device is the llama.cpp Vulkan device name for the shadow model (e.g. "Vulkan1"); empty means let llama-server choose.
+	// Device is the llama.cpp Vulkan device name for the local text model (e.g. "Vulkan1"); empty means let llama-server choose.
 	Device string `json:"device"`
 }
 
 // DefaultDreamHour is the local hour the dreaming window opens when the config leaves it zero.
 const DefaultDreamHour = 23
-
-// DefaultDreamPort continues the daemon's port run (6942 IPC, 6943 embeddings) with the next one up.
-const DefaultDreamPort = 6944
 
 // DreamHour returns the effective local hour the dreaming window opens: zero becomes DefaultDreamHour, a negative value passes through and means dreaming is disabled.
 func (d DreamConfig) DreamHour() int {
@@ -144,20 +159,14 @@ func (d DreamConfig) DreamHour() int {
 	return d.Hour
 }
 
-// DreamPort returns the reserved local-model port, defaulting to DefaultDreamPort.
-func (d DreamConfig) DreamPort() int {
-	if d.Port <= 0 {
-		return DefaultDreamPort
-	}
-	return d.Port
-}
-
 // ProactiveConfig sets the local hours after which the two daily proactive seams may run. A zero hour means the default (a config written before this block existed keeps working), and a negative hour disables that seam entirely.
 type ProactiveConfig struct {
 	// BriefHour is the local hour after which the morning brief waits for the user's first activity.
 	BriefHour int `json:"brief_hour"`
 	// CloseHour is the local hour after which the evening close writes the day's diary entry.
 	CloseHour int `json:"close_hour"`
+	// PrepareOff stops June from preparing suggested texts before the owner presses for them.
+	PrepareOff bool `json:"prepare_off"`
 }
 
 // Default local hours for the proactive seams, used when the config leaves them zero.
@@ -196,7 +205,9 @@ type TranscribeConfig struct {
 type BrainConfig struct {
 	// AllowFallback lets a background duty (minutes, briefs, summaries) go to another signed-in brain when the one it was meant for fails. nil means allowed, which is how June always behaved; the window and the privacy notice let the user turn it off so nothing goes to a service they did not pick.
 	AllowFallback *bool `json:"allow_fallback,omitempty"`
-	// Provider is BrainGeminiAPI (the default) or BrainClaudeCLI to run `claude -p` under whatever Claude Code login the machine already has. Anything else falls back to the Gemini API.
+	// HidePrivate replaces names, addresses, phone numbers, emails, account numbers and keys with stand-ins in background text sent to a hosted model. Names and addresses need the local model of the "private" feature. Questions asked of June, what its tools return to them, voice and pictures of the screen are not covered yet. nil means on.
+	HidePrivate *bool `json:"hide_private,omitempty"`
+	// Provider is BrainGeminiAPI (the default) or BrainClaudeCLI to run `claude -p` under whatever Claude Code login the machine already has. A name June does not know is an error.
 	Provider string `json:"provider"`
 	// Model names the model each provider should use: a Gemini model name (defaulting to TextModel), or for claude-cli a model alias passed as --model ("sonnet", "opus"); empty means the login's default.
 	Model string `json:"model"`
@@ -220,11 +231,14 @@ const (
 	BrainClaudeCLI = "claude-cli"
 	BrainAgyCLI    = "agy-cli"
 	BrainGrokCLI   = "grok-cli"
-	// BrainCodex answers through the Codex Responses backend under the user's ChatGPT login, the way internal/agent.CodexBrain calls it; internal/brain.FromConfig only reaches that backend when its caller supplies an asker, and falls back to the Gemini API otherwise.
+	// BrainCodex answers through the Codex Responses backend under the user's ChatGPT login, the way internal/agent.CodexBrain calls it; internal/brain.FromConfig only reaches that backend when its caller supplies an asker.
 	BrainCodex = "codex-direct"
-	// BrainOllama names the Ollama brain in a persisted config; internal/brain has no chat backend for it yet, so internal/brain.FromConfig falls back to the Gemini API whenever this is configured.
-	BrainOllama = "ollama-cli"
+	// BrainServer answers on the server JuneConfig.ModelServer names.
+	BrainServer = "server"
 )
+
+// ModelServerKeyVar is the variable the model server's key is kept under in <data>/env, beside the Gemini key.
+const ModelServerKeyVar = "JUNE_MODEL_SERVER_KEY"
 
 // DefaultBrainTimeoutSeconds caps one CLI run. Measured on this machine: `claude -p` answered a trivial prompt in 3.6 seconds, and a meeting transcript is a far bigger input than that. A CLI with no terminal attached can also sit forever, so the cap is generous but finite: five minutes.
 const DefaultBrainTimeoutSeconds = 300
@@ -247,7 +261,7 @@ type EmbedConfig struct {
 	ActRunSimilarityFloor float64 `json:"act_run_similarity_floor"`
 }
 
-// DefaultLocalSimilarityFloor is the cosine floor for EmbeddingGemma, against internal/db's 0.55 default for Gemini. Measured by replaying thirteen real queries from the log against both indexes: the same genuinely-relevant documents that Gemini scored 0.55-0.79 EmbeddingGemma scores 0.43-0.81, so keeping 0.55 dropped every vector candidate on the open-ended questions ("what did i do today") and quietly reduced those searches to lexical-only.
+// DefaultLocalSimilarityFloor is the cosine floor for EmbeddingGemma. Measured by replaying thirteen real queries from the log against both indexes: the same genuinely-relevant documents that Gemini scored 0.55-0.79 EmbeddingGemma scores 0.43-0.81, so Gemini's floor of 0.55 dropped every vector candidate on the open-ended questions ("what did i do today") and quietly reduced those searches to lexical-only.
 // That store is a Linux one, whose captures are long pages; a Windows store has its own floor (see WindowsLocalSimilarityFloor).
 const DefaultLocalSimilarityFloor = 0.40
 
@@ -255,7 +269,7 @@ const DefaultLocalSimilarityFloor = 0.40
 // Windows only, because the Linux store was not measured again: what its off-topic questions score between 0.28 and 0.40 is not known, so it keeps the floor it was measured at.
 const WindowsLocalSimilarityFloor = 0.28
 
-// Floor is the cosine floor to hand db.Store.SetVectorSimilarityFloor, defaulting to WindowsLocalSimilarityFloor on Windows and DefaultLocalSimilarityFloor elsewhere when the config names none.
+// Floor is the cosine floor to hand db.Store.SetVectorIndex, defaulting to WindowsLocalSimilarityFloor on Windows and DefaultLocalSimilarityFloor elsewhere when the config names none.
 func (e EmbedConfig) Floor() float64 {
 	if e.SimilarityFloor > 0 {
 		return e.SimilarityFloor
@@ -280,7 +294,7 @@ const DefaultEmbedPort = 6943
 // LocalEmbedModel is the model name sent in each /v1/embeddings request. llama-server serves whatever GGUF it was started with and ignores this field, but OpenAI-compatible request bodies require it.
 const LocalEmbedModel = "embeddinggemma-300m"
 
-// LocalEmbedDim is the native output dimensionality of EmbeddingGemma-300M, against the Gemini path's 3072. Vectors of the two sizes cannot share a chromem collection, so switching engines means building a new vector index.
+// LocalEmbedDim is the native output dimensionality of EmbeddingGemma-300M, against the Gemini path's 3072. Vectors of the two sizes cannot be compared, so switching engines means building a new vector index.
 const LocalEmbedDim = 768
 
 // DefaultEmbedIdleTimeout is how long the embedding server may idle before the daemon reaps it. Ten minutes: long enough to cover a conversation, short enough that a machine left alone gets its ~600 MB back. In milliseconds, matching the JSON field.
@@ -312,7 +326,7 @@ type LocalTextConfig struct {
 	TimeoutSeconds int `json:"timeout_seconds"`
 }
 
-// DefaultLocalTextPort continues the port run (6942 IPC, 6943 embeddings, 6944 the dream shadow) with the next one up, so the working-state server and a night's dream shadow can hold their own models at once.
+// DefaultLocalTextPort is the local text server's port, after 6942 for IPC and 6943 for embeddings.
 const DefaultLocalTextPort = 6945
 
 // DefaultLocalTextIdleTimeout is how long the local text server may idle before the daemon reaps it, in milliseconds to match the JSON field. Fifteen minutes: longer than the ten-minute working-state floor, so a working session keeps one loaded model rather than paying the reload on every derive, and short enough that a machine left alone gets the memory back.
@@ -421,13 +435,38 @@ func VoiceTrait(name string) string {
 	return voiceTraits[canonical]
 }
 
-// NormalizeVoice case-insensitively matches name against AvailableVoices and returns the canonical spelling.
+// libraryVoice matches the id of a voice in Google's extended voice library, such as "en-gb-narrator-2": a language, a region and a name.
+var libraryVoice = regexp.MustCompile(`^([a-z]{2,3})-([a-z0-9]{2,3})-[a-z0-9]+(?:-[a-z0-9]+)*$`)
+
+// SpeaksLibrary reports whether a Live model can speak a voice from Google's library.
+func SpeaksLibrary(model string) bool { return model == Live1Model || model == Live4Model }
+
+// SessionVoice is the voice and the language code a talk on one Live model dials with. Input: the configured voice and the model. Output: DefaultVoice for a voice that is unknown or that the model cannot speak in, and a language only for a library voice, whose accent is lost without it.
+func SessionVoice(name, model string) (voice, language string) {
+	voice, ok := NormalizeVoice(name)
+	if !ok {
+		return DefaultVoice, ""
+	}
+	m := libraryVoice.FindStringSubmatch(voice)
+	if m == nil {
+		return voice, ""
+	}
+	if !SpeaksLibrary(model) {
+		return DefaultVoice, ""
+	}
+	return voice, m[1] + "-" + strings.ToUpper(m[2])
+}
+
+// NormalizeVoice case-insensitively matches name against AvailableVoices, or takes the id of a library voice, and returns the canonical spelling.
 // ok is false when name isn't a known voice.
 func NormalizeVoice(name string) (canonical string, ok bool) {
 	for _, v := range AvailableVoices {
 		if strings.EqualFold(v, name) {
 			return v, true
 		}
+	}
+	if id := strings.ToLower(name); libraryVoice.MatchString(id) {
+		return id, true
 	}
 	return "", false
 }
@@ -645,8 +684,21 @@ func readConfig() (cfg JuneConfig, decided bool, err error) {
 	return cfg, decided, nil
 }
 
+// readOllama reads the "ollama-cli" an earlier June could save, which never had a backend, as the owner's own server at Ollama's address. Input: the config and one of its brain blocks. Output: the block to use.
+func readOllama(cfg *JuneConfig, b BrainConfig) BrainConfig {
+	if b.Provider == "ollama-cli" {
+		b.Provider = BrainServer
+		cfg.ModelServer = cmp.Or(cfg.ModelServer, "http://127.0.0.1:11434/v1")
+	}
+	return b
+}
+
 // repair puts back the defaults a file may have zeroed or spoiled, for every config read from disk, a recovered one included.
 func repair(cfg *JuneConfig) {
+	cfg.Brain, cfg.Dream.Brain = readOllama(cfg, cfg.Brain), readOllama(cfg, cfg.Dream.Brain)
+	for job, b := range cfg.BackgroundBrains {
+		cfg.BackgroundBrains[job] = readOllama(cfg, b)
+	}
 	// configs written before /voice existed (or with a bad value) fall back to default
 	if _, ok := NormalizeVoice(cfg.Voice); cfg.Voice == "" || !ok {
 		cfg.Voice = DefaultVoice
@@ -723,5 +775,22 @@ func (cfg *JuneConfig) SetVoice(name string) error {
 // UpdateCheckEnabled reports whether the daily release check runs: on unless the config turned it off.
 func (c JuneConfig) UpdateCheckEnabled() bool { return c.UpdateCheck == nil || *c.UpdateCheck }
 
+// Subscription reports whether this brain answers through a command-line or ChatGPT login rather than the Gemini API or a local server.
+func (b BrainConfig) Subscription() bool {
+	switch b.Provider {
+	case BrainClaudeCLI, BrainAgyCLI, BrainGrokCLI, BrainCodex:
+		return true
+	}
+	return false
+}
+
+// UsesLocalText reports whether the daemon runs the local text model: always without a Gemini key, since the memory duties then have nothing else, and otherwise only when no subscription brain is configured.
+func (c JuneConfig) UsesLocalText(apiKey string) bool {
+	return apiKey == "" || !c.Brain.Subscription()
+}
+
 // FallbackAllowed reports whether a background duty may go to another signed-in brain when its own fails: allowed unless the config turned it off.
 func (b BrainConfig) FallbackAllowed() bool { return b.AllowFallback == nil || *b.AllowFallback }
+
+// HidesPrivate reports whether private values are hidden from hosted models in background text: on unless the config turned it off.
+func (b BrainConfig) HidesPrivate() bool { return b.HidePrivate == nil || *b.HidePrivate }
