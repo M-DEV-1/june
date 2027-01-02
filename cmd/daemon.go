@@ -232,8 +232,6 @@ func startDaemonServices(ctx context.Context, listener net.Listener) (stop func(
 		fileUse(db.TokenUse{Provider: u.Provider, Model: u.Model, Channel: u.Purpose, InputTokens: u.In, CachedTokens: u.Cached, OutputTokens: u.Out, Rounds: 1, DurationMS: u.Took.Milliseconds(), Estimated: u.Estimated})
 	}
 
-	meetingRecorder = recorder.New(ctx, config.DataDir(), store, apiKey)
-
 	// The embedding server below answers only /v1/embeddings, so it cannot write the working state; this is a second llama-server on its own port running the instruction-tuned GGUF, spawned on the first derive and reaped when it goes idle. Built ahead of the summarizer because, with no Gemini key, it is what the memory duties run on.
 	var textEngine *embed.TextEngine
 	usesLocalText := appConfig.UsesLocalText(apiKey)
@@ -304,6 +302,8 @@ func startDaemonServices(ctx context.Context, listener net.Listener) (stop func(
 		return textEngine.StopIfIdle()
 	})
 	textEngine.SetGPUGate(recorder.GPUBusy)
+	// It goes on with unfinished recordings at once, so the GPU and the hiding of private words are set up before it.
+	meetingRecorder = recorder.New(ctx, config.DataDir(), store, apiKey)
 
 	if embedEngine != nil {
 		if err := store.SetVectorIndex(ctx, config.LocalEmbedDim, appConfig.Embed.Floor()); err != nil {
