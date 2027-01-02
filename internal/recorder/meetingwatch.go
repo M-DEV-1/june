@@ -159,10 +159,13 @@ func (r *Recorder) callsSeen(ctx context.Context, users []micHolder) []micHolder
 	return callsAmong(users, eps, past, func(proc string) string { return tracker.WindowTitleFor(ctx, proc) })
 }
 
-// callsAmong keeps the microphone holders that can be in a call and names each one's call. Input: the holders, the windows June saw within windowLookback, the distinct titles seen before, and a lookup of a program's open window. Output: the holders with a window of their own among those seen, or all of them when none of any program was seen.
+// callsAmong keeps the microphone holders that can be in a call and names each one's call. Input: the holders, the windows June saw within windowLookback, the distinct titles seen before, and a lookup of a program's open window. Output: the holders with a window of their own among those seen, or all of them when none of any program was seen, and never a program June is told to leave alone.
 func callsAmong(users []micHolder, eps []db.Episode, past []string, open func(proc string) string) []micHolder {
 	var calls []micHolder
 	for _, u := range users {
+		if tracker.Blocklisted(u.proc) {
+			continue
+		}
 		title := windowFor(u.proc, eps)
 		if title == "" && len(eps) > 0 {
 			continue

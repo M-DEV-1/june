@@ -8,6 +8,7 @@ import (
 	"time"
 
 	"june/internal/db"
+	"june/internal/tracker"
 )
 
 // Prep says nothing when the call has no name, when no past minutes carry its name as the meeting's own, or when it is switched off.
@@ -129,6 +130,17 @@ func TestCallName(t *testing.T) {
 	for _, title := range append(titlesOf("kqz-wmrt-pdx", layouts...), "Gather - Wexbrowser", "Rooms | Gather Suite - Mic in use - Wexbrowser") {
 		if got := callName(title, past); got != "" {
 			t.Errorf("callName(%q) = %q, want no name", title, got)
+		}
+	}
+}
+
+// A program June is told to leave alone is never taken for a call, whatever windows she saw.
+func TestCallsAmongLeavesOutTheBlocklist(t *testing.T) {
+	tracker.SetBlocklist([]string{"wexbrowser"})
+	defer tracker.SetBlocklist(nil)
+	for _, eps := range [][]db.Episode{nil, {{App: "Wexbrowser", Title: "Budget Review"}}} {
+		if got := callsAmong([]micHolder{{proc: "Wexbrowser"}}, eps, nil, func(string) string { return "Budget Review" }); len(got) != 0 {
+			t.Errorf("after %d windows: %+v", len(eps), got)
 		}
 	}
 }
