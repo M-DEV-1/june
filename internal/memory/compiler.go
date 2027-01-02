@@ -313,6 +313,10 @@ func (c *Compiler) processFlush(ctx context.Context, buf []tracker.Activity, sin
 				}
 			} else {
 				for _, op := range ops {
+					// The model can name an id it was not shown, and that may be a meeting's minutes, so what it has to say is kept as a new note.
+					if op.Action == "update" && !slices.ContainsFunc(existing, func(n NoteRef) bool { return n.ID == op.ID }) {
+						op.Action = "add"
+					}
 					switch op.Action {
 					case "add":
 						if _, err := c.store.LogNote(ctx, op.Content, "fact"); err != nil {

@@ -212,6 +212,13 @@ func TestCompiler_Reconcile(t *testing.T) {
 			wantUpdates: []updateCall{{id: 7, content: "user prefers terse and concise responses"}},
 		},
 		{
+			name:      "an update of a note that was not offered is a new note",
+			facts:     []string{"user works in Go"},
+			ops:       []memory.NoteOp{{Action: "update", ID: 8, Content: "user works in Go"}},
+			existing:  []memory.NoteRef{{ID: 7, Content: "user prefers terse responses"}},
+			wantNotes: []noteCall{{content: "user works in Go", kind: "fact"}},
+		},
+		{
 			// A reconciliation the model could not do must still keep the facts: they get logged as new notes rather than dropped.
 			name:   "a failed reconciliation call falls back to logging every fact",
 			facts:  []string{"user prefers terse responses", "user is debugging the React PR"},
