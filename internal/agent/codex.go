@@ -101,14 +101,14 @@ func codexLoggedIn() bool {
 	return err == nil
 }
 
-// actionToolNames are the tools that change something on the user's machine, so a turn that ran one is never replayed on another provider: the click or the keystroke would happen twice.
-var actionToolNames = map[string]bool{"click": true, "type_text": true, "press_key": true, "click_at": true}
+// actionToolNames are the tools that do something a second run would do twice, so a turn that ran one is never replayed on another provider: a click, a keystroke, a new task or note, a job, an answer to a card.
+var actionToolNames = map[string]bool{"click": true, "type_text": true, "press_key": true, "click_at": true, "add_task": true, "save_note": true, "do": true, "card": true}
 
-// actionHops counts the hops in a turn that changed something on screen, for the hand-over rule. Input: the turn's tool hops. Output: how many of them ran an action tool; looking, pointing and searching do not count, since repeating those changes nothing.
+// actionHops counts the hops in a turn that changed something, for the hand-over rule. Input: the turn's tool hops. Output: how many of them ran an action tool or started a coding job; looking, pointing and searching do not count, since repeating those changes nothing.
 func actionHops(hops []ToolHop) int {
 	n := 0
 	for _, hop := range hops {
-		if actionToolNames[hop.Name] {
+		if actionToolNames[hop.Name] || hop.Name == "code_job" && hop.Args["action"] == "start" {
 			n++
 		}
 	}
